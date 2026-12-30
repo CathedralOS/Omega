@@ -2,9 +2,7 @@
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use legalized_operations::{
-    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarTerminator as Exit,
-};
+use legalized_operations::LegalizedScalarTerminator as Exit;
 use semantic_vocabulary::{BlockId, MachineId, PlaceId, ValueId};
 use terminal_psi::{
     OperationKind, StructuralAccess, StructuralArgument, StructuralParameterDeclaration,
@@ -13,7 +11,7 @@ use terminal_psi::{
 
 pub(super) fn collect<'parameter>(
     module: &TerminalModule,
-    function: &LegalizedScalarFunction,
+    function: &legalized_operations::native_geometry::NativeBody<'_>,
     parameters: impl Iterator<Item = &'parameter StructuralParameterDeclaration> + Clone,
     forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
 ) {
@@ -68,7 +66,7 @@ pub(super) fn collect<'parameter>(
 struct LengthSources<'body> {
     module: &'body TerminalModule,
     machine: &'body TerminalMachine,
-    function: &'body LegalizedScalarFunction,
+    function: &'body legalized_operations::native_geometry::NativeBody<'body>,
     descriptors: std::cell::OnceCell<Vec<Descriptor<'body>>>,
 }
 
@@ -77,10 +75,13 @@ impl LengthSources<'_> {
         &self,
         block: BlockId,
         position: usize,
-        instruction: &LegalizedScalarInstruction,
+        instruction: legalized_operations::native_geometry::NativeRow<'_>,
     ) -> Option<(PlaceId, ValueId)> {
         use legalized_operations::LegalizedScalarInstructionKind as Instruction;
-        let elements = matches!(instruction.kind, Instruction::ElementViewLength { .. });
+        let elements = matches!(
+            instruction.structural()?,
+            Instruction::ElementViewLength { .. }
+        );
         let (observed, value) = if elements {
             super::entry_lengths::observed_length(instruction, true)?
         } else {
@@ -128,7 +129,7 @@ impl LengthSources<'_> {
             }
             let descriptor = if original.place == observed {
                 // A copied descriptor must precede this read in both programs.
-                let prior = &self.function.block(block)?.instructions[..position];
+                let prior = self.function.block(block)?.instructions.slice(0..position);
                 unique_one(descriptors.iter().filter(|candidate| {
                     operations[..index]
                         .iter()
@@ -153,7 +154,7 @@ impl LengthSources<'_> {
 
 fn eliminated<'body>(
     machine: &'body TerminalMachine,
-    function: &LegalizedScalarFunction,
+    function: &legalized_operations::native_geometry::NativeBody<'_>,
 ) -> Vec<Descriptor<'body>> {
     if machine.blocks.len() != function.blocks.len() {
         return Vec::new();
@@ -225,7 +226,7 @@ impl Descriptor<'_> {
     fn shared_copy(
         &self,
         operation: &terminal_psi::Operation,
-        instructions: &[LegalizedScalarInstruction],
+        instructions: legalized_operations::native_geometry::NativeRows<'_>,
     ) -> Option<PlaceId> {
         use abstract_operations::StructuralCopyPath;
         use legalized_operations::LegalizedScalarInstructionKind as Instruction;
@@ -258,7 +259,7 @@ impl Descriptor<'_> {
             byte_offset: 0,
             shape,
             indices,
-        } = &row.kind
+        } = row.structural()?
         else {
             return None;
         };
@@ -324,7 +325,7 @@ impl Descriptor<'_> {
     fn preserved(
         &self,
         machine: &TerminalMachine,
-        function: &LegalizedScalarFunction,
+        function: &legalized_operations::native_geometry::NativeBody<'_>,
         parameter_count: usize,
     ) -> bool {
         if self.header == machine.entry {
@@ -346,7 +347,7 @@ impl Descriptor<'_> {
             }
             let mut copy = None;
             for operation in &block.operations {
-                if let Some(place) = self.shared_copy(operation, &lowered.instructions) {
+                if let Some(place) = self.shared_copy(operation, lowered.instructions) {
                     if copy.replace(place).is_some() {
                         return false;
                     }
@@ -486,8 +487,7 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
     use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
     use legalized_operations::LegalizedScalarInstructionKind as Instruction;
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarInstruction, LegalizedScalarSuccessor,
-        LegalizedValueDefinition,
+        LegalizedScalarInstruction, LegalizedScalarSuccessor, LegalizedValueDefinition,
     };
     use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
     use semantic_vocabulary::{
@@ -537,7 +537,7 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
     let body = &mut module.machines[0];
     body.contract.structural_parameters = vec![root.clone()];
     body.blocks.clear();
-    let mut function = LegalizedScalarFunction {
+    let mut function = crate::fact_transport::fixtures::FunctionFixture {
         machine,
         attachment: None,
         provenance: Default::default(),
@@ -605,43 +605,53 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
             input: 0,
             output: 0,
         };
-        function.blocks.push(LegalizedScalarBlock {
-            id,
-            parameters: vec![],
-            structural_parameters: Default::default(),
-            instructions: vec![LegalizedScalarInstruction {
-                operation,
-                result: Some(LegalizedValueDefinition {
-                    value: value(number),
-                    scalar_type,
-                    definition_site: ValueDefinitionSite::Node { block: id, node: 0 },
-                }),
-                kind: Instruction::ByteSequenceLength {
-                    source: read(root.place),
-                    indices: vec![].into(),
-                    length_byte_offset: 8,
-                },
-                work: vec![].into(),
-                effect: effect(),
-                ownership: vec![].into(),
-            }],
-            terminator: Exit::Jump {
-                successor: LegalizedScalarSuccessor {
-                    edge,
-                    target: header,
-                    bindings: vec![],
-                    structural_bindings: vec![],
+        function
+            .blocks
+            .push(crate::fact_transport::fixtures::BlockFixture {
+                id,
+                parameters: vec![],
+                structural_parameters: Default::default(),
+                instructions: vec![LegalizedScalarInstruction {
+                    operation,
+                    result: Some(LegalizedValueDefinition {
+                        value: value(number),
+                        scalar_type,
+                        definition_site: ValueDefinitionSite::Node { block: id, node: 0 },
+                    }),
+                    kind: Instruction::ByteSequenceLength {
+                        source: read(root.place),
+                        indices: vec![].into(),
+                        length_byte_offset: 8,
+                    },
                     work: vec![].into(),
-                    cleanup_calls: vec![].into(),
+                    effect: effect(),
+                    ownership: vec![].into(),
+                }],
+                terminator: Exit::Jump {
+                    successor: LegalizedScalarSuccessor {
+                        edge,
+                        target: header,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![].into(),
+                        cleanup_calls: vec![].into(),
+                    },
+                    effect: effect(),
+                    ownership: vec![].into(),
                 },
-                effect: effect(),
-                ownership: vec![].into(),
-            },
-        });
+            });
     }
-    let bindings = |original: &TerminalModule, lowered: &LegalizedScalarFunction| {
+    let bindings = |original: &TerminalModule,
+                    lowered: &crate::fact_transport::fixtures::FunctionFixture| {
         let mut inputs = vec![];
-        collect(original, lowered, std::iter::once(&root), &mut inputs);
+        collect(
+            original,
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::fact_transport::fixture_slab(lowered.clone()),
+            ),
+            std::iter::once(&root),
+            &mut inputs,
+        );
         inputs
     };
     assert_eq!(
@@ -794,7 +804,10 @@ fn jump_term_mut(
 }
 
 #[cfg(test)]
-fn check_shared_backedge_copy(mut module: TerminalModule, mut function: LegalizedScalarFunction) {
+fn check_shared_backedge_copy(
+    mut module: TerminalModule,
+    mut function: crate::fact_transport::fixtures::FunctionFixture,
+) {
     use legalized_operations::LegalizedScalarInstructionKind as Instruction;
     use semantic_vocabulary::OperationId;
     use terminal_psi::{OperationResult, StructuralOperationResult, TerminalAffineCleanupAction};
@@ -860,11 +873,19 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
     lowered_instructions.append(instructions);
     *instructions = lowered_instructions;
 
-    let forwarded = |original: &TerminalModule, lowered: &LegalizedScalarFunction| {
-        let mut inputs = vec![];
-        collect(original, lowered, std::iter::once(&root), &mut inputs);
-        inputs
-    };
+    let forwarded =
+        |original: &TerminalModule, lowered: &crate::fact_transport::fixtures::FunctionFixture| {
+            let mut inputs = vec![];
+            collect(
+                original,
+                &legalized_operations::native_geometry::NativeBody::from_slab(
+                    &crate::fact_transport::fixture_slab(lowered.clone()),
+                ),
+                std::iter::once(&root),
+                &mut inputs,
+            );
+            inputs
+        };
     assert_eq!(forwarded(&module, &function).len(), 1);
     for mutation in 0..4 {
         let mut changed = function.clone();
@@ -892,7 +913,10 @@ fn check_shared_backedge_copy(mut module: TerminalModule, mut function: Legalize
 }
 
 #[cfg(test)]
-fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedScalarFunction) {
+fn check_multi_parameter_header(
+    mut module: TerminalModule,
+    function: crate::fact_transport::fixtures::FunctionFixture,
+) {
     use terminal_psi::TerminalAffineCleanupAction;
 
     let body = &mut module.machines[0];
@@ -924,16 +948,19 @@ fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedS
                 access: second_root.access,
             });
     }
-    let forwarded = |original: &TerminalModule, lowered: &LegalizedScalarFunction| {
-        let mut inputs = vec![];
-        collect(
-            original,
-            lowered,
-            [&first_root, &second_root].into_iter(),
-            &mut inputs,
-        );
-        inputs
-    };
+    let forwarded =
+        |original: &TerminalModule, lowered: &crate::fact_transport::fixtures::FunctionFixture| {
+            let mut inputs = vec![];
+            collect(
+                original,
+                &legalized_operations::native_geometry::NativeBody::from_slab(
+                    &crate::fact_transport::fixture_slab(lowered.clone()),
+                ),
+                [&first_root, &second_root].into_iter(),
+                &mut inputs,
+            );
+            inputs
+        };
     assert_eq!(forwarded(&module, &function).len(), 1);
 
     // Cross-slot aliasing of slot 0's root or header parameter must fail closed.

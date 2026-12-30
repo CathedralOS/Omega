@@ -744,9 +744,9 @@ fn check_callback_publication(retain_body_source: bool) {
                 target
                     .execution_plan()
                     .plan()
-                    .scalar_functions
+                    .scalar_slabs
                     .iter()
-                    .any(|function| function.machine == MachineId::new(1).unwrap())
+                    .any(|function| function.header().machine == MachineId::new(1).unwrap())
             );
             assert_eq!(
                 inspect_private_body_demand(&fixture.occurrences, &[target, target]).unwrap(),

@@ -18,23 +18,10 @@ machine assert_true(
     }
 }
 
-public machine test_lifetime_partition_and_unique_key_scan()
+public machine test_unique_key_scan()
     satisfies ReviewEvidenceCallingAndSignaturesTests::run
     crashes? Trap
 {
-    // Valid normalized lifetime partition: [10, 20, 10, 30, 20] -> [0, 1, 0, 2, 1]
-    let arguments: [u32; 5] = [10u32, 20u32, 10u32, 30u32, 20u32];
-    let good_part: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
-    assert_true(|recas|::matches_normalized_lifetime_partition(@arguments[..], @good_part[..]));
-
-    // Fresh class reusing an already seen argument fails closed
-    let dup_fresh_part: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 1u32];
-    assert_true(!|recas|::matches_normalized_lifetime_partition(@arguments[..], @dup_fresh_part[..]));
-
-    // Skipping class index fails closed
-    let skipped_part: [u32; 5] = [0u32, 2u32, 0u32, 1u32, 2u32];
-    assert_true(!|recas|::matches_normalized_lifetime_partition(@arguments[..], @skipped_part[..]));
-
     // Strictly ascending keys report unique + strictly_ascending
     let asc: [u64; 4] = [1u64, 3u64, 7u64, 12u64];
     let asc_result: |recas|::UniqueKeyScanResult = |recas|::keys_are_unique_u64(@asc[..]);

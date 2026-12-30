@@ -1673,10 +1673,12 @@ machine plan_install_in_workspace(
     work: @mutable EditWorkspace,
     buffers: @mutable EditBuffers,
     pools: @mutable EditPoolBuffers,
+    dependency_name: @mutable [u8],
     parsed: @mutable |syntax|::ParsedText,
     manual_proposal_output: @mutable [u8],
     replacement_output: @mutable [u8]
 ) -> BuildEditResult
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: BuildEditResult = match false {
@@ -1731,6 +1733,9 @@ machine plan_install_in_workspace(
                                 work,
                                 pools,
                                 parsed,
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.working_source),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.manual_current_buf),
+                                dependency_name,
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.statement_scratch),
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.inserted_scratch),
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.replacement_buf),
@@ -1745,6 +1750,9 @@ machine plan_install_in_workspace(
                                 work,
                                 pools,
                                 parsed,
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.working_source),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.manual_current_buf),
+                                dependency_name,
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.statement_scratch),
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.inserted_scratch),
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.replacement_buf),
@@ -1765,6 +1773,9 @@ machine finish_plan_install(
     work: @mutable EditWorkspace,
     pools: @mutable EditPoolBuffers,
     parsed: @mutable |syntax|::ParsedText,
+    base_name: @mutable [u8],
+    registration_name: @mutable [u8],
+    dependency_name: @mutable [u8],
     statement_scratch: @mutable [u8],
     inserted_scratch: @mutable [u8],
     mutable_replacement: @mutable [u8],
@@ -1790,7 +1801,7 @@ machine finish_plan_install(
                 true -> {
                     let receiver: @[u8] = @before_pool[rstart..rstart + rlen];
                     let layout: |edit|::LayoutDiscovery = discover_build_layout(source, parsed, receiver);
-                    let outcome: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected(
+                    let outcome: |edit|::EditPlanOutcome = |edit|::plan_dependency_addition_from_projected_with_scratch(
                         source,
                         @before_pool[..],
                         |dynamic_buffer|::as_slice::<|projection|::ProjectedRow>(@work.before.projected_rows),
@@ -1801,6 +1812,10 @@ machine finish_plan_install(
                         layout,
                         effective_request_bytes,
                         normalized_request,
+                        after_pool,
+                        base_name,
+                        registration_name,
+                        dependency_name,
                         statement_scratch,
                         inserted_scratch,
                         mutable_replacement,
@@ -2130,17 +2145,34 @@ machine run_install_with_bufs(
         EditPoolBuffersOutcome::Failed -> BuildEditResult::Unavailable,
         EditPoolBuffersOutcome::Ok { pools as owned_pools } -> {
             mutable pools: EditPoolBuffers = move owned_pools;
-            let outcome: BuildEditResult = plan_install_in_workspace(
-                source,
-                request_bytes,
-                request,
-                work,
-                buffers,
-                @mutable pools,
-                parsed,
-                manual_proposal_output,
-                replacement_output
-            );
+            // Reuse the projection pool and idle edit buffers until the round trip begins.
+            let naming_bytes: u64 = pool_bytes +| request_bytes.length;
+            let outcome: BuildEditResult = match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.working_source, naming_bytes)
+                    && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable buffers.manual_current_buf, naming_bytes) {
+                false -> BuildEditResult::Unavailable,
+                true ->
+                    match allocate_bytes_buffer(naming_bytes) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> BuildEditResult::Unavailable,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_name } -> {
+                            mutable dependency_name: |dynamic_buffer|::DynamicBuffer<u8> = move owned_name;
+                            let planned: BuildEditResult = plan_install_in_workspace(
+                                source,
+                                request_bytes,
+                                request,
+                                work,
+                                buffers,
+                                @mutable pools,
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable dependency_name),
+                                parsed,
+                                manual_proposal_output,
+                                replacement_output
+                            );
+
+                            |dynamic_buffer|::release::<u8>(move dependency_name);
+                            planned
+                        }
+                    }
+            };
             release_edit_pool_buffers(move pools);
             outcome
         }

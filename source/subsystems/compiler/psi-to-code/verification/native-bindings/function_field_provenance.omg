@@ -599,7 +599,7 @@ public machine admits_handoff_entry_route(
 
 const GRAPH_DEFAULT_FUEL: u64 = 1048576u64;
 
-data GraphEvalFrame [copy] {
+public data GraphEvalFrame [copy] {
     domain_index: u64;
     next_route_idx: u64;
     routes_end: u64;
@@ -935,19 +935,19 @@ public machine admits_domain_graph(
     deps: @[DomainDepTarget],
     root_domain_index: u64,
     expected_carrier: u64,
-    visited_scratch: @mutable [bool8]
+    visited_scratch: @mutable [bool8],
+    stack: @mutable [GraphEvalFrame]
 ) -> bool8 {
-    let outcome: bool8 = match domains.length > visited_scratch.length || domains.length == 0u64 {
+    let outcome: bool8 = match domains.length > stack.length || domains.length > visited_scratch.length || domains.length == 0u64 {
         true -> false,
         false -> {
             zero_visited(visited_scratch, 0u64, domains.length);
-            mutable stack: [GraphEvalFrame; 256];
             eval_domain_graph_step(
                 domains,
                 routes,
                 deps,
                 visited_scratch,
-                @mutable stack[..],
+                stack,
                 0u64,
                 EVAL_MODE_ENTER,
                 root_domain_index,

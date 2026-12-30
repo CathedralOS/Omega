@@ -13,16 +13,14 @@ use terminal_psi::{StructuralOperationResult, StructuralPathSegment, StructuralT
 
 pub(crate) fn home<'a>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: impl Into<legalized_operations::native_geometry::NativeRow<'a>>,
+    kind: Option<&'a legalized_operations::LegalizedScalarInstructionKind>,
+    scalar_result: Option<legalized_operations::LegalizedValueDefinition>,
 ) -> Option<(&'a StructuralOperationResult, ValueShape)> {
-    let row = row.into();
-    let LegalizedScalarInstructionKind::EstablishZeroedStructural { result, shape } =
-        row.structural()?
-    else {
+    let LegalizedScalarInstructionKind::EstablishZeroedStructural { result, shape } = kind? else {
         return None;
     };
     let declarations = source.geometry();
-    if row.result.is_some()
+    if scalar_result.is_some()
         || !matches!(
             result.multiplicity,
             terminal_psi::nonlinear_multiplicity_pair_pattern!()

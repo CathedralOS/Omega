@@ -57,6 +57,20 @@ fn assert_rejected(source: &str) {
 }
 
 #[test]
+fn zero_xor_postcondition_uses_both_original_operands() {
+    let source = r#"
+machine entry(left: u64, right: u64) -> u64
+    ensures (result == 0) == (left == right)
+{
+    left ^ right
+}
+"#;
+    assert_accepted(source);
+    assert_rejected_unproved(&source.replace("left ^ right", "left ^ left"));
+    assert_rejected_unproved(&source.replace("result == 0", "result == 1"));
+}
+
+#[test]
 fn bounded_exact_arithmetic_discharges_with_kernel_evidence_and_refuses_tampered_proof() {
     let positive = r#"
 machine entry(a: u32, b: u32) -> u32

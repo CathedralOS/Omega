@@ -105,6 +105,7 @@ mod code_layout;
 mod entry_layout;
 #[path = "functions/exit_contract/exit_contract.rs"]
 mod exit_contract;
+mod fixups;
 #[path = "objects/fragment_container.rs"]
 mod fragment_container;
 #[path = "objects/fragment_emission/fragment_emission.rs"]

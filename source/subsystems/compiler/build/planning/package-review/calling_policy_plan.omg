@@ -1480,108 +1480,83 @@ public data PolicyProviderClosureResult [copy] {
     missing_requirement: u32;
 }
 
-// Check whether `ancestor_trait` is reachable from `start_trait` along `parent_links`
-// via non-mutual BFS relaxation (supports diamond inheritance and guards against cycles).
-data PushParentsResult [copy] {
-    reached: bool8;
-    tail: u64;
+machine frontier_has(
+    frontier: @[u32],
+    count: u64,
+    item: u32,
+    index: u64
+) -> bool8
+    requires index <= count && count <= frontier.length
+    terminates by count - index
+{
+    transition {
+        index == count -> false,
+        frontier[index] == item -> true,
+        _ -> frontier_has(frontier, count, item, index + 1u64)
+    }
 }
 
-machine trait_has_ancestor(
+// Each edge can contribute at most one new parent in addition to the root.
+// Discovery order is stable across diamonds and each trait is queued once.
+public machine collect_trait_hierarchy(
     parent_links: @[TraitParentLink],
-    start_trait: u32,
-    ancestor_trait: u32,
-    max_hops: u64
-) -> bool8 {
-    let outcome: bool8 = match start_trait == ancestor_trait {
-        true -> true,
-        false -> {
-            mutable frontier: [u32; 256];
-            frontier[0u64] = start_trait;
-            expand_frontier(parent_links, ancestor_trait, @mutable frontier[..], 0u64, 1u64, max_hops)
-        }
-    };
-    outcome
+    subject_trait: u32,
+    frontier: @mutable [u32]
+) -> u64
+    requires parent_links.length < frontier.length
+    ensures result <= frontier.length
+{
+    frontier[0u64] = subject_trait;
+    expand_trait_ancestors(parent_links, frontier, 0u64, 1u64, parent_links.length)
 
-    machine frontier_contains(
-        frontier: @[u32],
-        count: u64,
-        target: u32,
-        index: u64
-    ) -> bool8
-        requires count <= frontier.length && index <= count
-        terminates by count - index
-    {
-        let found: bool8 = match index == count {
-            true -> false,
-            false ->
-                match frontier[index] == target {
-                    true -> true,
-                    false -> frontier_contains(frontier, count, target, index + 1u64)
-                }
-        };
-        found
-    }
-
-    machine push_direct_parents(
+    machine push_parents(
         parent_links: @[TraitParentLink],
         current: u32,
-        ancestor_trait: u32,
         frontier: @mutable [u32],
         tail: u64,
         edge_index: u64
-    ) -> PushParentsResult
+    ) -> u64
         requires tail <= frontier.length && edge_index <= parent_links.length
-        ensures result.tail >= tail && result.tail <= frontier.length
+        ensures result >= tail && result <= frontier.length
         terminates by parent_links.length - edge_index
     {
-        let outcome: PushParentsResult = match edge_index == parent_links.length {
-            true -> PushParentsResult { reached: false, tail: tail },
+        let outcome: u64 = match edge_index == parent_links.length {
+            true -> tail,
             false -> {
                 let link: TraitParentLink = parent_links[edge_index];
-                match link.child_trait != current {
-                    true -> push_direct_parents(parent_links, current, ancestor_trait, frontier, tail, edge_index + 1u64),
-                    false ->
-                        match link.parent_trait == ancestor_trait {
-                            true -> PushParentsResult { reached: true, tail: tail },
-                            false ->
-                                match tail < frontier.length && !frontier_contains(@$frontier, tail, link.parent_trait, 0u64) {
-                                    true -> {
-                                        frontier[tail] = link.parent_trait;
-                                        push_direct_parents(parent_links, current, ancestor_trait, frontier, tail + 1u64, edge_index + 1u64)
-                                    },
-                                    false -> push_direct_parents(parent_links, current, ancestor_trait, frontier, tail, edge_index + 1u64)
-                                }
-                        }
+                let link_child: u32 = link.child_trait;
+                let link_parent: u32 = link.parent_trait;
+                match link_child == current && tail < frontier.length && !frontier_has(@$frontier, tail, link_parent, 0u64) {
+                    true -> {
+                        frontier[tail] = link_parent;
+                        push_parents(parent_links, current, frontier, tail + 1u64, edge_index + 1u64)
+                    },
+                    false -> push_parents(parent_links, current, frontier, tail, edge_index + 1u64)
                 }
             }
         };
         outcome
     }
 
-    machine expand_frontier(
+    machine expand_trait_ancestors(
         parent_links: @[TraitParentLink],
-        ancestor_trait: u32,
         frontier: @mutable [u32],
         head: u64,
         tail: u64,
         budget: u64
-    ) -> bool8
+    ) -> u64
         requires head <= tail && tail <= frontier.length
+        ensures result <= frontier.length
         terminates by budget
     {
-        let reached: bool8 = match head == tail || budget == 0u64 {
-            true -> false,
+        let outcome: u64 = match head == tail || budget == 0u64 {
+            true -> tail,
             false -> {
-                let current: u32 = frontier[head];
-                let pushed: PushParentsResult = push_direct_parents(parent_links, current, ancestor_trait, frontier, tail, 0u64);
-                match pushed.reached {
-                    true -> true,
-                    false -> expand_frontier(parent_links, ancestor_trait, frontier, head + 1u64, pushed.tail, budget - 1u64)
-                }
+                let next_tail: u64 = push_parents(parent_links, frontier[head], frontier, tail, 0u64);
+                expand_trait_ancestors(parent_links, frontier, head + 1u64, next_tail, budget - 1u64)
             }
         };
-        reached
+        outcome
     }
 }
 
@@ -1591,17 +1566,22 @@ machine trait_has_ancestor(
 public machine resolve_selected_provider_for_trait(
     selections: @[SelectedProviderBinding],
     parent_links: @[TraitParentLink],
-    required_trait: u32
-) -> u32 {
-    scan_selections(selections, parent_links, required_trait, 0u64, 0u32)
+    required_trait: u32,
+    frontier: @mutable [u32]
+) -> u32
+    requires parent_links.length < frontier.length
+{
+    scan_selections(selections, parent_links, required_trait, 0u64, 0u32, frontier)
 
     machine scan_selections(
         selections: @[SelectedProviderBinding],
         parent_links: @[TraitParentLink],
         required_trait: u32,
         index: u64,
-        found_provider: u32
+        found_provider: u32,
+        frontier: @mutable [u32]
     ) -> u32
+        requires parent_links.length < frontier.length
         requires index <= selections.length
         terminates by selections.length - index
     {
@@ -1609,17 +1589,13 @@ public machine resolve_selected_provider_for_trait(
             true -> found_provider,
             false -> {
                 let row: SelectedProviderBinding = selections[index];
-                let matches: bool8 = row.subject_trait == required_trait || trait_has_ancestor(
-                    parent_links,
-                    row.subject_trait,
-                    required_trait,
-                    parent_links.length
-                );
+                let count: u64 = collect_trait_hierarchy(parent_links, row.subject_trait, frontier);
+                let matches: bool8 = frontier_has(@frontier[..], count, required_trait, 0u64);
                 match matches {
-                    false -> scan_selections(selections, parent_links, required_trait, index + 1u64, found_provider),
+                    false -> scan_selections(selections, parent_links, required_trait, index + 1u64, found_provider, frontier),
                     true ->
                         match found_provider == 0u32 || found_provider == row.provider_conformance {
-                            true -> scan_selections(selections, parent_links, required_trait, index + 1u64, row.provider_conformance),
+                            true -> scan_selections(selections, parent_links, required_trait, index + 1u64, row.provider_conformance, frontier),
                             // Ambiguous competing providers fail closed (0).
                             false -> 0u32
                         }
@@ -1638,14 +1614,16 @@ public machine resolve_active_calling_policy(
     selections: @[SelectedProviderBinding],
     parent_links: @[TraitParentLink],
     attachments: @[PolicyTraitAttachment],
-    called_trait: u32
-) -> PolicyTraitAttachment {
-    scan_selected_roots(selections, parent_links, attachments, called_trait, 0u64)
+    called_trait: u32,
+    frontier: @mutable [u32]
+) -> PolicyTraitAttachment
+    requires parent_links.length < frontier.length
+{
+    scan_selected_roots(selections, parent_links, attachments, called_trait, 0u64, frontier)
 
     machine find_attachment_on_hierarchy(
-        parent_links: @[TraitParentLink],
+        hierarchy: @[u32],
         attachments: @[PolicyTraitAttachment],
-        trait_symbol: u32,
         attach_index: u64
     ) -> PolicyTraitAttachment
         requires attach_index <= attachments.length
@@ -1659,9 +1637,9 @@ public machine resolve_active_calling_policy(
                 },
             false -> {
                 let row: PolicyTraitAttachment = attachments[attach_index];
-                match trait_has_ancestor(parent_links, trait_symbol, row.trait_symbol, parent_links.length) {
+                match frontier_has(hierarchy, hierarchy.length, row.trait_symbol, 0u64) {
                     true -> row,
-                    false -> find_attachment_on_hierarchy(parent_links, attachments, trait_symbol, attach_index + 1u64)
+                    false -> find_attachment_on_hierarchy(hierarchy, attachments, attach_index + 1u64)
                 }
             }
         };
@@ -1673,8 +1651,10 @@ public machine resolve_active_calling_policy(
         parent_links: @[TraitParentLink],
         attachments: @[PolicyTraitAttachment],
         called_trait: u32,
-        index: u64
+        index: u64,
+        frontier: @mutable [u32]
     ) -> PolicyTraitAttachment
+        requires parent_links.length < frontier.length
         requires index <= selections.length
         terminates by selections.length - index
     {
@@ -1686,13 +1666,14 @@ public machine resolve_active_calling_policy(
                 },
             false -> {
                 let row: SelectedProviderBinding = selections[index];
-                match trait_has_ancestor(parent_links, row.subject_trait, called_trait, parent_links.length) {
-                    false -> scan_selected_roots(selections, parent_links, attachments, called_trait, index + 1u64),
+                let count: u64 = collect_trait_hierarchy(parent_links, row.subject_trait, frontier);
+                match frontier_has(@frontier[..], count, called_trait, 0u64) {
+                    false -> scan_selected_roots(selections, parent_links, attachments, called_trait, index + 1u64, frontier),
                     true -> {
-                        let attached: PolicyTraitAttachment = find_attachment_on_hierarchy(parent_links, attachments, row.subject_trait, 0u64);
+                        let attached: PolicyTraitAttachment = find_attachment_on_hierarchy(@frontier[..count], attachments, 0u64);
                         match attached.policy_plan_machine != 0u32 || attached.policy_conformance != 0u32 {
                             true -> attached,
-                            false -> scan_selected_roots(selections, parent_links, attachments, called_trait, index + 1u64)
+                            false -> scan_selected_roots(selections, parent_links, attachments, called_trait, index + 1u64, frontier)
                         }
                     }
                 }

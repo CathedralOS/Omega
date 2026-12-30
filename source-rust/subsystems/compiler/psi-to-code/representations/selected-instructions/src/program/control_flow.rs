@@ -65,6 +65,15 @@ impl std::ops::DerefMut for SelectedFunction {
 }
 
 impl SelectedFunction {
+    pub fn instruction_in_block(
+        &self,
+        block: SelectedBlockId,
+        instruction: SelectedInstructionId,
+    ) -> Option<&SelectedInstruction> {
+        self.blocks
+            .instruction_in_block(self.block_index(block)?, instruction)
+    }
+
     /// A copy of this function that names `virtual_registers` instead of its
     /// own. Blocks stay shared, and the replaced register rows are not copied.
     pub fn with_virtual_registers(&self, virtual_registers: Vec<VirtualRegister>) -> Self {
@@ -286,27 +295,6 @@ pub enum SelectedBlockOrigin {
 }
 
 impl SelectedBlock {
-    pub fn instruction(&self, instruction: SelectedInstructionId) -> Option<&SelectedInstruction> {
-        self.instruction_index(instruction)
-            .map(|instruction_index| &self.instructions[instruction_index])
-    }
-
-    pub fn instruction_index(&self, instruction: SelectedInstructionId) -> Option<usize> {
-        // Freshly selected blocks have contiguous instruction IDs starting at
-        // `first.id`; probe that offset in O(1) before falling back to linear
-        // scan when spill/elision rewrites have introduced gaps.
-        if let Some(first) = self.instructions.first()
-            && let Some(offset) = instruction.0.checked_sub(first.id.0)
-            && let Some(row) = self.instructions.get(offset as usize)
-            && row.id == instruction
-        {
-            return Some(offset as usize);
-        }
-        self.instructions
-            .iter()
-            .position(|row| row.id == instruction)
-    }
-
     pub const fn source_block(&self) -> BlockId {
         match self.origin {
             SelectedBlockOrigin::Source(block) => block,

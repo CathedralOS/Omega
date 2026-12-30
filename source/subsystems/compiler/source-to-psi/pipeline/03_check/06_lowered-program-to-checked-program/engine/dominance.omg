@@ -125,7 +125,7 @@ public machine publish(
     let negative_start: u64 = positive_start +| positive_words;
     let end: u64 = negative_start +| negative_words;
     let outcome: bool8 = match {
-        slot >= table.length || slot >= rows.length || blocks.limit > table.length || positive.limit > table.length || negative.limit > table.length -> false,
+        slot >= table.length || slot >= rows.length || blocks.limit > table.length || positive.limit > 4294967294u64 || negative.limit > 4294967294u64 -> false,
         block_words > blocks.words.length || positive_words > positive.words.length || negative_words > negative.words.length -> false,
         end == 18446744073709551615u64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable table.words, end) -> false,
         _ -> {

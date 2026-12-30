@@ -2973,7 +2973,7 @@ public machine test_reference_and_nominal_sequence_type_interning_twins(
     buffers.input.ops[0] = |scalar|::ScalarOperation {
         id: 1u64,
         kind: |scalar|::BOOLEAN_CONSTANT,
-        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::boolean_storage_type(8) },
         constant: 1u64,
         ..
     };
@@ -2994,7 +2994,7 @@ public machine test_reference_and_nominal_sequence_type_interning_twins(
         name_len: 12u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::boolean_type() },
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::boolean_storage_type(8) },
         ..
     };
     buffers.input.machine_count = 1u64;
@@ -3060,4 +3060,396 @@ public machine test_reference_and_nominal_sequence_type_interning_twins(
     require_ok(|canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::SharedView) == seq_shared_1);
     require_ok(|canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::Array { length: 2u64 }) == seq_arr2_1);
     require_ok(buffers.input.structural_type_count == expected_count);
+}
+
+public machine test_s07_length0_zeroed_storage_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable buffers.input);
+    require_ok(buffers.input.structural_fields.length >= 1u64 && buffers.input.structural_types.length >= 12u64);
+    let field_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "value");
+    buffers.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: field_name,
+        name_len: 5u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |sfield|::FieldType::Scalar {
+            value: |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 64u16,
+                ..
+            }
+        },
+        ..
+    };
+    buffers.input.structural_field_count = 1u64;
+
+    // Type 1: primitive u64
+    let ty_u64: u64 = 1u64;
+    buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_u64,
+        shape_tag: |stype|::TAG_PRIMITIVE_SCALAR,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        primitive_scalar: |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: |places|::INT_WIRE_UNSIGNED,
+            width_bits: 64u16,
+            ..
+        },
+        ..
+    };
+    // Type 2: non-empty packed record
+    let ty_rec: u64 = 2u64;
+    buffers.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_rec,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    // Type 3: empty packed record (0 fields)
+    let ty_empty_rec: u64 = 3u64;
+    buffers.input.structural_types[2] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_empty_rec,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        first_field: 0u64,
+        field_count: 0u64,
+        ..
+    };
+    // Type 4: linear record owning a linear claim
+    let ty_linear: u64 = 4u64;
+    buffers.input.structural_types[3] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_linear,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |access|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    // Type 5: [Record; 0] (positive)
+    let ty_rec_zero: u64 = 5u64;
+    buffers.input.structural_types[4] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_rec_zero,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        target_type: ty_rec,
+        array_length: 0u64,
+        ..
+    };
+    // Type 6: [EmptyRecord; 0] (positive)
+    let ty_empty_rec_zero: u64 = 6u64;
+    buffers.input.structural_types[5] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_empty_rec_zero,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        target_type: ty_empty_rec,
+        array_length: 0u64,
+        ..
+    };
+    // Type 7: [Linear; 0] with non-linear outer array (positive: 0 elements)
+    let ty_linear_zero: u64 = 7u64;
+    buffers.input.structural_types[6] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_linear_zero,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |access|::MULTIPLICITY_AFFINE,
+        target_type: ty_linear,
+        array_length: 0u64,
+        ..
+    };
+    // Type 8: [[Record; 0]; 2] (positive: nested length-0 inner array)
+    let ty_nested_zero: u64 = 8u64;
+    buffers.input.structural_types[7] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_nested_zero,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        target_type: ty_rec_zero,
+        array_length: 2u64,
+        ..
+    };
+    // Type 9: [Linear; 2] (negative: non-zero linear array)
+    let ty_linear_two: u64 = 9u64;
+    buffers.input.structural_types[8] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_linear_two,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |access|::MULTIPLICITY_AFFINE,
+        target_type: ty_linear,
+        array_length: 2u64,
+        ..
+    };
+    // Type 10: [Record; 0] marked owns_linear_claim (negative: outer owns linear claim)
+    let ty_outer_claim_zero: u64 = 10u64;
+    buffers.input.structural_types[9] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_outer_claim_zero,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |access|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: true,
+        target_type: ty_rec,
+        array_length: 0u64,
+        ..
+    };
+    // Type 11: [EmptyRecord; 2] (negative: non-zero empty record array)
+    let ty_empty_rec_two: u64 = 11u64;
+    buffers.input.structural_types[10] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_empty_rec_two,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        target_type: ty_empty_rec,
+        array_length: 2u64,
+        ..
+    };
+    // Type 12: [Missing; 0] (negative: undeclared element target)
+    let ty_missing_zero: u64 = 12u64;
+    buffers.input.structural_types[11] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_missing_zero,
+        shape_tag: |stype|::TAG_FIXED_ARRAY,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        target_type: 99u64,
+        array_length: 0u64,
+        ..
+    };
+    buffers.input.structural_type_count = 12u64;
+
+    // Positive twins
+    require_ok(|canon|::push_zeroed_storage(@mutable buffers.input, 1u64, ty_rec_zero) == 1u64);
+    require_ok(|canon|::push_zeroed_storage(@mutable buffers.input, 2u64, ty_empty_rec_zero) == 2u64);
+    require_ok(|canon|::push_zeroed_storage(@mutable buffers.input, 3u64, ty_linear_zero) == 3u64);
+    require_ok(|canon|::push_zeroed_storage(@mutable buffers.input, 4u64, ty_nested_zero) == 4u64);
+    // Fail-closed negative twins
+    require_ok(|canon|::push_zeroed_storage(@mutable buffers.input, 5u64, ty_linear_two) == 0u64);
+    require_ok(|canon|::push_zeroed_storage(@mutable buffers.input, 6u64, ty_outer_claim_zero) == 0u64);
+    require_ok(|canon|::push_zeroed_storage(@mutable buffers.input, 7u64, ty_empty_rec_two) == 0u64);
+    require_ok(|canon|::push_zeroed_storage(@mutable buffers.input, 8u64, ty_missing_zero) == 0u64);
+}
+
+public machine test_s07_field_move_and_vacant_store_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable buffers.input);
+    require_ok(buffers.input.structural_fields.length >= 1u64 && buffers.input.structural_types.length >= 2u64 && buffers.input.struct_ops.length >= 4u64
+        && buffers.input.struct_op_results.length >= 4u64);
+    let field_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "value");
+    buffers.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: field_name,
+        name_len: 5u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |sfield|::FieldType::Scalar {
+            value: |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 64u16,
+                ..
+            }
+        },
+        ..
+    };
+    buffers.input.structural_field_count = 1u64;
+    let ty_rec: u64 = 1u64;
+    buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_rec,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    let ty_linear: u64 = 2u64;
+    buffers.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: ty_linear,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |access|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    buffers.input.structural_type_count = 2u64;
+
+    // Positive: whole-place move $slot (empty path + field_id == 0) with linear multiplicity
+    let moved_linear_place: u64 = |canon|::push_field_move(@mutable buffers.input, 10u64, ty_linear, 1u64, 0u64, 0u64, 0u64);
+    require_ok(moved_linear_place == 1u64);
+    require_ok(buffers.input.struct_op_count == 1u64 && buffers.input.struct_op_result_count == 1u64);
+    require_ok(buffers.input.struct_ops[0].op_tag == |tags|::OP_MOVE_STRUCTURAL_FIELD);
+    require_ok(buffers.input.struct_ops[0].id_a == 1u64 && buffers.input.struct_ops[0].id_b == 0u64);
+    require_ok(buffers.input.struct_op_results[0].multiplicity == |access|::MULTIPLICITY_LINEAR);
+
+    // Positive: vacant field store (Tag 78) restoring moved_linear_place into place 2
+    require_ok(|canon|::push_vacant_field_store(@mutable buffers.input, 11u64, 2u64, 0u64, 0u64, 0u64, moved_linear_place));
+    require_ok(buffers.input.struct_op_count == 2u64);
+    require_ok(buffers.input.struct_ops[1].op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && buffers.input.struct_ops[1].disposition == |storage_ops|::DISPOSITION_VACANT);
+    require_ok(buffers.input.struct_ops[1].id_a == 2u64 && buffers.input.struct_ops[1].count_b == 1u32);
+
+    // Positive: explicit field_id move
+    let moved_field_place: u64 = |canon|::push_field_move(@mutable buffers.input, 12u64, ty_rec, 1u64, 0u64, 0u64, 1u64);
+    require_ok(moved_field_place == 2u64 && buffers.input.struct_op_count == 3u64);
+    require_ok(buffers.input.struct_ops[2].id_b == 1u64);
+
+    // Fail-closed negative twins for push_field_move and push_vacant_field_store
+    require_ok(|canon|::push_field_move(@mutable buffers.input, 0u64, ty_linear, 1u64, 0u64, 0u64, 0u64) == 0u64);
+    require_ok(|canon|::push_field_move(@mutable buffers.input, 13u64, 0u64, 1u64, 0u64, 0u64, 0u64) == 0u64);
+    require_ok(|canon|::push_field_move(@mutable buffers.input, 13u64, ty_linear, 0u64, 0u64, 0u64, 0u64) == 0u64);
+    require_ok(|canon|::push_field_move(@mutable buffers.input, 13u64, ty_linear, 1u64, 0u64, 17u64, 0u64) == 0u64);
+    require_ok(!|canon|::push_vacant_field_store(@mutable buffers.input, 0u64, 1u64, 0u64, 0u64, 0u64, 2u64));
+    require_ok(!|canon|::push_vacant_field_store(@mutable buffers.input, 14u64, 1u64, 0u64, 0u64, 0u64, 1u64));
+    require_ok(!|canon|::push_vacant_field_store(@mutable buffers.input, 14u64, 0u64, 0u64, 0u64, 0u64, 2u64));
+    require_ok(!|canon|::push_vacant_field_store(@mutable buffers.input, 14u64, 1u64, 0u64, 0u64, 0u64, 0u64));
+    require_ok(!|canon|::push_vacant_field_store(@mutable buffers.input, 14u64, 1u64, 0u64, 17u64, 0u64, 2u64));
+}
+
+public machine test_s07_layout_observation_codec_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    // Direct wire encoder twins for OP_READ_SCALAR_APPLICATION (Tag 132)
+    mutable wire_buf: [u8; 16];
+    mutable wire_writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    require_ok(|tags|::encode_read_scalar_application(@mutable wire_writer, @mutable wire_buf[..], 2u64) == |error|::CODEC_OK);
+    require_ok(wire_writer.offset == 9u64 && wire_buf[0] == |tags|::OP_READ_SCALAR_APPLICATION && wire_buf[1] == 2u8 && wire_buf[2] == 0u8);
+    // Negative wire twins: zero id & short buffer leave writer.offset unchanged
+    require_ok(|tags|::encode_read_scalar_application(@mutable wire_writer, @mutable wire_buf[..], 0u64) == |error|::CODEC_ERR_ZERO_IDENTITY);
+    require_ok(wire_writer.offset == 9u64);
+    require_ok(|tags|::encode_read_scalar_application(@mutable wire_writer, @mutable wire_buf[..12], 3u64) == |error|::CODEC_ERR_UNEXPECTED_END);
+    require_ok(wire_writer.offset == 9u64);
+
+    // End-to-end PSIART publication with Section 10 LayoutObservation + Tag 132
+    |canon|::reset_publish_input(@mutable buffers.input);
+    require_ok(buffers.input.structural_fields.length >= 1u64 && buffers.input.structural_types.length >= 1u64 && buffers.input.scalar_applications.length >= 2u64
+        && buffers.input.ops.length >= 3u64 && buffers.input.struct_ops.length >= 2u64 && buffers.input.blocks.rows.length >= 1u64 && buffers.input.machines.length >= 1u64);
+    let subject_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::AddrPair");
+    let fn_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::layout_sum");
+    let field_addr_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "ptr");
+    buffers.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 1u64,
+        name_start: field_addr_name,
+        name_len: 3u64,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |sfield|::FieldType::Scalar {
+            value: |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_ADDRESS,
+                width_bits: 64u16,
+                ..
+            }
+        },
+        ..
+    };
+    buffers.input.structural_field_count = 1u64;
+    buffers.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        name_start: subject_name,
+        name_len: 14u64,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        first_field: 0u64,
+        field_count: 1u64,
+        ..
+    };
+    buffers.input.structural_type_count = 1u64;
+
+    // Positive interning & deduplication
+    let size_app_1: u64 = |canon|::push_layout_observation(@mutable buffers.input, 1u64, |canon|::LAYOUT_MEASUREMENT_SIZE);
+    let size_app_2: u64 = |canon|::push_layout_observation(@mutable buffers.input, 1u64, |canon|::LAYOUT_MEASUREMENT_SIZE);
+    let align_app: u64 = |canon|::push_layout_observation(@mutable buffers.input, 1u64, |canon|::LAYOUT_MEASUREMENT_ALIGNMENT);
+    require_ok(size_app_1 == 1u64 && size_app_2 == 1u64 && align_app == 2u64 && buffers.input.scalar_application_count == 2u64);
+    // Negative interning twins: zero/undeclared subject & invalid measurement tag fail closed
+    require_ok(|canon|::push_layout_observation(@mutable buffers.input, 0u64, |canon|::LAYOUT_MEASUREMENT_SIZE) == 0u64);
+    require_ok(|canon|::push_layout_observation(@mutable buffers.input, 9u64, |canon|::LAYOUT_MEASUREMENT_SIZE) == 0u64);
+    require_ok(|canon|::push_layout_observation(@mutable buffers.input, 1u64, 0u8) == 0u64);
+    require_ok(|canon|::push_layout_observation(@mutable buffers.input, 1u64, 3u8) == 0u64);
+    require_ok(buffers.input.scalar_application_count == 2u64);
+
+    // Negative read push twins: zero op/value/app or out-of-range app fail closed
+    require_ok(!|canon|::push_read_scalar_application(@mutable buffers.input, 0u64, 1u64, 1u64));
+    require_ok(!|canon|::push_read_scalar_application(@mutable buffers.input, 1u64, 0u64, 1u64));
+    require_ok(!|canon|::push_read_scalar_application(@mutable buffers.input, 1u64, 1u64, 0u64));
+    require_ok(!|canon|::push_read_scalar_application(@mutable buffers.input, 1u64, 1u64, 3u64));
+
+    // Positive body: read size (app 1) + read align (app 2) -> wrapping add -> return u64
+    require_ok(|canon|::push_read_scalar_application(@mutable buffers.input, 1u64, 1u64, size_app_1));
+    require_ok(|canon|::push_read_scalar_application(@mutable buffers.input, 2u64, 2u64, align_app));
+    buffers.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3u64,
+        kind: |scalar|::WRAPPING_INTEGER_ADD,
+        left: 1u64,
+        right: 2u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        ..
+    };
+    buffers.input.op_count = 3u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 3u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: fn_name,
+        name_len: 16u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::unsigned_type(64u16) },
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+
+    let published_ok: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    require_ok(published_ok.ok && published_ok.written > 35u64);
+
+    // Retained product copy_declarations preserves scalar_applications
+    mutable target_storage: |test_storage|::TestPublishInputStorage;
+    mutable target_input: |canon|::CanonicalPublishInput = |test_storage|::bind_test_input(@mutable target_storage);
+    require_ok(|retained_product|::copy_declarations(@buffers.input, @mutable target_input, 0u64));
+    require_ok(target_input.scalar_application_count == 2u64 && target_input.scalar_applications.length >= 2u64);
+    require_ok(target_input.scalar_applications[0].subject_id == 1u64 && target_input.scalar_applications[0].measurement == |canon|::LAYOUT_MEASUREMENT_SIZE);
+    require_ok(target_input.scalar_applications[1].subject_id == 1u64 && target_input.scalar_applications[1].measurement == |canon|::LAYOUT_MEASUREMENT_ALIGNMENT);
+
+    // Negative publication twin 1: wrong scalar result type (u32 != u64) on Tag 132 fails closed
+    buffers.input.ops[0].result.scalar_type = |scalar|::unsigned_type(32u16);
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.ops[0].result.scalar_type = |scalar|::unsigned_type(64u16);
+
+    // Negative publication twin 2: out-of-range application_id on Tag 132 fails closed
+    buffers.input.struct_ops[0].id_a = 9u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.struct_ops[0].id_a = 1u64;
+
+    // Negative publication twin 3: nonzero unused operand id_b on Tag 132 fails closed
+    buffers.input.struct_ops[0].id_b = 1u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.struct_ops[0].id_b = 0u64;
+
+    // Negative publication twin 4: corrupt Section 10 measurement tag fails closed
+    buffers.input.scalar_applications[0].measurement = 9u8;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.scalar_applications[0].measurement = |canon|::LAYOUT_MEASUREMENT_SIZE;
+
+    // Negative publication twin 5: corrupt Section 10 undeclared subject_id fails closed
+    buffers.input.scalar_applications[0].subject_id = 99u64;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
+    buffers.input.scalar_applications[0].subject_id = 1u64;
+
+    // Confirm valid publication still succeeds after restoring every field
+    require_ok(|canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok);
 }

@@ -20,6 +20,9 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
+use {syntax_trees_text}/expressions/values.omg as ast_expr;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/types/types.omg as ast_types;
@@ -400,11 +403,149 @@ machine last_static_name_segment<'source>(
     outcome
 }
 
+machine eval_integer_literal_u64(
+    literal: |numbers|::IntegerLiteral
+) -> ConstEvalResult {
+    let invalid: ConstEvalResult = ConstEvalResult { ok: false, value: 0u64 };
+    let landing_ok: bool8 = !literal.has_landing || (literal.landing.landed_type.kind == |numbers|::LANDED_FIXED && literal.landing.landed_type.carrier.sign == |int_carrier|::SIGN_UNSIGNED)
+        || literal.landing.landed_type.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED;
+    let outcome: ConstEvalResult = match !literal.negative && !literal.is_large && landing_ok {
+        true -> ConstEvalResult { ok: true, value: literal.magnitude },
+        false -> invalid
+    };
+    outcome
+}
+
+machine last_expr_path_segment<'source>(
+    source: @'source [u8],
+    expressions: @|ast_expr|::ExpressionTable,
+    members: |relocation|::PageHandleSpan
+) -> @'source [u8] {
+    let member_start: u64 = members.start.arena_index as u64;
+    let member_count: u64 = members.count as u64;
+    let path_slice: @[|ids|::Identifier] = |dynamic_buffer|::as_slice::<|ids|::Identifier>(@expressions.path_members);
+    let outcome: @'source [u8] = match member_start == 0u64 || member_count == 0u64 {
+        true -> @source[..0u64],
+        false -> {
+            let last_slot: u64 = (member_start - 1u64) +| (member_count - 1u64);
+            match last_slot < path_slice.length {
+                true -> identifier_bytes(source, path_slice[last_slot]),
+                false -> @source[..0u64]
+            }
+        }
+    };
+    outcome
+}
+
+machine lookup_const_sym_u64(
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    const_sym: u32
+) -> ConstEvalResult {
+    let invalid: ConstEvalResult = ConstEvalResult { ok: false, value: 0u64 };
+    let sym_consts: @[|prepared_table|::ConstValue] = |dynamic_buffer|::as_slice::<|prepared_table|::ConstValue>(@prepared.sym_const);
+    let sym_slot: u64 = (const_sym as u64) -| 1u64;
+    let outcome: ConstEvalResult = match const_sym != 0u32 && sym_slot < sym_consts.length && sym_consts[sym_slot].kind == |prepared_table|::CONST_UINT {
+        true -> ConstEvalResult { ok: true, value: sym_consts[sym_slot].u64_val },
+        false -> invalid
+    };
+    outcome
+}
+
+machine eval_ast_const_u64_expr(
+    source: @[u8],
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    expr_idx: u64
+) -> ConstEvalResult {
+    let invalid: ConstEvalResult = ConstEvalResult { ok: false, value: 0u64 };
+    let outcome: ConstEvalResult = match expr_idx == 0u64 || expr_idx > expressions.count || expr_idx > expressions.nodes.length {
+        true -> invalid,
+        false ->
+            match |ast_expr|::expr_nodes_get(expressions, expr_idx - 1u64) {
+                |ast_expr|::ExpressionNode::Integer { slot } -> {
+                    let integer_slot: u64 = slot as u64;
+                    match integer_slot >= (expressions.integer_count as u64) || integer_slot >= expressions.integer_expressions.length {
+                        true -> invalid,
+                        false -> eval_integer_literal_u64(|ast_expr|::integer_at(expressions, slot).value)
+                    }
+                },
+                |ast_expr|::ExpressionNode::Name { members, extra } ->
+                    match extra != 0u32 {
+                        true -> invalid,
+                        false -> {
+                            let segment: @[u8] = last_expr_path_segment(source, expressions, members);
+                            let name_id: u32 = match segment.length != 0u64 {
+                                true -> |symbols|::lookup_name_id(@resolved.names, segment),
+                                false -> 0u32
+                            };
+                            let const_sym: u32 = match name_id != 0u32 {
+                                true -> |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_CONSTANT),
+                                false -> 0u32
+                            };
+                            lookup_const_sym_u64(prepared, const_sym)
+                        }
+                    },
+                _ -> invalid
+            }
+    };
+    outcome
+}
+
+machine eval_static_const_u64_direct(
+    source: @[u8],
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    static_idx: u64
+) -> ConstEvalResult {
+    let invalid: ConstEvalResult = ConstEvalResult { ok: false, value: 0u64 };
+    let outcome: ConstEvalResult = match static_idx == 0u64 || static_idx >(expressions.static_count as u64) || static_idx > expressions.static_arguments.length {
+        true -> invalid,
+        false ->
+            match |ast_expr|::expr_static_arguments_get(expressions, static_idx - 1u64) {
+                |ast_expr|::StaticMachineArgument::ConstLiteral { value,.. } -> eval_integer_literal_u64(value),
+                |ast_expr|::StaticMachineArgument::Name { path, application } ->
+                    match application.member.arena_index != 0u32 || application.arguments.count != 0u32 {
+                        true -> invalid,
+                        false -> {
+                            let from_static: u32 = match static_idx - 1u64 < static_syms.length {
+                                true -> static_syms[static_idx - 1u64],
+                                false -> 0u32
+                            };
+                            let const_sym: u32 = match from_static != 0u32 {
+                                true -> from_static,
+                                false -> {
+                                    let segment: @[u8] = last_expr_path_segment(source, expressions, path);
+                                    let name_id: u32 = match segment.length != 0u64 {
+                                        true -> |symbols|::lookup_name_id(@resolved.names, segment),
+                                        false -> 0u32
+                                    };
+                                    match name_id != 0u32 {
+                                        true -> |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_CONSTANT),
+                                        false -> 0u32
+                                    }
+                                }
+                            };
+                            lookup_const_sym_u64(prepared, const_sym)
+                        }
+                    },
+                _ -> invalid
+            }
+    };
+    outcome
+}
+
 machine eval_const_u64_arg(
     source: @[u8],
     tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
     module_scope: u32,
     type_syms: @[u32],
+    static_syms: @[u32],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     prepared: @|prepared_table|::PreparedSyntaxSideTable,
     arg_ref: |relocation|::PageHandle
@@ -418,9 +559,9 @@ machine eval_const_u64_arg(
                 |ast_types|::TypeReferenceNode::ConstExpression { expression } -> {
                     let expr_idx: u64 = expression.arena_index as u64;
                     let expr_consts: @[|prepared_table|::ConstValue] = |dynamic_buffer|::as_slice::<|prepared_table|::ConstValue>(@prepared.expr_const);
-                    match expr_idx > 0u64 && expr_idx <= expr_consts.length && expr_consts[expr_idx - 1u64].kind == |prepared_table|::CONST_UINT {
+                    match !prepared.expressions_empty && expr_idx > 0u64 && expr_idx <= expr_consts.length && expr_consts[expr_idx - 1u64].kind == |prepared_table|::CONST_UINT {
                         true -> ConstEvalResult { ok: true, value: expr_consts[expr_idx - 1u64].u64_val },
-                        false -> invalid
+                        false -> eval_ast_const_u64_expr(source, expressions, module_scope, resolved, prepared, expr_idx)
                     }
                 },
                 |ast_types|::TypeReferenceNode::Named { name } -> {
@@ -442,15 +583,74 @@ machine eval_const_u64_arg(
                             }
                         }
                     };
-                    let sym_consts: @[|prepared_table|::ConstValue] = |dynamic_buffer|::as_slice::<|prepared_table|::ConstValue>(@prepared.sym_const);
-                    let sym_slot: u64 = (const_sym as u64) -| 1u64;
-                    match const_sym != 0u32 && sym_slot < sym_consts.length && sym_consts[sym_slot].kind == |prepared_table|::CONST_UINT {
-                        true -> ConstEvalResult { ok: true, value: sym_consts[sym_slot].u64_val },
-                        false -> invalid
-                    }
+                    lookup_const_sym_u64(prepared, const_sym)
                 },
+                |ast_types|::TypeReferenceNode::StaticSelection { selection } ->
+                    eval_static_const_u64_direct(source, expressions, module_scope, static_syms, resolved, prepared, selection.arena_index as u64),
                 _ -> invalid
             }
+    };
+    outcome
+}
+
+machine eval_static_const_u64_arg(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    static_idx: u64
+) -> ConstEvalResult {
+    let invalid: ConstEvalResult = ConstEvalResult { ok: false, value: 0u64 };
+    let outcome: ConstEvalResult = match static_idx == 0u64 || static_idx >(expressions.static_count as u64) || static_idx > expressions.static_arguments.length {
+        true -> invalid,
+        false ->
+            match |ast_expr|::expr_static_arguments_get(expressions, static_idx - 1u64) {
+                |ast_expr|::StaticMachineArgument::TypeReference { type_reference } ->
+                    eval_const_u64_arg(source, tables, expressions, module_scope, type_syms, static_syms, resolved, prepared, type_reference),
+                _ -> eval_static_const_u64_direct(source, expressions, module_scope, static_syms, resolved, prepared, static_idx)
+            }
+    };
+    outcome
+}
+
+machine resolve_static_conformance_direct(
+    source: @[u8],
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    static_idx: u64
+) -> u32 {
+    let outcome: u32 = match static_idx == 0u64 || static_idx >(expressions.static_count as u64) || static_idx > expressions.static_arguments.length {
+        true -> 0u32,
+        false -> {
+            let direct: u32 = match static_idx - 1u64 < static_syms.length {
+                true -> static_syms[static_idx - 1u64],
+                false -> 0u32
+            };
+            match direct != 0u32 {
+                true -> direct,
+                false ->
+                    match |ast_expr|::expr_static_arguments_get(expressions, static_idx - 1u64) {
+                        |ast_expr|::StaticMachineArgument::Name { path,.. } -> {
+                            let segment: @[u8] = last_expr_path_segment(source, expressions, path);
+                            let name_id: u32 = match segment.length != 0u64 {
+                                true -> |symbols|::lookup_name_id(@resolved.names, segment),
+                                false -> 0u32
+                            };
+                            match name_id != 0u32 {
+                                true -> |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_CONFORMANCE),
+                                false -> 0u32
+                            }
+                        },
+                        _ -> 0u32
+                    }
+            }
+        }
     };
     outcome
 }
@@ -458,8 +658,10 @@ machine eval_const_u64_arg(
 machine resolve_policy_conformance_symbol(
     source: @[u8],
     tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
     module_scope: u32,
     type_syms: @[u32],
+    static_syms: @[u32],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     arg_ref: |relocation|::PageHandle
 ) -> u32 {
@@ -473,23 +675,58 @@ machine resolve_policy_conformance_symbol(
             };
             match direct != 0u32 {
                 true -> direct,
-                false -> {
-                    let seg: @[u8] = match |ast_types|::tref_nodes_get(tables, idx - 1u64) {
-                        |ast_types|::TypeReferenceNode::Named { name } -> last_static_name_segment(source, tables, name),
-                        |ast_types|::TypeReferenceNode::Generic { base_name,.. } -> last_static_name_segment(source, tables, base_name),
-                        _ -> @source[..0u64]
-                    };
-                    let name_id: u32 = match seg.length != 0u64 {
-                        true -> |symbols|::lookup_name_id(@resolved.names, seg),
-                        false -> 0u32
-                    };
-                    match name_id != 0u32 {
-                        true -> |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_CONFORMANCE),
-                        false -> 0u32
+                false ->
+                    match |ast_types|::tref_nodes_get(tables, idx - 1u64) {
+                        |ast_types|::TypeReferenceNode::Named { name } -> {
+                            let seg: @[u8] = last_static_name_segment(source, tables, name);
+                            let name_id: u32 = match seg.length != 0u64 {
+                                true -> |symbols|::lookup_name_id(@resolved.names, seg),
+                                false -> 0u32
+                            };
+                            match name_id != 0u32 {
+                                true -> |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_CONFORMANCE),
+                                false -> 0u32
+                            }
+                        },
+                        |ast_types|::TypeReferenceNode::Generic { base_name,.. } -> {
+                            let seg: @[u8] = last_static_name_segment(source, tables, base_name);
+                            let name_id: u32 = match seg.length != 0u64 {
+                                true -> |symbols|::lookup_name_id(@resolved.names, seg),
+                                false -> 0u32
+                            };
+                            match name_id != 0u32 {
+                                true -> |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_CONFORMANCE),
+                                false -> 0u32
+                            }
+                        },
+                        |ast_types|::TypeReferenceNode::StaticSelection { selection } ->
+                            resolve_static_conformance_direct(source, expressions, module_scope, static_syms, resolved, selection.arena_index as u64),
+                        _ -> 0u32
                     }
-                }
             }
         }
+    };
+    outcome
+}
+
+machine resolve_static_policy_conformance_symbol(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    static_idx: u64
+) -> u32 {
+    let outcome: u32 = match static_idx == 0u64 || static_idx >(expressions.static_count as u64) || static_idx > expressions.static_arguments.length {
+        true -> 0u32,
+        false ->
+            match |ast_expr|::expr_static_arguments_get(expressions, static_idx - 1u64) {
+                |ast_expr|::StaticMachineArgument::TypeReference { type_reference } ->
+                    resolve_policy_conformance_symbol(source, tables, expressions, module_scope, type_syms, static_syms, resolved, type_reference),
+                _ -> resolve_static_conformance_direct(source, expressions, module_scope, static_syms, resolved, static_idx)
+            }
     };
     outcome
 }
@@ -576,6 +813,42 @@ machine resolve_named_type_symbol(
     outcome
 }
 
+machine resolve_static_named_type_symbol(
+    source: @[u8],
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    static_idx: u64,
+    path: |relocation|::PageHandleSpan
+) -> u32 {
+    let direct: u32 = match static_idx > 0u64 && static_idx - 1u64 < static_syms.length {
+        true -> static_syms[static_idx - 1u64],
+        false -> 0u32
+    };
+    let outcome: u32 = match direct != 0u32 {
+        true -> direct,
+        false -> {
+            let segment: @[u8] = last_expr_path_segment(source, expressions, path);
+            let name_id: u32 = match segment.length != 0u64 {
+                true -> |symbols|::lookup_name_id(@resolved.names, segment),
+                false -> 0u32
+            };
+            match name_id == 0u32 {
+                true -> 0u32,
+                false -> {
+                    let data_sym: u32 = |symbols|::find_child_by_name_and_kind(resolved, module_scope, name_id, |symbols|::KIND_DATA);
+                    match data_sym != 0u32 {
+                        true -> data_sym,
+                        false -> |symbols|::find_child_by_name_and_kind(resolved, |symbols|::ROOT_SYMBOL, name_id, |symbols|::KIND_BUILTIN_TYPE)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine builtin_type_for_name(
     seg: @[u8]
 ) -> u32 {
@@ -622,12 +895,48 @@ machine builtin_type_for_name(
     }
 }
 
+const EVAL_CHILD_NONE: u8 = 0u8;
+const EVAL_CHILD_LEAF: u8 = 1u8;
+const EVAL_CHILD_PUSH: u8 = 2u8;
+
+data EvalChildStep [copy] {
+    kind: u8;
+    leaf_ty: u32;
+    base_sym: u32;
+    first_arg: u64;
+    arg_count: u64;
+    from_static: bool8;
+}
+
 data TypeEvalFrame [copy] {
     base_sym: u32;
     first_arg: u64;
     arg_count: u64;
     next_arg: u64;
     out_start: u64;
+    from_static: bool8;
+}
+
+machine materialize_sym_or_builtin(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    sym: u32,
+    fallback_segment: @[u8]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sym_slot: u64 = (sym as u64) -| 1u64;
+    let from_sym: u32 = match sym != 0u32 && sym_slot < typed.sym_types.length {
+        true -> |typed_table|::sym_types_get(@($typed), sym_slot),
+        false -> |typed_table|::TYPE_NONE
+    };
+    let outcome: u32 = match {
+        from_sym != |typed_table|::TYPE_NONE -> from_sym,
+        sym != 0u32 && sym_slot < resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, sym_slot) == |symbols|::KIND_DATA ->
+            |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, sym, 0u32, 0u32),
+        _ -> builtin_type_for_name(fallback_segment)
+    };
+    outcome
 }
 
 machine materialize_named_type_ref(
@@ -643,87 +952,267 @@ machine materialize_named_type_ref(
     reaches |virtual_memory|::OsPageMemory
 {
     let sym: u32 = resolve_named_type_symbol(source, tables, module_scope, type_syms, resolved, idx, name);
-    let sym_slot: u64 = (sym as u64) -| 1u64;
-    let from_sym: u32 = match sym != 0u32 && sym_slot < typed.sym_types.length {
-        true -> |typed_table|::sym_types_get(@($typed), sym_slot),
-        false -> |typed_table|::TYPE_NONE
+    materialize_sym_or_builtin(resolved, typed, sym, last_static_name_segment(source, tables, name))
+}
+
+machine materialize_static_named_type(
+    source: @[u8],
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    static_idx: u64,
+    path: |relocation|::PageHandleSpan
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sym: u32 = resolve_static_named_type_symbol(source, expressions, module_scope, static_syms, resolved, static_idx, path);
+    materialize_sym_or_builtin(resolved, typed, sym, last_expr_path_segment(source, expressions, path))
+}
+
+machine eval_static_name_step(
+    source: @[u8],
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    static_idx: u64
+) -> EvalChildStep
+    reaches |virtual_memory|::OsPageMemory
+{
+    let none: EvalChildStep = EvalChildStep {
+        kind: EVAL_CHILD_NONE,
+        leaf_ty: |typed_table|::TYPE_NONE,
+        base_sym: 0u32,
+        first_arg: 0u64,
+        arg_count: 0u64,
+        from_static: false
     };
-    let outcome: u32 = match {
-        from_sym != |typed_table|::TYPE_NONE -> from_sym,
-        sym != 0u32 && sym_slot < resolved.symbol_kind.length && |symbols|::symbol_kind_get(resolved, sym_slot) == |symbols|::KIND_DATA ->
-            |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, sym, 0u32, 0u32),
-        _ -> builtin_type_for_name(last_static_name_segment(source, tables, name))
+    let outcome: EvalChildStep = match static_idx == 0u64 || static_idx >(expressions.static_count as u64) || static_idx > expressions.static_arguments.length {
+        true -> none,
+        false ->
+            match |ast_expr|::expr_static_arguments_get(expressions, static_idx - 1u64) {
+                |ast_expr|::StaticMachineArgument::Name { path, application } ->
+                    match application.member.arena_index != 0u32 {
+                        true -> none,
+                        false ->
+                            match application.arguments.count == 0u32 {
+                                true -> {
+                                    let leaf_ty: u32 = materialize_static_named_type(
+                                        source,
+                                        expressions,
+                                        module_scope,
+                                        static_syms,
+                                        resolved,
+                                        typed,
+                                        static_idx,
+                                        path
+                                    );
+                                    match leaf_ty == |typed_table|::TYPE_NONE {
+                                        true -> none,
+                                        false ->
+                                            EvalChildStep {
+                                                kind: EVAL_CHILD_LEAF,
+                                                leaf_ty: leaf_ty,
+                                                base_sym: 0u32,
+                                                first_arg: 0u64,
+                                                arg_count: 0u64,
+                                                from_static: true
+                                            }
+                                    }
+                                },
+                                false -> {
+                                    let base_sym: u32 = resolve_static_named_type_symbol(
+                                        source,
+                                        expressions,
+                                        module_scope,
+                                        static_syms,
+                                        resolved,
+                                        static_idx,
+                                        path
+                                    );
+                                    let child_first: u64 = application.arguments.start.arena_index as u64;
+                                    match base_sym == 0u32 || child_first == 0u64 {
+                                        true -> none,
+                                        false ->
+                                            EvalChildStep {
+                                                kind: EVAL_CHILD_PUSH,
+                                                leaf_ty: |typed_table|::TYPE_NONE,
+                                                base_sym: base_sym,
+                                                first_arg: child_first,
+                                                arg_count: application.arguments.count as u64,
+                                                from_static: true
+                                            }
+                                    }
+                                }
+                            }
+                    },
+                _ -> none
+            }
     };
     outcome
 }
 
-machine materialize_type_ref_in_pool(
+machine eval_tref_child_step(
     source: @[u8],
     tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
     module_scope: u32,
     type_syms: @[u32],
+    static_syms: @[u32],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_table|::TypedSyntaxSideTable,
-    arg_ref: |relocation|::PageHandle,
+    tref_idx: u64
+) -> EvalChildStep
+    reaches |virtual_memory|::OsPageMemory
+{
+    let none: EvalChildStep = EvalChildStep {
+        kind: EVAL_CHILD_NONE,
+        leaf_ty: |typed_table|::TYPE_NONE,
+        base_sym: 0u32,
+        first_arg: 0u64,
+        arg_count: 0u64,
+        from_static: false
+    };
+    let outcome: EvalChildStep = match tref_idx == 0u64 || tref_idx > tables.count || tref_idx > tables.nodes.length {
+        true -> none,
+        false ->
+            match |ast_types|::tref_nodes_get(tables, tref_idx - 1u64) {
+                |ast_types|::TypeReferenceNode::Named { name } -> {
+                    let leaf_ty: u32 = materialize_named_type_ref(source, tables, module_scope, type_syms, resolved, typed, tref_idx, name);
+                    match leaf_ty == |typed_table|::TYPE_NONE {
+                        true -> none,
+                        false -> EvalChildStep {
+                                kind: EVAL_CHILD_LEAF,
+                                leaf_ty: leaf_ty,
+                                base_sym: 0u32,
+                                first_arg: 0u64,
+                                arg_count: 0u64,
+                                from_static: false
+                            }
+                    }
+                },
+                |ast_types|::TypeReferenceNode::Generic { base_name, arguments,.. } -> {
+                    let base_sym: u32 = resolve_named_type_symbol(source, tables, module_scope, type_syms, resolved, tref_idx, base_name);
+                    let child_count: u64 = arguments.count as u64;
+                    let child_first: u64 = arguments.start.arena_index as u64;
+                    match base_sym == 0u32 || child_count == 0u64 || child_first == 0u64 {
+                        true -> none,
+                        false ->
+                            EvalChildStep {
+                                kind: EVAL_CHILD_PUSH,
+                                leaf_ty: |typed_table|::TYPE_NONE,
+                                base_sym: base_sym,
+                                first_arg: child_first,
+                                arg_count: child_count,
+                                from_static: false
+                            }
+                    }
+                },
+                |ast_types|::TypeReferenceNode::StaticSelection { selection } ->
+                    eval_static_name_step(source, expressions, module_scope, static_syms, resolved, typed, selection.arena_index as u64),
+                _ -> none
+            }
+    };
+    outcome
+}
+
+machine eval_static_child_step(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    static_idx: u64
+) -> EvalChildStep
+    reaches |virtual_memory|::OsPageMemory
+{
+    let none: EvalChildStep = EvalChildStep {
+        kind: EVAL_CHILD_NONE,
+        leaf_ty: |typed_table|::TYPE_NONE,
+        base_sym: 0u32,
+        first_arg: 0u64,
+        arg_count: 0u64,
+        from_static: true
+    };
+    let outcome: EvalChildStep = match static_idx == 0u64 || static_idx >(expressions.static_count as u64) || static_idx > expressions.static_arguments.length {
+        true -> none,
+        false ->
+            match |ast_expr|::expr_static_arguments_get(expressions, static_idx - 1u64) {
+                |ast_expr|::StaticMachineArgument::TypeReference { type_reference } ->
+                    eval_tref_child_step(source, tables, expressions, module_scope, type_syms, static_syms, resolved, typed, type_reference.arena_index as u64),
+                _ -> eval_static_name_step(source, expressions, module_scope, static_syms, resolved, typed, static_idx)
+            }
+    };
+    outcome
+}
+
+machine materialize_generic_type_in_pool(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    base_sym: u32,
+    first_arg: u64,
+    arg_count: u64,
+    from_static: bool8,
     depth: u64
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let idx: u64 = arg_ref.arena_index as u64;
-    let outcome: u32 = match depth == 0u64 || idx == 0u64 || idx > tables.count || idx > tables.nodes.length {
+    let outcome: u32 = match depth == 0u64 || base_sym == 0u32 || arg_count == 0u64 || first_arg == 0u64 {
         true -> |typed_table|::TYPE_NONE,
         false ->
-            match |ast_types|::tref_nodes_get(tables, idx - 1u64) {
-                |ast_types|::TypeReferenceNode::Named { name } ->
-                    materialize_named_type_ref(source, tables, module_scope, type_syms, resolved, typed, idx, name),
-                |ast_types|::TypeReferenceNode::Generic { base_name, arguments,.. } -> {
-                    let base_sym: u32 = resolve_named_type_symbol(source, tables, module_scope, type_syms, resolved, idx, base_name);
-                    let arg_count: u64 = arguments.count as u64;
-                    let first_arg: u64 = arguments.start.arena_index as u64;
-                    match base_sym == 0u32 || arg_count == 0u64 || first_arg == 0u64 {
-                        true -> |typed_table|::TYPE_NONE,
-                        false ->
-                            match |dynamic_buffer|::allocate_zeroed::<TypeEvalFrame>(16u64) {
-                                |dynamic_buffer|::CreateOutcome::<TypeEvalFrame>::Failed -> |typed_table|::TYPE_NONE,
-                                |dynamic_buffer|::CreateOutcome::<TypeEvalFrame>::Ok { buffer as owned_frames } -> {
-                                    mutable frames_buf: |dynamic_buffer|::DynamicBuffer<TypeEvalFrame> = move owned_frames;
-                                    let res: u32 = match |dynamic_buffer|::allocate_zeroed::<u32>(arg_count) {
-                                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> |typed_table|::TYPE_NONE,
-                                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_args } -> {
-                                            mutable args_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_args;
-                                            let f_slice: @mutable [TypeEvalFrame] = |dynamic_buffer|::as_mut_slice::<TypeEvalFrame>(@mutable frames_buf);
-                                            f_slice[0u64] = TypeEvalFrame {
-                                                base_sym: base_sym,
-                                                first_arg: first_arg,
-                                                arg_count: arg_count,
-                                                next_arg: 0u64,
-                                                out_start: 0u64
-                                            };
-                                            let budget: u64 = (tables.count *| 4u64) +| (depth *| 16u64) +| 64u64;
-                                            let interned: u32 = eval_stack(
-                                                source,
-                                                tables,
-                                                module_scope,
-                                                type_syms,
-                                                resolved,
-                                                typed,
-                                                @mutable frames_buf,
-                                                @mutable args_buf,
-                                                1u64,
-                                                arg_count,
-                                                budget
-                                            );
-                                            |dynamic_buffer|::release::<u32>(move args_buf);
-                                            interned
-                                        }
-                                    };
-                                    |dynamic_buffer|::release::<TypeEvalFrame>(move frames_buf);
-                                    res
-                                }
-                            }
-                    }
-                },
-                _ -> |typed_table|::TYPE_NONE
+            match |dynamic_buffer|::allocate_zeroed::<TypeEvalFrame>(16u64) {
+                |dynamic_buffer|::CreateOutcome::<TypeEvalFrame>::Failed -> |typed_table|::TYPE_NONE,
+                |dynamic_buffer|::CreateOutcome::<TypeEvalFrame>::Ok { buffer as owned_frames } -> {
+                    mutable frames_buf: |dynamic_buffer|::DynamicBuffer<TypeEvalFrame> = move owned_frames;
+                    let res: u32 = match |dynamic_buffer|::allocate_zeroed::<u32>(arg_count) {
+                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> |typed_table|::TYPE_NONE,
+                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_args } -> {
+                            mutable args_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_args;
+                            let f_slice: @mutable [TypeEvalFrame] = |dynamic_buffer|::as_mut_slice::<TypeEvalFrame>(@mutable frames_buf);
+                            f_slice[0u64] = TypeEvalFrame {
+                                base_sym: base_sym,
+                                first_arg: first_arg,
+                                arg_count: arg_count,
+                                next_arg: 0u64,
+                                out_start: 0u64,
+                                from_static: from_static
+                            };
+                            let node_span: u64 = tables.count +| (expressions.static_count as u64);
+                            let budget: u64 = (node_span *| 4u64) +| (depth *| 16u64) +| 64u64;
+                            let interned: u32 = eval_stack(
+                                source,
+                                tables,
+                                expressions,
+                                module_scope,
+                                type_syms,
+                                static_syms,
+                                resolved,
+                                typed,
+                                @mutable frames_buf,
+                                @mutable args_buf,
+                                1u64,
+                                arg_count,
+                                budget
+                            );
+                            |dynamic_buffer|::release::<u32>(move args_buf);
+                            interned
+                        }
+                    };
+                    |dynamic_buffer|::release::<TypeEvalFrame>(move frames_buf);
+                    res
+                }
             }
     };
     outcome
@@ -731,8 +1220,10 @@ machine materialize_type_ref_in_pool(
     machine eval_stack(
         source: @[u8],
         tables: @|ast_types|::TypeReferenceTable,
+        expressions: @|ast_expr|::ExpressionTable,
         module_scope: u32,
         type_syms: @[u32],
+        static_syms: @[u32],
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @mutable |typed_table|::TypedSyntaxSideTable,
         frames_buf: @mutable |dynamic_buffer|::DynamicBuffer<TypeEvalFrame>,
@@ -775,8 +1266,10 @@ machine materialize_type_ref_in_pool(
                                         eval_stack(
                                             source,
                                             tables,
+                                            expressions,
                                             module_scope,
                                             type_syms,
+                                            static_syms,
                                             resolved,
                                             typed,
                                             frames_buf,
@@ -792,110 +1285,109 @@ machine materialize_type_ref_in_pool(
                     },
                     false -> {
                         let table_pos: u64 = top.first_arg +| top.next_arg;
-                        let arg_slot: u64 = table_pos -| 1u64;
-                        match table_pos == 0u64 || table_pos > tables.argument_count || arg_slot >= tables.arguments.length {
-                            true -> |typed_table|::TYPE_NONE,
+                        let step: EvalChildStep = match top.from_static {
+                            true -> eval_static_child_step(source, tables, expressions, module_scope, type_syms, static_syms, resolved, typed, table_pos),
                             false -> {
-                                let child_ref: |relocation|::PageHandle = |ast_types|::tref_arguments_get(tables, arg_slot);
-                                let child_idx: u64 = child_ref.arena_index as u64;
-                                let node_slot: u64 = child_idx -| 1u64;
-                                match child_idx == 0u64 || child_idx > tables.count || node_slot >= tables.nodes.length {
-                                    true -> |typed_table|::TYPE_NONE,
-                                    false ->
-                                        match |ast_types|::tref_nodes_get(tables, node_slot) {
-                                            |ast_types|::TypeReferenceNode::Named { name } -> {
-                                                let leaf_ty: u32 = materialize_named_type_ref(
-                                                    source,
-                                                    tables,
-                                                    module_scope,
-                                                    type_syms,
-                                                    resolved,
-                                                    typed,
-                                                    child_idx,
-                                                    name
-                                                );
-                                                let slot_pos: u64 = top.out_start +| top.next_arg;
-                                                let a_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(args_buf);
-                                                let f_mut: @mutable [TypeEvalFrame] = |dynamic_buffer|::as_mut_slice::<TypeEvalFrame>(frames_buf);
-                                                match leaf_ty == |typed_table|::TYPE_NONE || slot_pos >= a_mut.length || top_idx >= f_mut.length {
-                                                    true -> |typed_table|::TYPE_NONE,
-                                                    false -> {
-                                                        a_mut[slot_pos] = leaf_ty;
-                                                        f_mut[top_idx].next_arg = top.next_arg +| 1u64;
-                                                        eval_stack(
-                                                            source,
-                                                            tables,
-                                                            module_scope,
-                                                            type_syms,
-                                                            resolved,
-                                                            typed,
-                                                            frames_buf,
-                                                            args_buf,
-                                                            stack_len,
-                                                            args_used,
-                                                            budget - 1u64
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            |ast_types|::TypeReferenceNode::Generic { base_name, arguments,.. } -> {
-                                                let child_base: u32 = resolve_named_type_symbol(
-                                                    source,
-                                                    tables,
-                                                    module_scope,
-                                                    type_syms,
-                                                    resolved,
-                                                    child_idx,
-                                                    base_name
-                                                );
-                                                let child_count: u64 = arguments.count as u64;
-                                                let child_first: u64 = arguments.start.arena_index as u64;
-                                                let next_stack: u64 = stack_len +| 1u64;
-                                                let next_args: u64 = args_used +| child_count;
-                                                match child_base == 0u32 || child_count == 0u64 || child_first == 0u64 || next_args < args_used {
-                                                    true -> |typed_table|::TYPE_NONE,
-                                                    false -> {
-                                                        let grew_f: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<TypeEvalFrame>(
-                                                            frames_buf,
-                                                            next_stack
-                                                        );
-                                                        let grew_a: bool8 = match grew_f {
-                                                            true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(args_buf, next_args),
-                                                            false -> false
-                                                        };
-                                                        match !grew_a || stack_len >= frames_buf.length {
-                                                            true -> |typed_table|::TYPE_NONE,
-                                                            false -> {
-                                                                let f_mut: @mutable [TypeEvalFrame] = |dynamic_buffer|::as_mut_slice::<TypeEvalFrame>(frames_buf);
-                                                                f_mut[stack_len] = TypeEvalFrame {
-                                                                    base_sym: child_base,
-                                                                    first_arg: child_first,
-                                                                    arg_count: child_count,
-                                                                    next_arg: 0u64,
-                                                                    out_start: args_used
-                                                                };
-                                                                eval_stack(
-                                                                    source,
-                                                                    tables,
-                                                                    module_scope,
-                                                                    type_syms,
-                                                                    resolved,
-                                                                    typed,
-                                                                    frames_buf,
-                                                                    args_buf,
-                                                                    next_stack,
-                                                                    next_args,
-                                                                    budget - 1u64
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                            _ -> |typed_table|::TYPE_NONE
-                                        }
+                                let arg_slot: u64 = table_pos -| 1u64;
+                                match table_pos == 0u64 || table_pos > tables.argument_count || arg_slot >= tables.arguments.length {
+                                    true ->
+                                        EvalChildStep {
+                                            kind: EVAL_CHILD_NONE,
+                                            leaf_ty: |typed_table|::TYPE_NONE,
+                                            base_sym: 0u32,
+                                            first_arg: 0u64,
+                                            arg_count: 0u64,
+                                            from_static: false
+                                        },
+                                    false -> {
+                                        let child_ref: |relocation|::PageHandle = |ast_types|::tref_arguments_get(tables, arg_slot);
+                                        eval_tref_child_step(
+                                            source,
+                                            tables,
+                                            expressions,
+                                            module_scope,
+                                            type_syms,
+                                            static_syms,
+                                            resolved,
+                                            typed,
+                                            child_ref.arena_index as u64
+                                        )
+                                    }
                                 }
                             }
+                        };
+                        match {
+                            step.kind == EVAL_CHILD_LEAF -> {
+                                let slot_pos: u64 = top.out_start +| top.next_arg;
+                                let a_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(args_buf);
+                                let f_mut: @mutable [TypeEvalFrame] = |dynamic_buffer|::as_mut_slice::<TypeEvalFrame>(frames_buf);
+                                match step.leaf_ty == |typed_table|::TYPE_NONE || slot_pos >= a_mut.length || top_idx >= f_mut.length {
+                                    true -> |typed_table|::TYPE_NONE,
+                                    false -> {
+                                        a_mut[slot_pos] = step.leaf_ty;
+                                        f_mut[top_idx].next_arg = top.next_arg +| 1u64;
+                                        eval_stack(
+                                            source,
+                                            tables,
+                                            expressions,
+                                            module_scope,
+                                            type_syms,
+                                            static_syms,
+                                            resolved,
+                                            typed,
+                                            frames_buf,
+                                            args_buf,
+                                            stack_len,
+                                            args_used,
+                                            budget - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            step.kind == EVAL_CHILD_PUSH -> {
+                                let next_stack: u64 = stack_len +| 1u64;
+                                let next_args: u64 = args_used +| step.arg_count;
+                                match step.base_sym == 0u32 || step.arg_count == 0u64 || step.first_arg == 0u64 || next_args < args_used {
+                                    true -> |typed_table|::TYPE_NONE,
+                                    false -> {
+                                        let grew_f: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<TypeEvalFrame>(frames_buf, next_stack);
+                                        let grew_a: bool8 = match grew_f {
+                                            true -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(args_buf, next_args),
+                                            false -> false
+                                        };
+                                        match !grew_a || stack_len >= frames_buf.length {
+                                            true -> |typed_table|::TYPE_NONE,
+                                            false -> {
+                                                let f_mut: @mutable [TypeEvalFrame] = |dynamic_buffer|::as_mut_slice::<TypeEvalFrame>(frames_buf);
+                                                f_mut[stack_len] = TypeEvalFrame {
+                                                    base_sym: step.base_sym,
+                                                    first_arg: step.first_arg,
+                                                    arg_count: step.arg_count,
+                                                    next_arg: 0u64,
+                                                    out_start: args_used,
+                                                    from_static: step.from_static
+                                                };
+                                                eval_stack(
+                                                    source,
+                                                    tables,
+                                                    expressions,
+                                                    module_scope,
+                                                    type_syms,
+                                                    static_syms,
+                                                    resolved,
+                                                    typed,
+                                                    frames_buf,
+                                                    args_buf,
+                                                    next_stack,
+                                                    next_args,
+                                                    budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> |typed_table|::TYPE_NONE
                         }
                     }
                 }
@@ -905,11 +1397,616 @@ machine materialize_type_ref_in_pool(
     }
 }
 
+machine materialize_type_ref_in_pool(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    arg_ref: |relocation|::PageHandle,
+    depth: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let step: EvalChildStep = eval_tref_child_step(
+        source,
+        tables,
+        expressions,
+        module_scope,
+        type_syms,
+        static_syms,
+        resolved,
+        typed,
+        arg_ref.arena_index as u64
+    );
+    let outcome: u32 = match {
+        step.kind == EVAL_CHILD_LEAF -> step.leaf_ty,
+        step.kind == EVAL_CHILD_PUSH ->
+            materialize_generic_type_in_pool(
+                source,
+                tables,
+                expressions,
+                module_scope,
+                type_syms,
+                static_syms,
+                resolved,
+                typed,
+                step.base_sym,
+                step.first_arg,
+                step.arg_count,
+                step.from_static,
+                depth
+            ),
+        _ -> |typed_table|::TYPE_NONE
+    };
+    outcome
+}
+
+machine materialize_static_arg_in_pool(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    static_idx: u64,
+    depth: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let step: EvalChildStep = eval_static_child_step(source, tables, expressions, module_scope, type_syms, static_syms, resolved, typed, static_idx);
+    let outcome: u32 = match {
+        step.kind == EVAL_CHILD_LEAF -> step.leaf_ty,
+        step.kind == EVAL_CHILD_PUSH ->
+            materialize_generic_type_in_pool(
+                source,
+                tables,
+                expressions,
+                module_scope,
+                type_syms,
+                static_syms,
+                resolved,
+                typed,
+                step.base_sym,
+                step.first_arg,
+                step.arg_count,
+                step.from_static,
+                depth
+            ),
+        _ -> |typed_table|::TYPE_NONE
+    };
+    outcome
+}
+
+machine plain_type_symbol_valid(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    plain_sym: u32
+) -> bool8 {
+    let plain_slot: u64 = (plain_sym as u64) -| 1u64;
+    let plain_kind: u8 = match plain_sym != 0u32 && plain_slot < resolved.symbol_kind.length {
+        true -> |symbols|::symbol_kind_get(resolved, plain_slot),
+        false -> 0u8
+    };
+    plain_sym != 0u32 && (plain_kind == |symbols|::KIND_DATA || plain_kind == |symbols|::KIND_BUILTIN_TYPE) && owner_type_param_count(resolved, plain_sym) == 0u32
+        && plain_slot < typed.sym_types.length && |typed_table|::sym_types_get(typed, plain_slot) != |typed_table|::TYPE_NONE
+}
+
+machine plain_type_symbol_for_tref(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    arg_ref: |relocation|::PageHandle
+) -> u32 {
+    let arg_idx: u64 = arg_ref.arena_index as u64;
+    let outcome: u32 = match arg_idx > 0u64 && arg_idx <= tables.count && arg_idx <= tables.nodes.length {
+        false -> 0u32,
+        true ->
+            match |ast_types|::tref_nodes_get(tables, arg_idx - 1u64) {
+                |ast_types|::TypeReferenceNode::Named { name } -> resolve_named_type_symbol(source, tables, module_scope, type_syms, resolved, arg_idx, name),
+                |ast_types|::TypeReferenceNode::StaticSelection { selection } -> {
+                    let sel_idx: u64 = selection.arena_index as u64;
+                    match sel_idx > 0u64 && sel_idx <= (expressions.static_count as u64) && sel_idx <= expressions.static_arguments.length {
+                        false -> 0u32,
+                        true ->
+                            match |ast_expr|::expr_static_arguments_get(expressions, sel_idx - 1u64) {
+                                |ast_expr|::StaticMachineArgument::Name { path, application } ->
+                                    match application.member.arena_index == 0u32 && application.arguments.count == 0u32 {
+                                        true -> resolve_static_named_type_symbol(source, expressions, module_scope, static_syms, resolved, sel_idx, path),
+                                        false -> 0u32
+                                    },
+                                _ -> 0u32
+                            }
+                    }
+                },
+                _ -> 0u32
+            }
+    };
+    outcome
+}
+
+machine fill_one_tref_type_arg(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    arg_ref: |relocation|::PageHandle,
+    arg_index: u64,
+    type_args: @mutable [u32],
+    structures: @mutable [u32],
+    has_const: @mutable [bool8],
+    const_vals: @mutable [u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires arg_index < type_args.length && arg_index < structures.length && arg_index < has_const.length && arg_index < const_vals.length
+{
+    let plain_sym: u32 = plain_type_symbol_for_tref(source, tables, expressions, module_scope, type_syms, static_syms, resolved, arg_ref);
+    let outcome: bool8 = match plain_type_symbol_valid(resolved, @($typed), plain_sym) {
+        true -> {
+            type_args[arg_index] = plain_sym;
+            structures[arg_index] = |typed_table|::TYPE_NONE;
+            has_const[arg_index] = false;
+            const_vals[arg_index] = 0u64;
+            true
+        },
+        false -> {
+            let mat_ty: u32 = materialize_type_ref_in_pool(source, tables, expressions, module_scope, type_syms, static_syms, resolved, typed, arg_ref, 8u64);
+            let valid_struct: bool8 = mat_ty != |typed_table|::TYPE_NONE && |typed_table|::structured_argument(resolved, @typed.pool, mat_ty) == mat_ty;
+            match valid_struct {
+                false -> false,
+                true -> {
+                    type_args[arg_index] = |symbols|::SYMBOL_NONE;
+                    structures[arg_index] = mat_ty;
+                    has_const[arg_index] = false;
+                    const_vals[arg_index] = 0u64;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine fill_one_static_type_arg(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    static_idx: u64,
+    arg_index: u64,
+    type_args: @mutable [u32],
+    structures: @mutable [u32],
+    has_const: @mutable [bool8],
+    const_vals: @mutable [u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires arg_index < type_args.length && arg_index < structures.length && arg_index < has_const.length && arg_index < const_vals.length
+{
+    let outcome: bool8 = match static_idx == 0u64 || static_idx >(expressions.static_count as u64) || static_idx > expressions.static_arguments.length {
+        true -> false,
+        false ->
+            match |ast_expr|::expr_static_arguments_get(expressions, static_idx - 1u64) {
+                |ast_expr|::StaticMachineArgument::TypeReference { type_reference } ->
+                    fill_one_tref_type_arg(
+                        source,
+                        tables,
+                        expressions,
+                        module_scope,
+                        type_syms,
+                        static_syms,
+                        resolved,
+                        typed,
+                        type_reference,
+                        arg_index,
+                        type_args,
+                        structures,
+                        has_const,
+                        const_vals
+                    ),
+                |ast_expr|::StaticMachineArgument::Name { path, application } -> {
+                    let plain_sym: u32 = match application.member.arena_index == 0u32 && application.arguments.count == 0u32 {
+                        true -> resolve_static_named_type_symbol(source, expressions, module_scope, static_syms, resolved, static_idx, path),
+                        false -> 0u32
+                    };
+                    match plain_type_symbol_valid(resolved, @($typed), plain_sym) {
+                        true -> {
+                            type_args[arg_index] = plain_sym;
+                            structures[arg_index] = |typed_table|::TYPE_NONE;
+                            has_const[arg_index] = false;
+                            const_vals[arg_index] = 0u64;
+                            true
+                        },
+                        false -> {
+                            let mat_ty: u32 = materialize_static_arg_in_pool(
+                                source,
+                                tables,
+                                expressions,
+                                module_scope,
+                                type_syms,
+                                static_syms,
+                                resolved,
+                                typed,
+                                static_idx,
+                                8u64
+                            );
+                            let valid_struct: bool8 = mat_ty != |typed_table|::TYPE_NONE && |typed_table|::structured_argument(resolved, @typed.pool, mat_ty) == mat_ty;
+                            match valid_struct {
+                                false -> false,
+                                true -> {
+                                    type_args[arg_index] = |symbols|::SYMBOL_NONE;
+                                    structures[arg_index] = mat_ty;
+                                    has_const[arg_index] = false;
+                                    const_vals[arg_index] = 0u64;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine register_generic_policy_args(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    policy_conformance: u32,
+    policy_member: u32,
+    decl_index: u32,
+    arguments: |relocation|::PageHandleSpan,
+    arity: u64,
+    from_static: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match |dynamic_buffer|::allocate_zeroed::<u32>(arity) {
+        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> |prepared_table|::SPEC_NONE,
+        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_type_args } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(arity) {
+                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move owned_type_args);
+                    |prepared_table|::SPEC_NONE
+                },
+                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_structures } ->
+                    match |dynamic_buffer|::allocate_zeroed::<bool8>(arity) {
+                        |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move owned_structures);
+                            |dynamic_buffer|::release::<u32>(move owned_type_args);
+                            |prepared_table|::SPEC_NONE
+                        },
+                        |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_has_const } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(arity) {
+                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                    |dynamic_buffer|::release::<bool8>(move owned_has_const);
+                                    |dynamic_buffer|::release::<u32>(move owned_structures);
+                                    |dynamic_buffer|::release::<u32>(move owned_type_args);
+                                    |prepared_table|::SPEC_NONE
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_const_vals } -> {
+                                    mutable type_args_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_type_args;
+                                    mutable structures_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_structures;
+                                    mutable has_const_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_has_const;
+                                    mutable const_vals_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_const_vals;
+                                    let filled: bool8 = fill_generic_args(
+                                        source,
+                                        tables,
+                                        expressions,
+                                        module_scope,
+                                        type_syms,
+                                        static_syms,
+                                        resolved,
+                                        typed,
+                                        @($prepared),
+                                        policy_conformance,
+                                        arguments.start.arena_index as u64,
+                                        arity,
+                                        from_static,
+                                        0u64,
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable type_args_buf),
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable structures_buf),
+                                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable has_const_buf),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable const_vals_buf)
+                                    );
+                                    let spec_id: u32 = match filled {
+                                        false -> |prepared_table|::SPEC_NONE,
+                                        true -> {
+                                            let ta_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@type_args_buf);
+                                            let st_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@structures_buf);
+                                            let hc_s: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@has_const_buf);
+                                            let cv_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@const_vals_buf);
+                                            let key_hash: u64 = policy_spec_hash(policy_member, ta_s, st_s, hc_s, cv_s);
+                                            |prepared_table|::register_specialization(
+                                                prepared,
+                                                |prepared_table|::MachineTemplate { symbol: policy_member, provider: policy_conformance },
+                                                decl_index,
+                                                false,
+                                                key_hash,
+                                                ta_s,
+                                                st_s,
+                                                hc_s,
+                                                cv_s
+                                            )
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<u64>(move const_vals_buf);
+                                    |dynamic_buffer|::release::<bool8>(move has_const_buf);
+                                    |dynamic_buffer|::release::<u32>(move structures_buf);
+                                    |dynamic_buffer|::release::<u32>(move type_args_buf);
+                                    spec_id
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine fill_generic_args(
+        source: @[u8],
+        tables: @|ast_types|::TypeReferenceTable,
+        expressions: @|ast_expr|::ExpressionTable,
+        module_scope: u32,
+        type_syms: @[u32],
+        static_syms: @[u32],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        policy_conformance: u32,
+        first_arg: u64,
+        arity: u64,
+        from_static: bool8,
+        arg_index: u64,
+        type_args: @mutable [u32],
+        structures: @mutable [u32],
+        has_const: @mutable [bool8],
+        const_vals: @mutable [u64]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires arg_index <= arity && arity <= type_args.length && arity <= structures.length && arity <= has_const.length && arity <= const_vals.length
+        terminates by arity - arg_index
+    {
+        let outcome: bool8 = match arg_index == arity {
+            true -> true,
+            false -> {
+                let role: u8 = formal_param_role(resolved, policy_conformance, arg_index);
+                let table_pos: u64 = first_arg +| arg_index;
+                match first_arg == 0u64 || table_pos == 0u64 {
+                    true -> false,
+                    false ->
+                        match from_static {
+                            true -> {
+                                let step_ok: bool8 = match {
+                                    role == |symbols|::PARAMETER_VALUE -> {
+                                        let evaluated: ConstEvalResult = eval_static_const_u64_arg(
+                                            source,
+                                            tables,
+                                            expressions,
+                                            module_scope,
+                                            type_syms,
+                                            static_syms,
+                                            resolved,
+                                            prepared,
+                                            table_pos
+                                        );
+                                        match evaluated.ok {
+                                            false -> false,
+                                            true -> {
+                                                type_args[arg_index] = 0u32;
+                                                structures[arg_index] = 0u32;
+                                                has_const[arg_index] = true;
+                                                const_vals[arg_index] = evaluated.value;
+                                                true
+                                            }
+                                        }
+                                    },
+                                    role == |symbols|::PARAMETER_TYPE ->
+                                        fill_one_static_type_arg(
+                                            source,
+                                            tables,
+                                            expressions,
+                                            module_scope,
+                                            type_syms,
+                                            static_syms,
+                                            resolved,
+                                            typed,
+                                            table_pos,
+                                            arg_index,
+                                            type_args,
+                                            structures,
+                                            has_const,
+                                            const_vals
+                                        ),
+                                    _ -> false
+                                };
+                                match step_ok {
+                                    false -> false,
+                                    true ->
+                                        fill_generic_args(
+                                            source,
+                                            tables,
+                                            expressions,
+                                            module_scope,
+                                            type_syms,
+                                            static_syms,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            policy_conformance,
+                                            first_arg,
+                                            arity,
+                                            from_static,
+                                            arg_index + 1u64,
+                                            type_args,
+                                            structures,
+                                            has_const,
+                                            const_vals
+                                        )
+                                }
+                            },
+                            false ->
+                                match table_pos > tables.argument_count || table_pos > tables.arguments.length {
+                                    true -> false,
+                                    false -> {
+                                        let arg_ref: |relocation|::PageHandle = |ast_types|::tref_arguments_get(tables, table_pos - 1u64);
+                                        let step_ok: bool8 = match {
+                                            role == |symbols|::PARAMETER_VALUE -> {
+                                                let evaluated: ConstEvalResult = eval_const_u64_arg(
+                                                    source,
+                                                    tables,
+                                                    expressions,
+                                                    module_scope,
+                                                    type_syms,
+                                                    static_syms,
+                                                    resolved,
+                                                    prepared,
+                                                    arg_ref
+                                                );
+                                                match evaluated.ok {
+                                                    false -> false,
+                                                    true -> {
+                                                        type_args[arg_index] = 0u32;
+                                                        structures[arg_index] = 0u32;
+                                                        has_const[arg_index] = true;
+                                                        const_vals[arg_index] = evaluated.value;
+                                                        true
+                                                    }
+                                                }
+                                            },
+                                            role == |symbols|::PARAMETER_TYPE ->
+                                                fill_one_tref_type_arg(
+                                                    source,
+                                                    tables,
+                                                    expressions,
+                                                    module_scope,
+                                                    type_syms,
+                                                    static_syms,
+                                                    resolved,
+                                                    typed,
+                                                    arg_ref,
+                                                    arg_index,
+                                                    type_args,
+                                                    structures,
+                                                    has_const,
+                                                    const_vals
+                                                ),
+                                            _ -> false
+                                        };
+                                        match step_ok {
+                                            false -> false,
+                                            true ->
+                                                fill_generic_args(
+                                                    source,
+                                                    tables,
+                                                    expressions,
+                                                    module_scope,
+                                                    type_syms,
+                                                    static_syms,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    policy_conformance,
+                                                    first_arg,
+                                                    arity,
+                                                    from_static,
+                                                    arg_index + 1u64,
+                                                    type_args,
+                                                    structures,
+                                                    has_const,
+                                                    const_vals
+                                                )
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine register_policy_spec_from_static_name(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    policy_conformance: u32,
+    policy_member: u32,
+    decl_index: u32,
+    arity: u32,
+    static_idx: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match static_idx == 0u64 || static_idx >(expressions.static_count as u64) || static_idx > expressions.static_arguments.length {
+        true -> |prepared_table|::SPEC_NONE,
+        false ->
+            match |ast_expr|::expr_static_arguments_get(expressions, static_idx - 1u64) {
+                |ast_expr|::StaticMachineArgument::Name { application,.. } ->
+                    match application.member.arena_index != 0u32 || application.arguments.count != arity {
+                        true -> |prepared_table|::SPEC_NONE,
+                        false ->
+                            register_generic_policy_args(
+                                source,
+                                tables,
+                                expressions,
+                                module_scope,
+                                type_syms,
+                                static_syms,
+                                resolved,
+                                typed,
+                                prepared,
+                                policy_conformance,
+                                policy_member,
+                                decl_index,
+                                application.arguments,
+                                arity as u64,
+                                true
+                            )
+                    },
+                _ -> |prepared_table|::SPEC_NONE
+            }
+    };
+    outcome
+}
+
 machine register_policy_specialization(
     source: @[u8],
     tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
     module_scope: u32,
     type_syms: @[u32],
+    static_syms: @[u32],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_table|::TypedSyntaxSideTable,
     prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
@@ -929,6 +2026,7 @@ machine register_policy_specialization(
         },
         _ -> {
             let ref_idx: u64 = policy_arg_ref.arena_index as u64;
+            let decl_index: u32 = |symbols|::symbol_decl_index_get(resolved, member_slot);
             match ref_idx == 0u64 || ref_idx > tables.count || ref_idx > tables.nodes.length {
                 true -> |prepared_table|::SPEC_NONE,
                 false ->
@@ -940,252 +2038,109 @@ machine register_policy_specialization(
                                     register_generic_policy_args(
                                         source,
                                         tables,
+                                        expressions,
                                         module_scope,
                                         type_syms,
+                                        static_syms,
                                         resolved,
                                         typed,
                                         prepared,
                                         policy_conformance,
                                         policy_member,
-                                        |symbols|::symbol_decl_index_get(resolved, member_slot),
+                                        decl_index,
                                         arguments,
-                                        arity as u64
+                                        arity as u64,
+                                        false
                                     )
                             },
+                        |ast_types|::TypeReferenceNode::StaticSelection { selection } ->
+                            register_policy_spec_from_static_name(
+                                source,
+                                tables,
+                                expressions,
+                                module_scope,
+                                type_syms,
+                                static_syms,
+                                resolved,
+                                typed,
+                                prepared,
+                                policy_conformance,
+                                policy_member,
+                                decl_index,
+                                arity,
+                                selection.arena_index as u64
+                            ),
                         _ -> |prepared_table|::SPEC_NONE
                     }
             }
         }
     };
     outcome
+}
 
-    machine fill_generic_args(
-        source: @[u8],
-        tables: @|ast_types|::TypeReferenceTable,
-        module_scope: u32,
-        type_syms: @[u32],
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        typed: @mutable |typed_table|::TypedSyntaxSideTable,
-        prepared: @|prepared_table|::PreparedSyntaxSideTable,
-        policy_conformance: u32,
-        first_arg: u64,
-        arity: u64,
-        arg_index: u64,
-        type_args: @mutable [u32],
-        structures: @mutable [u32],
-        has_const: @mutable [bool8],
-        const_vals: @mutable [u64]
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-        requires arg_index <= arity && arity <= type_args.length && arity <= structures.length && arity <= has_const.length && arity <= const_vals.length
-        terminates by arity - arg_index
-    {
-        let outcome: bool8 = match arg_index == arity {
-            true -> true,
-            false -> {
-                let role: u8 = formal_param_role(resolved, policy_conformance, arg_index);
-                let table_pos: u64 = first_arg +| arg_index;
-                match first_arg == 0u64 || table_pos == 0u64 || table_pos > tables.argument_count || table_pos > tables.arguments.length {
-                    true -> false,
-                    false -> {
-                        let arg_ref: |relocation|::PageHandle = |ast_types|::tref_arguments_get(tables, table_pos - 1u64);
-                        match {
-                            role == |symbols|::PARAMETER_VALUE -> {
-                                let evaluated: ConstEvalResult = eval_const_u64_arg(source, tables, module_scope, type_syms, resolved, prepared, arg_ref);
-                                match evaluated.ok {
-                                    false -> false,
-                                    true -> {
-                                        type_args[arg_index] = 0u32;
-                                        structures[arg_index] = 0u32;
-                                        has_const[arg_index] = true;
-                                        const_vals[arg_index] = evaluated.value;
-                                        fill_generic_args(
-                                            source,
-                                            tables,
-                                            module_scope,
-                                            type_syms,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            policy_conformance,
-                                            first_arg,
-                                            arity,
-                                            arg_index + 1u64,
-                                            type_args,
-                                            structures,
-                                            has_const,
-                                            const_vals
-                                        )
-                                    }
-                                }
-                            },
-                            role == |symbols|::PARAMETER_TYPE -> {
-                                let arg_idx: u64 = arg_ref.arena_index as u64;
-                                let is_plain_named: bool8 = arg_idx > 0u64 && arg_idx <= tables.count && arg_idx <= tables.nodes.length && (|ast_types|::tref_nodes_get(
-                                    tables,
-                                    arg_idx - 1u64
-                                ) in |ast_types|::TypeReferenceNode::Named);
-                                let plain_sym: u32 = match is_plain_named && arg_idx - 1u64 < type_syms.length {
-                                    true -> type_syms[arg_idx - 1u64],
-                                    false -> 0u32
-                                };
-                                let plain_ok: bool8 = is_plain_named && plain_sym != 0u32 && owner_type_param_count(resolved, plain_sym) == 0u32
-                                    && ((plain_sym as u64) -| 1u64) < typed.sym_types.length && |typed_table|::sym_types_get(
-                                    @($typed),
-                                    (plain_sym as u64) -| 1u64
-                                ) != |typed_table|::TYPE_NONE;
-                                let resolved_ok: bool8 = match plain_ok {
-                                    true -> {
-                                        type_args[arg_index] = plain_sym;
-                                        structures[arg_index] = |typed_table|::TYPE_NONE;
-                                        has_const[arg_index] = false;
-                                        const_vals[arg_index] = 0u64;
-                                        true
-                                    },
-                                    false -> {
-                                        let mat_ty: u32 = materialize_type_ref_in_pool(source, tables, module_scope, type_syms, resolved, typed, arg_ref, 8u64);
-                                        let valid_struct: bool8 = mat_ty != |typed_table|::TYPE_NONE && |typed_table|::structured_argument(
-                                            resolved,
-                                            @typed.pool,
-                                            mat_ty
-                                        ) == mat_ty;
-                                        match valid_struct {
-                                            false -> false,
-                                            true -> {
-                                                type_args[arg_index] = |symbols|::SYMBOL_NONE;
-                                                structures[arg_index] = mat_ty;
-                                                has_const[arg_index] = false;
-                                                const_vals[arg_index] = 0u64;
-                                                true
-                                            }
-                                        }
-                                    }
-                                };
-                                match resolved_ok {
-                                    false -> false,
-                                    true ->
-                                        fill_generic_args(
-                                            source,
-                                            tables,
-                                            module_scope,
-                                            type_syms,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            policy_conformance,
-                                            first_arg,
-                                            arity,
-                                            arg_index + 1u64,
-                                            type_args,
-                                            structures,
-                                            has_const,
-                                            const_vals
-                                        )
-                                }
-                            },
-                            _ -> false
-                        }
-                    }
-                }
+machine register_policy_specialization_from_static(
+    source: @[u8],
+    tables: @|ast_types|::TypeReferenceTable,
+    expressions: @|ast_expr|::ExpressionTable,
+    module_scope: u32,
+    type_syms: @[u32],
+    static_syms: @[u32],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    policy_conformance: u32,
+    policy_member: u32,
+    policy_static_idx: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let member_slot: u64 = (policy_member as u64) -| 1u64;
+    let arity: u32 = owner_type_param_count(resolved, policy_conformance);
+    let outcome: u32 = match {
+        policy_member == 0u32 || member_slot >= resolved.symbol_decl_index.length -> |prepared_table|::SPEC_NONE,
+        arity == 0u32 -> {
+            let decl_index: u32 = |symbols|::symbol_decl_index_get(resolved, member_slot);
+            |prepared_table|::register_monomorphic_spec(prepared, policy_member, decl_index, false)
+        },
+        policy_static_idx == 0u64 || policy_static_idx >(expressions.static_count as u64) || policy_static_idx > expressions.static_arguments.length ->
+            |prepared_table|::SPEC_NONE,
+        _ ->
+            match |ast_expr|::expr_static_arguments_get(expressions, policy_static_idx - 1u64) {
+                |ast_expr|::StaticMachineArgument::TypeReference { type_reference } ->
+                    register_policy_specialization(
+                        source,
+                        tables,
+                        expressions,
+                        module_scope,
+                        type_syms,
+                        static_syms,
+                        resolved,
+                        typed,
+                        prepared,
+                        policy_conformance,
+                        policy_member,
+                        type_reference
+                    ),
+                _ ->
+                    register_policy_spec_from_static_name(
+                        source,
+                        tables,
+                        expressions,
+                        module_scope,
+                        type_syms,
+                        static_syms,
+                        resolved,
+                        typed,
+                        prepared,
+                        policy_conformance,
+                        policy_member,
+                        |symbols|::symbol_decl_index_get(resolved, member_slot),
+                        arity,
+                        policy_static_idx
+                    )
             }
-        };
-        outcome
-    }
-
-    machine register_generic_policy_args(
-        source: @[u8],
-        tables: @|ast_types|::TypeReferenceTable,
-        module_scope: u32,
-        type_syms: @[u32],
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        typed: @mutable |typed_table|::TypedSyntaxSideTable,
-        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
-        policy_conformance: u32,
-        policy_member: u32,
-        decl_index: u32,
-        arguments: |relocation|::PageHandleSpan,
-        arity: u64
-    ) -> u32
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: u32 = match |dynamic_buffer|::allocate_zeroed::<u32>(arity) {
-            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> |prepared_table|::SPEC_NONE,
-            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_type_args } ->
-                match |dynamic_buffer|::allocate_zeroed::<u32>(arity) {
-                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
-                        |dynamic_buffer|::release::<u32>(move owned_type_args);
-                        |prepared_table|::SPEC_NONE
-                    },
-                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as owned_structures } ->
-                        match |dynamic_buffer|::allocate_zeroed::<bool8>(arity) {
-                            |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
-                                |dynamic_buffer|::release::<u32>(move owned_structures);
-                                |dynamic_buffer|::release::<u32>(move owned_type_args);
-                                |prepared_table|::SPEC_NONE
-                            },
-                            |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_has_const } ->
-                                match |dynamic_buffer|::allocate_zeroed::<u64>(arity) {
-                                    |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
-                                        |dynamic_buffer|::release::<bool8>(move owned_has_const);
-                                        |dynamic_buffer|::release::<u32>(move owned_structures);
-                                        |dynamic_buffer|::release::<u32>(move owned_type_args);
-                                        |prepared_table|::SPEC_NONE
-                                    },
-                                    |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_const_vals } -> {
-                                        mutable type_args_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_type_args;
-                                        mutable structures_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_structures;
-                                        mutable has_const_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_has_const;
-                                        mutable const_vals_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_const_vals;
-                                        let filled: bool8 = fill_generic_args(
-                                            source,
-                                            tables,
-                                            module_scope,
-                                            type_syms,
-                                            resolved,
-                                            typed,
-                                            @($prepared),
-                                            policy_conformance,
-                                            arguments.start.arena_index as u64,
-                                            arity,
-                                            0u64,
-                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable type_args_buf),
-                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable structures_buf),
-                                            |dynamic_buffer|::as_mut_slice::<bool8>(@mutable has_const_buf),
-                                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable const_vals_buf)
-                                        );
-                                        let spec_id: u32 = match filled {
-                                            false -> |prepared_table|::SPEC_NONE,
-                                            true -> {
-                                                let ta_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@type_args_buf);
-                                                let st_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@structures_buf);
-                                                let hc_s: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@has_const_buf);
-                                                let cv_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@const_vals_buf);
-                                                let key_hash: u64 = policy_spec_hash(policy_member, ta_s, st_s, hc_s, cv_s);
-                                                |prepared_table|::register_specialization(
-                                                    prepared,
-                                                    |prepared_table|::MachineTemplate { symbol: policy_member, provider: policy_conformance },
-                                                    decl_index,
-                                                    false,
-                                                    key_hash,
-                                                    ta_s,
-                                                    st_s,
-                                                    hc_s,
-                                                    cv_s
-                                                )
-                                            }
-                                        };
-                                        |dynamic_buffer|::release::<u64>(move const_vals_buf);
-                                        |dynamic_buffer|::release::<bool8>(move has_const_buf);
-                                        |dynamic_buffer|::release::<u32>(move structures_buf);
-                                        |dynamic_buffer|::release::<u32>(move type_args_buf);
-                                        spec_id
-                                    }
-                                }
-                        }
-                }
-        };
-        outcome
-    }
+    };
+    outcome
 }
 
 machine scan_page_calling_policies(
@@ -1193,6 +2148,7 @@ machine scan_page_calling_policies(
     roots: @|parser|::ParsedRootItems,
     module_scope: u32,
     type_syms: @[u32],
+    static_syms: @[u32],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_table|::TypedSyntaxSideTable,
     prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
@@ -1211,9 +2167,11 @@ machine scan_page_calling_policies(
                 source,
                 items,
                 @roots.tables.type_references,
+                @roots.tables.expressions,
                 roots.tables.text.sources[0u64].generation,
                 module_scope,
                 type_syms,
+                static_syms,
                 resolved,
                 typed,
                 prepared,
@@ -1254,8 +2212,10 @@ machine scan_page_calling_policies(
     machine walk_parents(
         source: @[u8],
         tables: @|ast_types|::TypeReferenceTable,
+        expressions: @|ast_expr|::ExpressionTable,
         module_scope: u32,
         type_syms: @[u32],
+        static_syms: @[u32],
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @mutable |typed_table|::TypedSyntaxSideTable,
         prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
@@ -1286,8 +2246,10 @@ machine scan_page_calling_policies(
                         walk_parents(
                             source,
                             tables,
+                            expressions,
                             module_scope,
                             type_syms,
+                            static_syms,
                             resolved,
                             typed,
                             prepared,
@@ -1313,8 +2275,10 @@ machine scan_page_calling_policies(
                                                 let policy_conf: u32 = resolve_policy_conformance_symbol(
                                                     source,
                                                     tables,
+                                                    expressions,
                                                     module_scope,
                                                     type_syms,
+                                                    static_syms,
                                                     resolved,
                                                     policy_arg
                                                 );
@@ -1325,8 +2289,10 @@ machine scan_page_calling_policies(
                                                         let spec_id: u32 = register_policy_specialization(
                                                             source,
                                                             tables,
+                                                            expressions,
                                                             module_scope,
                                                             type_syms,
+                                                            static_syms,
                                                             resolved,
                                                             typed,
                                                             prepared,
@@ -1357,8 +2323,10 @@ machine scan_page_calling_policies(
                                                                         walk_parents(
                                                                             source,
                                                                             tables,
+                                                                            expressions,
                                                                             module_scope,
                                                                             type_syms,
+                                                                            static_syms,
                                                                             resolved,
                                                                             typed,
                                                                             prepared,
@@ -1378,6 +2346,101 @@ machine scan_page_calling_policies(
                                             }
                                         }
                                     },
+                                    |ast_types|::TypeReferenceNode::StaticSelection { selection } -> {
+                                        let sel_idx: u64 = selection.arena_index as u64;
+                                        match sel_idx == 0u64 || sel_idx >(expressions.static_count as u64) || sel_idx > expressions.static_arguments.length {
+                                            true -> POLICY_CHECK_ERR_INVALID_POLICY,
+                                            false ->
+                                                match |ast_expr|::expr_static_arguments_get(expressions, sel_idx - 1u64) {
+                                                    |ast_expr|::StaticMachineArgument::Name { application,.. } -> {
+                                                        let arg_start: u64 = application.arguments.start.arena_index as u64;
+                                                        match application.member.arena_index != 0u32 || application.arguments.count != 1u32 || arg_start == 0u64
+                                                                || arg_start >(expressions.static_count as u64) || arg_start > expressions.static_arguments.length {
+                                                            true -> POLICY_CHECK_ERR_INVALID_POLICY,
+                                                            false -> {
+                                                                let policy_conf: u32 = resolve_static_policy_conformance_symbol(
+                                                                    source,
+                                                                    tables,
+                                                                    expressions,
+                                                                    module_scope,
+                                                                    type_syms,
+                                                                    static_syms,
+                                                                    resolved,
+                                                                    arg_start
+                                                                );
+                                                                let policy_member: u32 = resolve_policy_plan_member(
+                                                                    resolved,
+                                                                    @($typed),
+                                                                    policy_trait,
+                                                                    policy_conf
+                                                                );
+                                                                match policy_member == 0u32 {
+                                                                    true -> POLICY_CHECK_ERR_INVALID_POLICY,
+                                                                    false -> {
+                                                                        let spec_id: u32 = register_policy_specialization_from_static(
+                                                                            source,
+                                                                            tables,
+                                                                            expressions,
+                                                                            module_scope,
+                                                                            type_syms,
+                                                                            static_syms,
+                                                                            resolved,
+                                                                            typed,
+                                                                            prepared,
+                                                                            policy_conf,
+                                                                            policy_member,
+                                                                            arg_start
+                                                                        );
+                                                                        match spec_id == |prepared_table|::SPEC_NONE {
+                                                                            true -> POLICY_CHECK_ERR_INVALID_POLICY,
+                                                                            false -> {
+                                                                                let recorded: bool8 = match collect_attachments {
+                                                                                    false -> true,
+                                                                                    true ->
+                                                                                        append_attachment(
+                                                                                            attachments,
+                                                                                            attachment_count,
+                                                                                            DiscoveredAttachment {
+                                                                                                owner_trait: owner_trait,
+                                                                                                policy_conformance: policy_conf,
+                                                                                                policy_member: policy_member,
+                                                                                                policy_spec: spec_id
+                                                                                            }
+                                                                                        )
+                                                                                };
+                                                                                match recorded {
+                                                                                    false -> POLICY_CHECK_ERR_ALLOCATION,
+                                                                                    true ->
+                                                                                        walk_parents(
+                                                                                            source,
+                                                                                            tables,
+                                                                                            expressions,
+                                                                                            module_scope,
+                                                                                            type_syms,
+                                                                                            static_syms,
+                                                                                            resolved,
+                                                                                            typed,
+                                                                                            prepared,
+                                                                                            owner_trait,
+                                                                                            first_parent +| 1u64,
+                                                                                            remaining - 1u32,
+                                                                                            collect_attachments,
+                                                                                            attachments,
+                                                                                            attachment_count,
+                                                                                            true
+                                                                                        )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> POLICY_CHECK_ERR_INVALID_POLICY
+                                                }
+                                        }
+                                    },
                                     _ -> POLICY_CHECK_ERR_INVALID_POLICY
                                 }
                         }
@@ -1391,9 +2454,11 @@ machine scan_page_calling_policies(
         source: @[u8],
         items: @[|parser|::Root],
         tables: @|ast_types|::TypeReferenceTable,
+        expressions: @|ast_expr|::ExpressionTable,
         generation: u32,
         module_scope: u32,
         type_syms: @[u32],
+        static_syms: @[u32],
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @mutable |typed_table|::TypedSyntaxSideTable,
         prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
@@ -1419,9 +2484,11 @@ machine scan_page_calling_policies(
                                     source,
                                     items,
                                     tables,
+                                    expressions,
                                     generation,
                                     module_scope,
                                     type_syms,
+                                    static_syms,
                                     resolved,
                                     typed,
                                     prepared,
@@ -1447,8 +2514,10 @@ machine scan_page_calling_policies(
                                         walk_parents(
                                             source,
                                             tables,
+                                            expressions,
                                             module_scope,
                                             type_syms,
+                                            static_syms,
                                             resolved,
                                             typed,
                                             prepared,
@@ -1467,9 +2536,11 @@ machine scan_page_calling_policies(
                                             source,
                                             items,
                                             tables,
+                                            expressions,
                                             generation,
                                             module_scope,
                                             type_syms,
+                                            static_syms,
                                             resolved,
                                             typed,
                                             prepared,
@@ -1488,9 +2559,11 @@ machine scan_page_calling_policies(
                             source,
                             items,
                             tables,
+                            expressions,
                             generation,
                             module_scope,
                             type_syms,
+                            static_syms,
                             resolved,
                             typed,
                             prepared,
@@ -1527,12 +2600,24 @@ machine scan_all_pages_calling_policies(
     let used: u64 = inputs.prepared.byte_count;
     let root_step: u8 = match root_len > used || used > inputs_pool.length {
         true -> POLICY_CHECK_ERR_INVALID_POLICY,
-        false ->
+        false -> {
+            let occ_pool: @[u32] = |symbols|::resolved_syntax_side_table_occurrence_symbols(resolved);
+            let root_span: |symbols|::SymbolSpan = inputs.entry_binding.type_syms;
+            let root_type_syms: @[u32] = match root_span.start <= occ_pool.length && root_span.length <= occ_pool.length - root_span.start {
+                true -> @occ_pool[root_span.start..root_span.start + root_span.length],
+                false -> @occ_pool[..0u64]
+            };
+            let root_static_span: |symbols|::SymbolSpan = inputs.entry_binding.static_syms;
+            let root_static_syms: @[u32] = match root_static_span.start <= occ_pool.length && root_static_span.length <= occ_pool.length - root_static_span.start {
+                true -> @occ_pool[root_static_span.start..root_static_span.start + root_static_span.length],
+                false -> @occ_pool[..0u64]
+            };
             scan_page_calling_policies(
                 @inputs_pool[..root_len],
                 @root_parsed.roots,
                 inputs.entry_binding.module_scope,
-                |symbols|::type_syms_slice(resolved),
+                root_type_syms,
+                root_static_syms,
                 resolved,
                 typed,
                 prepared,
@@ -1540,6 +2625,7 @@ machine scan_all_pages_calling_policies(
                 attachments,
                 attachment_count
             )
+        }
     };
     let page_count: u64 = |packed|::length(additional_view);
     let outcome: u8 = match {
@@ -1609,11 +2695,17 @@ machine scan_all_pages_calling_policies(
                                             true -> @occ_pool[tspan.start..tspan.start + tspan.length],
                                             false -> @occ_pool[..0u64]
                                         };
+                                        let sspan: |symbols|::SymbolSpan = additional_bindings[page_index].static_syms;
+                                        let page_static_syms: @[u32] = match sspan.start <= occ_pool.length && sspan.length <= occ_pool.length - sspan.start {
+                                            true -> @occ_pool[sspan.start..sspan.start + sspan.length],
+                                            false -> @occ_pool[..0u64]
+                                        };
                                         let step: u8 = scan_page_calling_policies(
                                             page_source,
                                             @scratch_parsed.roots,
                                             additional_bindings[page_index].module_scope,
                                             page_type_syms,
+                                            page_static_syms,
                                             resolved,
                                             typed,
                                             prepared,
@@ -2262,6 +3354,7 @@ public machine verify_bound_calling_policies(
     prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     checked_verdict: @|verdict|::CheckedProgramVerdict,
+    frozen: @|policy|::OptionalPublishArena,
     target_profile: u8,
     out_reason: @mutable [u8]
 ) -> CallingPolicyCheckOutcome
@@ -2303,9 +3396,9 @@ public machine verify_bound_calling_policies(
                         additional_bindings,
                         product_pool,
                         resolved,
-                        @($typed),
                         program,
                         checked_verdict,
+                        frozen,
                         target_profile,
                         |dynamic_buffer|::as_slice::<DiscoveredAttachment>(@disc_buf),
                         disc_count,
@@ -2330,9 +3423,9 @@ public machine verify_bound_calling_policies(
         additional_bindings: @[|resolver|::ResolvedPage],
         product_pool: @[u8],
         resolved: @|symbols|::ResolvedSyntaxSideTable,
-        typed: @|typed_table|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
         checked_verdict: @|verdict|::CheckedProgramVerdict,
+        frozen: @|policy|::OptionalPublishArena,
         target_profile: u8,
         discovered: @[DiscoveredAttachment],
         disc_count: u64,
@@ -2368,9 +3461,9 @@ public machine verify_bound_calling_policies(
                                 run_closure_over_choices(
                                     |declarations|::choices_slice(@choices),
                                     resolved,
-                                    typed,
                                     program,
                                     checked_verdict,
+                                    frozen,
                                     target_profile,
                                     @discovered[..disc_count],
                                     out_reason
@@ -2472,11 +3565,12 @@ public machine verify_bound_calling_policies(
     }
 
     machine collect_call_edges(
+        program: @|ir|::LoweredProgram,
         machines: @[|ir|::LoweredMachine],
         machine_count: u64,
         blocks: @[|ir|::LoweredBlock],
+        service_edges: @[|ir|::ServiceEdge],
         insts: @[|ir|::LoweredInst],
-        boundary_apps: @[|typed_table|::BoundaryApplication],
         edges: @mutable |dynamic_buffer|::DynamicBuffer<|policy|::PolicyCallEdge>,
         edge_count: @mutable u64,
         machine_index: u64
@@ -2488,28 +3582,29 @@ public machine verify_bound_calling_policies(
         let outcome: bool8 = match machine_index == machine_count {
             true -> true,
             false -> {
-                let m: |ir|::LoweredMachine = machines[machine_index];
-                let b_start: u64 = m.block_start as u64;
-                let b_count: u64 = m.block_count as u64;
-                let ok_blocks: bool8 = match b_start <= blocks.length && b_count <= blocks.length - b_start && machine_index < 4294967295u64 {
+                let machine_row: |ir|::LoweredMachine = machines[machine_index];
+                let block_start: u64 = machine_row.block_start as u64;
+                let block_count: u64 = machine_row.block_count as u64;
+                let ok_blocks: bool8 = match block_start <= blocks.length && block_count <= blocks.length - block_start && machine_index < 4294967295u64 {
                     false -> true,
                     true ->
                         walk_blocks(
+                            program,
                             machines,
                             machine_count,
                             blocks,
+                            service_edges,
                             insts,
-                            boundary_apps,
                             edges,
                             edge_count,
                             (machine_index + 1u64) as u32,
-                            b_start,
-                            b_start + b_count
+                            block_start,
+                            block_start + block_count
                         )
                 };
                 match ok_blocks {
                     false -> false,
-                    true -> collect_call_edges(machines, machine_count, blocks, insts, boundary_apps, edges, edge_count, machine_index + 1u64)
+                    true -> collect_call_edges(program, machines, machine_count, blocks, service_edges, insts, edges, edge_count, machine_index + 1u64)
                 }
             }
         };
@@ -2526,10 +3621,10 @@ public machine verify_bound_calling_policies(
             let ok: bool8 = match idx < 4294967295u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<|policy|::PolicyCallEdge>(edges, idx + 1u64) {
                 false -> false,
                 true -> {
-                    let s: @mutable [|policy|::PolicyCallEdge] = |dynamic_buffer|::as_mut_slice::<|policy|::PolicyCallEdge>(edges);
-                    match idx < s.length {
+                    let edge_slice: @mutable [|policy|::PolicyCallEdge] = |dynamic_buffer|::as_mut_slice::<|policy|::PolicyCallEdge>(edges);
+                    match idx < edge_slice.length {
                         true -> {
-                            s[idx] = edge;
+                            edge_slice[idx] = edge;
                             $edge_count = idx + 1u64;
                             true
                         },
@@ -2540,11 +3635,71 @@ public machine verify_bound_calling_policies(
             ok
         }
 
+        machine boundary_requirement_symbol(
+            program: @|ir|::LoweredProgram,
+            application_id: u32
+        ) -> u32 {
+            let app_slot: u64 = (application_id as u64) -| 1u64;
+            let outcome: u32 = match application_id != 0u32 && (application_id as u64) <= program.types.boundary_count && app_slot < program.types.boundary_applications.length {
+                true -> |lowered_types|::boundary_application_at(@program.types, app_slot).symbol,
+                false -> 0u32
+            };
+            outcome
+        }
+
+        machine walk_service_edges(
+            program: @|ir|::LoweredProgram,
+            machines: @[|ir|::LoweredMachine],
+            machine_count: u64,
+            service_edges: @[|ir|::ServiceEdge],
+            edges: @mutable |dynamic_buffer|::DynamicBuffer<|policy|::PolicyCallEdge>,
+            edge_count: @mutable u64,
+            caller_id: u32,
+            edge_index: u64,
+            edge_end: u64
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            requires edge_index <= edge_end && edge_end <= service_edges.length && machine_count <= machines.length
+            terminates by edge_end - edge_index
+        {
+            let outcome: bool8 = match edge_index == edge_end {
+                true -> true,
+                false -> {
+                    let edge: |ir|::ServiceEdge = service_edges[edge_index];
+                    let step_ok: bool8 = match edge.application != 0u32 {
+                        true -> {
+                            let req_member: u32 = boundary_requirement_symbol(program, edge.application);
+                            match req_member != 0u32 {
+                                true -> append_edge(edges, edge_count, |policy|::make_policy_call_edge(caller_id, 0u32, req_member, true)),
+                                false -> true
+                            }
+                        },
+                        false ->
+                            match edge.spec_id != 0u32 {
+                                true -> {
+                                    let callee_id: u32 = find_lowered_machine_by_spec(machines, machine_count, edge.spec_id, 0u64);
+                                    match callee_id != 0u32 {
+                                        true -> append_edge(edges, edge_count, |policy|::make_policy_call_edge(caller_id, callee_id, 0u32, false)),
+                                        false -> true
+                                    }
+                                },
+                                false -> true
+                            }
+                    };
+                    match step_ok {
+                        false -> false,
+                        true -> walk_service_edges(program, machines, machine_count, service_edges, edges, edge_count, caller_id, edge_index + 1u64, edge_end)
+                    }
+                }
+            };
+            outcome
+        }
+
         machine walk_insts(
+            program: @|ir|::LoweredProgram,
             machines: @[|ir|::LoweredMachine],
             machine_count: u64,
             insts: @[|ir|::LoweredInst],
-            boundary_apps: @[|typed_table|::BoundaryApplication],
             edges: @mutable |dynamic_buffer|::DynamicBuffer<|policy|::PolicyCallEdge>,
             edge_count: @mutable u64,
             caller_id: u32,
@@ -2559,30 +3714,29 @@ public machine verify_bound_calling_policies(
                 true -> true,
                 false -> {
                     let inst: |ir|::LoweredInst = insts[inst_index];
-                    let step_ok: bool8 = match {
-                        inst.op == |ir|::OP_CALL -> {
+                    let step_ok: bool8 = match inst.op == |ir|::OP_CALL {
+                        true -> {
                             let callee_id: u32 = find_lowered_machine_by_spec(machines, machine_count, inst.arg_a, 0u64);
                             match callee_id != 0u32 {
                                 true -> append_edge(edges, edge_count, |policy|::make_policy_call_edge(caller_id, callee_id, 0u32, false)),
                                 false -> true
                             }
                         },
-                        inst.op == |ir|::OP_BOUNDARY_CALL -> {
-                            let app_slot: u64 = (inst.arg_a as u64) -| 1u64;
-                            let req_member: u32 = match inst.arg_a != 0u32 && app_slot < boundary_apps.length {
-                                true -> boundary_apps[app_slot].symbol,
-                                false -> 0u32
-                            };
-                            match req_member != 0u32 {
-                                true -> append_edge(edges, edge_count, |policy|::make_policy_call_edge(caller_id, 0u32, req_member, true)),
+                        false ->
+                            match inst.op == |ir|::OP_BOUNDARY_CALL {
+                                true -> {
+                                    let req_member: u32 = boundary_requirement_symbol(program, inst.arg_a);
+                                    match req_member != 0u32 {
+                                        true -> append_edge(edges, edge_count, |policy|::make_policy_call_edge(caller_id, 0u32, req_member, true)),
+                                        false -> true
+                                    }
+                                },
                                 false -> true
                             }
-                        },
-                        _ -> true
                     };
                     match step_ok {
                         false -> false,
-                        true -> walk_insts(machines, machine_count, insts, boundary_apps, edges, edge_count, caller_id, inst_index + 1u64, inst_end)
+                        true -> walk_insts(program, machines, machine_count, insts, edges, edge_count, caller_id, inst_index + 1u64, inst_end)
                     }
                 }
             };
@@ -2590,11 +3744,12 @@ public machine verify_bound_calling_policies(
         }
 
         machine walk_blocks(
+            program: @|ir|::LoweredProgram,
             machines: @[|ir|::LoweredMachine],
             machine_count: u64,
             blocks: @[|ir|::LoweredBlock],
+            service_edges: @[|ir|::ServiceEdge],
             insts: @[|ir|::LoweredInst],
-            boundary_apps: @[|typed_table|::BoundaryApplication],
             edges: @mutable |dynamic_buffer|::DynamicBuffer<|policy|::PolicyCallEdge>,
             edge_count: @mutable u64,
             caller_id: u32,
@@ -2609,16 +3764,36 @@ public machine verify_bound_calling_policies(
             let outcome: bool8 = match block_index == block_end {
                 true -> true,
                 false -> {
-                    let b: |ir|::LoweredBlock = blocks[block_index];
-                    let i_start: u64 = b.inst_start as u64;
-                    let i_count: u64 = b.inst_count as u64;
-                    let ok_insts: bool8 = match i_start <= insts.length && i_count <= insts.length - i_start {
-                        false -> true,
-                        true -> walk_insts(machines, machine_count, insts, boundary_apps, edges, edge_count, caller_id, i_start, i_start + i_count)
+                    let block_row: |ir|::LoweredBlock = blocks[block_index];
+                    let edge_start: u64 = block_row.first_edge;
+                    let edge_len: u64 = block_row.edge_count as u64;
+                    let inst_start: u64 = block_row.inst_start as u64;
+                    let inst_len: u64 = block_row.inst_count as u64;
+                    let ok_block: bool8 = match edge_len != 0u64 && edge_start <= service_edges.length && edge_len <= service_edges.length - edge_start {
+                        true ->
+                            walk_service_edges(program, machines, machine_count, service_edges, edges, edge_count, caller_id, edge_start, edge_start + edge_len),
+                        false ->
+                            match inst_len != 0u64 && inst_start <= insts.length && inst_len <= insts.length - inst_start {
+                                true -> walk_insts(program, machines, machine_count, insts, edges, edge_count, caller_id, inst_start, inst_start + inst_len),
+                                false -> true
+                            }
                     };
-                    match ok_insts {
+                    match ok_block {
                         false -> false,
-                        true -> walk_blocks(machines, machine_count, blocks, insts, boundary_apps, edges, edge_count, caller_id, block_index + 1u64, block_end)
+                        true ->
+                            walk_blocks(
+                                program,
+                                machines,
+                                machine_count,
+                                blocks,
+                                service_edges,
+                                insts,
+                                edges,
+                                edge_count,
+                                caller_id,
+                                block_index + 1u64,
+                                block_end
+                            )
                     }
                 }
             };
@@ -2632,24 +3807,26 @@ public machine verify_bound_calling_policies(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
         checked_verdict: @|verdict|::CheckedProgramVerdict,
+        frozen: @|policy|::OptionalPublishArena,
         target_profile: u8,
         parent_links: @[|policy|::TraitParentLink],
         bindings: @[|policy|::PolicyProviderBinding],
         subject_trait: u32,
         active_machine: u32,
         active_symbol: u32,
+        frontier: @mutable [u32],
         out_reason: @mutable [u8]
     ) -> CallingPolicyCheckOutcome
         reaches |virtual_memory|::OsPageMemory
+        requires parent_links.length < frontier.length
         terminates?
     {
-        mutable frontier: [u32; 256];
-        frontier[0u64] = subject_trait;
-        let count: u64 = expand_trait_ancestors(parent_links, @mutable frontier[..], 0u64, 1u64, 256u64);
+        let count: u64 = |policy|::collect_trait_hierarchy(parent_links, subject_trait, frontier);
         walk_traits(
             resolved,
             program,
             checked_verdict,
+            frozen,
             target_profile,
             bindings,
             subject_trait,
@@ -2660,76 +3837,11 @@ public machine verify_bound_calling_policies(
             out_reason
         )
 
-        machine frontier_has(
-            frontier: @[u32],
-            count: u64,
-            item: u32,
-            index: u64
-        ) -> bool8
-            requires index <= count && count <= frontier.length
-            terminates by count - index
-        {
-            transition {
-                index == count -> false,
-                frontier[index] == item -> true,
-                _ -> frontier_has(frontier, count, item, index + 1u64)
-            }
-        }
-
-        machine push_parents(
-            parent_links: @[|policy|::TraitParentLink],
-            current: u32,
-            frontier: @mutable [u32],
-            tail: u64,
-            edge_index: u64
-        ) -> u64
-            requires tail <= frontier.length && edge_index <= parent_links.length
-            ensures result >= tail && result <= frontier.length
-            terminates by parent_links.length - edge_index
-        {
-            let outcome: u64 = match edge_index == parent_links.length {
-                true -> tail,
-                false -> {
-                    let link: |policy|::TraitParentLink = parent_links[edge_index];
-                    let link_child: u32 = |policy|::trait_parent_child(link);
-                    let link_parent: u32 = |policy|::trait_parent_parent(link);
-                    match link_child == current && tail < frontier.length && !frontier_has(@$frontier, tail, link_parent, 0u64) {
-                        true -> {
-                            frontier[tail] = link_parent;
-                            push_parents(parent_links, current, frontier, tail + 1u64, edge_index + 1u64)
-                        },
-                        false -> push_parents(parent_links, current, frontier, tail, edge_index + 1u64)
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine expand_trait_ancestors(
-            parent_links: @[|policy|::TraitParentLink],
-            frontier: @mutable [u32],
-            head: u64,
-            tail: u64,
-            budget: u64
-        ) -> u64
-            requires head <= tail && tail <= frontier.length
-            ensures result <= frontier.length
-            terminates by budget
-        {
-            let outcome: u64 = match head == tail || budget == 0u64 {
-                true -> tail,
-                false -> {
-                    let next_tail: u64 = push_parents(parent_links, frontier[head], frontier, tail, 0u64);
-                    expand_trait_ancestors(parent_links, frontier, head + 1u64, next_tail, budget - 1u64)
-                }
-            };
-            outcome
-        }
-
         machine walk_trait_methods(
             resolved: @|symbols|::ResolvedSyntaxSideTable,
             program: @|ir|::LoweredProgram,
             checked_verdict: @|verdict|::CheckedProgramVerdict,
+            frozen: @|policy|::OptionalPublishArena,
             target_profile: u8,
             bindings: @[|policy|::PolicyProviderBinding],
             subject_trait: u32,
@@ -2750,6 +3862,7 @@ public machine verify_bound_calling_policies(
                         resolved,
                         program,
                         checked_verdict,
+                        frozen,
                         target_profile,
                         bindings,
                         subject_trait,
@@ -2769,6 +3882,7 @@ public machine verify_bound_calling_policies(
                             let eval_res: |policy|::CallingPolicyEvaluation = |policy|::evaluate_checked_calling_policy(
                                 program,
                                 checked_verdict,
+                                frozen,
                                 target_profile,
                                 active_machine,
                                 active_symbol,
@@ -2782,6 +3896,7 @@ public machine verify_bound_calling_policies(
                                         resolved,
                                         program,
                                         checked_verdict,
+                                        frozen,
                                         target_profile,
                                         bindings,
                                         subject_trait,
@@ -2815,6 +3930,7 @@ public machine verify_bound_calling_policies(
             resolved: @|symbols|::ResolvedSyntaxSideTable,
             program: @|ir|::LoweredProgram,
             checked_verdict: @|verdict|::CheckedProgramVerdict,
+            frozen: @|policy|::OptionalPublishArena,
             target_profile: u8,
             bindings: @[|policy|::PolicyProviderBinding],
             subject_trait: u32,
@@ -2840,6 +3956,7 @@ public machine verify_bound_calling_policies(
                                 resolved,
                                 program,
                                 checked_verdict,
+                                frozen,
                                 target_profile,
                                 bindings,
                                 subject_trait,
@@ -2857,6 +3974,7 @@ public machine verify_bound_calling_policies(
                                 resolved,
                                 program,
                                 checked_verdict,
+                                frozen,
                                 target_profile,
                                 bindings,
                                 subject_trait,
@@ -2877,6 +3995,7 @@ public machine verify_bound_calling_policies(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
         checked_verdict: @|verdict|::CheckedProgramVerdict,
+        frozen: @|policy|::OptionalPublishArena,
         target_profile: u8,
         machines: @[|ir|::LoweredMachine],
         machine_count: u64,
@@ -2891,6 +4010,7 @@ public machine verify_bound_calling_policies(
         out_reason: @mutable [u8]
     ) -> CallingPolicyCheckOutcome
         reaches |virtual_memory|::OsPageMemory
+        requires parent_links.length < queue.length
         requires index <= selections.length && machine_count <= machines.length
         terminates?
     {
@@ -2899,7 +4019,13 @@ public machine verify_bound_calling_policies(
             false -> {
                 let sel_row: |policy|::SelectedProviderBinding = selections[index];
                 let subject_trait: u32 = |policy|::selected_provider_subject(sel_row);
-                let active: |policy|::PolicyTraitAttachment = |policy|::resolve_active_calling_policy(selections, parent_links, attachments, subject_trait);
+                let active: |policy|::PolicyTraitAttachment = |policy|::resolve_active_calling_policy(
+                    selections,
+                    parent_links,
+                    attachments,
+                    subject_trait,
+                    queue
+                );
                 let active_conf: u32 = |policy|::attachment_conformance(active);
                 let active_machine: u32 = |policy|::attachment_machine(active);
                 match active_conf == 0u32 && active_machine == 0u32 {
@@ -2908,6 +4034,7 @@ public machine verify_bound_calling_policies(
                             resolved,
                             program,
                             checked_verdict,
+                            frozen,
                             target_profile,
                             machines,
                             machine_count,
@@ -2947,12 +4074,14 @@ public machine verify_bound_calling_policies(
                                             resolved,
                                             program,
                                             checked_verdict,
+                                            frozen,
                                             target_profile,
                                             parent_links,
                                             bindings,
                                             subject_trait,
                                             active_machine,
                                             active_symbol,
+                                            queue,
                                             out_reason
                                         );
                                         match eval_outcome.status != POLICY_CHECK_OK {
@@ -2962,6 +4091,7 @@ public machine verify_bound_calling_policies(
                                                     resolved,
                                                     program,
                                                     checked_verdict,
+                                                    frozen,
                                                     target_profile,
                                                     machines,
                                                     machine_count,
@@ -2990,9 +4120,9 @@ public machine verify_bound_calling_policies(
     machine run_closure_over_choices(
         choices: @[|declarations|::Choice],
         resolved: @|symbols|::ResolvedSyntaxSideTable,
-        typed: @|typed_table|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
         checked_verdict: @|verdict|::CheckedProgramVerdict,
+        frozen: @|policy|::OptionalPublishArena,
         target_profile: u8,
         discovered: @[DiscoveredAttachment],
         out_reason: @mutable [u8]
@@ -3076,9 +4206,9 @@ public machine verify_bound_calling_policies(
                                             s_count,
                                             bnd_alloc,
                                             q_alloc,
-                                            typed,
                                             program,
                                             checked_verdict,
+                                            frozen,
                                             target_profile,
                                             @(|dynamic_buffer|::as_slice::<|policy|::SelectedProviderBinding>(@sel_buf)[..choices.length]),
                                             @(|dynamic_buffer|::as_slice::<|policy|::TraitParentLink>(@par_buf)[..p_count]),
@@ -3105,9 +4235,9 @@ public machine verify_bound_calling_policies(
         sel_count: u64,
         bnd_alloc: u64,
         q_alloc: u64,
-        typed: @|typed_table|::TypedSyntaxSideTable,
         program: @|ir|::LoweredProgram,
         checked_verdict: @|verdict|::CheckedProgramVerdict,
+        frozen: @|policy|::OptionalPublishArena,
         target_profile: u8,
         selections: @[|policy|::SelectedProviderBinding],
         parent_links: @[|policy|::TraitParentLink],
@@ -3118,6 +4248,10 @@ public machine verify_bound_calling_policies(
         requires machine_count <= machines.length && sel_count <= sel_rows.length && sel_count <= bnd_alloc
         terminates?
     {
+        let queue_length: u64 = match parent_links.length < q_alloc {
+            true -> q_alloc,
+            false -> parent_links.length +| 1u64
+        };
         let outcome: CallingPolicyCheckOutcome = match |dynamic_buffer|::allocate_zeroed::<|policy|::PolicyProviderBinding>(bnd_alloc) {
             |dynamic_buffer|::CreateOutcome::<|policy|::PolicyProviderBinding>::Failed -> policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32),
             |dynamic_buffer|::CreateOutcome::<|policy|::PolicyProviderBinding>::Ok { buffer as owned_bnds } ->
@@ -3127,7 +4261,7 @@ public machine verify_bound_calling_policies(
                         policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32)
                     },
                     |dynamic_buffer|::CreateOutcome::<|policy|::PolicyCallEdge>::Ok { buffer as owned_edges } ->
-                        match |dynamic_buffer|::allocate_zeroed::<u32>(q_alloc) {
+                        match |dynamic_buffer|::allocate_zeroed::<u32>(queue_length) {
                             |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
                                 |dynamic_buffer|::release::<|policy|::PolicyCallEdge>(move owned_edges);
                                 |dynamic_buffer|::release::<|policy|::PolicyProviderBinding>(move owned_bnds);
@@ -3155,23 +4289,25 @@ public machine verify_bound_calling_policies(
                                             0u64
                                         );
                                         let edges_ok: bool8 = collect_call_edges(
+                                            program,
                                             machines,
                                             machine_count,
                                             |ir|::blocks_slice(program),
+                                            |dynamic_buffer|::as_slice::<|ir|::ServiceEdge>(@program.service_edges),
                                             |ir|::insts_slice(program),
-                                            |dynamic_buffer|::as_slice::<|typed_table|::BoundaryApplication>(@typed.boundary_applications),
                                             @mutable edge_buf,
                                             @mutable edge_count,
                                             0u64
                                         );
                                         let edge_slice: @[|policy|::PolicyCallEdge] = |dynamic_buffer|::as_slice::<|policy|::PolicyCallEdge>(@edge_buf);
-                                        let check_res: CallingPolicyCheckOutcome = match edges_ok && edge_count <= edge_slice.length {
+                                        let check_res: CallingPolicyCheckOutcome = match edges_ok && edge_count <= edge_slice.length && parent_links.length < |dynamic_buffer|::len::<u32>(@q_buf) {
                                             false -> policy_error(POLICY_CHECK_ERR_ALLOCATION, 0u32, 0u32, 0u32),
                                             true ->
                                                 check_selected_traits_loop(
                                                     resolved,
                                                     program,
                                                     checked_verdict,
+                                                    frozen,
                                                     target_profile,
                                                     machines,
                                                     machine_count,
@@ -3241,8 +4377,8 @@ public machine format_calling_policy_check_error(
 ) -> u64
     ensures result <= output.length
 {
-    let written: u64 = match outcome.status {
-        POLICY_CHECK_ERR_MISSING_PROVIDER -> {
+    let written: u64 = match {
+        outcome.status == POLICY_CHECK_ERR_MISSING_PROVIDER -> {
             let member: u32 = outcome.missing_requirement;
             let member_slot: u64 = (member as u64) -| 1u64;
             let owner: u32 = match member != 0u32 && member_slot < resolved.symbol_parent.length {
@@ -3291,16 +4427,16 @@ public machine format_calling_policy_check_error(
             let p5: u64 = append_bytes(target_name, output, p4);
             append_bytes("`", output, p5)
         },
-        POLICY_CHECK_ERR_REJECTED -> {
+        outcome.status == POLICY_CHECK_ERR_REJECTED -> {
             let rlen: u64 = match outcome.rejection_reason_len <= rejection_reason.length {
                 true -> outcome.rejection_reason_len,
                 false -> rejection_reason.length
             };
             |policy|::format_boundary_plan_diagnostic(outcome.plan_validation, @rejection_reason[..rlen], output)
         },
-        POLICY_CHECK_ERR_INVALID_PLAN -> |policy|::format_boundary_plan_diagnostic(outcome.plan_validation, "", output),
-        POLICY_CHECK_ERR_AMBIGUOUS_POLICY -> append_bytes("ambiguous or duplicate calling policy on boundary trait", output, 0u64),
-        POLICY_CHECK_ERR_ALLOCATION -> append_bytes("calling policy check ran out of host memory", output, 0u64),
+        outcome.status == POLICY_CHECK_ERR_INVALID_PLAN -> |policy|::format_boundary_plan_diagnostic(outcome.plan_validation, "", output),
+        outcome.status == POLICY_CHECK_ERR_AMBIGUOUS_POLICY -> append_bytes("ambiguous or duplicate calling policy on boundary trait", output, 0u64),
+        outcome.status == POLICY_CHECK_ERR_ALLOCATION -> append_bytes("calling policy check ran out of host memory", output, 0u64),
         _ -> append_bytes("calling policy specification or plan is invalid", output, 0u64)
     };
     written

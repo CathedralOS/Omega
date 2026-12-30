@@ -3147,3 +3147,132 @@ machine test_decompose_nominal_and_mixed_sum_twins()
     |cleanup|::release(move flow_mixed_sum);
     |publisher|::release_arena(move arena_d);
 }
+
+// Ownership and vacancy accounting twins for `OP_MOVE_STRUCTURAL_FIELD` (tag 77)
+// and `OP_STORE_STRUCTURAL_FIELD_VACANT` (tag 78) on `@mutable` parameters.
+public machine test_field_move_and_vacant_store_cleanup_twins()
+    satisfies CleanupTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive twin: swap two linear fields through `@mutable` parameter via
+    // OP_MOVE_STRUCTURAL_FIELD + OP_STORE_STRUCTURAL_FIELD_VACANT settles cleanly
+    // with zero residual cleanup actions.
+    mutable arena_ok: |publisher|::CanonicalPublishArena = make_test_arena();
+    mutable input_ok: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena_ok);
+    |publisher|::require_test_input(@input_ok);
+    seed_linear_packet_types(@mutable input_ok);
+    input_ok.structural_place_count = 1u64;
+    input_ok.structural_param_count = 1u64;
+    input_ok.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 2u64,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    let moved_a: u64 = |codec|::push_field_move(@mutable input_ok, 1u64, 1u64, 1u64, 0u64, 0u64, 0u64);
+    let moved_b: u64 = |codec|::push_field_move(@mutable input_ok, 2u64, 1u64, 1u64, 0u64, 0u64, 0u64);
+    check(moved_a == 2u64 && moved_b == 3u64);
+    check(|codec|::push_vacant_field_store(@mutable input_ok, 3u64, 1u64, 0u64, 0u64, 0u64, moved_b));
+    check(|codec|::push_vacant_field_store(@mutable input_ok, 4u64, 1u64, 0u64, 0u64, 0u64, moved_a));
+
+    mutable flow_ok: |cleanup|::ParameterFlow = make_flow();
+    let roots_ok: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 1u64, .. };
+    check(|cleanup|::reset(@mutable flow_ok, 1u64, 0u64));
+    check(|cleanup|::return_discards(@mutable input_ok, @roots_ok, @mutable flow_ok, 0u64, 0u64, 0u64, false));
+    check(input_ok.cleanup_action_count == 0u64);
+    |cleanup|::release(move flow_ok);
+
+    // Negative twin 1: unrestored `@mutable` vacancy (moved out, consumed by another op,
+    // never repopulated via OP_STORE_STRUCTURAL_FIELD_VACANT) fails closed.
+    input_ok.op_count = 1u64;
+    input_ok.struct_op_count = 1u64;
+    input_ok.struct_op_result_count = 1u64;
+    input_ok.structural_place_count = 2u64;
+    input_ok.struct_arg_count = 1u64;
+    input_ok.struct_args[0] = |codec|::PublishedStructArg { place_id: moved_a, access: |tags|::ACCESS_OWNED, .. };
+    input_ok.cleanup_action_count = 0u64;
+    mutable flow_unrestored: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow_unrestored, 1u64, 0u64));
+    check(!|cleanup|::return_discards(@mutable input_ok, @roots_ok, @mutable flow_unrestored, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_unrestored);
+
+    // Negative twin 2: leaked linear result from OP_MOVE_STRUCTURAL_FIELD (never consumed,
+    // even though `@mutable` param was restored with a different place) fails closed.
+    |codec|::reset_publish_input(@mutable input_ok);
+    |publisher|::require_test_input(@input_ok);
+    seed_linear_packet_types(@mutable input_ok);
+    input_ok.structural_types[0].owns_linear_claim = true;
+    input_ok.structural_place_count = 2u64;
+    input_ok.structural_param_count = 2u64;
+    input_ok.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 2u64,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    input_ok.structural_params[1] = |codec|::PublishedStructuralParam {
+        place_id: 2u64,
+        structural_type: 1u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    let leaked_handle: u64 = |codec|::push_field_move(@mutable input_ok, 1u64, 1u64, 1u64, 0u64, 0u64, 0u64);
+    check(leaked_handle == 3u64);
+    check(|codec|::push_vacant_field_store(@mutable input_ok, 2u64, 1u64, 0u64, 0u64, 0u64, 2u64));
+    mutable flow_leak: |cleanup|::ParameterFlow = make_flow();
+    let roots_leak: |cleanup|::BlockRoots = |cleanup|::BlockRoots { end_param: 2u64, .. };
+    check(|cleanup|::reset(@mutable flow_leak, 1u64, 0u64));
+    check(!|cleanup|::return_discards(@mutable input_ok, @roots_leak, @mutable flow_leak, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_leak);
+
+    // Negative twin 3: OP_MOVE_STRUCTURAL_FIELD targeting an ACCESS_OWNED parameter fails closed.
+    |codec|::reset_publish_input(@mutable input_ok);
+    |publisher|::require_test_input(@input_ok);
+    seed_linear_packet_types(@mutable input_ok);
+    input_ok.structural_place_count = 1u64;
+    input_ok.structural_param_count = 1u64;
+    input_ok.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    let bad_owned_move: u64 = |codec|::push_field_move(@mutable input_ok, 1u64, 1u64, 1u64, 0u64, 0u64, 0u64);
+    check(bad_owned_move == 2u64);
+    check(|codec|::push_vacant_field_store(@mutable input_ok, 2u64, 1u64, 0u64, 0u64, 0u64, bad_owned_move));
+    mutable flow_owned_target: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow_owned_target, 1u64, 0u64));
+    check(!|cleanup|::return_discards(@mutable input_ok, @roots_ok, @mutable flow_owned_target, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_owned_target);
+
+    // Negative twin 4: OP_STORE_STRUCTURAL_FIELD_VACANT with a projected argument (seg_count != 0)
+    // or non-OWNED access fails closed in `index_transfers`.
+    input_ok.structural_params[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    input_ok.struct_args[0].seg_count = 1u32;
+    mutable flow_proj_store: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow_proj_store, 1u64, 0u64));
+    check(!|cleanup|::index_transfers(@input_ok, @mutable flow_proj_store));
+    |cleanup|::release(move flow_proj_store);
+
+    input_ok.struct_args[0].seg_count = 0u32;
+    input_ok.struct_args[0].access = |tags|::ACCESS_SHARED_BORROW;
+    mutable flow_shared_store: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow_shared_store, 1u64, 0u64));
+    check(!|cleanup|::index_transfers(@input_ok, @mutable flow_shared_store));
+    |cleanup|::release(move flow_shared_store);
+
+    // Negative twin 5: double move of OP_MOVE_STRUCTURAL_FIELD result into two vacant stores fails closed.
+    input_ok.struct_args[0].access = |tags|::ACCESS_OWNED;
+    check(|codec|::push_vacant_field_store(@mutable input_ok, 3u64, 1u64, 0u64, 0u64, 0u64, bad_owned_move));
+    mutable flow_double: |cleanup|::ParameterFlow = make_flow();
+    check(|cleanup|::reset(@mutable flow_double, 1u64, 0u64));
+    check(!|cleanup|::return_discards(@mutable input_ok, @roots_ok, @mutable flow_double, 0u64, 0u64, 0u64, false));
+    |cleanup|::release(move flow_double);
+
+    |publisher|::release_arena(move arena_ok);
+}

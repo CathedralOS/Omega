@@ -635,7 +635,9 @@ pub(crate) fn derive_runtime_spill<'env>(
     let mut reload_provenance = selected_instructions::SelectedInstructionProvenance::default();
     if let selected_instructions::VirtualRegisterOrigin::InstructionResult { instruction, .. } =
         scanned.victim.origin
-        && let Some(definition) = function.blocks[scanned.block_index].instruction(instruction)
+        && let Some(definition) = function
+            .blocks
+            .instruction_in_block(scanned.block_index, instruction)
         && let Some(owner) = definition.provenance.inlined_machine()
     {
         reload_provenance.set_inlined_machine(owner);

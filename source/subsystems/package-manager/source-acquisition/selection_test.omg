@@ -31,6 +31,7 @@ public machine test_source_capture_request_and_selected_table()
     satisfies SourceSelectionTests::run
     crashes? Trap
 {
+    mutable prefix_slots: [u64; 34];
     // Path validation: portable vs malformed/drive-prefixed/invalid UTF-8.
     require_true(|selection|::source_snapshot_path_is_canonical("src/main.omg", false));
     require_true(|selection|::source_snapshot_path_is_canonical("", true));
@@ -83,7 +84,7 @@ public machine test_source_capture_request_and_selected_table()
     );
     require_true(request_insert_result.status == |selection|::REQ_OK && request_insert_result.new_len == 2u64);
     require_true(req[0u64].path.start == 12u64 && req[1u64].path.start == 0u64);
-    require_true(|selection|::validate_no_nested_capture_entries(@pool[..], @req[..], 2u64) in |selection|::CaptureOverlap::Disjoint);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(@pool[..], @req[..], 2u64, @mutable prefix_slots[..]) in |selection|::CaptureOverlap::Disjoint);
 
     // Duplicate entry rejected.
     let r_dup: |selection|::RequestInsertResult = |selection|::register_capture_entry(
@@ -104,7 +105,7 @@ public machine test_source_capture_request_and_selected_table()
         |selection|::OBLIGATION_OPTIONAL
     );
     require_true(request_insert_result_2.status == |selection|::REQ_OK && request_insert_result_2.new_len == 3u64);
-    check_overlap(|selection|::validate_no_nested_capture_entries(@pool[..], @req[..], 3u64), p_main, source_path);
+    check_overlap(|selection|::validate_no_nested_capture_entries_with_scratch(@pool[..], @req[..], 3u64, @mutable prefix_slots[..]), p_main, source_path);
 
     // Subtle ASCII-interleaving case for the O(N) monotonic prefix stack:
     // '-' (45) < '.' (46) < '/' (47) < '0' (48), so "a-b" and "a.c" sort between "a" and "a/d".
@@ -126,12 +127,16 @@ public machine test_source_capture_request_and_selected_table()
         },
         |selection|::CaptureEntry { path: span_a0, obligation: |selection|::OBLIGATION_REQUIRED }
     ];
-    require_true(|selection|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64) in |selection|::CaptureOverlap::Disjoint);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(@interleave_pool[..], @interleave_ok[..], 4u64, @mutable prefix_slots[..]) in |selection|::CaptureOverlap::Disjoint);
     interleave_ok[3u64] = |selection|::CaptureEntry {
         path: span_a_slash_d,
         obligation: |selection|::OBLIGATION_REQUIRED
     };
-    check_overlap(|selection|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64), span_a_slash_d, span_a);
+    check_overlap(
+        |selection|::validate_no_nested_capture_entries_with_scratch(@interleave_pool[..], @interleave_ok[..], 4u64, @mutable prefix_slots[..]),
+        span_a_slash_d,
+        span_a
+    );
 
     // Open-addressed FNV-1a SelectedPathTable with row and path-byte budgets (3 rows, 15 path bytes).
     mutable rows: [|selection|::PathSpan; 4] = [p_root, p_root, p_root, p_root];
@@ -290,16 +295,16 @@ public machine test_capture_overlap_after_prefix_stack_fills()
     satisfies SourceSelectionTests::run
     crashes? Trap
 {
-    // 33 sorted prefixes ending below '/' force the last parent off the
-    // fixed stack. The child has its own copy of that parent's spelling.
+    mutable prefix_slots: [u64; 34];
+    // The child repeats the spelling of the 33rd sorted prefix.
     let pool: @[u8] = "a--------------------------------a--------------------------------/d";
     mutable entries: [|selection|::CaptureEntry; 34];
     prefixes(@mutable entries, 0);
     let child: |selection|::PathSpan = |selection|::PathSpan { start: 33, len: 35 };
     entries[33] = |selection|::CaptureEntry { path: child, obligation: |selection|::OBLIGATION_OPTIONAL };
-    require_true(|selection|::validate_no_nested_capture_entries(pool, @entries[..], 33) in |selection|::CaptureOverlap::Disjoint);
-    check_overlap(|selection|::validate_no_nested_capture_entries(pool, @entries[..], 34), child, entries[32].path);
-    require_true(|selection|::validate_no_nested_capture_entries("", @entries[..], 1) in |selection|::CaptureOverlap::Invalid);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 33, @mutable prefix_slots[..]) in |selection|::CaptureOverlap::Disjoint);
+    check_overlap(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 34, @mutable prefix_slots[..]), child, entries[32].path);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch("", @entries[..], 1, @mutable prefix_slots[..]) in |selection|::CaptureOverlap::Invalid);
 
     machine prefixes(
         rows: @mutable [|selection|::CaptureEntry; 34],
@@ -337,17 +342,7 @@ public machine test_capture_overlap_unbounded_with_scratch()
     require_true(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 40u64, @mutable wide_stack[..]) in |selection|::CaptureOverlap::Disjoint);
     check_overlap(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable wide_stack[..]), child, entries[39u64].path);
 
-    // Undersized (4-slot and 0-slot) caller stacks fall back cleanly and still report exact nesting.
-    mutable small_stack: [u64; 4];
-    fill_dirty_stack(@mutable small_stack[..], 0u64, 4u64);
-    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 40u64, @mutable small_stack[..]) in |selection|::CaptureOverlap::Disjoint);
-    check_overlap(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable small_stack[..]), child, entries[39u64].path);
-    check_overlap(
-        |selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable small_stack[0u64..0u64]),
-        child,
-        entries[39u64].path
-    );
-
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable wide_stack[..4u64]) in |selection|::CaptureOverlap::Invalid);
     // Invalid span still fails closed.
     require_true(|selection|::validate_no_nested_capture_entries_with_scratch("", @entries[..], 1u64, @mutable wide_stack[..]) in |selection|::CaptureOverlap::Invalid);
 
@@ -393,6 +388,7 @@ public machine test_fail_closed_selection_hardening()
     satisfies SourceSelectionTests::run
     crashes? Trap
 {
+    mutable prefix_slots: [u64; 34];
     // 1. Valid 4-byte UTF-8 (U+1F600) accepted; overlong (F0 8F BF BF) and >U+10FFFF (F4 90 80 80) rejected.
     let utf8_4b_ok: [u8; 6] = [97u8, 47u8, 240u8, 159u8, 152u8, 128u8];
     let utf8_4b_overlong: [u8; 4] = [240u8, 143u8, 191u8, 191u8];
@@ -412,7 +408,7 @@ public machine test_fail_closed_selection_hardening()
             obligation: |selection|::OBLIGATION_REQUIRED
         }
     ];
-    require_true(|selection|::validate_no_nested_capture_entries(@pool[..], @unsorted_entries[..], 2u64) in |selection|::CaptureOverlap::Invalid);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(@pool[..], @unsorted_entries[..], 2u64, @mutable prefix_slots[..]) in |selection|::CaptureOverlap::Invalid);
 
     let dup_entries: [|selection|::CaptureEntry; 2] = [
         |selection|::CaptureEntry {
@@ -424,10 +420,10 @@ public machine test_fail_closed_selection_hardening()
             obligation: |selection|::OBLIGATION_OPTIONAL
         }
     ];
-    require_true(|selection|::validate_no_nested_capture_entries(@pool[..], @dup_entries[..], 2u64) in |selection|::CaptureOverlap::Invalid);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(@pool[..], @dup_entries[..], 2u64, @mutable prefix_slots[..]) in |selection|::CaptureOverlap::Invalid);
 
     let bad_ob_entries: [|selection|::CaptureEntry; 1] = [|selection|::CaptureEntry { path: source_path, obligation: 2u8 }];
-    require_true(|selection|::validate_no_nested_capture_entries(@pool[..], @bad_ob_entries[..], 1u64) in |selection|::CaptureOverlap::Invalid);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(@pool[..], @bad_ob_entries[..], 1u64, @mutable prefix_slots[..]) in |selection|::CaptureOverlap::Invalid);
 
     // 3. register_capture_entry rejects invalid obligation and unsorted existing table without mutating entries.
     mutable request_buffer: [|selection|::CaptureEntry; 3] = [

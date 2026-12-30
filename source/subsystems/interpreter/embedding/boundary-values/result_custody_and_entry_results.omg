@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Ported from:
 //   - source-rust/subsystems/interpreter/embedding/boundary_values/result_custody.rs
 //   - source-rust/subsystems/interpreter/embedding/boundary_values/entry_results.rs
@@ -479,31 +481,6 @@ machine measure_byte_binding_rows_single_pass_loop(
     outcome
 }
 
-machine prior_byte_row_has_backing(
-    rows: @[ByteBindingRow],
-    stop_index: u64,
-    check_index: u64,
-    backing_identity: u64
-) -> bool8
-    requires stop_index <= rows.length
-    requires check_index <= stop_index
-    terminates by stop_index - check_index
-{
-    let outcome: bool8 = match check_index < stop_index {
-        false -> false,
-        true -> {
-            let prior: ByteBindingRow = rows[check_index];
-            match prior.has_retained_backing && prior.backing_identity == backing_identity {
-                true -> true,
-                false -> prior_byte_row_has_backing(rows, stop_index, check_index + 1u64, backing_identity)
-            }
-        }
-    };
-    outcome
-}
-
-// <= 4 KiB inline fast path (2048 x u16 = 4,096 B == 4 KiB);
-// larger inputs fall back directly to the unbounded exact scan loops.
 const CUSTODY_HASH_SLOTS: u64 = 2048u64;
 const CUSTODY_HASH_MASK: u64 = 2047u64;
 const CUSTODY_HASH_LIMIT: u64 = 1024u64;
@@ -523,36 +500,41 @@ machine custody_hash_u64(
     (mixed ^ (mixed >> 16u64)) & CUSTODY_HASH_MASK
 }
 
-machine backing_slot_insert_if_new(
+machine identity_hash(
+    key: u64
+) -> u64
+    reaches none
+{
+    let mixed: u64 = (key ^ (key >> 30u64)) *% 0xbf58476d1ce4e5b9u64;
+    let folded: u64 = (mixed ^ (mixed >> 27u64)) *% 0x94d049bb133111ebu64;
+    folded ^ (folded >> 31u64)
+}
+
+machine backing_seen(
     rows: @[ByteBindingRow],
-    seen_slots: @mutable [u16],
+    seen_slots: @mutable [u64],
     entry_index: u64,
     backing_identity: u64,
     slot_position: u64,
     step: u64
 ) -> bool8
-    requires entry_index < rows.length
-        && entry_index < CUSTODY_HASH_LIMIT
-        && seen_slots.length >= CUSTODY_HASH_SLOTS
-        && slot_position < CUSTODY_HASH_SLOTS
-        && step <= CUSTODY_HASH_SLOTS
-    terminates by CUSTODY_HASH_SLOTS - step
+    requires entry_index < rows.length && seen_slots.length > 0u64 && slot_position < seen_slots.length && step <= seen_slots.length
+    terminates by seen_slots.length - step
 {
-    let outcome: bool8 = match step == CUSTODY_HASH_SLOTS {
+    let outcome: bool8 = match step == seen_slots.length {
         true -> false,
         false -> {
-            let encoded: u64 = seen_slots[slot_position] as u64;
+            let encoded: u64 = seen_slots[slot_position];
             match encoded == 0u64 {
                 true -> {
-                    seen_slots[slot_position] = (entry_index + 1u64) as u16;
+                    seen_slots[slot_position] = (entry_index + 1u64);
                     false
                 },
                 false -> {
                     let stored: u64 = encoded - 1u64;
                     match stored < entry_index && rows[stored].has_retained_backing && rows[stored].backing_identity == backing_identity {
                         true -> true,
-                        false ->
-                            backing_slot_insert_if_new(rows, seen_slots, entry_index, backing_identity, (slot_position + 1u64) & CUSTODY_HASH_MASK, step + 1u64)
+                        false -> backing_seen(rows, seen_slots, entry_index, backing_identity, (slot_position + 1u64) % seen_slots.length, step + 1u64)
                     }
                 }
             }
@@ -570,13 +552,13 @@ machine preflight_byte_binding_rows_indexed_loop(
     available_slots: u64,
     added_backings: u64,
     running_payload_bytes: u64,
-    seen_slots: @mutable [u16]
+    seen_slots: @mutable [u64]
 ) -> u8
-    requires row_count <= rows.length && row_count <= CUSTODY_HASH_LIMIT
+    requires row_count <= rows.length
     requires row_index <= row_count
     requires initial_backing_count <= sorted_backings.length
     requires added_backings <= available_slots
-    requires seen_slots.length >= CUSTODY_HASH_SLOTS
+    requires seen_slots.length > 0u64
     terminates by row_count - row_index
 {
     let outcome: u8 = match row_index < row_count {
@@ -600,7 +582,10 @@ machine preflight_byte_binding_rows_indexed_loop(
                     let probe: SortedSetProbe = probe_sorted_u64_for_insert(sorted_backings, initial_backing_count, row.backing_identity);
                     let seen_before: bool8 = match probe.found {
                         true -> true,
-                        false -> backing_slot_insert_if_new(rows, seen_slots, row_index, row.backing_identity, custody_hash_u64(row.backing_identity), 0u64)
+                        false -> {
+                            let slot: u64 = identity_hash(row.backing_identity) % seen_slots.length;
+                            backing_seen(rows, seen_slots, row_index, row.backing_identity, slot, 0u64)
+                        }
                     };
                     match seen_before {
                         true ->
@@ -645,7 +630,7 @@ machine preflight_byte_binding_rows_indexed_loop(
     outcome
 }
 
-machine preflight_byte_binding_rows_dispatch(
+machine preflight_byte_binding_rows(
     rows: @[ByteBindingRow],
     row_count: u64,
     sorted_backings: @[u64],
@@ -655,99 +640,35 @@ machine preflight_byte_binding_rows_dispatch(
 ) -> u8
     requires row_count <= rows.length
     requires initial_backing_count <= sorted_backings.length
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u8 = match row_count > CUSTODY_HASH_THRESHOLD && row_count <= CUSTODY_HASH_LIMIT {
-        true -> {
-            mutable seen_slots: [u16; CUSTODY_HASH_SLOTS];
-            preflight_byte_binding_rows_indexed_loop(
-                rows,
-                row_count,
-                0u64,
-                sorted_backings,
-                initial_backing_count,
-                available_slots,
-                0u64,
-                running_payload_bytes,
-                @mutable seen_slots[..]
-            )
-        },
-        false -> preflight_byte_binding_rows_loop(rows, row_count, 0u64, sorted_backings, initial_backing_count, available_slots, 0u64, running_payload_bytes)
-    };
-    outcome
-}
-
-machine preflight_byte_binding_rows_loop(
-    rows: @[ByteBindingRow],
-    row_count: u64,
-    row_index: u64,
-    sorted_backings: @[u64],
-    initial_backing_count: u64,
-    available_slots: u64,
-    added_backings: u64,
-    running_payload_bytes: u64
-) -> u8
-    requires row_count <= rows.length
-    requires row_index <= row_count
-    requires initial_backing_count <= sorted_backings.length
-    requires added_backings <= available_slots
-    terminates by row_count - row_index
-{
-    let outcome: u8 = match row_index < row_count {
-        false -> CUSTODY_STATUS_OK,
-        true -> {
-            let row: ByteBindingRow = rows[row_index];
-            match !row.has_retained_backing {
-                true ->
-                    preflight_byte_binding_rows_loop(
-                        rows,
-                        row_count,
-                        row_index + 1u64,
-                        sorted_backings,
-                        initial_backing_count,
-                        available_slots,
-                        added_backings,
-                        running_payload_bytes
-                    ),
-                false -> {
-                    let probe: SortedSetProbe = probe_sorted_u64_for_insert(sorted_backings, initial_backing_count, row.backing_identity);
-                    let already_seen: bool8 = probe.found || prior_byte_row_has_backing(rows, row_index, 0u64, row.backing_identity);
-                    match already_seen {
+    let outcome: u8 = match row_count > 9223372036854775807u64 {
+        true -> CUSTODY_STATUS_CAPACITY_EXHAUSTED,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(row_count * 2u64 + 1u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> CUSTODY_STATUS_CAPACITY_EXHAUSTED,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable owned: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                    let slots: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable owned);
+                    let checked: u8 = match slots.length > row_count {
                         true ->
-                            preflight_byte_binding_rows_loop(
+                            preflight_byte_binding_rows_indexed_loop(
                                 rows,
                                 row_count,
-                                row_index + 1u64,
+                                0u64,
                                 sorted_backings,
                                 initial_backing_count,
                                 available_slots,
-                                added_backings,
-                                running_payload_bytes
+                                0u64,
+                                running_payload_bytes,
+                                slots
                             ),
-                        false ->
-                            match added_backings < available_slots {
-                                false -> CUSTODY_STATUS_CAPACITY_EXHAUSTED,
-                                true -> {
-                                    let remaining_bytes: u64 = 18446744073709551615u64 - running_payload_bytes;
-                                    match row.retained_payload_bytes > remaining_bytes {
-                                        true -> CUSTODY_STATUS_COUNTER_OVERFLOW,
-                                        false ->
-                                            preflight_byte_binding_rows_loop(
-                                                rows,
-                                                row_count,
-                                                row_index + 1u64,
-                                                sorted_backings,
-                                                initial_backing_count,
-                                                available_slots,
-                                                added_backings + 1u64,
-                                                running_payload_bytes + row.retained_payload_bytes
-                                            )
-                                    }
-                                }
-                            }
-                    }
+                        false -> CUSTODY_STATUS_CAPACITY_EXHAUSTED
+                    };
+                    |dynamic_buffer|::release::<u64>(move owned);
+                    checked
                 }
             }
-        }
     };
     outcome
 }
@@ -759,6 +680,7 @@ public machine measure_byte_binding_rows_single_pass(
     sorted_backings: @mutable [u64]
 ) -> CustodyTotals
     requires row_count <= rows.length
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: CustodyTotals = match totals.status != CUSTODY_STATUS_OK {
         true -> totals,
@@ -775,7 +697,7 @@ public machine measure_byte_binding_rows_single_pass(
                     },
                 false -> {
                     let available_slots: u64 = sorted_backings.length - totals.backing_count;
-                    let backing_preflight: u8 = preflight_byte_binding_rows_dispatch(
+                    let backing_preflight: u8 = preflight_byte_binding_rows(
                         rows,
                         row_count,
                         @sorted_backings[..],

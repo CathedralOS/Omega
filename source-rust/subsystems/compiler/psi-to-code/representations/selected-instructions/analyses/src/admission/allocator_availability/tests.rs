@@ -58,3 +58,37 @@ fn x18_is_allocatable_only_on_linux_arm64() {
         }
     }
 }
+
+#[test]
+fn availability_indexes_reordered_rows_and_missing_classes() {
+    let target = NativeTarget::linux_arm64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let all = materialize_allocator_availability(
+        environment.identity(),
+        target,
+        environment.physical(),
+        environment.constraints(),
+        environment.reservations(),
+        &environment.allocation_constraint_keys(),
+        AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
+    )
+    .unwrap();
+    let mut plan = all.plan.clone();
+    plan.classes.reverse();
+    let missing = plan.classes.remove(1).class;
+    let mut receipt = all.receipt;
+    receipt.identity = register_homes::allocator_availability_identity(&plan);
+    let reordered = super::ValidatedAllocatorAvailability::from_plan(
+        plan,
+        receipt,
+        environment.physical(),
+        environment.reservations(),
+    );
+    assert_eq!(reordered.unconstrained_views(missing), None);
+    for row in &reordered.plan.classes {
+        assert_eq!(
+            reordered.unconstrained_views(row.class),
+            all.unconstrained_views(row.class)
+        );
+    }
+}

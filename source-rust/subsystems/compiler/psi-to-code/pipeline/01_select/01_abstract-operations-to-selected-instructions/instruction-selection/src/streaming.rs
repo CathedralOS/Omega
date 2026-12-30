@@ -7,7 +7,7 @@
 //   2. Scan legalized call edges and range evidence. Select only feature
 //      and codec seeds, plus the callers or callees required by their proofs.
 //   3. `take_wave_sources` + `select_wave_function`: streams each function in
-//      a wave directly into Stage 05 and drops its `LegalizedScalarFunction`
+//      a wave directly into Stage 05 and drops its `LegalizedSlab`
 //      before returning.
 
 use std::sync::Arc;
@@ -25,8 +25,6 @@ use crate::instruction_selection::selection::construction::{
 use crate::instruction_selection::selection::foreign_scalar_backings::{
     BackingAnalysis, BackingProof, ForeignScalarBackings, ForeignScalarBackingsIndex,
 };
-use crate::instruction_selection::selection::identity;
-use crate::instruction_selection::selection::model::SelectedInstructionValidationReceipt;
 use crate::instruction_selection::selection::scalar_graph::{
     self, ContractDeferral, SelectionContext, WideFeatures,
 };
@@ -34,10 +32,7 @@ use crate::instruction_selection::selection::view_descriptor_loads::CleanupScrat
 use crate::selected::{OptimizedSelectionPipelineError, selection_custody_core};
 use legalized_operations::function_ranges::{FunctionRanges, instruction_ranges};
 use legalized_operations::native_geometry::FrozenNativeGeometries as NativeGeometries;
-use legalized_operations::{
-    LegalizedOperationPlan, LegalizedScalarFunction, LegalizedSlab, PreparationReceipt,
-    PreparedExecutionPlan,
-};
+use legalized_operations::{LegalizedOperationPlan, LegalizedSlab, PreparedExecutionPlan};
 use optimization_core::{Optimization, OptimizationSelections, OptimizationWorkBudget};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instruction_analyses::feature_availability::{
@@ -47,6 +42,7 @@ use selected_instructions::{
     SelectedCallSummary, SelectedFunction, SelectedInstruction, SelectedProgramContracts,
     SelectedValueRanges, StagedOptimizedCustodyCore,
 };
+
 use semantic_vocabulary::MachineId;
 
 #[derive(Clone, Copy)]
@@ -69,13 +65,6 @@ struct BoundSelectionFlags {
     has_crypto_rounds: bool,
 }
 
-enum RetainedSlabStorage {
-    /// Borrows `plan.scalar_slabs()[sorted_indices[i]]` directly without copying.
-    PlanSlabs(Vec<usize>),
-    /// Built once in canonical `MachineId` order when an audit replay plan had already materialized `scalar_functions`.
-    Built(Box<[LegalizedSlab]>),
-}
-
 enum SelectionPlanStorage {
     Owned {
         plan: LegalizedOperationPlan,
@@ -83,7 +72,7 @@ enum SelectionPlanStorage {
     },
     Retained {
         plan: Arc<PreparedExecutionPlan>,
-        slabs: RetainedSlabStorage,
+        slabs: Vec<usize>,
     },
 }
 
@@ -107,14 +96,14 @@ impl WaveSources {
 }
 
 /// Owned or retained function source handed to one wave worker.
-/// Dropping `WaveFunctionSource::Owned` releases the `LegalizedScalarFunction` immediately.
+/// Dropping `WaveFunctionSource::Owned` releases the `LegalizedSlab` immediately.
 pub enum WaveFunctionSource {
     Owned(LegalizedSlab),
     Retained(usize), // Canonical sorted index into `PreparedSelectionSession`.
 }
 
 /// Lightweight Pass-0 prescan facts extracted directly from
-/// `LegalizedScalarFunction` without running Stage 04 instruction selection.
+/// `LegalizedSlab` without running Stage 04 instruction selection.
 /// Direct callees are packed in a flat CSR array (`direct_callee_offsets` +
 /// `direct_callee_items`) to avoid per-function heap allocations.
 pub struct SparsePass0Prescan {
@@ -179,12 +168,15 @@ pub struct SelectionWorkerScratch<'session> {
     instructions: Vec<SelectedInstruction>,
 }
 
-pub struct PreparedSelectionSession {
-    storage: SelectionPlanStorage,
-    receipt: PreparationReceipt,
+pub struct SelectionPublication {
     semantic: target_vocabulary::publication::SemanticEmissionFacts,
     private_references: Vec<function_identity::MachineFunctionIdentity>,
     installations: Arc<installation_admission::PlannedInstallationResources>,
+}
+
+pub struct PreparedSelectionSession<Publication = SelectionPublication> {
+    storage: SelectionPlanStorage,
+    publication: Publication,
     installation_facts: Arc<crate::input::BoundInstallations>,
     crypto_rounds: Vec<(MachineId, terminal_psi::CheckedCryptoRound)>,
     register_environment: ValidatedTargetRegisterEnvironment,
@@ -192,7 +184,6 @@ pub struct PreparedSelectionSession {
     budget_per_pass: OptimizationWorkBudget,
     flags: BoundSelectionFlags,
     custody: StagedOptimizedCustodyCore,
-    selection_receipt: SelectedInstructionValidationReceipt,
     call_key_index: CallKeyIndex,
     target_facts: scalar_graph::TargetSelectionFacts,
     layouts: NativeGeometries,
@@ -213,10 +204,20 @@ pub struct PreparedSelectionSession {
     local_wide_features: Vec<Option<Vec<target::X86FeatureSet>>>, // Some(empty) means only the entry contributes.
 }
 
-impl PreparedSelectionSession {
-    pub fn prepare<Workers: FunctionRanges>(
-        input: SelectionInput,
-    ) -> Result<Self, OptimizedSelectionPipelineError> {
+/// Inputs admitted for selection. Only a lowered body carries authority
+/// to publish emission facts after the final wave.
+pub struct SelectionPreparation<Publication> {
+    pub(crate) program: legalized_operations::PreparedInstructionSelection,
+    pub(crate) installation_facts: Arc<crate::input::BoundInstallations>,
+    pub(crate) features: target::X86FeatureSet,
+    pub(crate) permits_vectors: bool,
+    pub(crate) crypto_rounds: Vec<(MachineId, terminal_psi::CheckedCryptoRound)>,
+    pub(crate) publication: Publication,
+}
+
+impl TryFrom<SelectionInput> for SelectionPreparation<SelectionPublication> {
+    type Error = OptimizedSelectionPipelineError;
+    fn try_from(input: SelectionInput) -> Result<Self, Self::Error> {
         let (program, semantic, private_references) = input.body.into_selection();
         let target_plan = program.plan.plan();
         if target_plan.psi != semantic.program.psi || target_plan.entry != semantic.program.entry {
@@ -232,8 +233,64 @@ impl PreparedSelectionSession {
         }
         .bind(&program.plan)
         .map_err(OptimizedSelectionPipelineError::Installation)?;
+        let features = semantic.admission.x86_features();
+        let permits_vectors = installations.permits_opportunistic_vector_registers();
+        let facts = Arc::clone(installations.facts());
+        let publication = SelectionPublication {
+            semantic,
+            private_references,
+            installations: Arc::new(installations),
+        };
+        let crypto_rounds =
+            if target_plan.target.architecture == target::Architecture::X86_64 && permits_vectors {
+                publication.semantic.admission.crypto_rounds().to_vec()
+            } else {
+                Vec::new()
+            };
+        Ok(Self {
+            program,
+            installation_facts: facts,
+            features,
+            permits_vectors,
+            publication,
+            crypto_rounds,
+        })
+    }
+}
+
+impl PreparedSelectionSession {
+    pub fn semantic(&self) -> &target_vocabulary::publication::SemanticEmissionFacts {
+        &self.publication.semantic
+    }
+
+    pub fn installations(&self) -> &Arc<installation_admission::PlannedInstallationResources> {
+        &self.publication.installations
+    }
+
+    pub fn into_body_facts(self) -> Arc<physical_program::NativeBodyFacts> {
+        let installations = Arc::unwrap_or_clone(self.publication.installations);
+        crate::issue_joined_body_facts(
+            self.publication.semantic,
+            self.publication.private_references,
+            installations,
+        )
+    }
+}
+
+impl<Publication: Sync> PreparedSelectionSession<Publication> {
+    pub fn prepare<Workers: FunctionRanges>(
+        input: impl TryInto<SelectionPreparation<Publication>, Error = OptimizedSelectionPipelineError>,
+    ) -> Result<Self, OptimizedSelectionPipelineError> {
+        let SelectionPreparation {
+            program,
+            installation_facts,
+            features,
+            permits_vectors,
+            publication,
+            mut crypto_rounds,
+        } = input.try_into()?;
         let register_environment =
-            register_environment::baseline_target_register_environment(target_plan.target)
+            register_environment::baseline_target_register_environment(program.plan.plan().target)
                 .map_err(OptimizedSelectionPipelineError::RegisterEnvironment)?;
         let legalized_operations::PreparedInstructionSelection {
             plan,
@@ -241,16 +298,17 @@ impl PreparedSelectionSession {
             selections,
             budget_per_pass,
         } = program;
-        let receipt = plan.receipt();
+        // Sorting and the installation prepass read headers before wave selection.
+        for (index, slab) in plan.scalar_slabs().iter().enumerate() {
+            if slab.checked_header().is_none() {
+                return Err(OptimizedSelectionPipelineError::Selection(
+                    scalar_graph::invalid_slab(index),
+                ));
+            }
+        }
         let (storage, can_defer_contracts) = match Arc::try_unwrap(plan) {
             Ok(prepared) => {
-                let (mut owned_plan, mut owned_functions) = prepared.into_streaming_parts();
-                if !owned_plan.scalar_functions.is_empty() {
-                    owned_functions = std::mem::take(&mut owned_plan.scalar_functions)
-                        .into_iter()
-                        .map(LegalizedSlab::take_function)
-                        .collect();
-                }
+                let (owned_plan, mut owned_functions) = prepared.into_streaming_parts();
                 if !owned_functions.is_sorted_by_key(|function| function.header().machine) {
                     owned_functions.sort_unstable_by_key(|function| function.header().machine);
                 }
@@ -264,31 +322,15 @@ impl PreparedSelectionSession {
                 )
             }
             Err(retained) => {
-                let slabs = if !retained.scalar_slabs().is_empty() {
-                    let raw = retained.scalar_slabs();
-                    let mut sorted_indices: Vec<usize> = (0..raw.len()).collect();
-                    if !raw.is_sorted_by_key(|slab| slab.header().machine) {
-                        sorted_indices.sort_unstable_by_key(|&index| raw[index].header().machine);
-                    }
-                    RetainedSlabStorage::PlanSlabs(sorted_indices)
-                } else {
-                    let scalar_functions = &retained.plan().scalar_functions;
-                    let mut sorted_indices: Vec<usize> = (0..scalar_functions.len()).collect();
-                    if !scalar_functions.is_sorted_by_key(|function| function.machine) {
-                        sorted_indices
-                            .sort_unstable_by_key(|&index| scalar_functions[index].machine);
-                    }
-                    let built = legalized_operations::function_ranges::ordered::<Workers, _, _>(
-                        sorted_indices.iter().copied(),
-                        |index| LegalizedSlab::from_function(&scalar_functions[index]),
-                    )
-                    .into_boxed_slice();
-                    RetainedSlabStorage::Built(built)
-                };
+                let raw = retained.scalar_slabs();
+                let mut sorted_indices: Vec<usize> = (0..raw.len()).collect();
+                if !raw.is_sorted_by_key(|slab| slab.header().machine) {
+                    sorted_indices.sort_unstable_by_key(|&index| raw[index].header().machine);
+                }
                 (
                     SelectionPlanStorage::Retained {
                         plan: retained,
-                        slabs,
+                        slabs: sorted_indices,
                     },
                     false,
                 )
@@ -323,7 +365,6 @@ impl PreparedSelectionSession {
         let target_scalar_cleanup = target_selections.contains(Optimization::TargetScalarCleanup);
         let (x86_deployment_features, vnni_encoding) =
             if target.target.architecture == target::Architecture::X86_64 {
-                let features = semantic.admission.x86_features();
                 let vnni = if features.contains(target::X86TargetFeature::Avx512vl)
                     && features.contains(target::X86TargetFeature::Avx512Vnni)
                 {
@@ -337,20 +378,17 @@ impl PreparedSelectionSession {
             } else {
                 (target::X86FeatureSet::EMPTY, None)
             };
-        let x86_wide_compare_exchange = semantic
-            .admission
-            .x86_features()
-            .contains(target::X86TargetFeature::CompareExchange16Bytes);
+        let x86_wide_compare_exchange =
+            features.contains(target::X86TargetFeature::CompareExchange16Bytes);
         let (allow_opportunistic_vector_registers, allow_vector128_copy) =
             crate::compute_vector_register_policy(
-                installations.permits_opportunistic_vector_registers(),
+                permits_vectors,
                 target.profile,
                 selections.contains(Optimization::SelectedPackedVectorPromotion),
             );
         let has_crypto_rounds = target.target.architecture == target::Architecture::X86_64
             && allow_opportunistic_vector_registers;
         let (x86_aes_ni, x86_sha_ni) = if has_crypto_rounds {
-            let features = semantic.admission.x86_features();
             (
                 features.contains(target::X86TargetFeature::AesNi),
                 features.contains(target::X86TargetFeature::ShaNi),
@@ -380,48 +418,29 @@ impl PreparedSelectionSession {
             has_crypto_rounds,
         };
 
-        let installation_facts = Arc::clone(installations.facts());
-        let crypto_rounds = if has_crypto_rounds {
-            semantic.admission.crypto_rounds().to_vec()
-        } else {
-            Vec::new()
-        };
-        let installations = Arc::new(installations);
-        let bound = build_bound_plan(target, receipt, &installation_facts, &crypto_rounds, flags)?;
+        if !has_crypto_rounds {
+            crypto_rounds.clear();
+        }
+        let bound = build_bound_plan(target, &installation_facts, &crypto_rounds, flags)?;
         let custody =
             selection_custody_core(&selections, budget_per_pass, &register_environment, &bound);
-        let selection_receipt = identity::receipt(&bound);
 
         let slabs: Vec<&LegalizedSlab> = match &storage {
             SelectionPlanStorage::Owned { functions, .. } => functions
                 .iter()
                 .map(|slot| slot.as_ref().expect("freshly owned body"))
                 .collect(),
-            SelectionPlanStorage::Retained { plan, slabs, .. } => match slabs {
-                RetainedSlabStorage::PlanSlabs(sorted_indices) => {
-                    let raw = plan.scalar_slabs();
-                    sorted_indices.iter().map(|&index| &raw[index]).collect()
-                }
-                RetainedSlabStorage::Built(built) => built.iter().collect(),
-            },
+            SelectionPlanStorage::Retained { plan, slabs, .. } => slabs
+                .iter()
+                .map(|&index| &plan.scalar_slabs()[index])
+                .collect(),
         };
-        let function_refs: Vec<&LegalizedScalarFunction> = slabs
-            .iter()
-            .enumerate()
-            .map(|(index, slab)| {
-                slab.checked_header().ok_or_else(|| {
-                    OptimizedSelectionPipelineError::Selection(scalar_graph::invalid_slab(index))
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        let ordered_machines: Vec<MachineId> = function_refs
-            .iter()
-            .map(|function| function.machine)
-            .collect();
-
+        let ordered_machines: Vec<MachineId> =
+            slabs.iter().map(|slab| slab.header().machine).collect();
         let operation_counts: Box<[usize]> = slabs.iter().map(|body| body.ops.len()).collect();
         let mut unique_catalog_pairs = Vec::new();
-        for source in &function_refs {
+        for slab in &slabs {
+            let source = slab.header();
             let entry = source.native_layout_inputs();
             let key = (
                 entry.0.as_ptr() as usize,
@@ -461,11 +480,9 @@ impl PreparedSelectionSession {
             .map_err(|_| {
                 OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
             })?;
-        let streaming_facts =
-            scan_plan_streaming_facts_in::<Workers>(&bound, &function_refs, &slabs);
+        let streaming_facts = scan_plan_streaming_facts_in::<Workers>(&bound, &slabs);
         let backings_index = ForeignScalarBackingsIndex::new_in::<Workers>(
             target,
-            function_refs.clone(),
             &slabs,
             bound.callable_invocations(),
             &streaming_facts.external_entries,
@@ -532,12 +549,7 @@ impl PreparedSelectionSession {
         let (caller_updates, indices) = if expected_caller_sites.is_empty() {
             (CallerRangeUpdates::default(), Vec::new())
         } else {
-            caller_ranges::from_legalized::<Workers>(
-                &expected_caller_sites,
-                &function_refs,
-                &slabs,
-                &bound,
-            )
+            caller_ranges::from_legalized::<Workers>(&expected_caller_sites, &slabs, &bound)
         };
         let defer_loops = streaming_facts.dispatch
             && bound.allow_auto_vectorize
@@ -574,10 +586,7 @@ impl PreparedSelectionSession {
 
         let mut session = Self {
             storage,
-            receipt,
-            semantic,
-            private_references,
-            installations,
+            publication,
             installation_facts,
             crypto_rounds,
             register_environment,
@@ -585,7 +594,6 @@ impl PreparedSelectionSession {
             budget_per_pass,
             flags,
             custody,
-            selection_receipt,
             call_key_index,
             target_facts,
             layouts,
@@ -665,20 +673,7 @@ impl PreparedSelectionSession {
     }
 
     pub fn optimization_unit(&self) -> optimization_core::OptimizationUnitIdentity {
-        self.selection_receipt.optimization_unit()
-    }
-
-    pub fn semantic(&self) -> &target_vocabulary::publication::SemanticEmissionFacts {
-        &self.semantic
-    }
-
-    pub fn installations(&self) -> &Arc<installation_admission::PlannedInstallationResources> {
-        &self.installations
-    }
-
-    pub fn into_body_facts(self) -> Arc<physical_program::NativeBodyFacts> {
-        let installations = Arc::unwrap_or_clone(self.installations);
-        crate::issue_joined_body_facts(self.semantic, self.private_references, installations)
+        self.plan().optimization_unit
     }
 
     pub fn register_environment(&self) -> &ValidatedTargetRegisterEnvironment {
@@ -785,7 +780,6 @@ impl PreparedSelectionSession {
     fn bound_plan(&self) -> BoundExecutionPlan<'_> {
         build_bound_plan(
             self.plan(),
-            self.receipt,
             &self.installation_facts,
             &self.crypto_rounds,
             self.flags,
@@ -798,12 +792,9 @@ impl PreparedSelectionSession {
             SelectionPlanStorage::Owned { functions, .. } => functions[index]
                 .as_ref()
                 .expect("body available before waves"),
-            SelectionPlanStorage::Retained { plan, slabs, .. } => match slabs {
-                RetainedSlabStorage::PlanSlabs(sorted_indices) => {
-                    &plan.scalar_slabs()[sorted_indices[index]]
-                }
-                RetainedSlabStorage::Built(built) => &built[index],
-            },
+            SelectionPlanStorage::Retained { plan, slabs, .. } => {
+                &plan.scalar_slabs()[slabs[index]]
+            }
         }
     }
 
@@ -1444,12 +1435,11 @@ impl PreparedSelectionSession {
 
 fn build_bound_plan<'input>(
     plan: &'input LegalizedOperationPlan,
-    receipt: PreparationReceipt,
     installation_facts: &'input crate::input::BoundInstallations,
     crypto_rounds: &'input [(MachineId, terminal_psi::CheckedCryptoRound)],
     flags: BoundSelectionFlags,
 ) -> Result<BoundExecutionPlan<'input>, OptimizedSelectionPipelineError> {
-    let mut bound = BoundExecutionPlan::bind(plan, receipt, installation_facts)
+    let mut bound = BoundExecutionPlan::bind(plan, installation_facts)
         .map_err(OptimizedSelectionPipelineError::Binding)?;
     bound.remainder_mask = flags.remainder_mask;
     bound.signed_power_of_two_remainder = flags.signed_power_of_two_remainder;
@@ -1743,7 +1733,7 @@ fn prescan_one_legalized_function(
             let geometry = &geometry_storage;
             geometry_opt = Some(geometry);
             if check_encoded_scalar {
-                native_fn_opt = Some(NativeFunction::new(source, geometry));
+                native_fn_opt = Some(NativeFunction::new(slab, geometry));
             }
         } else {
             if check_encoded_scalar {
@@ -2216,7 +2206,7 @@ mod pass0_prescan_tests {
     use super::*;
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedCallUnitParameter, LegalizedScalarBlock, LegalizedScalarInstruction,
+        LegalizedCallUnitParameter, LegalizedScalarInstruction,
         LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn, LegalizedScalarReturnValue,
         LegalizedScalarTerminator, LegalizedStructuralContract,
     };
@@ -2232,7 +2222,7 @@ mod pass0_prescan_tests {
     fn make_structural_function(
         place_byte_size: u32,
         instructions: Vec<LegalizedScalarInstruction>,
-    ) -> LegalizedScalarFunction {
+    ) -> crate::test_support::fixtures::FunctionFixture {
         let place = PlaceId::new(1).unwrap();
         let ty_id = StructuralTypeId::new(1).unwrap();
         let shape = ValueShape {
@@ -2249,7 +2239,7 @@ mod pass0_prescan_tests {
         )
         .unwrap();
         let entry_block = BlockId::new(1).unwrap();
-        LegalizedScalarFunction {
+        crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -2288,7 +2278,7 @@ mod pass0_prescan_tests {
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
             entry_block,
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: entry_block,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
@@ -2308,7 +2298,7 @@ mod pass0_prescan_tests {
     }
 
     #[test]
-    fn slab_selection_matches_materialized_cfg_across_workers() {
+    fn slab_selection_is_deterministic_across_workers() {
         use legalized_operations::{LegalizedScalarSuccessor, LegalizedValueDefinition};
         use operation_evidence::provenance::ValueDefinitionSite;
         use semantic_vocabulary::{
@@ -2407,7 +2397,7 @@ mod pass0_prescan_tests {
             },
         ));
         function.blocks.push(exit);
-        let slab = LegalizedSlab::take_function(function);
+        let slab = crate::test_support::fixture_slab(function);
         let plan = LegalizedOperationPlan {
             psi: roots.psi,
             optimization_unit: roots.optimization_unit,
@@ -2416,7 +2406,7 @@ mod pass0_prescan_tests {
             entry,
             execution: Some(execution),
             profile: None,
-            scalar_functions: vec![],
+            scalar_slabs: vec![slab],
             invariant_scalar_parameters: Default::default(),
             installation_operations: vec![],
             function_abis: Arc::from([]),
@@ -2431,13 +2421,11 @@ mod pass0_prescan_tests {
             optimization_core::OptimizationValidatorIdentity::from_canonical_bytes(
                 b"slab selection",
             ),
-            vec![slab],
         )
         .unwrap();
         let slab = &prepared.scalar_slabs()[0];
         let installations = crate::input::BoundInstallations::empty(roots.psi);
-        let input =
-            BoundExecutionPlan::bind(prepared.plan(), prepared.receipt(), &installations).unwrap();
+        let input = BoundExecutionPlan::bind(prepared.plan(), &installations).unwrap();
         let environment =
             register_environment::baseline_target_register_environment(target).unwrap();
         let constraints = environment.selected_keys_ref();
@@ -2466,19 +2454,6 @@ mod pass0_prescan_tests {
                 float_reg_keys: None,
             },
         };
-        let reference = slab.clone().into_function();
-        let geometry =
-            legalized_operations::native_geometry::NativeGeometry::new(&[], target).unwrap();
-        let expected = scalar_graph::build(
-            0,
-            &reference,
-            &geometry,
-            context,
-            &mut CleanupScratch::new(),
-            &mut Vec::new(),
-        )
-        .unwrap()
-        .function;
         let layouts = NativeGeometries::new(
             std::iter::once(slab.header().native_layout_inputs()),
             target,
@@ -2496,6 +2471,7 @@ mod pass0_prescan_tests {
             )
             .map(|bundle| bundle.function)
         };
+        let expected = select(slab).unwrap();
         for workers in [1, 4, 16] {
             std::thread::scope(|scope| {
                 let jobs: Vec<_> = (0..workers).map(|_| scope.spawn(|| select(slab))).collect();
@@ -2508,8 +2484,24 @@ mod pass0_prescan_tests {
         bad_block.block_ranges[0].end = u32::MAX;
         let mut bad_operand = slab.clone();
         bad_operand.ops[1].args_start = u32::MAX;
-        for bad in [bad_block, bad_operand] {
+        for bad in [bad_block, bad_operand, LegalizedSlab::default()] {
             assert_eq!(select(&bad).unwrap_err(), scalar_graph::invalid_slab(0));
+            // A missing header must fail before the session sorts the roster.
+            let mut malformed = prepared.plan().clone();
+            malformed.scalar_slabs[0] = bad;
+            malformed.scalar_slabs.push(slab.clone());
+            let malformed =
+                PreparedExecutionPlan::seal_with_slabs(malformed, prepared.receipt().validator())
+                    .unwrap();
+            let result = PreparedSelectionSession::prepare::<crate::test_support::SingleRange>(
+                crate::test_support::FixtureInput(
+                    malformed,
+                    crate::input::BoundInstallations::empty(roots.psi),
+                ),
+            );
+            assert!(
+                matches!(result, Err(OptimizedSelectionPipelineError::Selection(error)) if error == scalar_graph::invalid_slab(0))
+            );
         }
     }
 
@@ -2535,7 +2527,7 @@ mod pass0_prescan_tests {
         };
         let probe_fn = make_structural_function(16, vec![probe_inst]);
         let ordered = [MachineId::new(1).unwrap()];
-        let run = |source: &LegalizedScalarFunction| {
+        let run = |source: &crate::test_support::fixtures::FunctionFixture| {
             let catalogs = vec![
                 source
                     .structural
@@ -2547,7 +2539,7 @@ mod pass0_prescan_tests {
                     .unwrap();
             let mut visited = Vec::new();
             let mut stack = Vec::new();
-            let slab = LegalizedSlab::from_function(source);
+            let slab = crate::test_support::fixture_slab(source.clone());
             prescan_one_legalized_function(
                 &slab,
                 true,

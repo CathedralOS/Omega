@@ -75,6 +75,7 @@ public const OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 117u8;
 public const OP_MOVE_STRUCTURAL_VALUE: u8 = 124u8;
 public const OP_DECOMPOSE_STRUCTURAL_VALUE: u8 = 140u8;
 public const OP_STORAGE_ADDRESS: u8 = 123u8;
+public const OP_READ_SCALAR_APPLICATION: u8 = 132u8;
 public const OP_STORAGE_ALIGNMENT: u8 = 141u8;
 public const OP_FIXED_ARRAY_LENGTH: u8 = 147u8;
 public const OP_BYTE_SEQUENCE_READ: u8 = 151u8;
@@ -2631,6 +2632,34 @@ public machine encode_byte_sequence_write(
         destination.access != |tags|::ACCESS_MUTABLE_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> encode_measured_access(writer, buffer, OP_BYTE_SEQUENCE_WRITE, destination, index, value, length, obligation)
     }
+}
+
+// Encodes `OperationKind::ReadScalarApplication` (tag 132): `application: Id`.
+public machine encode_read_scalar_application(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    application: u64
+) -> u8 {
+    let outcome: u8 = match {
+        application == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        !has_capacity(writer.offset, buffer.length, 9u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let tag_write_status: u8 = |wire|::write_u8(@mutable cursor, buffer, OP_READ_SCALAR_APPLICATION);
+            let application_write_status: u8 = match tag_write_status == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buffer, application),
+                false -> tag_write_status
+            };
+            match application_write_status == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                    |codec|::CODEC_OK
+                },
+                false -> application_write_status
+            }
+        }
+    };
+    outcome
 }
 
 // A subslice carries an exclusive end and a write carries the value id

@@ -76,7 +76,7 @@ machine OmegaScalarCompiler::function_field_type(@mutable self, source: @[u8], b
     machine resolved(index: i32, lifetime: OmegaRelativeSpan) {
         return (index >= 0) && (self.core_file_name(source, self.parser.data_items[index].name,
             "process/external_binding.omg", "FunctionFieldBinding") == 1) &&
-            (self.lifetime_in_scope(source, body.first_static_parameter, body.static_parameter_count, lifetime.start, lifetime.end) == 1);
+            (self.lifetime_in_scope(source, body.first_static_parameter, body.static_parameter_count, lifetime.start, lifetime.end, 1) == 1);
     }
 }
 

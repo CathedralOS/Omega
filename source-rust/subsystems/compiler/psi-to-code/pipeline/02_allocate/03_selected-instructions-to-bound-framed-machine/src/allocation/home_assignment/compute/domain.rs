@@ -898,7 +898,7 @@ mod fast_path_tests {
         let legality = merge_legality(vec![mk_legality(0, 1, &[0, 1]), mk_legality(1, 2, &[1, 2])]);
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
-            block_domains: Vec::new(),
+            block_domains: Default::default(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
             virtual_fragments: Box::new([]),
@@ -983,7 +983,7 @@ mod fast_path_tests {
         let base_ranges =
             |tied: bool, early: selected_instructions::EarlyClobberConstraint| FunctionLiveRanges {
                 machine: MachineId::new(1).unwrap(),
-                block_domains: Vec::new(),
+                block_domains: Default::default(),
                 virtual_occurrences: Box::new([]),
                 virtual_fixed_constraints: Box::new([]),
                 virtual_fragments: Box::new([]),

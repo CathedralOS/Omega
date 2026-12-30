@@ -351,43 +351,6 @@ public machine lookup_entry(
     outcome
 }
 
-machine distinct_contains(
-    digests: @[[u8; 32]],
-    lens: @[u64],
-    count: u64,
-    digest: @[u8; 32],
-    length: u64
-) -> bool8
-    requires count <= digests.length
-    requires count <= lens.length
-{
-    scan(digests, lens, count, digest, length, 0)
-
-    machine scan(
-        ds: @[[u8; 32]],
-        ls: @[u64],
-        count: u64,
-        depth: @[u8; 32],
-        byte_length: u64,
-        entry_index: u64
-    ) -> bool8
-        requires count <= ds.length
-        requires count <= ls.length
-        requires entry_index <= count
-        terminates by count - entry_index
-    {
-        let outcome: bool8 = match entry_index < count {
-            true ->
-                match ls[entry_index] == byte_length && digest_eq(@ds[entry_index], depth) {
-                    true -> true,
-                    false -> scan(ds, ls, count, depth, byte_length, entry_index + 1)
-                },
-            false -> false
-        };
-        outcome
-    }
-}
-
 machine clear_slots(
     slots: @mutable [u64],
     index: u64
@@ -482,29 +445,25 @@ machine fail_hash_step(
     }
 }
 
-machine checked_retained_commitment_core(
+public machine checked_retained_commitment_indexed(
     entries: @[TreeEntryRef],
     paths: @[u8],
     payloads: @[u8],
     scratch_digests: @mutable [[u8; 32]],
     scratch_lens: @mutable [u64],
-    use_slots: bool8,
     scratch_slots: @mutable [u64]
 ) -> CommitmentResult {
-    let outcome: CommitmentResult = match scratch_digests.length < entries.length || scratch_lens.length < entries.length || (use_slots && scratch_slots.length < entries.length) {
+    let outcome: CommitmentResult = match scratch_digests.length < entries.length || scratch_lens.length < entries.length || (scratch_slots.length < entries.length) {
         true -> fail_commitment(TREE_SCRATCH_TOO_SMALL),
         false -> {
-            match use_slots {
-                true -> clear_slots(scratch_slots, 0u64),
-                false -> {}
-            };
+            clear_slots(scratch_slots, 0u64);
             mutable enc: |digest_encoder|::DomainDigestEncoder;
             let domain: [u8; 31] = commitment_domain();
             |digest_encoder|::dde_init(@mutable enc, @domain[..]);
             |digest_encoder|::dde_u32(@mutable enc, STAGED_OUTPUT_TREE_SCHEMA_VERSION);
             |digest_encoder|::dde_byte(@mutable enc, STAGED_OUTPUT_ROOT_TAG);
             |digest_encoder|::dde_u64(@mutable enc, entries.length);
-            step(entries, paths, payloads, @mutable enc, scratch_digests, scratch_lens, use_slots, scratch_slots, 0, 0, 0, 0, 0, 0)
+            step(entries, paths, payloads, @mutable enc, scratch_digests, scratch_lens, scratch_slots, 0, 0, 0, 0, 0, 0)
         }
     };
     outcome
@@ -516,7 +475,6 @@ machine checked_retained_commitment_core(
         enc: @mutable |digest_encoder|::DomainDigestEncoder,
         s_digests: @mutable [[u8; 32]],
         s_lens: @mutable [u64],
-        use_idx: bool8,
         s_slots: @mutable [u64],
         entry_index: u64,
         total_path_bytes: u64,
@@ -528,7 +486,7 @@ machine checked_retained_commitment_core(
         requires entry_index <= es.length
         requires es.length <= s_digests.length
         requires es.length <= s_lens.length
-        requires !use_idx || es.length <= s_slots.length
+        requires es.length <= s_slots.length
         requires distinct_count <= entry_index
         requires last_parent_start <= ps.length
         requires last_parent_len <= ps.length - last_parent_start
@@ -583,7 +541,6 @@ machine checked_retained_commitment_core(
                                                             enc,
                                                             s_digests,
                                                             s_lens,
-                                                            use_idx,
                                                             s_slots,
                                                             entry_index,
                                                             es.length,
@@ -603,7 +560,6 @@ machine checked_retained_commitment_core(
                                                                             enc,
                                                                             s_digests,
                                                                             s_lens,
-                                                                            use_idx,
                                                                             s_slots,
                                                                             entry_index + 1,
                                                                             hashed.path_bytes,
@@ -622,7 +578,6 @@ machine checked_retained_commitment_core(
                                                                                     enc,
                                                                                     s_digests,
                                                                                     s_lens,
-                                                                                    use_idx,
                                                                                     s_slots,
                                                                                     entry_index + 1,
                                                                                     hashed.path_bytes,
@@ -639,7 +594,6 @@ machine checked_retained_commitment_core(
                                                                                     enc,
                                                                                     s_digests,
                                                                                     s_lens,
-                                                                                    use_idx,
                                                                                     s_slots,
                                                                                     entry_index + 1,
                                                                                     hashed.path_bytes,
@@ -702,7 +656,6 @@ machine checked_retained_commitment_core(
         enc: @mutable |digest_encoder|::DomainDigestEncoder,
         s_digests: @mutable [[u8; 32]],
         s_lens: @mutable [u64],
-        use_idx: bool8,
         s_slots: @mutable [u64],
         entry_index: u64,
         entry_count: u64,
@@ -714,7 +667,7 @@ machine checked_retained_commitment_core(
         requires entry_index < entry_count
         requires entry_count <= s_digests.length
         requires entry_count <= s_lens.length
-        requires !use_idx || entry_count <= s_slots.length
+        requires entry_count <= s_slots.length
         requires distinct_count <= entry_index
         requires entry.path_start <= ps.length
         requires entry.path_len <= ps.length - entry.path_start
@@ -742,27 +695,17 @@ machine checked_retained_commitment_core(
                             true -> {
                                 let content: @[u8] = @pl[entry.payload_start..entry.payload_start + entry.payload_len];
                                 let content_digest: [u8; 32] = |digest_encoder|::content_identity(content);
-                                let probe: SlotProbeResult = match use_idx {
-                                    true -> {
-                                        let start_slot: u64 = digest_slot_hash(@content_digest, entry.payload_len) % s_slots.length;
-                                        probe_distinct_slot(
-                                            @s_digests[..],
-                                            @s_lens[..],
-                                            @s_slots[..],
-                                            distinct_count,
-                                            @content_digest,
-                                            entry.payload_len,
-                                            start_slot,
-                                            s_slots.length
-                                        )
-                                    },
-                                    false ->
-                                        SlotProbeResult {
-                                            found: distinct_contains(@s_digests[..], @s_lens[..], distinct_count, @content_digest, entry.payload_len),
-                                            empty_slot: 0u64,
-                                            has_empty: false
-                                        }
-                                };
+                                let start_slot: u64 = digest_slot_hash(@content_digest, entry.payload_len) % s_slots.length;
+                                let probe: SlotProbeResult = probe_distinct_slot(
+                                    @s_digests[..],
+                                    @s_lens[..],
+                                    @s_slots[..],
+                                    distinct_count,
+                                    @content_digest,
+                                    entry.payload_len,
+                                    start_slot,
+                                    s_slots.length
+                                );
                                 let mode: u32 = match entry.executable {
                                     true -> EXECUTABLE_FILE_MODE,
                                     false -> FILE_MODE
@@ -783,26 +726,11 @@ machine checked_retained_commitment_core(
                                     false ->
                                         match entry.payload_len <= U64_MAX - file_bytes {
                                             true -> {
-                                                match use_idx {
-                                                    true ->
-                                                        match probe.has_empty && probe.empty_slot < s_slots.length {
-                                                            true -> {
-                                                                s_digests[distinct_count] = content_digest;
-                                                                s_lens[distinct_count] = entry.payload_len;
-                                                                s_slots[probe.empty_slot] = distinct_count + 1u64;
-                                                                EntryHashStep {
-                                                                    ok: true,
-                                                                    status: TREE_OK,
-                                                                    path_bytes: path_bytes,
-                                                                    distinct_count: distinct_count + 1,
-                                                                    file_bytes: file_bytes + entry.payload_len
-                                                                }
-                                                            },
-                                                            false -> fail_hash_step(TREE_SCRATCH_TOO_SMALL, distinct_count)
-                                                        },
-                                                    false -> {
+                                                match probe.has_empty && probe.empty_slot < s_slots.length {
+                                                    true -> {
                                                         s_digests[distinct_count] = content_digest;
                                                         s_lens[distinct_count] = entry.payload_len;
+                                                        s_slots[probe.empty_slot] = distinct_count + 1u64;
                                                         EntryHashStep {
                                                             ok: true,
                                                             status: TREE_OK,
@@ -810,7 +738,8 @@ machine checked_retained_commitment_core(
                                                             distinct_count: distinct_count + 1,
                                                             file_bytes: file_bytes + entry.payload_len
                                                         }
-                                                    }
+                                                    },
+                                                    false -> fail_hash_step(TREE_SCRATCH_TOO_SMALL, distinct_count)
                                                 }
                                             },
                                             false -> fail_hash_step(TREE_FILE_CEILING_EXCEEDED, distinct_count)
@@ -853,34 +782,4 @@ machine checked_retained_commitment_core(
         };
         outcome
     }
-}
-
-// Validates retained tree invariants (entry ceiling, strict canonical path order,
-// portable path components, O(log n) directory parent existence on the validated
-// prefix, symlink target safety, path/file byte ceilings) and computes the exact
-// BLAKE3 v2 `BuildStagedOutputTreeCommitment`.
-public machine checked_retained_commitment(
-    entries: @[TreeEntryRef],
-    paths: @[u8],
-    payloads: @[u8],
-    scratch_digests: @mutable [[u8; 32]],
-    scratch_lens: @mutable [u64]
-) -> CommitmentResult {
-    mutable unused_slots: [u64; 1] = [0u64];
-    checked_retained_commitment_core(entries, paths, payloads, scratch_digests, scratch_lens, false, @mutable unused_slots[..])
-}
-
-// O(n log n) indexed counterpart of `checked_retained_commitment`: replaces the
-// linear distinct-file scan with O(1) open-addressed probing over a caller-owned
-// `scratch_slots` slice of arbitrary/prime length >= `entries.length`, clearing
-// caller scratch upfront for safe dirty-buffer reuse.
-public machine checked_retained_commitment_indexed(
-    entries: @[TreeEntryRef],
-    paths: @[u8],
-    payloads: @[u8],
-    scratch_digests: @mutable [[u8; 32]],
-    scratch_lens: @mutable [u64],
-    scratch_slots: @mutable [u64]
-) -> CommitmentResult {
-    checked_retained_commitment_core(entries, paths, payloads, scratch_digests, scratch_lens, true, scratch_slots)
 }

@@ -381,22 +381,23 @@ public machine test_canonical_relative_path_bytes_single_alloc()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
 {
-    mutable source: [u8; 64] = |policy|::zero64();
-    // "src\\sub//a.omg/" (15 bytes) -> "src/sub/a.omg" (13 bytes)
-    copy_prefix_bytes(@mutable source[..], "src\\sub//a.omg/", 0u64);
-
-    let outcome: |policy|::CanonicalPathResult = |policy|::canonical_relative_path_bytes(@source, 15u64);
+    mutable destination: [u8; 80];
+    let outcome: |policy|::CanonicalPathSliceResult = |policy|::canonical_relative_path_into("src\\sub//a.omg/", @mutable destination[..]);
     assert_true(outcome.ok);
     assert_true(outcome.len == 13u64);
     assert_true(outcome.component_heap_allocs == 0u64);
-    assert_true(outcome.bytes[3u64] == 47u8);
-    assert_true(outcome.bytes[7u64] == 47u8);
-    assert_true(outcome.bytes[8u64] == 97u8);
-    assert_true(outcome.bytes[12u64] == 103u8);
+    assert_true(destination[3u64] == 47u8);
+    assert_true(destination[7u64] == 47u8);
+    assert_true(destination[8u64] == 97u8);
+    assert_true(destination[12u64] == 103u8);
 
-    // Overlong path (> 64 bytes) fails closed with ok == false instead of collapsing to empty path.
-    let too_long: |policy|::CanonicalPathResult = |policy|::canonical_relative_path_bytes(@source, 65u64);
-    assert_true(!too_long.ok && too_long.len == 0u64);
+    let short: |policy|::CanonicalPathSliceResult = |policy|::canonical_relative_path_into("ab", @mutable destination[..1u64]);
+    assert_true(!short.ok && short.len == 0u64 && destination[0u64] == 115u8);
+    let long_path: |policy|::CanonicalPathSliceResult = |policy|::canonical_relative_path_into(
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklm",
+        @mutable destination[..]
+    );
+    assert_true(long_path.ok && long_path.len == 65u64);
 }
 
 public machine test_frozen_package_identity_and_fast_paths()

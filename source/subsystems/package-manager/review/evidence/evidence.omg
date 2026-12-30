@@ -8,10 +8,6 @@
 // - `validation/`: baseline and permission-acceptance validation.
 // - `evidence.omg`: unified package entrypoints wiring direct modules and child subpackages.
 //
-// Parent facade wiring all 14 `package-manager/review/evidence` child subpackages
-// (2 direct + 12 nested `encoding/*`, `recovery/*`, `validation/*`) and all 17
-// direct modules (`encoding/*` (9), `recovery/*` (3), `validation/*` (5)) into
-// `review_evidence`.
 
 use {review_evidence_calling_and_signatures}/review_evidence_calling_and_signatures.omg as ev_call;
 use {pm_review_evidence_recovery_framing}/review_evidence_recovery_framing.omg;
@@ -22,11 +18,8 @@ use {recovery_clauses_and_external}/recovery_clauses_and_external.omg;
 use {review_evidence_recovery_terminal_and_physical_calling}/recovery_terminal_and_physical_calling.omg as rec_term;
 use {text_recovery_and_external_validation}/text_framing_scanner.omg;
 use {baseline_inventory_and_data_validation}/baseline_inventory_and_data_validation.omg;
-use {review_evidence_provider_and_calling_checks}/provider_and_calling_checks.omg as val_prov;
-use {review_evidence_public_and_signature_checks}/public_and_signature_checks.omg;
 use {review_evidence_representation_and_terminal_checks}/representation_and_terminal_checks.omg;
 use {shapes_and_policy_validation}/policy_validation_helpers.omg as val_shape;
-use {signature_and_declaration_validation}/signature_telescope.omg;
 use encoding/callables/calling_and_representation.omg;
 use encoding/callables/encode_callable_and_calling.omg;
 use encoding/callables/encode_public_providers_and_values.omg;
@@ -196,25 +189,6 @@ public machine ev_val_inventory_omitted_callback_count(
     outcome.count
 }
 
-public machine ev_val_provider_normalized_lifetime_partition(
-    partition: @[u32],
-    count: u64
-) -> bool8
-    requires count <= partition.length
-{
-    |val_prov|::is_normalized_lifetime_partition(partition, count)
-}
-
-public machine ev_val_public_matches_lifetime_partition(
-    arguments: @[u32],
-    partition: @[u32],
-    entry_count: u64
-) -> bool8
-    requires entry_count <= arguments.length && entry_count <= partition.length
-{
-    |public_and_signature_checks|::matches_normalized_lifetime_partition(arguments, partition, entry_count)
-}
-
 public machine ev_val_representation_target_ok(
     profile: u8,
     pointer_size: u16,
@@ -235,13 +209,6 @@ public machine ev_val_shapes_sorted_subset_u32(
     superset: @[u32]
 ) -> bool8 {
     |val_shape|::sorted_subset_u32(subset, superset)
-}
-
-public machine ev_val_sig_matches_lifetime_partition(
-    arguments: @[u32],
-    partition: @[u32]
-) -> bool8 {
-    |signature_telescope|::matches_normalized_lifetime_partition(arguments, partition)
 }
 
 public machine ev_dir_is_power_of_two_u64(

@@ -1894,10 +1894,13 @@ public machine retain_plain_field_equality(
 }
 
 // Lower plain unsigned postcondition comparisons involving an exact subtraction
-// (`A - B < C`, `A - B <= C`, `C > A - B`, `C >= A - B`, `A - B == C`, `C == A - B`)
-// into exact `EmbedEquation` postconditions:
+// (`A - B < C`, `A - B <= C`, `C > A - B`, `C >= A - B`, `C <= A - B`, `C < A - B`,
+// `A - B >= C`, `A - B > C`, `A - B == C`, `C == A - B`) into exact `EmbedEquation`
+// postconditions:
 //   1. Non-underflow of `A - B`: `B - A <= 0`
-//   2. Comparison: `A - B - C (+1 if strict) <= 0` (or `== 0`).
+//   2. Comparison:
+//      - `!sub_upper`: `A - B - C (+1 if strict) <= 0` (or `== 0`)
+//      - `sub_upper`: `B + C - A (+1 if strict) <= 0`
 public machine retain_plain_ensures_sub_bound(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -1920,21 +1923,14 @@ public machine retain_plain_ensures_sub_bound(
         false ->
             match {
                 is_eq ->
-                    try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, left_slot, right_slot, true, false, program) || try_sub_bound(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        machine_index,
-                        generation,
-                        right_slot,
-                        left_slot,
-                        true,
-                        false,
-                        program
-                    ),
-                is_le || is_lt -> try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, left_slot, right_slot, false, is_lt, program),
-                _ -> try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, right_slot, left_slot, false, is_gt, program)
+                    try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, left_slot, right_slot, true, false, false, program)
+                        || try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, right_slot, left_slot, true, false, false, program),
+                is_le || is_lt ->
+                    try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, left_slot, right_slot, false, is_lt, false, program)
+                        || try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, right_slot, left_slot, false, is_lt, true, program),
+                _ ->
+                    try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, right_slot, left_slot, false, is_gt, false, program)
+                        || try_sub_bound(tables, resolved, typed, prepared, machine_index, generation, left_slot, right_slot, false, is_gt, true, program)
             }
     };
     outcome
@@ -1960,11 +1956,12 @@ public machine retain_plain_ensures_sub_bound(
         bound_slot: u64,
         is_eq: bool8,
         strict: bool8,
+        sub_upper: bool8,
         program: @mutable |lowered_program|::LoweredProgram
     ) -> bool8 {
         |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
-        let outcome: bool8 = match sub_slot >= tables.expressions.nodes.length || sub_slot >= typed.expr_types.length || bound_slot >= tables.expressions.nodes.length
-                || bound_slot >= typed.expr_types.length {
+        let outcome: bool8 = match sub_slot >= tables.expressions.nodes.length || sub_slot >= typed.expr_types.length || sub_slot >= typed.call_targets.length
+                || |typed_syntax_side_table|::call_targets_get(typed, sub_slot) != 0u32 || bound_slot >= tables.expressions.nodes.length || bound_slot >= typed.expr_types.length {
             true -> false,
             false -> {
                 let sub_ty: u32 = |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::expr_types_get(typed, sub_slot));
@@ -2030,7 +2027,7 @@ public machine retain_plain_ensures_sub_bound(
                                                         let c_nat: i128 = natural_const(prepared, bound_slot);
                                                         let c_poly: ParsedPoly = match c_nat >= 0i128 && c_nat <= 4611686018427387904i128 {
                                                             true ->
-                                                                match strict && c_nat == 0i128 {
+                                                                match !sub_upper && strict && c_nat == 0i128 {
                                                                     true -> ParsedPoly { valid: false, .. },
                                                                     false ->
                                                                         poly_add_term(
@@ -2088,18 +2085,26 @@ public machine retain_plain_ensures_sub_bound(
                                                                     a_poly,
                                                                     -1i64
                                                                 );
-                                                                let sub_poly: ParsedPoly = poly_combine(
-                                                                    @mutable program.pending_embed_terms,
-                                                                    a_poly,
-                                                                    b_poly,
-                                                                    -1i64
-                                                                );
-                                                                let base_diff: ParsedPoly = poly_combine(
-                                                                    @mutable program.pending_embed_terms,
-                                                                    sub_poly,
-                                                                    c_poly,
-                                                                    -1i64
-                                                                );
+                                                                let base_diff: ParsedPoly = match sub_upper {
+                                                                    true -> {
+                                                                        let b_plus_c: ParsedPoly = poly_combine(
+                                                                            @mutable program.pending_embed_terms,
+                                                                            b_poly,
+                                                                            c_poly,
+                                                                            1i64
+                                                                        );
+                                                                        poly_combine(@mutable program.pending_embed_terms, b_plus_c, a_poly, -1i64)
+                                                                    },
+                                                                    false -> {
+                                                                        let sub_poly: ParsedPoly = poly_combine(
+                                                                            @mutable program.pending_embed_terms,
+                                                                            a_poly,
+                                                                            b_poly,
+                                                                            -1i64
+                                                                        );
+                                                                        poly_combine(@mutable program.pending_embed_terms, sub_poly, c_poly, -1i64)
+                                                                    }
+                                                                };
                                                                 let cmp_diff: ParsedPoly = match strict {
                                                                     true ->
                                                                         poly_add_term(
@@ -2117,7 +2122,8 @@ public machine retain_plain_ensures_sub_bound(
                                                                     true -> |lowered_program|::EMBED_REL_EQ,
                                                                     false -> |lowered_program|::EMBED_REL_LE
                                                                 };
-                                                                let ok_nu: bool8 = (no_underflow.valid && no_underflow.term_count == 0u64) || emit_equation(
+                                                                let ok_nu: bool8 = cmp_diff.valid && ((no_underflow.valid && no_underflow.term_count == 0u64)
+                                                                    || emit_equation(
                                                                     true,
                                                                     machine_index,
                                                                     true,
@@ -2127,7 +2133,7 @@ public machine retain_plain_ensures_sub_bound(
                                                                     0u32,
                                                                     no_underflow,
                                                                     program
-                                                                );
+                                                                ));
                                                                 let ok_cmp: bool8 = ok_nu && emit_equation(
                                                                     true,
                                                                     machine_index,
@@ -3322,4 +3328,1405 @@ public machine retain_embed_disjunction(
             )
     };
     outcome
+}
+
+// ---------------------------------------------------------------------------
+// Boundary machine `requires` lowering (`resident.omg`, `each.omg`, etc.).
+// Emits exact degree <= 2 polynomial / modulo / `no_wrap` `EmbedEquation` rows
+// into `program.boundary_embed_equations` keyed by `row.record_sym = member`.
+// Fails closed (returns `false`) on any unsupported operand or arithmetic form
+// so the caller records `BOUNDARY_REQ_UNPROVED`.
+// ---------------------------------------------------------------------------
+
+machine boundary_type_param_offset(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    member: u32,
+    sym: u32
+) -> u64 {
+    let owner: u64 = member as u64;
+    let outcome: u64 = match member == 0u32 || sym == 0u32 || owner > resolved.type_parameters.length {
+        true -> 0u64,
+        false -> {
+            let tspan: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64);
+            match tspan.start.arena_index == 0u32 || tspan.count == 0u32 {
+                true -> 0u64,
+                false -> scan(resolved, member, sym, (tspan.start.arena_index - 1u32) as u64, tspan.count as u64, 0u64)
+            }
+        }
+    };
+    outcome
+
+    machine scan(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        member: u32,
+        sym: u32,
+        tp_base: u64,
+        tp_count: u64,
+        offset: u64
+    ) -> u64
+        requires offset <= tp_count
+        terminates by tp_count - offset
+    {
+        let outcome: u64 = match offset >= tp_count {
+            true -> 0u64,
+            false -> {
+                let decl_idx: u64 = tp_base +| offset;
+                let found: bool8 = decl_idx <= 4294967295u64 && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                    resolved,
+                    member,
+                    decl_idx as u32,
+                    |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                ) == sym;
+                match found {
+                    true -> offset + 1u64,
+                    false -> scan(resolved, member, sym, tp_base, tp_count, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine boundary_runtime_param_offset(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    member: u32,
+    parameters: |relocation|::PageHandleSpan,
+    sym: u32
+) -> u32 {
+    let outcome: u32 = match member == 0u32 || sym == 0u32 || parameters.start.arena_index == 0u32 || parameters.count == 0u32 {
+        true -> 0u32,
+        false -> scan(resolved, member, sym, (parameters.start.arena_index - 1u32) as u64, parameters.count as u64, 0u64)
+    };
+    outcome
+
+    machine scan(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        member: u32,
+        sym: u32,
+        param_base: u64,
+        param_count: u64,
+        offset: u64
+    ) -> u32
+        requires offset <= param_count
+        terminates by param_count - offset
+    {
+        let outcome: u32 = match offset >= param_count {
+            true -> 0u32,
+            false -> {
+                let decl_idx: u64 = param_base +| offset;
+                let found: bool8 = decl_idx <= 4294967295u64 && offset < 4294967294u64 && |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                    resolved,
+                    member,
+                    decl_idx as u32,
+                    |resolved_syntax_side_table|::KIND_PARAMETER
+                ) == sym;
+                match found {
+                    true -> (offset + 1u64) as u32,
+                    false -> scan(resolved, member, sym, param_base, param_count, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine parse_boundary_arg_atom(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    arg_slot: u64,
+    program: @|lowered_program|::LoweredProgram
+) -> |lowered_program|::EmbedAtom {
+    let empty: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+    let outcome: |lowered_program|::EmbedAtom = match arg_slot >= tables.expressions.nodes.length || arg_slot >= resolved.expr_syms.length || arg_slot >= typed.expr_types.length
+            || !is_unsigned_or_address(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, arg_slot)) {
+        true -> empty,
+        false -> {
+            let layout: LayoutQueryInfo = detect_layout_query(tables, resolved, typed, prepared, false, 0u64, arg_slot, program);
+            match layout.found {
+                true -> {
+                    let atom_kind: u8 = match layout.alignment {
+                        true -> |lowered_program|::EMBED_ATOM_ALIGN_OF,
+                        false -> |lowered_program|::EMBED_ATOM_SIZE_OF
+                    };
+                    match |typed_syntax_side_table|::type_kind(@typed.pool, layout.type_id) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM {
+                        true -> {
+                            let tp_sym: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, layout.type_id);
+                            let tp_one: u64 = boundary_type_param_offset(resolved, member, tp_sym);
+                            match tp_one > 0u64 && tp_one <= 4294967295u64 {
+                                true -> |lowered_program|::EmbedAtom {
+                                        kind: atom_kind,
+                                        local: tp_one as u32,
+                                        field: 0u32,
+                                        type_id: layout.type_id
+                                    },
+                                false -> empty
+                            }
+                        },
+                        false -> |lowered_program|::EmbedAtom {
+                                kind: atom_kind,
+                                local: 0u32,
+                                field: 0u32,
+                                type_id: layout.type_id
+                            }
+                    }
+                },
+                false ->
+                    match |exprs|::expr_nodes_get(@tables.expressions, arg_slot) {
+                        |exprs|::ExpressionNode::Name { .. } -> {
+                            let sym: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, arg_slot);
+                            let runtime_one: u32 = boundary_runtime_param_offset(resolved, member, parameters, sym);
+                            match runtime_one != 0u32 {
+                                true ->
+                                    |lowered_program|::EmbedAtom {
+                                        kind: |lowered_program|::EMBED_ATOM_PARAM,
+                                        local: runtime_one,
+                                        field: 0u32,
+                                        type_id: 0u32
+                                    },
+                                false -> {
+                                    let tp_one: u64 = boundary_type_param_offset(resolved, member, sym);
+                                    let is_val_or_const: bool8 = sym != 0u32 && (sym as u64) <= resolved.parameter_role.length && |resolved_syntax_side_table|::parameter_role_get(
+                                        resolved,
+                                        (sym - 1u32) as u64
+                                    ) == |resolved_syntax_side_table|::PARAMETER_VALUE;
+                                    match tp_one > 0u64 && tp_one <= 4294967295u64 && is_val_or_const {
+                                        true ->
+                                            |lowered_program|::EmbedAtom {
+                                                kind: |lowered_program|::EMBED_ATOM_BOUNDARY_STATIC_PARAM,
+                                                local: tp_one as u32,
+                                                field: 0u32,
+                                                type_id: 0u32
+                                            },
+                                        false -> empty
+                                    }
+                                }
+                            }
+                        },
+                        _ -> empty
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_boundary_embed_call_atom(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    generation: u32,
+    embed_symbol: u32,
+    slot: u64,
+    program: @|lowered_program|::LoweredProgram
+) -> |lowered_program|::EmbedAtom {
+    let empty: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+    let outcome: |lowered_program|::EmbedAtom = match {
+        embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
+            empty,
+        |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != embed_symbol || (|typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 && |typed_syntax_side_table|::call_targets_get(typed, slot) != embed_symbol) ->
+            empty,
+        |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) != |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
+            empty,
+        _ ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                    let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                    let first: u64 = value.arguments.start.arena_index as u64;
+                    match value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0 && value.evidence_arguments.count == 0
+                            && !|semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) && value.arguments.count == 1
+                            && value.arguments.start.generation == generation && first > 0u64 && first <= (tables.expressions.handle_count as u64)
+                            && first <= tables.expressions.expression_handles.length {
+                        false -> empty,
+                        true -> {
+                            let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+                            let argument_index: u64 = argument_handle.arena_index as u64;
+                            match argument_handle.generation == generation && argument_index > 0u64 && argument_index <= slot {
+                                false -> empty,
+                                true -> parse_boundary_arg_atom(tables, resolved, typed, prepared, parameters, member, argument_index - 1u64, program)
+                            }
+                        }
+                    }
+                },
+                _ -> empty
+            }
+    };
+    outcome
+}
+
+machine parse_boundary_plain_poly(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> ParsedPoly {
+    let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
+    let natural: i128 = natural_const(prepared, slot);
+    let outcome: ParsedPoly = match {
+        natural >= 0i128 && natural <= 4611686018427387904i128 -> {
+            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+            let mono: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
+            poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
+        },
+        natural > 4611686018427387904i128 && natural <= 18446744073709551616i128 -> {
+            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+            let big_atom: |lowered_program|::EmbedAtom = |lowered_program|::embed_atom_big_const(natural);
+            poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, big_atom))
+        },
+        _ -> {
+            let atom: |lowered_program|::EmbedAtom = parse_boundary_arg_atom(tables, resolved, typed, prepared, parameters, member, slot, program);
+            match atom.kind != |lowered_program|::EMBED_ATOM_NONE {
+                true -> {
+                    let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+                    poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
+                },
+                false -> invalid
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_boundary_embed_poly(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    generation: u32,
+    embed_symbol: u32,
+    root_slot: u64,
+    fuel: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> ParsedPoly
+    reaches |virtual_memory|::OsPageMemory
+{
+    let need_stack: u64 = tables.expressions.count +| 1u64;
+    let outcome: ParsedPoly = match need_stack <= INLINE_POLY_STACK {
+        true -> {
+            mutable stack: [PolyFrame; INLINE_POLY_STACK];
+            stack[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
+            eval_loop(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                parameters,
+                member,
+                generation,
+                embed_symbol,
+                @mutable stack[..],
+                1u64,
+                ParsedPoly { valid: false, .. },
+                false,
+                fuel,
+                program
+            )
+        },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<PolyFrame>(need_stack) {
+                |dynamic_buffer|::CreateOutcome::Failed -> ParsedPoly { valid: false, .. },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
+                    mutable stack_buf: |dynamic_buffer|::DynamicBuffer<PolyFrame> = move stack_raw;
+                    let stack_slice: @mutable [PolyFrame] = |dynamic_buffer|::as_mut_slice::<PolyFrame>(@mutable stack_buf);
+                    stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
+                    let parsed: ParsedPoly = eval_loop(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        parameters,
+                        member,
+                        generation,
+                        embed_symbol,
+                        stack_slice,
+                        1u64,
+                        ParsedPoly { valid: false, .. },
+                        false,
+                        fuel,
+                        program
+                    );
+                    |dynamic_buffer|::release::<PolyFrame>(move stack_buf);
+                    parsed
+                }
+            }
+    };
+    outcome
+
+    machine eval_leaf(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        parameters: |relocation|::PageHandleSpan,
+        member: u32,
+        generation: u32,
+        embed_symbol: u32,
+        slot: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> ParsedPoly {
+        let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
+        let natural: i128 = match is_address_bound_expr(tables, resolved, slot) {
+            true -> 18446744073709551616i128,
+            false -> natural_const(prepared, slot)
+        };
+        let outcome: ParsedPoly = match {
+            natural >= 0i128 && natural <= 4611686018427387904i128 -> {
+                let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+                let mono: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
+                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
+            },
+            natural > 4611686018427387904i128 && natural <= 18446744073709551616i128 -> {
+                let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+                let big_atom: |lowered_program|::EmbedAtom = |lowered_program|::embed_atom_big_const(natural);
+                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, big_atom))
+            },
+            _ -> {
+                let atom: |lowered_program|::EmbedAtom = parse_boundary_embed_call_atom(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    parameters,
+                    member,
+                    generation,
+                    embed_symbol,
+                    slot,
+                    program
+                );
+                match atom.kind != |lowered_program|::EMBED_ATOM_NONE {
+                    true -> {
+                        let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+                        poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
+                    },
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Call { slot as call_slot } if embed_symbol != 0u32 && slot < resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == embed_symbol && (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                                // Unwrap exact checked binary arithmetic inside `embed(a op b)`.
+                                let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                                let first: u64 = value.arguments.start.arena_index as u64;
+                                match value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0
+                                        && value.evidence_arguments.count == 0 && value.arguments.count == 1 && value.arguments.start.generation == generation
+                                        && first > 0u64 && first <= (tables.expressions.handle_count as u64) && first <= tables.expressions.expression_handles.length {
+                                    false -> invalid,
+                                    true -> {
+                                        let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+                                        let argument_index: u64 = argument_handle.arena_index as u64;
+                                        let arg_slot: u64 = argument_index -| 1u64;
+                                        match argument_handle.generation == generation && argument_index > 0u64 && argument_index <= slot && arg_slot < typed.expr_types.length
+                                                && is_unsigned_or_address(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, arg_slot)) {
+                                            false -> invalid,
+                                            true ->
+                                                match |exprs|::expr_nodes_get(@tables.expressions, arg_slot) {
+                                                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && |binary|::written_suffix(expression.policy) == 0u64 -> {
+                                                        let l_idx: u64 = expression.left.arena_index as u64;
+                                                        let r_idx: u64 = expression.right.arena_index as u64;
+                                                        let ok_op: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
+                                                            || expression.operator in |exprs|::BinaryOperator::Multiply;
+                                                        match ok_op && expression.left.generation == generation && expression.right.generation == generation
+                                                                && l_idx > 0u64 && r_idx > 0u64 && l_idx <= arg_slot && r_idx <= arg_slot {
+                                                            false -> invalid,
+                                                            true -> {
+                                                                let lp: ParsedPoly = parse_boundary_plain_poly(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    parameters,
+                                                                    member,
+                                                                    l_idx - 1u64,
+                                                                    program
+                                                                );
+                                                                let rp: ParsedPoly = parse_boundary_plain_poly(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    parameters,
+                                                                    member,
+                                                                    r_idx - 1u64,
+                                                                    program
+                                                                );
+                                                                match {
+                                                                    expression.operator in |exprs|::BinaryOperator::Add ->
+                                                                        poly_combine(@mutable program.pending_embed_terms, lp, rp, 1i64),
+                                                                    expression.operator in |exprs|::BinaryOperator::Subtract ->
+                                                                        poly_combine(@mutable program.pending_embed_terms, lp, rp, -1i64),
+                                                                    _ -> poly_multiply(@mutable program.pending_embed_terms, lp, rp)
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> invalid
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> invalid
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine try_push_binary(
+        tables: @|trees|::SyntaxTreeTables,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        generation: u32,
+        slot: u64,
+        stack: @mutable [PolyFrame],
+        top: u64
+    ) -> bool8
+        requires top > 0u64 && top <= stack.length && slot < tables.expressions.nodes.length && slot < typed.expr_types.length
+    {
+        let is_math_int: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER;
+        let outcome: bool8 = match !is_math_int {
+            true -> false,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Binary { expression } -> {
+                        let left_index: u64 = expression.left.arena_index as u64;
+                        let right_index: u64 = expression.right.arena_index as u64;
+                        let supported: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
+                            || expression.operator in |exprs|::BinaryOperator::Multiply;
+                        match expression.negation || !supported || expression.left.generation != generation || expression.right.generation != generation
+                                || left_index == 0u64 || right_index == 0u64 || left_index > slot || right_index > slot || top >= stack.length {
+                            true -> false,
+                            false -> {
+                                stack[top - 1u64].stage = 1u8;
+                                stack[top - 1u64].op = expression.operator;
+                                stack[top - 1u64].right_slot = right_index - 1u64;
+                                stack[top] = PolyFrame { slot: left_index - 1u64, stage: 0u8, .. };
+                                true
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        };
+        outcome
+    }
+
+    machine eval_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        parameters: |relocation|::PageHandleSpan,
+        member: u32,
+        generation: u32,
+        embed_symbol: u32,
+        stack: @mutable [PolyFrame],
+        top: u64,
+        returned: ParsedPoly,
+        has_return: bool8,
+        fuel: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> ParsedPoly
+        requires top <= stack.length
+        terminates by fuel
+    {
+        let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
+        let outcome: ParsedPoly = match {
+            fuel == 0u64 -> invalid,
+            has_return && top == 0u64 -> returned,
+            has_return -> {
+                let frame: PolyFrame = stack[top - 1u64];
+                match !returned.valid {
+                    true -> invalid,
+                    false ->
+                        match frame.stage == 1u8 {
+                            true -> {
+                                stack[top - 1u64].stage = 2u8;
+                                stack[top - 1u64].lhs = returned;
+                                match top >= stack.length {
+                                    true -> invalid,
+                                    false -> {
+                                        stack[top] = PolyFrame { slot: frame.right_slot, stage: 0u8, .. };
+                                        eval_loop(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            member,
+                                            generation,
+                                            embed_symbol,
+                                            stack,
+                                            top + 1u64,
+                                            invalid,
+                                            false,
+                                            fuel - 1u64,
+                                            program
+                                        )
+                                    }
+                                }
+                            },
+                            false -> {
+                                let raw_result: ParsedPoly = match {
+                                    frame.op in |exprs|::BinaryOperator::Add -> poly_combine(@mutable program.pending_embed_terms, frame.lhs, returned, 1i64),
+                                    frame.op in |exprs|::BinaryOperator::Subtract ->
+                                        poly_combine(@mutable program.pending_embed_terms, frame.lhs, returned, -1i64),
+                                    frame.op in |exprs|::BinaryOperator::Multiply -> poly_multiply(@mutable program.pending_embed_terms, frame.lhs, returned),
+                                    _ -> ParsedPoly { valid: false, .. }
+                                };
+                                let combined: ParsedPoly = compact_poly(@mutable program.pending_embed_terms, frame.lhs.start, raw_result);
+                                eval_loop(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    parameters,
+                                    member,
+                                    generation,
+                                    embed_symbol,
+                                    stack,
+                                    top - 1u64,
+                                    combined,
+                                    true,
+                                    fuel - 1u64,
+                                    program
+                                )
+                            }
+                        }
+                }
+            },
+            top == 0u64 -> invalid,
+            _ -> {
+                let slot: u64 = stack[top - 1u64].slot;
+                match slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
+                    true -> invalid,
+                    false -> {
+                        let leaf: ParsedPoly = eval_leaf(tables, resolved, typed, prepared, parameters, member, generation, embed_symbol, slot, program);
+                        match leaf.valid {
+                            true ->
+                                eval_loop(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    parameters,
+                                    member,
+                                    generation,
+                                    embed_symbol,
+                                    stack,
+                                    top - 1u64,
+                                    leaf,
+                                    true,
+                                    fuel - 1u64,
+                                    program
+                                ),
+                            false ->
+                                match top < stack.length && try_push_binary(tables, typed, generation, slot, stack, top) {
+                                    true ->
+                                        eval_loop(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            member,
+                                            generation,
+                                            embed_symbol,
+                                            stack,
+                                            top + 1u64,
+                                            invalid,
+                                            false,
+                                            fuel - 1u64,
+                                            program
+                                        ),
+                                    false -> invalid
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine emit_boundary_equation(
+    member: u32,
+    clause_id: u32,
+    branch_id: u32,
+    relation: u8,
+    poly: ParsedPoly,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    transition !poly.valid || member == 0u32 {
+        true -> false,
+        false ->
+            |lowered_program|::append_pending_boundary_embed_equation(
+                program,
+                |lowered_program|::EmbedEquation {
+                    machine_id: clause_id,
+                    record_sym: member,
+                    is_ensures: false,
+                    relation: relation,
+                    guard_kind: |lowered_program|::EMBED_GUARD_NONE,
+                    guard_field: branch_id,
+                    guard_atom: |lowered_program|::EmbedAtom { .. },
+                    term_count: poly.term_count,
+                    term_start: poly.start
+                },
+                member
+            )
+    }
+}
+
+machine try_boundary_mod_zero(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    clause_id: u32,
+    branch_id: u32,
+    generation: u32,
+    embed_symbol: u32,
+    mod_slot: u64,
+    zero_slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    let outcome: bool8 = match natural_const(prepared, zero_slot) != 0i128 || mod_slot >= tables.expressions.nodes.length {
+        true -> false,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, mod_slot) {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let left_index: u64 = expression.left.arena_index as u64;
+                    let right_index: u64 = expression.right.arena_index as u64;
+                    match expression.negation || !(expression.operator in |exprs|::BinaryOperator::Modulo) || expression.left.generation != generation
+                            || expression.right.generation != generation || left_index == 0u64 || right_index == 0u64 || left_index > mod_slot
+                            || right_index > mod_slot {
+                        true -> false,
+                        false -> {
+                            let embed_val: |lowered_program|::EmbedAtom = parse_boundary_embed_call_atom(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                parameters,
+                                member,
+                                generation,
+                                embed_symbol,
+                                left_index - 1u64,
+                                program
+                            );
+                            let value_atom: |lowered_program|::EmbedAtom = match embed_val.kind != |lowered_program|::EMBED_ATOM_NONE {
+                                true -> embed_val,
+                                false -> parse_boundary_arg_atom(tables, resolved, typed, prepared, parameters, member, left_index - 1u64, program)
+                            };
+                            let embed_align: |lowered_program|::EmbedAtom = parse_boundary_embed_call_atom(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                parameters,
+                                member,
+                                generation,
+                                embed_symbol,
+                                right_index - 1u64,
+                                program
+                            );
+                            let align_atom: |lowered_program|::EmbedAtom = match embed_align.kind != |lowered_program|::EMBED_ATOM_NONE {
+                                true -> embed_align,
+                                false -> parse_boundary_arg_atom(tables, resolved, typed, prepared, parameters, member, right_index - 1u64, program)
+                            };
+                            let const_divisor: i128 = natural_const(prepared, right_index - 1u64);
+                            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+                            match {
+                                value_atom.kind == |lowered_program|::EMBED_ATOM_NONE -> false,
+                                align_atom.kind == |lowered_program|::EMBED_ATOM_ALIGN_OF -> {
+                                    mutable operands: [|lowered_program|::EmbedMonomial; 2];
+                                    operands[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: value_atom };
+                                    operands[1] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: align_atom };
+                                    let poly: ParsedPoly = ordered_operands(@mutable program.pending_embed_terms, @operands[..]);
+                                    emit_boundary_equation(member, clause_id, branch_id, |lowered_program|::EMBED_REL_MOD_ZERO, poly, program)
+                                },
+                                const_divisor > 0i128 && const_divisor <= 4611686018427387904i128 -> {
+                                    mutable operands: [|lowered_program|::EmbedMonomial; 2];
+                                    operands[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: value_atom };
+                                    operands[1] = |lowered_program|::EmbedMonomial {
+                                        coeff: const_divisor as i64,
+                                        first: empty_atom,
+                                        second: empty_atom
+                                    };
+                                    let poly: ParsedPoly = ordered_operands(@mutable program.pending_embed_terms, @operands[..]);
+                                    emit_boundary_equation(member, clause_id, branch_id, |lowered_program|::EMBED_REL_MOD_ZERO, poly, program)
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine retain_boundary_embed_comparison_tagged(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    clause_id: u32,
+    branch_id: u32,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
+    let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
+    let is_ne: bool8 = operator in |exprs|::BinaryOperator::NotEqual;
+    let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
+    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
+    let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
+    let embed_symbol: u32 = |resolved_syntax_side_table|::find_direct_child_in_namespace(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "embed"),
+        |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
+    );
+    let outcome: bool8 = match !is_eq && !is_ne && !is_le && !is_ge && !is_lt && !is_gt {
+        true -> false,
+        false ->
+            match is_eq && (try_boundary_mod_zero(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    parameters,
+                    member,
+                    clause_id,
+                    branch_id,
+                    generation,
+                    embed_symbol,
+                    left_slot,
+                    right_slot,
+                    program
+                ) || try_boundary_mod_zero(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    parameters,
+                    member,
+                    clause_id,
+                    branch_id,
+                    generation,
+                    embed_symbol,
+                    right_slot,
+                    left_slot,
+                    program
+                )) {
+                true -> true,
+                false -> {
+                    |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
+                    let lhs_embed: ParsedPoly = parse_boundary_embed_poly(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        parameters,
+                        member,
+                        generation,
+                        embed_symbol,
+                        left_slot,
+                        (tables.expressions.count +| 1u64) *| 3u64,
+                        program
+                    );
+                    let rhs_embed: ParsedPoly = match lhs_embed.valid {
+                        true ->
+                            parse_boundary_embed_poly(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                parameters,
+                                member,
+                                generation,
+                                embed_symbol,
+                                right_slot,
+                                (tables.expressions.count +| 1u64) *| 3u64,
+                                program
+                            ),
+                        false -> ParsedPoly { valid: false, .. }
+                    };
+                    let both_embed: bool8 = lhs_embed.valid && rhs_embed.valid;
+                    let lhs: ParsedPoly = match both_embed {
+                        true -> lhs_embed,
+                        false -> {
+                            |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
+                            parse_boundary_plain_poly(tables, resolved, typed, prepared, parameters, member, left_slot, program)
+                        }
+                    };
+                    let rhs: ParsedPoly = match both_embed {
+                        true -> rhs_embed,
+                        false ->
+                            match lhs.valid {
+                                true -> parse_boundary_plain_poly(tables, resolved, typed, prepared, parameters, member, right_slot, program),
+                                false -> ParsedPoly { valid: false, .. }
+                            }
+                    };
+                    match !lhs.valid || !rhs.valid {
+                        true -> false,
+                        false ->
+                            match is_ne {
+                                true -> {
+                                    let diff: ParsedPoly = poly_combine(@mutable program.pending_embed_terms, lhs, rhs, -1i64);
+                                    emit_boundary_equation(member, clause_id, branch_id, |lowered_program|::EMBED_REL_NEQ, diff, program)
+                                },
+                                false -> {
+                                    let base_diff: ParsedPoly = match is_ge || is_gt {
+                                        true -> poly_combine(@mutable program.pending_embed_terms, rhs, lhs, -1i64),
+                                        false -> poly_combine(@mutable program.pending_embed_terms, lhs, rhs, -1i64)
+                                    };
+                                    let diff: ParsedPoly = match is_lt || is_gt {
+                                        true ->
+                                            poly_add_term(@mutable program.pending_embed_terms, base_diff, |lowered_program|::EmbedMonomial { coeff: 1i64,.. }),
+                                        false -> base_diff
+                                    };
+                                    let relation: u8 = match is_eq {
+                                        true -> |lowered_program|::EMBED_REL_EQ,
+                                        false -> |lowered_program|::EMBED_REL_LE
+                                    };
+                                    emit_boundary_equation(member, clause_id, branch_id, relation, diff, program)
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine retain_boundary_embed_comparison(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    generation: u32,
+    operator: |exprs|::BinaryOperator,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    retain_boundary_embed_comparison_tagged(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        parameters,
+        member,
+        0u32,
+        0u32,
+        generation,
+        operator,
+        left_slot,
+        right_slot,
+        program
+    )
+}
+
+machine retain_boundary_no_wrap_tagged(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    clause_id: u32,
+    branch_id: u32,
+    generation: u32,
+    slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    let no_wrap_name: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "no_wrap");
+    let outcome: bool8 = match no_wrap_name == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length {
+        true -> false,
+        false ->
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
+                    let call: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                    let direct: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+                    let head_idx: u64 = call.callee.arena_index as u64;
+                    let callee: u32 = match direct != 0u32 {
+                        true -> direct,
+                        false ->
+                            match head_idx > 0u64 && head_idx <= resolved.expr_syms.length {
+                                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, head_idx - 1u64),
+                                false -> 0u32
+                            }
+                    };
+                    let callee_slot: u64 = (callee as u64) -| 1u64;
+                    let named_no_wrap: bool8 = callee != 0u32 && callee_slot < resolved.symbol_kind.length && callee_slot < resolved.symbol_name.length
+                        && |resolved_syntax_side_table|::symbol_kind_get(resolved, callee_slot) == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION
+                        && |resolved_syntax_side_table|::symbol_name_get(resolved, callee_slot) == no_wrap_name;
+                    let first: u64 = call.arguments.start.arena_index as u64;
+                    match !named_no_wrap || call.callee.generation != generation || call.receiver.arena_index != 0 || call.machine_arguments.count != 0
+                            || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || call.arguments.count != 2 || call.arguments.start.generation != generation
+                            || first == 0u64 || first + 1u64 >(tables.expressions.handle_count as u64) || first + 1u64 > tables.expressions.expression_handles.length {
+                        true -> false,
+                        false -> {
+                            let h0: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+                            let h1: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first);
+                            let idx0: u64 = h0.arena_index as u64;
+                            let idx1: u64 = h1.arena_index as u64;
+                            match h0.generation == generation && h1.generation == generation && idx0 > 0u64 && idx1 > 0u64 && idx0 <= slot && idx1 <= slot {
+                                false -> false,
+                                true -> {
+                                    let base_atom: |lowered_program|::EmbedAtom = parse_boundary_arg_atom(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        parameters,
+                                        member,
+                                        idx0 - 1u64,
+                                        program
+                                    );
+                                    let len_atom: |lowered_program|::EmbedAtom = parse_boundary_arg_atom(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        parameters,
+                                        member,
+                                        idx1 - 1u64,
+                                        program
+                                    );
+                                    match base_atom.kind == |lowered_program|::EMBED_ATOM_NONE || len_atom.kind == |lowered_program|::EMBED_ATOM_NONE {
+                                        true -> false,
+                                        false -> {
+                                            |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
+                                            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+                                            let bound_atom: |lowered_program|::EmbedAtom = |lowered_program|::embed_atom_big_const(18446744073709551616i128);
+                                            let p0: ParsedPoly = poly_add_term(
+                                                @mutable program.pending_embed_terms,
+                                                ParsedPoly { valid: true, .. },
+                                                canonical_monomial(1i64, empty_atom, base_atom)
+                                            );
+                                            let p1: ParsedPoly = poly_add_term(
+                                                @mutable program.pending_embed_terms,
+                                                p0,
+                                                canonical_monomial(1i64, empty_atom, len_atom)
+                                            );
+                                            let p2: ParsedPoly = poly_add_term(
+                                                @mutable program.pending_embed_terms,
+                                                p1,
+                                                canonical_monomial(-1i64, empty_atom, bound_atom)
+                                            );
+                                            emit_boundary_equation(member, clause_id, branch_id, |lowered_program|::EMBED_REL_LE, p2, program)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+    };
+    outcome
+}
+
+public machine retain_boundary_no_wrap(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    generation: u32,
+    slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    retain_boundary_no_wrap_tagged(tables, resolved, typed, prepared, parameters, member, 0u32, 0u32, generation, slot, program)
+}
+
+// Lower a DNF `||` disjunction of `&&` conjunctions on a boundary `requires`
+// clause (e.g. `each::merge` / `each::merge_at`) into `boundary_embed_equations`
+// tagged with `(machine_id = clause_id > 0, guard_field = branch_id > 0)`.
+// Fail-closed: any branch with an unlowered conjunct receives a poison sentinel
+// (`guard_kind = 1u8`) so that branch can never be discharged, and if zero
+// complete branches remain the machine returns `false` so the caller emits
+// `BOUNDARY_REQ_UNPROVED`.
+public machine retain_boundary_embed_disjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    generation: u32,
+    root_slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let next_clause: u64 = program.boundary_embed_equation_count +| 1u64;
+    let stack_cap: u64 = tables.expressions.count +| 1u64;
+    let outcome: bool8 = match member == 0u32 || root_slot >= tables.expressions.nodes.length || next_clause > 4294967294u64 {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(stack_cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as or_raw } -> {
+                    mutable or_buf: |dynamic_buffer|::DynamicBuffer<u64> = move or_raw;
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(stack_cap) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move or_buf);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as and_raw } -> {
+                            mutable and_buf: |dynamic_buffer|::DynamicBuffer<u64> = move and_raw;
+                            let or_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable or_buf);
+                            let and_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable and_buf);
+                            let result_ok: bool8 = match or_slice.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    or_slice[0] = root_slot;
+                                    drain_or(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        parameters,
+                                        member,
+                                        next_clause as u32,
+                                        generation,
+                                        or_slice,
+                                        1u64,
+                                        and_slice,
+                                        1u32,
+                                        0u32,
+                                        (tables.expressions.count +| 1u64) *| 2u64,
+                                        program
+                                    )
+                                }
+                            };
+                            |dynamic_buffer|::release::<u64>(move and_buf);
+                            |dynamic_buffer|::release::<u64>(move or_buf);
+                            result_ok
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine poison_branch(
+        member: u32,
+        clause_id: u32,
+        branch_id: u32,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) {
+        mutable empty_terms: [|lowered_program|::EmbedMonomial; 0];
+        _ = |lowered_program|::append_boundary_embed_equation(
+            program,
+            |lowered_program|::EmbedEquation {
+                machine_id: clause_id,
+                record_sym: member,
+                is_ensures: false,
+                relation: 0u8,
+                guard_kind: 1u8,
+                guard_field: branch_id,
+                guard_atom: |lowered_program|::EmbedAtom { .. },
+                term_count: 0u64,
+                term_start: 0u64
+            },
+            @empty_terms[..],
+            member
+        );
+    }
+
+    machine drain_and(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        parameters: |relocation|::PageHandleSpan,
+        member: u32,
+        clause_id: u32,
+        branch_id: u32,
+        generation: u32,
+        and_stack: @mutable [u64],
+        top: u64,
+        lowered_count: u64,
+        fuel: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        requires top <= and_stack.length
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            top == 0u64 -> lowered_count > 0u64,
+            fuel == 0u64 -> false,
+            _ -> {
+                let slot: u64 = and_stack[top - 1u64];
+                let popped: u64 = top - 1u64;
+                match slot >= tables.expressions.nodes.length {
+                    true -> false,
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::And) -> {
+                                let left_idx: u64 = expression.left.arena_index as u64;
+                                let right_idx: u64 = expression.right.arena_index as u64;
+                                match expression.left.generation == generation && expression.right.generation == generation && left_idx > 0u64
+                                        && right_idx > 0u64 && left_idx <= slot && right_idx <= slot && and_stack.length >= 2u64 && popped <= and_stack.length - 2u64 {
+                                    false -> false,
+                                    true -> {
+                                        and_stack[popped] = right_idx - 1u64;
+                                        and_stack[popped + 1u64] = left_idx - 1u64;
+                                        drain_and(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            member,
+                                            clause_id,
+                                            branch_id,
+                                            generation,
+                                            and_stack,
+                                            popped + 2u64,
+                                            lowered_count,
+                                            fuel - 1u64,
+                                            program
+                                        )
+                                    }
+                                }
+                            },
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation -> {
+                                let left_idx: u64 = expression.left.arena_index as u64;
+                                let right_idx: u64 = expression.right.arena_index as u64;
+                                let ok: bool8 = expression.left.generation == generation && expression.right.generation == generation && left_idx > 0u64
+                                    && right_idx > 0u64 && left_idx <= slot && right_idx <= slot && retain_boundary_embed_comparison_tagged(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    parameters,
+                                    member,
+                                    clause_id,
+                                    branch_id,
+                                    generation,
+                                    expression.operator,
+                                    left_idx - 1u64,
+                                    right_idx - 1u64,
+                                    program
+                                );
+                                match ok {
+                                    false -> false,
+                                    true ->
+                                        drain_and(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            member,
+                                            clause_id,
+                                            branch_id,
+                                            generation,
+                                            and_stack,
+                                            popped,
+                                            lowered_count +| 1u64,
+                                            fuel - 1u64,
+                                            program
+                                        )
+                                }
+                            },
+                            _ ->
+                                match retain_boundary_no_wrap_tagged(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        parameters,
+                                        member,
+                                        clause_id,
+                                        branch_id,
+                                        generation,
+                                        slot,
+                                        program
+                                    ) {
+                                    false -> false,
+                                    true ->
+                                        drain_and(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            member,
+                                            clause_id,
+                                            branch_id,
+                                            generation,
+                                            and_stack,
+                                            popped,
+                                            lowered_count +| 1u64,
+                                            fuel - 1u64,
+                                            program
+                                        )
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_or(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        parameters: |relocation|::PageHandleSpan,
+        member: u32,
+        clause_id: u32,
+        generation: u32,
+        or_stack: @mutable [u64],
+        top: u64,
+        and_stack: @mutable [u64],
+        next_branch: u32,
+        valid_branches: u32,
+        fuel: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        requires top <= or_stack.length
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
+            top == 0u64 -> valid_branches > 0u32,
+            fuel == 0u64 || next_branch >= 4294967294u32 -> false,
+            _ -> {
+                let slot: u64 = or_stack[top - 1u64];
+                let popped: u64 = top - 1u64;
+                match slot >= tables.expressions.nodes.length {
+                    true -> false,
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) -> {
+                                let left_idx: u64 = expression.left.arena_index as u64;
+                                let right_idx: u64 = expression.right.arena_index as u64;
+                                match expression.left.generation == generation && expression.right.generation == generation && left_idx > 0u64
+                                        && right_idx > 0u64 && left_idx <= slot && right_idx <= slot && or_stack.length >= 2u64 && popped <= or_stack.length - 2u64 {
+                                    false -> false,
+                                    true -> {
+                                        or_stack[popped] = right_idx - 1u64;
+                                        or_stack[popped + 1u64] = left_idx - 1u64;
+                                        drain_or(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            member,
+                                            clause_id,
+                                            generation,
+                                            or_stack,
+                                            popped + 2u64,
+                                            and_stack,
+                                            next_branch,
+                                            valid_branches,
+                                            fuel - 1u64,
+                                            program
+                                        )
+                                    }
+                                }
+                            },
+                            _ -> {
+                                let branch_ok: bool8 = match and_stack.length > 0u64 {
+                                    false -> false,
+                                    true -> {
+                                        and_stack[0] = slot;
+                                        drain_and(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            member,
+                                            clause_id,
+                                            next_branch,
+                                            generation,
+                                            and_stack,
+                                            1u64,
+                                            0u64,
+                                            (tables.expressions.count +| 1u64) *| 2u64,
+                                            program
+                                        )
+                                    }
+                                };
+                                match branch_ok {
+                                    true ->
+                                        drain_or(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            member,
+                                            clause_id,
+                                            generation,
+                                            or_stack,
+                                            popped,
+                                            and_stack,
+                                            next_branch + 1u32,
+                                            valid_branches +| 1u32,
+                                            fuel - 1u64,
+                                            program
+                                        ),
+                                    false -> {
+                                        poison_branch(member, clause_id, next_branch, program);
+                                        drain_or(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            parameters,
+                                            member,
+                                            clause_id,
+                                            generation,
+                                            or_stack,
+                                            popped,
+                                            and_stack,
+                                            next_branch + 1u32,
+                                            valid_branches,
+                                            fuel - 1u64,
+                                            program
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }

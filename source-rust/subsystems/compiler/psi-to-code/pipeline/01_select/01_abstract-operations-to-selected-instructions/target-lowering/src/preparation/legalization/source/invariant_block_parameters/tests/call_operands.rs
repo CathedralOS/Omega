@@ -59,8 +59,8 @@ fn edge(edge: u64, target: u64, pairs: &[(u64, u64)]) -> LegalizedScalarSuccesso
     }
 }
 
-fn block(number: u64, parameters: &[u64], terminator: Terminator) -> LegalizedScalarBlock {
-    LegalizedScalarBlock {
+fn block(number: u64, parameters: &[u64], terminator: Terminator) -> BlockFixture {
+    BlockFixture {
         id: id(number),
         parameters: parameters
             .iter()
@@ -75,7 +75,7 @@ fn block(number: u64, parameters: &[u64], terminator: Terminator) -> LegalizedSc
     }
 }
 
-fn loop_call(left: u64, right: u64) -> LegalizedScalarFunction {
+fn loop_call(left: u64, right: u64) -> FunctionFixture {
     let plan = dummy_call_plan(vec![
         ValueShape::integer(8, 8),
         ValueShape::integer(8, 8),
@@ -108,7 +108,7 @@ fn loop_call(left: u64, right: u64) -> LegalizedScalarFunction {
         cond_term(id(4), edge(6, 19, &[(35, 5), (5, 35)]), edge(7, 24, &[])),
     );
     body.instructions.push(call([id(17), id(5), id(17)]));
-    LegalizedScalarFunction {
+    FunctionFixture {
         machine: id(51),
         attachment: None,
         provenance: provenance(),
@@ -134,11 +134,13 @@ fn loop_call(left: u64, right: u64) -> LegalizedScalarFunction {
 #[test]
 fn each_reachable_edge_must_supply_the_same_call_operand() {
     for (left, right, expected) in [(35, 35, 35), (5, 5, 5), (5, 35, 17), (35, 5, 17)] {
-        let mut function = loop_call(left, right);
+        let input = loop_call(left, right);
+        let function = input.clone().write(&mut Default::default());
         let entry = function.block(id(1)).unwrap().clone();
         let header = function.block(id(19)).unwrap().parameters.clone();
         let backedge = function.block(id(5)).unwrap().terminator.clone();
-        let eliminated = eliminate(&mut function);
+        let (slab, eliminated) = eliminate(input);
+        let function = slab.header();
         let mapping = eliminated.iter().find(|row| row.parameter == id(17));
         assert_eq!(
             mapping.map(|row| row.root),
@@ -150,7 +152,10 @@ fn each_reachable_edge_must_supply_the_same_call_operand() {
         assert_eq!(function.block(id(19)).unwrap().parameters, header);
         assert_eq!(body.terminator, backedge);
         assert_eq!(
-            body.instructions,
+            slab.rows(function.block_index(body.id).unwrap())
+                .iter()
+                .map(|row| row.instruction(&Default::default()))
+                .collect::<Vec<_>>(),
             [call([id(expected), id(5), id(expected)])]
         );
         assert_eq!(body.parameters.is_empty(), left == right);

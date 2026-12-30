@@ -16,6 +16,7 @@ machine OmegaScalarCompiler::reset_monomorphization(@mutable self) {
     self.mono_data_payload_count = 0;
     self.mono_data_template_count = 0;
     self.mono_data_instance_count = 0;
+    self.mono_data_heads = self.empty_mono_heads;
     self.mono_field_top = 129024;
     self.mono_case_top = 32768;
     self.mono_payload_top = 131072;
@@ -23,6 +24,7 @@ machine OmegaScalarCompiler::reset_monomorphization(@mutable self) {
     self.mono_machine_template_count = 0;
     self.mono_machine_param_node_count = 0;
     self.mono_machine_count = 0;
+    self.mono_machine_heads = self.empty_mono_heads;
     self.mono_state_next = 65536;
     self.mono_param_next = 262144;
     self.active_mono_count = 0;
@@ -96,6 +98,14 @@ machine omega_set_mono_arg(args: OmegaMonoArgs, index: i32, value: i32) -> Omega
     machine set5(row: OmegaMonoArgs) { row.arg5 = value; return row; }
     machine set6(row: OmegaMonoArgs) { row.arg6 = value; return row; }
     machine set7(row: OmegaMonoArgs) { row.arg7 = value; return row; }
+}
+
+// One-based bucket links leave the instance and work queue order unchanged.
+// Mask before multiplying since static arguments can span the signed range.
+// Only full owner, arity and argument equality establishes an instance hit.
+machine omega_mono_bucket(owner: i32, args: OmegaMonoArgs) -> i32 {
+    return (owner * 131 + (args.arg0 & 8191) * 53 + (args.arg1 & 8191) * 17 +
+        (args.arg2 & 8191) * 271 + (args.arg3 & 8191) * 7) & 8191;
 }
 
 machine omega_mono_args_equal(left: OmegaMonoArgs, right: OmegaMonoArgs) -> i32 {
@@ -914,7 +924,7 @@ machine OmegaScalarCompiler::intern_generic_data(
     machine check_args(tmpl: OmegaMonoDataTemplate, offset: i32, norm_args: OmegaMonoArgs) {
         transition offset < arity {
             true -> check_one_arg(tmpl, offset, norm_args, omega_mono_arg(norm_args, offset), omega_mono_arg(tmpl.param_copy, offset))
-            _ -> find(tmpl, 0, norm_args)
+            _ -> find(tmpl, self.mono_data_heads[omega_mono_bucket(owner, norm_args)] - 1, norm_args)
         }
     }
     machine check_one_arg(tmpl: OmegaMonoDataTemplate, offset: i32, norm_args: OmegaMonoArgs, arg_val: i32, param_kind: i32) {
@@ -942,7 +952,7 @@ machine OmegaScalarCompiler::intern_generic_data(
         }
     }
     machine find(tmpl: OmegaMonoDataTemplate, idx: i32, norm_args: OmegaMonoArgs) {
-        transition idx < self.mono_data_instance_count {
+        transition idx >= 0 {
             true -> compare(tmpl, idx, self.mono_data_instances[idx], norm_args)
             _ -> allocate(tmpl, norm_args)
         }
@@ -951,7 +961,7 @@ machine OmegaScalarCompiler::intern_generic_data(
         transition (inst.owner == owner) && (inst.arity == arity) &&
             (omega_mono_args_equal(inst.args, norm_args) == 1) {
             true -> 1000000 + inst.slot
-            _ -> find(tmpl, idx + 1, norm_args)
+            _ -> find(tmpl, self.mono_data_links[idx] - 1, norm_args)
         }
     }
     machine allocate(tmpl: OmegaMonoDataTemplate, norm_args: OmegaMonoArgs) {
@@ -962,6 +972,9 @@ machine OmegaScalarCompiler::intern_generic_data(
         }
     }
     machine install(tmpl: OmegaMonoDataTemplate, slot: i32, inst_id: i32, norm_args: OmegaMonoArgs) {
+        let bucket: i32 = omega_mono_bucket(owner, norm_args);
+        self.mono_data_links[inst_id] = self.mono_data_heads[bucket];
+        self.mono_data_heads[bucket] = inst_id + 1;
         self.mono_data_instances[inst_id].owner = owner;
         self.mono_data_instances[inst_id].slot = slot;
         self.mono_data_instances[inst_id].arity = arity;
@@ -1366,7 +1379,7 @@ machine OmegaScalarCompiler::intern_mono_machine(
     machine check_args(tmpl: OmegaMonoMachineTemplate, offset: i32) {
         transition offset < arity {
             true -> check_one_arg(tmpl, offset)
-            _ -> find(tmpl, 0)
+            _ -> find(tmpl, self.mono_machine_heads[omega_mono_bucket(callee, args)] - 1)
         }
     }
     machine check_one_arg(tmpl: OmegaMonoMachineTemplate, offset: i32) {
@@ -1376,7 +1389,7 @@ machine OmegaScalarCompiler::intern_mono_machine(
         }
     }
     machine find(tmpl: OmegaMonoMachineTemplate, idx: i32) {
-        transition idx < self.mono_machine_count {
+        transition idx >= 0 {
             true -> compare(tmpl, idx, self.mono_machines[idx])
             _ -> allocate(tmpl)
         }
@@ -1385,7 +1398,7 @@ machine OmegaScalarCompiler::intern_mono_machine(
         transition (item.owner == callee) && (item.arity == arity) &&
             (omega_mono_args_equal(item.args, args) == 1) {
             true -> item.entry_state
-            _ -> find(tmpl, idx + 1)
+            _ -> find(tmpl, self.mono_machine_links[idx] - 1)
         }
     }
     machine allocate(tmpl: OmegaMonoMachineTemplate) {
@@ -1412,6 +1425,9 @@ machine OmegaScalarCompiler::intern_mono_machine(
     }
     machine install(tmpl: OmegaMonoMachineTemplate, entry: i32, first_p: i32, ret_kind: i32) {
         let id: i32 = self.mono_machine_count;
+        let bucket: i32 = omega_mono_bucket(callee, args);
+        self.mono_machine_links[id] = self.mono_machine_heads[bucket];
+        self.mono_machine_heads[bucket] = id + 1;
         self.mono_machines[id].owner = callee;
         self.mono_machines[id].unit = tmpl.unit;
         self.mono_machines[id].arity = arity;

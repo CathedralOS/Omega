@@ -152,17 +152,10 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
     ) == 2u8);
 }
 
-public machine test_normalized_lifetime_partition_and_sorted_subset()
+public machine test_sorted_subset()
     satisfies ShapesAndPolicyValidationTests::run
     crashes? Trap
 {
-    let p_ok: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
-    let p_bad_start: [u32; 2] = [1u32, 0u32];
-    let p_bad_gap: [u32; 2] = [0u32, 2u32];
-    require_true(|policy_validation_helpers|::is_normalized_lifetime_partition(@p_ok[..]));
-    require_true(!|policy_validation_helpers|::is_normalized_lifetime_partition(@p_bad_start[..]));
-    require_true(!|policy_validation_helpers|::is_normalized_lifetime_partition(@p_bad_gap[..]));
-
     let sup: [u32; 6] = [1u32, 2u32, 4u32, 5u32, 7u32, 9u32];
     let sub_ok: [u32; 3] = [2u32, 5u32, 9u32];
     let sub_bad: [u32; 2] = [2u32, 6u32];
@@ -191,11 +184,6 @@ public machine test_wired_shapes_and_policy_validation_entrypoints()
     satisfies ShapesAndPolicyValidationTests::run
     crashes? Trap
 {
-    let ok_part: [u32; 3] = [0u32, 1u32, 0u32];
-    let bad_part: [u32; 2] = [1u32, 0u32];
-    require_true(|shapes_and_policy_validation|::shapes_is_normalized_lifetime_partition(@ok_part[..]));
-    require_true(!|shapes_and_policy_validation|::shapes_is_normalized_lifetime_partition(@bad_part[..]));
-
     mutable shapes: [|boundary_shape_graph|::BoundaryShape; 1];
     shapes[0u64] = |boundary_shape_graph|::BoundaryShape {
         class_tag: 0u8,

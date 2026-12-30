@@ -138,6 +138,26 @@ machine OmegaScalarCompiler::demand_machine(@mutable self, index: i32) {
         self.demand.machines[index] = 1;
         self.demand.queue[self.demand.tail] = OmegaDemandedDeclaration::Machine(index);
         self.demand.tail = self.demand.tail + 1;
+        self.adjust_pending_bodies(index, 1);
+    }
+}
+
+// Count queued requests for complete bodies. Header-only requests do not
+// require expansion. Keep the FIFO order and all first-use decisions intact.
+machine OmegaScalarCompiler::adjust_pending_bodies(@mutable self, index: i32, change: i32) {
+    transition self.construction.active == 1 {
+        true -> staged(self.construction.machines[index].unit)
+        false -> {}
+    }
+    machine staged(unit: i32) {
+        let slot: i32 = self.construction.units[unit].syntax_slot;
+        transition (slot >= 0) && (slot < self.construction.syntax.count) {
+            true -> adjust(slot)
+            false -> {}
+        }
+    }
+    machine adjust(slot: i32) {
+        self.construction.syntax.pending_bodies[slot] = self.construction.syntax.pending_bodies[slot] + change;
     }
 }
 
@@ -1070,6 +1090,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     machine load_machine(index: i32) {
         self.demand.owner = index;
         let unit: i32 = self.declaration_unit(OmegaDeclarationKind::Machine, index);
+        self.adjust_pending_bodies(index, -1);
         transition (self.audit_mode == 1) && (self.audit_failed_units[unit] == 1) {
             true -> pop()
             _ -> load_machine_unit(index, unit)

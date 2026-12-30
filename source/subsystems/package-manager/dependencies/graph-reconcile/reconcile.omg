@@ -19,6 +19,7 @@ public const ROLE_APPLICATION: u8 = 1u8;
 public const ALIAS_OK: u8 = 0u8;
 public const ALIAS_ERR_COUNT_MISMATCH: u8 = 1u8;
 public const ALIAS_ERR_DUPLICATE: u8 = 2u8;
+public const ALIAS_ERR_CAPACITY: u8 = 3u8;
 
 // Reconciliation statuses (`errors.rs`).
 public const RECONCILE_OK: u8 = 0u8;
@@ -108,156 +109,12 @@ machine resolve_alias_id(
     }
 }
 
-machine find_prior_alias_loop(
-    inputs: @[AliasInput],
-    selected_names: @[u32],
-    index: u64,
-    limit: u64,
-    target_alias: u32
-) -> u64
-    requires limit <= inputs.length && limit <= selected_names.length
-    requires index <= limit
-    terminates by limit - index
-{
-    let outcome: u64 = match index >= limit {
-        true -> NONE_IDX,
-        false ->
-            match resolve_alias_id(inputs[index], selected_names[index]) == target_alias {
-                true -> index,
-                false -> find_prior_alias_loop(inputs, selected_names, index + 1u64, limit, target_alias)
-            }
-    };
-    outcome
-}
-
-machine validate_aliases_loop(
-    inputs: @[AliasInput],
-    selected_names: @[u32],
-    index: u64,
-    count: u64
-) -> AliasValidationResult
-    requires count <= inputs.length && count <= selected_names.length
-    requires index <= count
-    terminates by count - index
-{
-    let outcome: AliasValidationResult = match index >= count {
-        true -> AliasValidationResult {
-                status: ALIAS_OK,
-                first_occurrence: 0u64,
-                conflicting_occurrence: 0u64,
-                dup_alias_id: 0u32
-            },
-        false -> {
-            let alias_id: u32 = resolve_alias_id(inputs[index], selected_names[index]);
-            let prior: u64 = find_prior_alias_loop(inputs, selected_names, 0u64, index, alias_id);
-            match prior != NONE_IDX {
-                true -> AliasValidationResult {
-                        status: ALIAS_ERR_DUPLICATE,
-                        first_occurrence: prior,
-                        conflicting_occurrence: index,
-                        dup_alias_id: alias_id
-                    },
-                false -> validate_aliases_loop(inputs, selected_names, index + 1u64, count)
-            }
-        }
-    };
-    outcome
-}
-
-const ALIAS_PROBE_SLOTS: u64 = 512u64;
-const ALIAS_PROBE_MASK: u64 = 511u64;
-
-machine alias_slot_hash(
-    alias_id: u32
-) -> u64
-    ensures result < ALIAS_PROBE_SLOTS
-{
-    let wide: u64 = alias_id as u64;
-    let low_half: u64 = wide & 65535u64;
-    let high_half: u64 = wide >> 16u64;
-    let mixed: u64 = low_half + high_half * 37u64;
-    let product: u64 = mixed * 40503u64;
-    (product >> 4u64) & ALIAS_PROBE_MASK
-}
-
-machine alias_probe_insert(
-    inputs: @[AliasInput],
-    selected_names: @[u32],
-    index: u64,
-    count: u64,
-    alias_id: u32,
-    slots: @mutable [u16; ALIAS_PROBE_SLOTS],
-    slot: u64,
-    steps_left: u64
-) -> u64
-    requires count <= inputs.length && count <= selected_names.length && count <= 256u64 && index < count
-    requires slot < ALIAS_PROBE_SLOTS
-    terminates by steps_left
-{
-    let outcome: u64 = match steps_left == 0u64 {
-        true -> NONE_IDX,
-        false -> {
-            let entry: u16 = slots[slot];
-            match entry == 0u16 {
-                true -> {
-                    let stored: u64 = index + 1u64;
-                    slots[slot] = stored as u16;
-                    NONE_IDX
-                },
-                false -> {
-                    let prior: u64 = (entry - 1u16) as u64;
-                    match prior < count && resolve_alias_id(inputs[prior], selected_names[prior]) == alias_id {
-                        true -> prior,
-                        false -> alias_probe_insert(inputs, selected_names, index, count, alias_id, slots, (slot + 1u64) & ALIAS_PROBE_MASK, steps_left - 1u64)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine validate_aliases_indexed_loop(
-    inputs: @[AliasInput],
-    selected_names: @[u32],
-    index: u64,
-    count: u64,
-    slots: @mutable [u16; ALIAS_PROBE_SLOTS]
-) -> AliasValidationResult
-    requires count <= inputs.length && count <= selected_names.length && count <= 256u64
-    requires index <= count
-    terminates by count - index
-{
-    let outcome: AliasValidationResult = match index >= count {
-        true -> AliasValidationResult {
-                status: ALIAS_OK,
-                first_occurrence: 0u64,
-                conflicting_occurrence: 0u64,
-                dup_alias_id: 0u32
-            },
-        false -> {
-            let alias_id: u32 = resolve_alias_id(inputs[index], selected_names[index]);
-            let prior: u64 = alias_probe_insert(inputs, selected_names, index, count, alias_id, slots, alias_slot_hash(alias_id), ALIAS_PROBE_SLOTS);
-            match prior != NONE_IDX {
-                true -> AliasValidationResult {
-                        status: ALIAS_ERR_DUPLICATE,
-                        first_occurrence: prior,
-                        conflicting_occurrence: index,
-                        dup_alias_id: alias_id
-                    },
-                false -> validate_aliases_indexed_loop(inputs, selected_names, index + 1u64, count, slots)
-            }
-        }
-    };
-    outcome
-}
-
 public machine validate_alias_uniqueness_with_slots(
     inputs: @[AliasInput],
     input_count: u64,
     selected_names: @[u32],
     selected_count: u64,
-    slots: @mutable [u16]
+    slots: @mutable [u64]
 ) -> AliasValidationResult
     requires input_count <= inputs.length
     requires selected_count <= selected_names.length
@@ -279,20 +136,24 @@ public machine validate_alias_uniqueness_with_slots(
                         dup_alias_id: 0u32
                     },
                 false ->
-                    match input_count > 12u64 && slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && input_count <= 65534u64
-                            && input_count <= slots.length {
+                    match slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && input_count <= slots.length {
                         true -> {
                             clear_slots_slice(slots, 0u64);
                             probe_all_slices(inputs, selected_names, 0u64, input_count, slots, slots.length - 1u64)
                         },
-                        false -> validate_aliases_loop(inputs, selected_names, 0u64, input_count)
+                        false -> AliasValidationResult {
+                                status: ALIAS_ERR_CAPACITY,
+                                first_occurrence: 0u64,
+                                conflicting_occurrence: 0u64,
+                                dup_alias_id: 0u32
+                            }
                     }
             }
     };
     outcome
 
     machine clear_slots_slice(
-        slots: @mutable [u16],
+        slots: @mutable [u64],
         index: u64
     )
         requires index <= slots.length
@@ -301,7 +162,7 @@ public machine validate_alias_uniqueness_with_slots(
         match index < slots.length {
             false -> {},
             true -> {
-                slots[index] = 0u16;
+                slots[index] = 0u64;
                 clear_slots_slice(slots, index + 1u64)
             }
         };
@@ -313,26 +174,26 @@ public machine validate_alias_uniqueness_with_slots(
         index: u64,
         count: u64,
         alias_id: u32,
-        slots: @mutable [u16],
+        slots: @mutable [u64],
         mask: u64,
         slot: u64,
         steps_left: u64
     ) -> u64
-        requires count <= inputs.length && count <= selected_names.length && count <= 65534u64 && index < count
+        requires count <= inputs.length && count <= selected_names.length && index < count
         requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
         terminates by steps_left
     {
         let outcome: u64 = match steps_left == 0u64 {
             true -> NONE_IDX,
             false -> {
-                let entry: u16 = slots[slot];
-                match entry == 0u16 {
+                let entry: u64 = slots[slot];
+                match entry == 0u64 {
                     true -> {
-                        slots[slot] = (index as u16) + 1u16;
+                        slots[slot] = index + 1u64;
                         NONE_IDX
                     },
                     false -> {
-                        let prior: u64 = (entry - 1u16) as u64;
+                        let prior: u64 = entry - 1u64;
                         match prior < count && resolve_alias_id(inputs[prior], selected_names[prior]) == alias_id {
                             true -> prior,
                             false -> insert_slot_slice(inputs, selected_names, index, count, alias_id, slots, mask, (slot + 1u64) & mask, steps_left - 1u64)
@@ -349,10 +210,10 @@ public machine validate_alias_uniqueness_with_slots(
         selected_names: @[u32],
         index: u64,
         count: u64,
-        slots: @mutable [u16],
+        slots: @mutable [u64],
         mask: u64
     ) -> AliasValidationResult
-        requires count <= inputs.length && count <= selected_names.length && count <= 65534u64 && index <= count
+        requires count <= inputs.length && count <= selected_names.length && index <= count
         requires slots.length > 0u64 && mask == slots.length - 1u64
         terminates by count - index
     {
@@ -381,44 +242,6 @@ public machine validate_alias_uniqueness_with_slots(
         };
         outcome
     }
-}
-
-public machine validate_alias_uniqueness(
-    inputs: @[AliasInput],
-    input_count: u64,
-    selected_names: @[u32],
-    selected_count: u64
-) -> AliasValidationResult
-    requires input_count <= inputs.length
-    requires selected_count <= selected_names.length
-{
-    let outcome: AliasValidationResult = match input_count != selected_count {
-        true ->
-            AliasValidationResult {
-                status: ALIAS_ERR_COUNT_MISMATCH,
-                first_occurrence: input_count,
-                conflicting_occurrence: selected_count,
-                dup_alias_id: 0u32
-            },
-        false ->
-            match input_count <= 1u64 {
-                true -> AliasValidationResult {
-                        status: ALIAS_OK,
-                        first_occurrence: 0u64,
-                        conflicting_occurrence: 0u64,
-                        dup_alias_id: 0u32
-                    },
-                false ->
-                    match input_count > 12u64 && input_count <= 256u64 {
-                        true -> {
-                            mutable slots: [u16; ALIAS_PROBE_SLOTS];
-                            validate_aliases_indexed_loop(inputs, selected_names, 0u64, input_count, @mutable slots)
-                        },
-                        false -> validate_aliases_loop(inputs, selected_names, 0u64, input_count)
-                    }
-            }
-    };
-    outcome
 }
 
 // ---- reconcile.rs: bounded source-closure traversal & reconciliation ----

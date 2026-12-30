@@ -913,7 +913,7 @@ mod tests {
         };
         let ranges = Arc::new(FunctionLiveRanges {
             machine,
-            block_domains: Vec::new(),
+            block_domains: Default::default(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
             virtual_fragments: Box::new([
@@ -1065,7 +1065,7 @@ mod tests {
         };
         let ranges = Arc::new(FunctionLiveRanges {
             machine,
-            block_domains: Vec::new(),
+            block_domains: Default::default(),
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),
             virtual_fragments: Box::new([

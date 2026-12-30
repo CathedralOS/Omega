@@ -2793,7 +2793,10 @@ impl<'a> Prover<'a> {
         conclusion: &Proposition,
         goal: &Proposition,
     ) -> Result<ProofNode, Unproven> {
-        let body = match self.refute_branch_assumption(premise, conclusion) {
+        let body = match self
+            .equality_from_zero_xor(premise, conclusion)
+            .or_else(|| self.refute_branch_assumption(premise, conclusion))
+        {
             Some(contradiction) => contradiction,
             None if self.refuting => return Err("nested refutation"),
             None => self.prove_under(premise, conclusion)?,

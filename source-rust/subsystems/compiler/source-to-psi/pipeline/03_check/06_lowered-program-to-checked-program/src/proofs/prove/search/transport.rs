@@ -4,6 +4,94 @@
 use super::super::*;
 
 impl<'a> Prover<'a> {
+    /// A definition and a scoped hypothesis may both describe the same
+    /// word. Use them separately so neither overwrites the other.
+    /// For delta = left XOR right, the intermediate word delta XOR right
+    /// equals left by the definition, and right under delta = 0.
+    pub(super) fn equality_from_zero_xor(
+        &mut self,
+        premise: &Proposition,
+        conclusion: &Proposition,
+    ) -> Option<ProofNode> {
+        if self.floor_only() {
+            return None;
+        }
+        let (left, right) = conclusion.as_equal()?;
+        let (first_term, second_term) = premise.as_equal()?;
+        let reversed = matches!(first_term, semantic_vocabulary::scalar_integer_literal!());
+        let (delta, zero) = if reversed {
+            (second_term, first_term)
+        } else {
+            (first_term, second_term)
+        };
+        let ScalarTerm::Value { id, .. } = delta else {
+            return None;
+        };
+        if !matches!(zero, semantic_vocabulary::scalar_integer_literal!()) {
+            return None;
+        }
+        let (carrier, literal) = zero.integer_value()?;
+        if carrier.is_address()
+            || literal != carrier.zero()
+            || left.scalar_type() != zero.scalar_type()
+        {
+            return None;
+        }
+        let definition = self
+            .definitions
+            .get(*id)
+            .copied()
+            .flatten()
+            .map(|index| self.equations[index])
+            .or_else(|| {
+                self.arrival_definitions
+                    .get(*id)
+                    .copied()
+                    .flatten()
+                    .map(|index| self.arrival_equations[index])
+            })?;
+        let (_, ScalarTerm::IntegerBitwiseXor { .. }) =
+            self.facts[definition].proposition().as_equal()?
+        else {
+            return None;
+        };
+        let middle = ScalarTerm::integer_bitwise_xor(carrier, delta.clone(), right.clone()).ok()?;
+        let inverse = Proposition::Equal(left.clone(), middle.clone());
+        let first = self.by_transport_direct(&inverse)?;
+        let hypothesis = node(
+            premise.clone(),
+            ProofRule::Assumption {
+                index: self.assumptions.len(),
+            },
+        );
+        let equation = if reversed {
+            flip(hypothesis).ok()?
+        } else {
+            hypothesis
+        };
+        let identity = Proposition::Equal(middle, right.clone());
+        let denoted = check_value_equality_denotation(
+            self.context,
+            &identity,
+            std::iter::once(&equation.conclusion),
+        )
+        .ok()?;
+        let second = node(
+            identity,
+            ProofRule::ValueEqualityTransport {
+                premise: Arc::new(self.closed(denoted)?),
+                equalities: vec![Arc::new(equation)],
+            },
+        );
+        Some(node(
+            conclusion.clone(),
+            ProofRule::EqualityTransitivity {
+                left_equals_middle: Arc::new(first),
+                middle_equals_right: Arc::new(second),
+            },
+        ))
+    }
+
     /// `c in S::A || c in S::B || ...` naming every case of a theorem's sum
     /// subject once: the kernel derives it by induction over `c`.
     pub(in crate::proofs::prove) fn case_exhaustion(

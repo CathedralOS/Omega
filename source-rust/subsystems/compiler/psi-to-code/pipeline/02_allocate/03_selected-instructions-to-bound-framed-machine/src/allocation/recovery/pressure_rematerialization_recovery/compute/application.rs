@@ -56,22 +56,13 @@ pub(crate) fn apply(
             },
         ),
     };
+    let block_pos = function.block_index(action.block).ok_or(
+        PressureRematerializationError::DecisionMismatch {
+            function: function_index,
+        },
+    )?;
+    let positions = function.blocks.instruction_positions().clone();
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
-    let block_pos = if function
-        .blocks
-        .get(action.block.0 as usize)
-        .is_some_and(|block| block.id == action.block)
-    {
-        action.block.0 as usize
-    } else {
-        function
-            .blocks
-            .iter()
-            .position(|block| block.id == action.block)
-            .ok_or(PressureRematerializationError::DecisionMismatch {
-                function: function_index,
-            })?
-    };
     let block = &mut function.blocks[block_pos];
     for rewrite in &action.rewrites {
         rewrite_operand(
@@ -80,6 +71,7 @@ pub(crate) fn apply(
             action.victim,
             action.result_virtual_register,
             *rewrite,
+            positions.in_block(block_pos, rewrite.instruction),
         )?;
     }
     let first =
@@ -89,7 +81,8 @@ pub(crate) fn apply(
             .ok_or(PressureRematerializationError::DecisionMismatch {
                 function: function_index,
             })?;
-    let (insert_at, append) = if let Some(index) = block.instruction_index(first.instruction) {
+    let (insert_at, append) = if let Some(index) = positions.in_block(block_pos, first.instruction)
+    {
         (index, false)
     } else {
         let terminator_id = selected_instructions::terminator_instruction(&block.terminator).id;
@@ -125,8 +118,9 @@ fn rewrite_operand(
     victim: VirtualRegisterId,
     result: VirtualRegisterId,
     rewrite: PressureRematerializationRewrite,
+    position: Option<usize>,
 ) -> Result<(), PressureRematerializationError> {
-    let instruction = if let Some(index) = block.instruction_index(rewrite.instruction) {
+    let instruction = if let Some(index) = position {
         &mut block.instructions[index]
     } else {
         let terminator = selected_instructions::terminator_instruction_mut(&mut block.terminator);

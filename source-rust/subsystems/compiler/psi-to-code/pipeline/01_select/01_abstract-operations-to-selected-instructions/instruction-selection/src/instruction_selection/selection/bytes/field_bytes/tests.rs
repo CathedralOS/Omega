@@ -3,9 +3,7 @@
 use super::root_type;
 use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
 use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
-use legalized_operations::{
-    LegalizedCallUnitParameter, LegalizedScalarFunction, LegalizedStructuralContract,
-};
+use legalized_operations::{LegalizedCallUnitParameter, LegalizedStructuralContract};
 use semantic_vocabulary::{BlockId, MachineId, PlaceId, StructuralTypeId};
 use terminal_psi::{StructuralAccess, StructuralArgument, StructuralMultiplicity};
 
@@ -35,7 +33,7 @@ fn field_storage_access_retains_write_only_attenuation_and_rejects_widening() {
         (SharedBorrow, WriteOnlyBorrow, false),
         (MutableBorrow, Owned, false),
     ] {
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -79,7 +77,13 @@ fn field_storage_access_retains_write_only_attenuation_and_rejects_widening() {
             path: Vec::new().into(),
         };
         assert_eq!(
-            root_type(&NativeFunction::new(&function, &geometry), &source),
+            root_type(
+                &NativeFunction::new(
+                    &crate::test_support::fixture_slab(function.clone()),
+                    &geometry
+                ),
+                &source
+            ),
             expected.then_some(structural_type),
             "{available:?} -> {requested:?}"
         );

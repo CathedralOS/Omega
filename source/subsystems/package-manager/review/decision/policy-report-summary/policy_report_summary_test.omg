@@ -199,6 +199,7 @@ public machine test_unsafe_edges_and_target_selection(
     satisfies PolicyReportSummaryTests::run
     crashes? Trap
 {
+    mutable membership: [u64; 16];
     require_true(|policy_report_summary|::unsafe_authority_is_empty(0, 0, 0));
     require_true(!|policy_report_summary|::unsafe_authority_is_empty(0, 1, 0));
 
@@ -207,9 +208,17 @@ public machine test_unsafe_edges_and_target_selection(
     buffers.closure_pkgs[2] = 30;
     buffers.edge_targets[0] = 20;
     buffers.edge_targets[1] = 10;
-    require_true(|policy_report_summary|::validate_unsafe_dependency_edges(@buffers.edge_targets[..], @buffers.closure_pkgs[..]));
+    require_true(|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(
+        @buffers.edge_targets[..],
+        @buffers.closure_pkgs[..],
+        @mutable membership[..]
+    ));
     buffers.edge_targets[1] = 99;
-    require_true(!|policy_report_summary|::validate_unsafe_dependency_edges(@buffers.edge_targets[..], @buffers.closure_pkgs[..]));
+    require_true(!|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(
+        @buffers.edge_targets[..],
+        @buffers.closure_pkgs[..],
+        @mutable membership[..]
+    ));
 
     let host_result: |policy_report_summary|::TargetSelectionResult = |policy_report_summary|::select_inspection_targets(
         @buffers.requested[0..0],
@@ -217,7 +226,8 @@ public machine test_unsafe_edges_and_target_selection(
         @buffers.accepted[0..0],
         true,
         77,
-        @mutable buffers.out_targets[..]
+        @mutable buffers.out_targets[..],
+        @mutable membership[..]
     );
     require_true(host_result.status == |policy_report_summary|::TARGET_SEL_OK && host_result.selected_len == 1);
     require_true(buffers.out_targets[0] == 77);
@@ -234,7 +244,8 @@ public machine test_unsafe_edges_and_target_selection(
         @buffers.accepted[..],
         false,
         0,
-        @mutable buffers.out_targets[..]
+        @mutable buffers.out_targets[..],
+        @mutable membership[..]
     );
     require_true(success_target_selection_result.status == |policy_report_summary|::TARGET_SEL_OK && success_target_selection_result.selected_len == 3);
     require_true(buffers.out_targets[0] == 1 && buffers.out_targets[1] == 2 && buffers.out_targets[2] == 3);
@@ -248,7 +259,8 @@ public machine test_unsafe_edges_and_target_selection(
         @buffers.accepted[..],
         false,
         0,
-        @mutable buffers.out_targets[..]
+        @mutable buffers.out_targets[..],
+        @mutable membership[..]
     );
     require_true(duplicate_result.status == |policy_report_summary|::TARGET_SEL_DUPLICATE_TARGET);
 
@@ -259,7 +271,8 @@ public machine test_unsafe_edges_and_target_selection(
         @buffers.accepted[..],
         false,
         0,
-        @mutable buffers.out_targets[..]
+        @mutable buffers.out_targets[..],
+        @mutable membership[..]
     );
     require_true(miss_result.status == |policy_report_summary|::TARGET_SEL_MISSING_FROM_LOCK);
 
@@ -292,6 +305,7 @@ public machine test_heapsort_256_targets_and_sorted_closure_lookup(
     satisfies PolicyReportSummaryTests::run
     crashes? Trap
 {
+    mutable membership: [u64; 512];
     mutable req256: [u64; 256];
     mutable acc256: [u64; 256];
     mutable out256: [u64; 256];
@@ -304,19 +318,18 @@ public machine test_heapsort_256_targets_and_sorted_closure_lookup(
         @acc256[..],
         false,
         0u64,
-        @mutable out256[..]
+        @mutable out256[..],
+        @mutable membership[..]
     );
     require_true(target_selection_result.status == |policy_report_summary|::TARGET_SEL_OK && target_selection_result.selected_len == 256u64);
     require_true(out256[0u64] == 10u64 && out256[255u64] == 1030u64);
 
     // 2. Sorted & unsorted closure membership checks on 256 entries.
-    require_true(|policy_report_summary|::validate_unsafe_dependency_edges(@req256[..], @acc256[..]));
-    require_true(|policy_report_summary|::validate_unsafe_dependency_edges(@acc256[..], @req256[..]));
-    mutable probe_slots: [u16; 512];
-    require_true(|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(@acc256[..], @req256[..], @mutable probe_slots[..]));
+    require_true(|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(@req256[..], @acc256[..], @mutable membership[..]));
+    require_true(|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(@acc256[..], @req256[..], @mutable membership[..]));
+    require_true(!|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(@acc256[..], @req256[..], @mutable membership[..128u64]));
     req256[128u64] = 999999u64;
-    require_true(!|policy_report_summary|::validate_unsafe_dependency_edges(@req256[..], @acc256[..]));
-    require_true(!|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(@req256[..], @acc256[..], @mutable probe_slots[..]));
+    require_true(!|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(@req256[..], @acc256[..], @mutable membership[..]));
 
     // 3. Missing target from lock rejected.
     let miss256: |policy_report_summary|::TargetSelectionResult = |policy_report_summary|::select_inspection_targets(
@@ -325,7 +338,8 @@ public machine test_heapsort_256_targets_and_sorted_closure_lookup(
         @acc256[..],
         false,
         0u64,
-        @mutable out256[..]
+        @mutable out256[..],
+        @mutable membership[..]
     );
     require_true(miss256.status == |policy_report_summary|::TARGET_SEL_MISSING_FROM_LOCK);
 
@@ -337,7 +351,8 @@ public machine test_heapsort_256_targets_and_sorted_closure_lookup(
         @acc256[..],
         false,
         0u64,
-        @mutable out256[..]
+        @mutable out256[..],
+        @mutable membership[..]
     );
     require_true(target_selection_result_2.status == |policy_report_summary|::TARGET_SEL_DUPLICATE_TARGET);
     require_true(buffers.out_targets.length == 4u64);
@@ -359,20 +374,19 @@ machine init_1100_closure_desc_loop(
     };
 }
 
-// Positive + negative twins proving unsorted closure membership exceeds the
-// <= 4 KiB inline hash fast path (1024 entries) cleanly via the unbounded fallback.
-public machine test_validate_unsafe_edges_past_1024_inline_hash_twins(
+public machine test_large_unsorted_closure_membership(
     buffers: @mutable Bufs
 )
     satisfies PolicyReportSummaryTests::run
     crashes? Trap
 {
+    mutable membership: [u64; 2048];
     mutable closure1100: [u64; 1100];
     init_1100_closure_desc_loop(@mutable closure1100[..], 0u64);
     mutable edges: [u64; 4] = [10u64, 2210u64, 4406u64, 14u64];
-    require_true(|policy_report_summary|::validate_unsafe_dependency_edges(@edges[..], @closure1100[..]));
+    require_true(|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(@edges[..], @closure1100[..], @mutable membership[..]));
     // Negative twin: absent target fails closed past the inline hash limit.
     edges[2u64] = 999999u64;
-    require_true(!|policy_report_summary|::validate_unsafe_dependency_edges(@edges[..], @closure1100[..]));
+    require_true(!|policy_report_summary|::validate_unsafe_dependency_edges_with_slots(@edges[..], @closure1100[..], @mutable membership[..]));
     require_true(buffers.out_targets.length == 4u64);
 }

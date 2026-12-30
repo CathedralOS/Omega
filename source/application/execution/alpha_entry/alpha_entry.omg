@@ -1589,6 +1589,46 @@ machine extract_compiler_request_subject_in(
     }
 }
 
+// Extraction has checked every owner's installed revision. A workspace
+// named core, or another package in the same bundle, retains its identity.
+machine core_owner(
+    bytes: @[u8],
+    origin: |standalone|::PackageOrigin
+) -> bool8
+    reaches none
+{
+    let result: bool8 = match origin {
+        |standalone|::PackageOrigin::Anonymous -> false,
+        |standalone|::PackageOrigin::Named { name, name_end, location,.. } ->
+            match location {
+                |standalone|::PackageLocation::Repository -> false,
+                |standalone|::PackageLocation::Directory { family, path, end,.. } ->
+                    family == |standalone|::LINEAGE_BUNDLED && name < name_end && name_end <= bytes.length && equal_bytes(@bytes[name..name_end], "core")
+                        && path < end && end <= bytes.length && equal_bytes(@bytes[path..end], "core")
+            }
+    };
+    result
+}
+
+machine installed_package(
+    bytes: @[u8],
+    owners: @[BuildRange],
+    index: u64,
+    selected: |compiler|::CorePackage
+) -> |compiler|::CorePackage
+    requires index <= owners.length
+    reaches none
+    terminates by owners.length - index
+{
+    let result: |compiler|::CorePackage = match {
+        index == owners.length -> selected,
+        !core_owner(bytes, owners[index].origin) -> installed_package(bytes, owners, index + 1u64, selected),
+        selected.present || index > 4294967295u64 -> |compiler|::CorePackage { .. },
+        _ -> installed_package(bytes, owners, index + 1u64, |compiler|::CorePackage { present: true, index: index as u32 })
+    };
+    result
+}
+
 machine compile_extracted_subject(
     request_bytes: @[u8],
     keys: @[|blake3|::Digest32],
@@ -1611,6 +1651,7 @@ machine compile_extracted_subject(
         true -> unsupported_request(response_output),
         false -> {
             let outcome: |compiler|::Outcome = |compiler|::compile_default_target(
+                installed_package(request_bytes, owners_slice(@workspace.builds), 0u64, |compiler|::CorePackage { .. }),
                 request_bytes,
                 @files[..file_count],
                 keys,
@@ -1734,6 +1775,7 @@ machine activate_compile_borrowed(
                 true -> unsupported_request(response_output),
                 false -> {
                     let compile_outcome: |compiler|::Outcome = |compiler|::compile_authored_target(
+                        installed_package(request_bytes, @owners[..subject.package_count], 0u64, |compiler|::CorePackage { .. }),
                         request_bytes,
                         |dynamic_buffer|::as_slice::<|compiler|::SourceFile>(all_files),
                         @keys[..subject.package_count],
@@ -1873,6 +1915,20 @@ machine dispatch_compilation(
                 0u64,
                 0u32,
                 0u32,
+                0u64,
+                0u64
+            );
+            dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+        },
+        |compiler|::Outcome::SourceRefused { span_start, package_index, unit_index,.. } -> {
+            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                response_output,
+                |standalone|::HALT_REJECT,
+                |standalone|::SPACE_CANONICAL_SOURCE,
+                CODE_REJECT_CHECK,
+                span_start,
+                package_index,
+                unit_index,
                 0u64,
                 0u64
             );

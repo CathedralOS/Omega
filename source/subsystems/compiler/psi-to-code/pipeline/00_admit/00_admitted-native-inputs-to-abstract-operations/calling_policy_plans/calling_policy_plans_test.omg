@@ -128,12 +128,53 @@ public machine test_callback_private_slots_half_open_and_identity_collisions()
     ];
     let inverted_slots: [|calling_policies|::PrivateSlotDesc; 1] = [|test_support|::private_slot(16u64, 8u64, 1u64, 10u64, 100u64)];
     let empty_fields: [|calling_policies|::ByteInterval; 1] = [|calling_policies|::ByteInterval { start: 8u64, end: 8u64 }];
-    |test_support|::require_ok(|calling_policies|::validate_callback_private_slots(@fields[..], @valid_slots[..]) == |calling_policies|::LAYOUT_OK
-        && |calling_policies|::validate_callback_private_slots(@fields[..], @overlapping_field_slots[..]) == |calling_policies|::LAYOUT_OVERLAPS_FIELD
-        && |calling_policies|::validate_callback_private_slots(@fields[..], @overlapping_sibling_slots[..]) == |calling_policies|::LAYOUT_OVERLAPS_SLOT
-        && |calling_policies|::validate_callback_private_slots(@fields[..], @colliding_requirement_slots[..]) == |calling_policies|::LAYOUT_IDENTITY_COLLISION
-        && |calling_policies|::validate_callback_private_slots(@fields[..], @inverted_slots[..]) == |calling_policies|::LAYOUT_INVALID_INTERVAL
-        && |calling_policies|::validate_callback_private_slots(@empty_fields[..], @valid_slots[..]) == |calling_policies|::LAYOUT_INVALID_INTERVAL);
+    mutable sorted_fields: [|calling_policies|::ByteInterval; 2];
+    mutable sorted_slots: [|calling_policies|::PrivateSlotDesc; 2];
+    mutable slot_ids: [u64; 2];
+    mutable requirement_ids: [u64; 2];
+    |test_support|::require_ok(|calling_policies|::validate_callback_private_slots_indexed(
+        @fields[..],
+        @valid_slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_ids[..],
+        @mutable requirement_ids[..]
+    ) == |calling_policies|::LAYOUT_OK && |calling_policies|::validate_callback_private_slots_indexed(
+        @fields[..],
+        @overlapping_field_slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_ids[..],
+        @mutable requirement_ids[..]
+    ) == |calling_policies|::LAYOUT_OVERLAPS_FIELD && |calling_policies|::validate_callback_private_slots_indexed(
+        @fields[..],
+        @overlapping_sibling_slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_ids[..],
+        @mutable requirement_ids[..]
+    ) == |calling_policies|::LAYOUT_OVERLAPS_SLOT && |calling_policies|::validate_callback_private_slots_indexed(
+        @fields[..],
+        @colliding_requirement_slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_ids[..],
+        @mutable requirement_ids[..]
+    ) == |calling_policies|::LAYOUT_IDENTITY_COLLISION && |calling_policies|::validate_callback_private_slots_indexed(
+        @fields[..],
+        @inverted_slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_ids[..],
+        @mutable requirement_ids[..]
+    ) == |calling_policies|::LAYOUT_INVALID_INTERVAL && |calling_policies|::validate_callback_private_slots_indexed(
+        @empty_fields[..],
+        @valid_slots[..],
+        @mutable sorted_fields[..],
+        @mutable sorted_slots[..],
+        @mutable slot_ids[..],
+        @mutable requirement_ids[..]
+    ) == |calling_policies|::LAYOUT_INVALID_INTERVAL);
 }
 
 public machine test_flat_sorted_policy_cache_upsert_and_lookup()
@@ -1659,7 +1700,6 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
     |test_support|::dirty_fill_u64(@mutable slot_id_table[..], 0u64);
     |test_support|::dirty_fill_u64(@mutable requirement_id_table[..], 0u64);
 
-    |test_support|::require_ok(|calling_policies|::validate_callback_private_slots(@fields[..], @slots[..]) == |calling_policies|::LAYOUT_OK);
     |test_support|::require_ok(|calling_policies|::validate_callback_private_slots_indexed(
         @fields[..],
         @slots[..],

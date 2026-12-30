@@ -41,6 +41,7 @@ pub(crate) fn apply_fixed_view_copy(
             function: function_index,
             register: copy.source_virtual_register.0,
         })?;
+    let positions = function.blocks.instruction_positions().clone();
     for destination in &copy.destinations {
         let VirtualFixedConstraintSite::Operand {
             instruction,
@@ -60,22 +61,12 @@ pub(crate) fn apply_fixed_view_copy(
                 register: copy.source_virtual_register.0,
             });
         }
-        let dest_block_pos = if function
-            .blocks
-            .get(destination.block.0 as usize)
-            .is_some_and(|block| block.id == destination.block)
-        {
-            destination.block.0 as usize
-        } else {
-            function
-                .blocks
-                .iter()
-                .position(|block| block.id == destination.block)
-                .ok_or(FixedViewCopyError::MissingDestination {
-                    function: function_index,
-                    instruction: instruction.0,
-                })?
-        };
+        let dest_block_pos = function.block_index(destination.block).ok_or(
+            FixedViewCopyError::MissingDestination {
+                function: function_index,
+                instruction: instruction.0,
+            },
+        )?;
         let destination_block = &mut function.blocks[dest_block_pos];
         let site_instruction =
             if selected_instructions::terminator_instruction(&destination_block.terminator).id
@@ -83,7 +74,7 @@ pub(crate) fn apply_fixed_view_copy(
             {
                 selected_instructions::terminator_instruction_mut(&mut destination_block.terminator)
             } else {
-                let index = destination_block.instruction_index(instruction).ok_or(
+                let index = positions.in_block(dest_block_pos, instruction).ok_or(
                     FixedViewCopyError::MissingDestination {
                         function: function_index,
                         instruction: instruction.0,
@@ -101,36 +92,27 @@ pub(crate) fn apply_fixed_view_copy(
             })?
             .virtual_register = copy.result_virtual_register;
     }
-    let contracts = std::sync::Arc::make_mut(&mut function.contracts);
-    let insert_block_pos = if function
-        .blocks
-        .get(copy.insertion_block.0 as usize)
-        .is_some_and(|block| block.id == copy.insertion_block)
-    {
-        copy.insertion_block.0 as usize
-    } else {
-        function
-            .blocks
-            .iter()
-            .position(|block| block.id == copy.insertion_block)
-            .ok_or(FixedViewCopyError::MissingDestination {
-                function: function_index,
-                instruction: copy.before_instruction.0,
-            })?
-    };
+
+    let insert_block_pos = function.block_index(copy.insertion_block).ok_or(
+        FixedViewCopyError::MissingDestination {
+            function: function_index,
+            instruction: copy.before_instruction.0,
+        },
+    )?;
     let block = &mut function.blocks[insert_block_pos];
     let insertion_index = if selected_instructions::terminator_instruction(&block.terminator).id
         == copy.before_instruction
     {
         block.instructions.len()
     } else {
-        block.instruction_index(copy.before_instruction).ok_or(
-            FixedViewCopyError::InvalidInsertionSite {
+        positions
+            .in_block(insert_block_pos, copy.before_instruction)
+            .ok_or(FixedViewCopyError::InvalidInsertionSite {
                 function: function_index,
                 instruction: copy.before_instruction.0,
-            },
-        )?
+            })?
     };
+    let contracts = std::sync::Arc::make_mut(&mut function.contracts);
     contracts
         .virtual_registers
         .push(selected_instructions::VirtualRegister {

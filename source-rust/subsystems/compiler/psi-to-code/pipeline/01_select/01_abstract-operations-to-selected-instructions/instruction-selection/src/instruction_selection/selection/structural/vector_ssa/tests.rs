@@ -204,9 +204,8 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
     use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
     use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
-        LegalizedStructuralContract,
+        LegalizedScalarInstruction, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarTerminator, LegalizedStructuralContract,
     };
     use operation_evidence::provenance::EffectLink;
     use operation_operands::place_facts::{PlaceFact, PlaceRegisterClass};
@@ -308,7 +307,7 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
         },
     )
     .unwrap();
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -324,7 +323,7 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
             block_entry_claims: std::sync::Arc::from([]),
             published_service_ceiling: std::sync::Arc::from([]),
         }),
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: block_id,
             parameters: Vec::new(),
             structural_parameters: Arc::from([]),
@@ -359,10 +358,14 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
             }),
         }],
     };
-    let geometries =
-        NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target).unwrap();
-    let (declaration, inputs) = function.native_layout_inputs();
-    let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let geometries = NativeGeometries::new(
+        std::iter::once(fixture.header().native_layout_inputs()),
+        target,
+    )
+    .unwrap();
+    let (declaration, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
     let place_facts = vec![
         PlaceFact {
             place: literal_place,
@@ -391,7 +394,7 @@ fn vector_ssa_promotes_simd_place_alongside_byte_sequence_literal_and_records_de
     ];
     let aliasing = PlaceAliasingFacts::analyze(&source, true);
     let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(&fixture),
         &aliasing,
         None,
     );
@@ -439,9 +442,8 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
     use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
     use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
-        LegalizedStructuralContract, LegalizedValueDefinition,
+        LegalizedScalarInstruction, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarTerminator, LegalizedStructuralContract, LegalizedValueDefinition,
     };
     use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
     use operation_operands::place_facts::{PlaceFact, PlaceRegisterClass};
@@ -569,7 +571,7 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
             },
         )
         .unwrap();
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -593,7 +595,7 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
                 block_entry_claims: std::sync::Arc::from([]),
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_id,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -610,11 +612,14 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
                 }),
             }],
         };
-        let geometries =
-            NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
-                .unwrap();
-        let (declaration, inputs) = function.native_layout_inputs();
-        let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let geometries = NativeGeometries::new(
+            std::iter::once(fixture.header().native_layout_inputs()),
+            target,
+        )
+        .unwrap();
+        let (declaration, inputs) = fixture.header().native_layout_inputs();
+        let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
         let place_facts = vec![PlaceFact {
             place: simd_place,
             structural_type: array_type,
@@ -625,7 +630,7 @@ fn vector_ssa_rejects_multiple_staged_scalar_lane_reads_on_same_chunk() {
         }];
         let aliasing = PlaceAliasingFacts::analyze(&source, true);
         let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(&fixture),
             &aliasing,
             None,
         );
@@ -682,10 +687,9 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
     use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
     use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
-        LegalizedScalarTerminator, LegalizedStructuralBinding, LegalizedStructuralContract,
-        LegalizedValueDefinition,
+        LegalizedScalarInstruction, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarSuccessor, LegalizedScalarTerminator, LegalizedStructuralBinding,
+        LegalizedStructuralContract, LegalizedValueDefinition,
     };
     use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
     use operation_operands::place_facts::{PlaceFact, PlaceRegisterClass};
@@ -774,7 +778,7 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
         },
     )
     .unwrap();
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -806,7 +810,7 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
             published_service_ceiling: std::sync::Arc::from([]),
         }),
         blocks: vec![
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: entry_block,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -852,7 +856,7 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
                     ownership: Vec::new().into(),
                 },
             },
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: loop_block,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([terminal_psi::StructuralParameterDeclaration {
@@ -906,10 +910,14 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
             },
         ],
     };
-    let geometries =
-        NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target).unwrap();
-    let (decl, inputs) = function.native_layout_inputs();
-    let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let geometries = NativeGeometries::new(
+        std::iter::once(fixture.header().native_layout_inputs()),
+        target,
+    )
+    .unwrap();
+    let (decl, inputs) = fixture.header().native_layout_inputs();
+    let source = NativeFunction::new(&fixture, geometries.get(decl, inputs).unwrap());
     let place_facts = vec![
         PlaceFact {
             place: init_place,
@@ -930,7 +938,7 @@ fn vector_ssa_retains_block_parameter_with_multiple_staged_lane_reads() {
     ];
     let aliasing = PlaceAliasingFacts::analyze(&source, true);
     let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &legalized_operations::native_geometry::NativeBody::from_slab(&fixture),
         &aliasing,
         None,
     );
@@ -966,10 +974,9 @@ fn vector_ssa_retains_block_parameter_across_memory_backed_leaf_copy_and_fails_c
     use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
-        LegalizedScalarTerminator, LegalizedStructuralBinding, LegalizedStructuralContract,
-        LegalizedValueDefinition,
+        LegalizedScalarInstruction, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarSuccessor, LegalizedScalarTerminator, LegalizedStructuralBinding,
+        LegalizedStructuralContract, LegalizedValueDefinition,
     };
     use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
     use operation_operands::place_facts::{PlaceFact, PlaceRegisterClass};
@@ -1146,7 +1153,7 @@ fn vector_ssa_retains_block_parameter_across_memory_backed_leaf_copy_and_fails_c
                 ownership: Vec::new().into(),
             });
         }
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -1185,7 +1192,7 @@ fn vector_ssa_retains_block_parameter_across_memory_backed_leaf_copy_and_fails_c
                 published_service_ceiling: std::sync::Arc::from([]),
             }),
             blocks: vec![
-                LegalizedScalarBlock {
+                crate::test_support::fixtures::BlockFixture {
                     id: entry_block,
                     parameters: Vec::new(),
                     structural_parameters: Arc::from([]),
@@ -1231,7 +1238,7 @@ fn vector_ssa_retains_block_parameter_across_memory_backed_leaf_copy_and_fails_c
                         ownership: Vec::new().into(),
                     },
                 },
-                LegalizedScalarBlock {
+                crate::test_support::fixtures::BlockFixture {
                     id: loop_block,
                     parameters: Vec::new(),
                     structural_parameters: Arc::from([
@@ -1260,11 +1267,14 @@ fn vector_ssa_retains_block_parameter_across_memory_backed_leaf_copy_and_fails_c
                 },
             ],
         };
-        let geometries =
-            NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
-                .unwrap();
-        let (declaration, inputs) = function.native_layout_inputs();
-        let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let geometries = NativeGeometries::new(
+            std::iter::once(fixture.header().native_layout_inputs()),
+            target,
+        )
+        .unwrap();
+        let (declaration, inputs) = fixture.header().native_layout_inputs();
+        let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
         let place_facts = vec![
             PlaceFact {
                 place: init_place,
@@ -1293,7 +1303,7 @@ fn vector_ssa_retains_block_parameter_across_memory_backed_leaf_copy_and_fails_c
         ];
         let aliasing = PlaceAliasingFacts::analyze(&source, true);
         let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(&fixture),
             &aliasing,
             None,
         );

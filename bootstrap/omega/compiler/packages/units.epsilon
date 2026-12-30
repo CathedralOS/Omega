@@ -9,6 +9,7 @@ data OmegaDomainCarrier {
 // Ordinary declarations keep their position in the whole program. Each
 // file's first row is also the end of the preceding file's range.
 data OmegaConstructionUnit {
+    first_scoped_data_type: i32;
     syntax_slot: i32;
     import_count: i32;
     machine_count: i32;
@@ -76,15 +77,16 @@ data OmegaRetainedFile {
 
 // The source directory maps captured ordinals to this dense prefix of retained
 // syntax. Every Product descriptor can be demanded. Skipped dependency
-// files need only their descriptors. At most 128 full OmegaParser trees remain
-// resident at once under a second-chance CLOCK cache (`cache_state`: 0 absent,
-// 1 cold, 2 hot); evicted entries become zero-payload markers and re-parse
-// deterministically on reload so multi-thousand-unit closures stay bounded.
+// files need only their descriptors. Keep at most 128 full parser trees.
+// CLOCK counts down one credit per sweep. A new file gets one chance,
+// repeated restores earn up to four, and streaming passes cannot pin a
+// file indefinitely. State 0 means absent, 1 means ready for eviction.
 data OmegaConstructionSyntax {
     entries: [OmegaRetainedFile; 16384];
     count: i32;
     cache_slots: [i32; 128];
     cache_state: [i32; 16384];
+    pending_bodies: [i32; 16384];
     cache_head: i32;
     cache_count: i32;
 }
@@ -971,7 +973,7 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     machine restore(syntax: OmegaParser) {
         // These arrays hold declarations at their program-wide ordinals.
         // Later files may have installed headers since we retained this one.
-        self.construction.syntax.cache_state[self.construction.units[unit].syntax_slot] = 2;
+        self.touch_unit_syntax(self.construction.units[unit].syntax_slot);
         let active: OmegaParser = syntax;
         active.restore_construction_headers(self.parser);
         self.parser = active;
@@ -1010,6 +1012,17 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     }
 }
 
+machine OmegaScalarCompiler::touch_unit_syntax(@mutable self, slot: i32) {
+    let state: i32 = self.construction.syntax.cache_state[slot];
+    transition state < 5 {
+        true -> credit(state)
+        false -> {}
+    }
+    machine credit(previous: i32) {
+        self.construction.syntax.cache_state[slot] = previous + 1;
+    }
+}
+
 machine OmegaScalarCompiler::retain_unit_syntax(@mutable self, slot: i32, entry: OmegaRetainedFile) {
     transition self.construction.syntax.cache_state[slot] != 0 {
         true -> overwrite()
@@ -1022,7 +1035,7 @@ machine OmegaScalarCompiler::retain_unit_syntax(@mutable self, slot: i32, entry:
     machine insert() {
         transition self.construction.syntax.cache_count < 128 {
             true -> append(self.construction.syntax.cache_count)
-            _ -> sweep(self.construction.syntax.cache_head)
+            _ -> sweep(self.construction.syntax.cache_head, self.construction.syntax.cache_count)
         }
     }
     machine append(pos: i32) {
@@ -1031,18 +1044,30 @@ machine OmegaScalarCompiler::retain_unit_syntax(@mutable self, slot: i32, entry:
         self.construction.syntax.cache_count = pos + 1;
         self.construction.syntax.entries[slot] = entry;
     }
-    machine sweep(head: i32) {
+    // Leave files with queued machine bodies alone on the first revolution.
+    // If every file has pending work, ordinary CLOCK must still make progress.
+    machine sweep(head: i32, remaining: i32) {
         let victim: i32 = self.construction.syntax.cache_slots[head];
-        transition self.construction.syntax.cache_state[victim] == 2 {
-            true -> cool(head, victim)
+        transition (remaining > 0) && (self.construction.syntax.pending_bodies[victim] > 0) {
+            true -> next_slot(head, remaining)
+            false -> candidate(head, victim, remaining)
+        }
+    }
+    machine candidate(head: i32, victim: i32, remaining: i32) {
+        let state: i32 = self.construction.syntax.cache_state[victim];
+        transition state > 1 {
+            true -> cool(head, victim, state, remaining)
             _ -> evict(head, victim)
         }
     }
-    machine cool(head: i32, victim: i32) {
-        self.construction.syntax.cache_state[victim] = 1;
+    machine cool(head: i32, victim: i32, state: i32, remaining: i32) {
+        self.construction.syntax.cache_state[victim] = state - 1;
+        transition true { true -> next_slot(head, remaining) }
+    }
+    machine next_slot(head: i32, remaining: i32) {
         transition head + 1 < 128 {
-            true -> sweep(head + 1)
-            _ -> sweep(0)
+            true -> sweep(head + 1, remaining - 1)
+            _ -> sweep(0, remaining - 1)
         }
     }
     machine evict(head: i32, victim: i32) {
@@ -1089,12 +1114,16 @@ machine OmegaScalarCompiler::release_unit_syntax(@mutable self) {
     machine clear(slot: i32) {
         self.construction.syntax.entries[slot] = OmegaRetainedFile::Vacant;
         self.construction.syntax.cache_state[slot] = 0;
+        self.construction.syntax.pending_bodies[slot] = 0;
         self.construction.syntax.count = slot;
         transition true { true -> release(slot) }
     }
 }
 
 machine OmegaScalarCompiler::finish_construction_unit(@mutable self, unit: i32) {
+    // Refresh on expansion too. The scoped-data pass needs this file-local
+    // coordinate alongside the global declaration spans, even after eviction.
+    self.construction.units[unit].first_scoped_data_type = self.parser.first_scoped_data_type;
     let first: OmegaConstructionUnit = self.construction.units[unit];
     let end: OmegaConstructionUnit = self.construction.units[unit + 1];
     self.construction.unit_first = first.machine_count;

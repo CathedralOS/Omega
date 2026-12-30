@@ -1,5 +1,4 @@
 // 1:1 port of review-evidence calling & signature validation kernels:
-// - record/package/callable_policy/validation/signature.rs (`matches_normalized_lifetime_partition`)
 // - record/calling/application/validation.rs (`validate_calling_telescopes_and_native_parameters`)
 // - record/package/provider_policy.rs (`keys_are_unique_u64` with strictly-ascending fast path)
 
@@ -159,98 +158,6 @@ public machine keys_are_unique_u64(
     keys: @[u64]
 ) -> UniqueKeyScanResult {
     scan_unique_keys_u64(keys, 0u64, true)
-}
-
-machine find_first_class_argument(
-    arguments: @[u32],
-    partition: @[u32],
-    limit: u64,
-    target_class: u32,
-    scan_index: u64
-) -> u32
-    requires arguments.length == partition.length && limit <= arguments.length && scan_index <= limit
-    terminates by limit - scan_index
-{
-    let outcome: u32 = match scan_index < limit {
-        true -> {
-            match partition[scan_index] == target_class {
-                true -> arguments[scan_index],
-                _ -> find_first_class_argument(arguments, partition, limit, target_class, scan_index + 1u64)
-            }
-        },
-        _ -> 0u32
-    };
-    outcome
-}
-
-machine argument_seen_before(
-    arguments: @[u32],
-    limit: u64,
-    candidate_argument: u32,
-    scan_index: u64
-) -> bool8
-    requires limit <= arguments.length && scan_index <= limit
-    terminates by limit - scan_index
-{
-    let outcome: bool8 = match scan_index < limit {
-        true -> {
-            match arguments[scan_index] == candidate_argument {
-                true -> true,
-                _ -> argument_seen_before(arguments, limit, candidate_argument, scan_index + 1u64)
-            }
-        },
-        _ -> false
-    };
-    outcome
-}
-
-machine check_lifetime_partition_step(
-    arguments: @[u32],
-    partition: @[u32],
-    argument_index: u64,
-    next_fresh: u64
-) -> bool8
-    requires arguments.length == partition.length && argument_index <= arguments.length && next_fresh <= argument_index
-    terminates by arguments.length - argument_index
-{
-    let outcome: bool8 = match argument_index < arguments.length {
-        true -> {
-            let argument_value: u32 = arguments[argument_index];
-            let class_value: u64 = partition[argument_index] as u64;
-            match class_value == next_fresh {
-                true -> {
-                    match argument_seen_before(arguments, argument_index, argument_value, 0u64) {
-                        true -> false,
-                        _ -> check_lifetime_partition_step(arguments, partition, argument_index + 1u64, next_fresh + 1u64)
-                    }
-                },
-                _ -> {
-                    match class_value < next_fresh {
-                        false -> false,
-                        _ -> {
-                            let expected_argument: u32 = find_first_class_argument(arguments, partition, argument_index, partition[argument_index], 0u64);
-                            match expected_argument == argument_value {
-                                true -> check_lifetime_partition_step(arguments, partition, argument_index + 1u64, next_fresh),
-                                _ -> false
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        _ -> true
-    };
-    outcome
-}
-
-public machine matches_normalized_lifetime_partition(
-    arguments: @[u32],
-    partition: @[u32]
-) -> bool8 {
-    transition arguments.length == partition.length {
-        false -> false,
-        _ -> check_lifetime_partition_step(arguments, partition, 0u64, 0u64)
-    }
 }
 
 machine native_name_seen_before(

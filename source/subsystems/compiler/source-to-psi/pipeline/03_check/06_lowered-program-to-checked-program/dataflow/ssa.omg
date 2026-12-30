@@ -697,32 +697,20 @@ machine refine_correlated_dominators_in_place(
                                     ),
                                 false -> {}
                             };
-                            match !common.correlated {
-                                false -> {},
-                                true -> {
-                                    let phi_join: u64 = find_phi_def_join(
+                            let phi_join: u64 = find_phi_def_join(program, mid_branch, is_positive_branch, predecessor_index, entry_local_slot, workspace);
+                            match phi_join < 4294967294u64 && phi_join != join_slot {
+                                true ->
+                                    apply_dominating_phi_join_in_place(
                                         program,
+                                        verdict,
+                                        block_start,
+                                        phi_join,
                                         mid_branch,
                                         is_positive_branch,
-                                        predecessor_index,
-                                        entry_local_slot,
+                                        common,
                                         workspace
-                                    );
-                                    match phi_join < 4294967294u64 && phi_join != join_slot {
-                                        true ->
-                                            apply_dominating_phi_join_in_place(
-                                                program,
-                                                verdict,
-                                                block_start,
-                                                phi_join,
-                                                mid_branch,
-                                                is_positive_branch,
-                                                common,
-                                                workspace
-                                            ),
-                                        false -> {}
-                                    }
-                                }
+                                    ),
+                                false -> {}
                             }
                         }
                     }
@@ -1526,6 +1514,362 @@ machine apply_bool_phi_leaves_to_locals(
     }
 }
 
+machine ensure_scratch_branch_words(
+    scratch: @mutable |dominance|::Scratch,
+    branch_limit: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let word_width: u64 = |branch_bounds|::word_count(branch_limit);
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.positive.words, word_width) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable scratch.negative.words,
+        word_width
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.candidate_positive.words, word_width) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable scratch.candidate_negative.words,
+        word_width
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable scratch.parent_positive.words, word_width) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable scratch.parent_negative.words,
+        word_width
+    )
+}
+
+machine read_phi_visit(
+    visits: @|dynamic_buffer|::DynamicBuffer<|dominance|::PhiVisit>,
+    visit_index: u64
+) -> |dominance|::PhiVisit {
+    let visit_rows: @[|dominance|::PhiVisit] = |dynamic_buffer|::as_slice::<|dominance|::PhiVisit>(visits);
+    transition visit_index < visit_rows.length {
+        true -> visit_rows[visit_index],
+        false -> |dominance|::PhiVisit { .. }
+    }
+}
+
+machine narrow_returned_phi_leaves_to_locals(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    local_start: u64,
+    local_end: u64,
+    visits: @|dynamic_buffer|::DynamicBuffer<|dominance|::PhiVisit>,
+    leaf_count: u64,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    states: @mutable |check_workspace|::LocalStateTable
+)
+    requires local_start <= local_end
+{
+    let visit_rows: @[|dominance|::PhiVisit] = |dynamic_buffer|::as_slice::<|dominance|::PhiVisit>(visits);
+    match leaf_count <= visit_rows.length {
+        true -> apply_bool_phi_leaves_to_locals(program, facts, local_start, local_end, @visit_rows[0..leaf_count], workspace, states),
+        false -> {}
+    };
+}
+
+machine record_synthetic_dominating_branch(
+    branch: |branch_bounds|::Branch,
+    is_positive: bool8,
+    scratch: @mutable |dominance|::Scratch,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let synthetic_slot: u64 = workspace.branches.length;
+    let outcome: bool8 = match branch.op == 0u8 || synthetic_slot >= 4294967294u64 {
+        true -> false,
+        false -> {
+            match |dynamic_buffer|::push_in_place::<|branch_bounds|::Branch>(@mutable workspace.branches, branch) {
+                false -> {
+                    scratch.visit_failed = true;
+                    false
+                },
+                true -> {
+                    match ensure_scratch_branch_words(scratch, synthetic_slot + 1u64) {
+                        false -> {
+                            scratch.visit_failed = true;
+                            false
+                        },
+                        true -> {
+                            match is_positive {
+                                true -> |branch_bounds|::include_in_place(@mutable scratch.positive, synthetic_slot),
+                                false -> |branch_bounds|::include_in_place(@mutable scratch.negative, synthetic_slot)
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_returned_phi_leaves(
+    program: @|lowered_program|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block_start: u64,
+    entry_local_slot: u64,
+    join_slot: u64,
+    join_begin: u64,
+    join_end: u64,
+    param_type: u32,
+    fact: ScalarBranchFact,
+    visits: @mutable |dynamic_buffer|::DynamicBuffer<|dominance|::PhiVisit>
+) -> u64
+    requires join_slot < 4294967294u64 && join_slot < visits.length
+{
+    let visit_rows: @mutable [|dominance|::PhiVisit] = |dynamic_buffer|::as_mut_slice::<|dominance|::PhiVisit>(visits);
+    visit_rows[join_slot].parent = join_slot;
+    visit_rows[join_slot].next_edge = join_begin;
+    visit_rows[join_slot].edge_end = join_end;
+    visit_rows[join_slot].param_type = param_type;
+    let step_budget: u64 = visit_rows.length +| workspace.pred_sources.length;
+    collect_bool_phi_leaves(program, verdict, workspace, block_start, entry_local_slot, fact, visit_rows, join_slot, 0u64, false, step_budget)
+}
+
+machine union_returned_phi_leaf_dominators(
+    leaf_count: u64,
+    scratch: @mutable |dominance|::Scratch,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match leaf_count == 0u64 || leaf_count > scratch.visits.length {
+        true -> {},
+        false -> {
+            match ensure_scratch_branch_words(scratch, workspace.branches.length) {
+                false -> {
+                    scratch.visit_failed = true;
+                },
+                true -> {
+                    let merged_ok: bool8 = intersect_leaf_dominators(0u64, leaf_count, false, scratch, workspace);
+                    match merged_ok {
+                        false -> {},
+                        true -> {
+                            let candidate_pos: |branch_bounds|::BlockSet = |branch_bounds|::view(@scratch.candidate_positive);
+                            let candidate_neg: |branch_bounds|::BlockSet = |branch_bounds|::view(@scratch.candidate_negative);
+                            |branch_bounds|::union_in_place(@mutable scratch.positive, @candidate_pos);
+                            |branch_bounds|::union_in_place(@mutable scratch.negative, @candidate_neg);
+                        }
+                    };
+                }
+            }
+        }
+    };
+
+    machine intersect_leaf_dominators(
+        leaf_index: u64,
+        total_leaves: u64,
+        has_seed: bool8,
+        scratch: @mutable |dominance|::Scratch,
+        workspace: @|check_workspace|::MachineCheckWorkspace
+    ) -> bool8
+        requires leaf_index <= total_leaves
+        terminates by total_leaves - leaf_index
+    {
+        let outcome: bool8 = match leaf_index == total_leaves {
+            true -> has_seed,
+            false -> {
+                let leaf: |dominance|::PhiVisit = read_phi_visit(@scratch.visits, leaf_index);
+                match leaf.leaf_source >= 4294967294u64 || leaf.leaf_source >= workspace.dominators.length {
+                    true -> false,
+                    false -> {
+                        let leaf_dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, leaf.leaf_source);
+                        let leaf_branch: |branch_bounds|::Branch = |check_workspace|::branches_at(workspace, leaf.leaf_source);
+                        match has_seed {
+                            false -> {
+                                |branch_bounds|::copy_block_set_into(@mutable scratch.candidate_positive, @leaf_dominators.positive);
+                                |branch_bounds|::copy_block_set_into(@mutable scratch.candidate_negative, @leaf_dominators.negative);
+                                match leaf_branch.positive == leaf.leaf_target {
+                                    true -> |branch_bounds|::include_in_place(@mutable scratch.candidate_positive, leaf.leaf_source),
+                                    false -> {}
+                                };
+                                match leaf_branch.negative == leaf.leaf_target {
+                                    true -> |branch_bounds|::include_in_place(@mutable scratch.candidate_negative, leaf.leaf_source),
+                                    false -> {}
+                                };
+                            },
+                            true -> {
+                                |branch_bounds|::copy_block_set_into(@mutable scratch.parent_positive, @leaf_dominators.positive);
+                                |branch_bounds|::copy_block_set_into(@mutable scratch.parent_negative, @leaf_dominators.negative);
+                                match leaf_branch.positive == leaf.leaf_target {
+                                    true -> |branch_bounds|::include_in_place(@mutable scratch.parent_positive, leaf.leaf_source),
+                                    false -> {}
+                                };
+                                match leaf_branch.negative == leaf.leaf_target {
+                                    true -> |branch_bounds|::include_in_place(@mutable scratch.parent_negative, leaf.leaf_source),
+                                    false -> {}
+                                };
+                                let parent_pos: |branch_bounds|::BlockSet = |branch_bounds|::view(@scratch.parent_positive);
+                                let parent_neg: |branch_bounds|::BlockSet = |branch_bounds|::view(@scratch.parent_negative);
+                                |branch_bounds|::intersect_in_place(@mutable scratch.candidate_positive, @parent_pos);
+                                |branch_bounds|::intersect_in_place(@mutable scratch.candidate_negative, @parent_neg);
+                            }
+                        };
+                        intersect_leaf_dominators(leaf_index + 1u64, total_leaves, true, scratch, workspace)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine apply_returned_bool_phi_dominators(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block_start: u64,
+    local_start: u64,
+    local_end: u64,
+    block_local_slot: u64,
+    entry_local_slot: u64,
+    branch: |branch_bounds|::Branch,
+    is_positive: bool8,
+    scratch: @mutable |dominance|::Scratch,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    states: @mutable |check_workspace|::LocalStateTable
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires block_local_slot < 4294967294u64 && local_start <= local_end
+{
+    // A false Boolean is exactly zero. A general integer disequality
+    // cannot select the other input in this way.
+    let fact: ScalarBranchFact = match !is_positive && |branch_bounds|::is_boolean_truth_branch(branch) {
+        true -> ScalarBranchFact {
+                valid: true,
+                ssa_value: branch.left_value,
+                op: |lowered_program|::OP_EQ,
+                value: 0i128,
+                ..
+            },
+        false -> extract_scalar_branch_fact(branch, is_positive)
+    };
+    let bool_fact: bool8 = fact.valid && fact.op == |lowered_program|::OP_EQ && (fact.value == 0i128 || fact.value == 1i128) && fact.ssa_value != 0u32;
+    let parameter_id: u64 = match bool_fact {
+        true -> |branch_bounds|::unique_immutable_init(program, fact.ssa_value) as u64,
+        false -> 0u64
+    };
+    let outcome: bool8 = match parameter_id == 0u64 || parameter_id >(program.inst_count as u64) || parameter_id > program.insts.length || !|check_workspace|::inst_slot_in_window(
+            workspace,
+            parameter_id - 1u64
+        ) {
+        true -> false,
+        false -> {
+            let param_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, parameter_id - 1u64);
+            let def_one: u64 = |check_workspace|::val_def_block_at(workspace, parameter_id - 1u64) as u64;
+            match param_inst.op != |lowered_program|::OP_BLOCK_PARAM || def_one == 0u64 || def_one > 4294967294u64 {
+                true -> false,
+                false -> {
+                    let join_slot: u64 = def_one - 1u64;
+                    let join_begin: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot);
+                    let join_end: u64 = |check_workspace|::pred_offsets_at(workspace, join_slot + 1u64);
+                    match join_slot == entry_local_slot || join_begin >= join_end || join_end > 8589934588u64 || join_end - join_begin < 2u64
+                            || !|check_workspace|::dominator_blocks_has(workspace, block_local_slot, join_slot) {
+                        true -> false,
+                        false -> {
+                            |dynamic_buffer|::clear::<|dominance|::PhiVisit>(@mutable scratch.visits);
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<|dominance|::PhiVisit>(@mutable scratch.visits, workspace.dominators.length)
+                                    && join_slot < scratch.visits.length {
+                                false -> {
+                                    scratch.visit_failed = true;
+                                    false
+                                },
+                                true -> {
+                                    let leaf_count: u64 = collect_returned_phi_leaves(
+                                        program,
+                                        verdict,
+                                        workspace,
+                                        block_start,
+                                        entry_local_slot,
+                                        join_slot,
+                                        join_begin,
+                                        join_end,
+                                        param_inst.type_id,
+                                        fact,
+                                        @mutable scratch.visits
+                                    );
+                                    match leaf_count > 0u64 && leaf_count <= scratch.visits.length {
+                                        false -> false,
+                                        true -> {
+                                            narrow_returned_phi_leaves_to_locals(
+                                                program,
+                                                facts,
+                                                local_start,
+                                                local_end,
+                                                @scratch.visits,
+                                                leaf_count,
+                                                workspace,
+                                                states
+                                            );
+                                            union_returned_phi_leaf_dominators(leaf_count, scratch, workspace);
+                                            match leaf_count == 1u64 {
+                                                false -> {},
+                                                true -> {
+                                                    let single_leaf: |dominance|::PhiVisit = read_phi_visit(@scratch.visits, 0u64);
+                                                    let leaf_global_slot: u64 = block_start +| single_leaf.leaf_source;
+                                                    match single_leaf.leaf_source < workspace.dominators.length && leaf_global_slot < program.blocks.length {
+                                                        false -> {},
+                                                        true -> {
+                                                            let leaf_block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(
+                                                                program,
+                                                                leaf_global_slot
+                                                            );
+                                                            let leaf_argument: u64 = leaf_block.term_val_a as u64;
+                                                            match leaf_block.terminator_kind == |lowered_program|::TERM_JUMP && leaf_argument > 0u64
+                                                                    && leaf_argument <= (program.inst_count as u64) && leaf_argument <= program.insts.length
+                                                                    && |check_workspace|::inst_slot_in_window(workspace, leaf_argument - 1u64) {
+                                                                false -> {},
+                                                                true -> {
+                                                                    let leaf_branch: |branch_bounds|::Branch = |branch_bounds|::condition_branch(
+                                                                        program,
+                                                                        facts,
+                                                                        verdict,
+                                                                        leaf_argument
+                                                                    );
+                                                                    let leaf_target: u64 = match fact.value == 1i128 {
+                                                                        true -> 1u64,
+                                                                        false -> 2u64
+                                                                    };
+                                                                    narrow_locals_from_branch(
+                                                                        program,
+                                                                        facts,
+                                                                        local_start,
+                                                                        local_end,
+                                                                        leaf_branch,
+                                                                        leaf_target,
+                                                                        states
+                                                                    );
+                                                                    match leaf_branch.op != 0u8 && leaf_branch.positive != leaf_branch.negative
+                                                                            && (leaf_branch.positive == leaf_target || leaf_branch.negative == leaf_target) {
+                                                                        true -> {
+                                                                            _ = record_synthetic_dominating_branch(
+                                                                                leaf_branch,
+                                                                                leaf_branch.positive == leaf_target,
+                                                                                scratch,
+                                                                                workspace
+                                                                            );
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                }
+                                                            };
+                                                        }
+                                                    };
+                                                }
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // The call checker has proved the preconditions and matched the actuals.
 // Only a normal continuation can use the corresponding callee exit facts.
 // As with result bounds, every reachable return must pass the module check.
@@ -1539,7 +1883,7 @@ machine apply_returned_truths(
     argument_start: u32,
     offset: u32,
     scratch: @mutable |dominance|::Scratch,
-    workspace: @|check_workspace|::MachineCheckWorkspace,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     states: @mutable |check_workspace|::LocalStateTable
 )
     reaches |virtual_memory|::OsPageMemory
@@ -1571,10 +1915,12 @@ machine apply_returned_truths(
                                 true -> 1u64,
                                 false -> 2u64
                             };
+                            let is_positive: bool8 = branch.positive == target;
                             let first: u64 = caller.local_start as u64;
                             let end: u64 = first + (caller.local_count as u64);
+                            let entry_local_slot: u64 = (caller.entry_block as u64) -| (caller.block_start as u64) -| 1;
                             narrow_locals_from_branch(program, facts, first, end, branch, target, states);
-                            apply_bool_phi_branch_narrowing(
+                            let handled_phi: bool8 = apply_returned_bool_phi_dominators(
                                 program,
                                 facts,
                                 verdict,
@@ -1582,13 +1928,29 @@ machine apply_returned_truths(
                                 first,
                                 end,
                                 block_local_slot,
-                                (caller.entry_block as u64) -| (caller.block_start as u64) -| 1,
+                                entry_local_slot,
                                 branch,
-                                branch.positive == target,
+                                is_positive,
                                 scratch,
                                 workspace,
                                 states
                             );
+                            let recorded_direct: bool8 = match !handled_phi && branch.op != 0u8 && branch.positive != branch.negative && (branch.positive == target
+                                    || branch.negative == target) {
+                                true -> record_synthetic_dominating_branch(branch, is_positive, scratch, workspace),
+                                false -> false
+                            };
+                            match handled_phi || recorded_direct {
+                                true -> {
+                                    match publish_dominators(workspace, block_local_slot, scratch) {
+                                        true -> {},
+                                        false -> {
+                                            scratch.visit_failed = true;
+                                        }
+                                    };
+                                },
+                                false -> {}
+                            };
                         }
                     };
                 }
@@ -1930,8 +2292,14 @@ machine compute_block_dominators_large(
     requires block_local_slot < 4294967294u64 && entry_local_slot < 4294967294u64
 {
     |dominance|::reset(common);
-    compute_block_dominators(program, verdict, block_start, block_local_slot, entry_local_slot, common, workspace);
-    publish_dominators(workspace, block_local_slot, common)
+    let outcome: bool8 = match ensure_scratch_branch_words(common, workspace.branches.length) {
+        false -> false,
+        true -> {
+            compute_block_dominators(program, verdict, block_start, block_local_slot, entry_local_slot, common, workspace);
+            publish_dominators(workspace, block_local_slot, common)
+        }
+    };
+    outcome
 }
 
 machine publish_dominators(
@@ -1985,7 +2353,12 @@ machine compute_block_dominators_into(
     reaches |virtual_memory|::OsPageMemory
     requires block_local_slot < 4294967294u64 && entry_local_slot < 4294967294u64
 {
-    let outcome: bool8 = match block_count > FAST_DOM_BLOCKS || block_local_slot >= FAST_DOM_BLOCKS || entry_local_slot >= FAST_DOM_BLOCKS {
+    match block_local_slot == entry_local_slot && workspace.branches.length > block_count {
+        true -> |dynamic_buffer|::truncate::<|branch_bounds|::Branch>(@mutable workspace.branches, block_count),
+        false -> {}
+    };
+    let outcome: bool8 = match block_count > FAST_DOM_BLOCKS || workspace.branches.length > FAST_DOM_BLOCKS || block_local_slot >= FAST_DOM_BLOCKS
+            || entry_local_slot >= FAST_DOM_BLOCKS {
         true -> compute_block_dominators_large(program, verdict, block_start, block_local_slot, entry_local_slot, common, workspace),
         false -> {
             let begin: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot);
@@ -2007,13 +2380,17 @@ machine compute_block_dominators_into(
                                 true -> 0u64,
                                 false -> block_count
                             };
+                            let branch_limit: u64 = match workspace.branches.length > block_count {
+                                true -> workspace.branches.length,
+                                false -> block_count
+                            };
                             let positive_limit: u64 = match acc.pos_w0 == 0u64 {
                                 true -> 0u64,
-                                false -> block_count
+                                false -> branch_limit
                             };
                             let negative_limit: u64 = match acc.neg_w0 == 0u64 {
                                 true -> 0u64,
-                                false -> block_count
+                                false -> branch_limit
                             };
                             |dominance|::reset(common);
                             set_single_word(@mutable common.blocks, new_blocks, block_limit);

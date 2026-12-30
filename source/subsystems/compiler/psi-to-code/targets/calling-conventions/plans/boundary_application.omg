@@ -874,7 +874,9 @@ public machine validate_callback_layout_path(
     inline_fields: @[CallbackInlineFieldGeom],
     terminal: CallbackSlotGeom,
     ptr_size: u64,
-    ptr_align: u64
+    ptr_align: u64,
+    seen: @mutable [|plan_identity|::SliceRange],
+    built_path: @mutable [u64]
 ) -> CallbackPathResult {
     let failure_result: CallbackPathResult = CallbackPathResult { error: BA_ERR_CB_NOT_FIELD_DEST, composed_offset: 0u64 };
     let outcome: CallbackPathResult = match dest.place_kind != |plan_identity|::NATIVE_PLACE_FIELD {
@@ -887,9 +889,7 @@ public machine validate_callback_layout_path(
                 false -> {
                     match fp_start <= fp_end && fp_end <= dest_slots.length {
                         true -> {
-                            mutable seen: [|plan_identity|::SliceRange; 33];
-                            mutable built_path: [u64; 33];
-                            match inline_fields.length <= 32u64 {
+                            match inline_fields.length < seen.length && inline_fields.length < built_path.length {
                                 true -> {
                                     seen[0u64] = root.identity;
                                     walk_fields(
@@ -904,9 +904,9 @@ public machine validate_callback_layout_path(
                                         ptr_align,
                                         0u64,
                                         0u64,
-                                        @mutable seen[..],
+                                        seen,
                                         1u64,
-                                        @mutable built_path[..],
+                                        built_path,
                                         0u64
                                     )
                                 },
@@ -985,11 +985,10 @@ public machine validate_callback_layout_path(
         requires fps <= fpe
             && fpe <= dslots.length
             && index <= fs.length
-            && fs.length <= 32u64
+            && fs.length < seen.length
+            && fs.length < bpath.length
             && seen_length <= seen.length
             && plen <= bpath.length
-            && seen.length == 33u64
-            && bpath.length == 33u64
             && seen_length == index + 1u64
             && plen == index
         terminates by fs.length - index

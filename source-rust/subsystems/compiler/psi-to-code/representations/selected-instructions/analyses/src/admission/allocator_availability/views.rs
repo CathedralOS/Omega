@@ -28,6 +28,7 @@ pub(crate) struct ViewSet {
 impl ClassViews {
     pub(super) fn prepare(
         plan: &AllocatorAvailabilityPlan,
+        class_rows: &[Option<usize>],
         physical: &ValidatedPhysicalRegisterModel,
         reservations: &ValidatedRegisterReservationProfile,
     ) -> Arc<[Self]> {
@@ -36,7 +37,13 @@ impl ClassViews {
             .classes
             .iter()
             .map(|class| {
-                let available = &plan.classes[usize::from(class.id.0)].unconstrained_views;
+                let available = class_rows
+                    .get(usize::from(class.id.0))
+                    .copied()
+                    .flatten()
+                    .map_or(&[][..], |index| {
+                        plan.classes[index].unconstrained_views.as_slice()
+                    });
                 let build =
                     |allow_vl| ViewSet::new(class, available, physical, reservations, allow_vl);
                 Self {

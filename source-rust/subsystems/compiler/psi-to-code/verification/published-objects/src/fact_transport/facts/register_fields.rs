@@ -1,4 +1,6 @@
 // Verifies immutable 8-byte GPR ABI parameter fragment copies (`CopyI64` -> `AbiTransport`) so exact arithmetic operands resolve fail-closed.
+#[cfg(test)]
+use legalized_operations::LegalizedScalarInstruction;
 
 use calling_conventions::{MachineRegister, ValueLocation};
 use legalized_operations::native_geometry::NativeGeometry;
@@ -6,8 +8,8 @@ use legalized_operations::structural_inputs::structural_reference_input::{
     field_read, primitive_read_geometry,
 };
 use legalized_operations::{
-    LegalizedScalarArgument, LegalizedScalarFunction, LegalizedScalarInstruction,
-    LegalizedScalarInstructionKind, LegalizedScalarTerminator, LegalizedStructuralContract,
+    LegalizedScalarArgument, LegalizedScalarInstructionKind, LegalizedScalarTerminator,
+    LegalizedStructuralContract,
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
@@ -141,7 +143,10 @@ pub(super) fn verified_parameter_fragment_copy(
 /// and terminator in `function` leaves `place` untouched (no stores, no
 /// mutable borrows, no re-establishments, no ownership transfers, and no
 /// unverified structural operations on `place`).
-fn place_is_immutable(function: &LegalizedScalarFunction, place: PlaceId) -> bool {
+fn place_is_immutable(
+    function: &legalized_operations::native_geometry::NativeBody<'_>,
+    place: PlaceId,
+) -> bool {
     for instruction in function.instructions() {
         if !instruction_preserves_place(instruction, place) {
             return false;
@@ -176,9 +181,12 @@ fn call_preserves_place(
         })
 }
 
-fn instruction_preserves_place(instruction: &LegalizedScalarInstruction, place: PlaceId) -> bool {
+fn instruction_preserves_place(
+    instruction: legalized_operations::native_geometry::NativeRow<'_>,
+    place: PlaceId,
+) -> bool {
     use LegalizedScalarInstructionKind as Kind;
-    match &instruction.kind {
+    match instruction.kind().as_ref() {
         // Pure scalar operations cannot mutate any structural place.
         Kind::Constant(_)
         | Kind::BooleanNot { .. }
@@ -281,7 +289,7 @@ fn instruction_preserves_place(instruction: &LegalizedScalarInstruction, place: 
                             && instruction.ownership.is_empty())
                 })
         }
-        Kind::Call(call) => call_preserves_place(call, &instruction.ownership, place),
+        Kind::Call(call) => call_preserves_place(call, instruction.ownership, place),
         // Fail closed on any reference formation, address observation, atomic
         // access, decomposition, or other structural operation.
         Kind::InstallStaticInterrupt { .. }
@@ -408,7 +416,7 @@ fn matching_full_word_field_read(
     place: PlaceId,
     parameter_type: StructuralTypeId,
     byte_offset: u32,
-    instruction: &LegalizedScalarInstruction,
+    instruction: legalized_operations::native_geometry::NativeRow<'_>,
 ) -> Option<ValueId> {
     if !instruction.ownership.is_empty() {
         return None;
@@ -421,7 +429,7 @@ fn matching_full_word_field_read(
         return None;
     }
     let scalar = result.scalar_type.as_checking();
-    match &instruction.kind {
+    match instruction.kind().as_ref() {
         LegalizedScalarInstructionKind::StructuralScalarFieldRead {
             source,
             case: None,
@@ -566,7 +574,7 @@ fn matching_full_word_field_read(
 
 pub(super) fn collect_register_fields(
     module: &TerminalModule,
-    function: &LegalizedScalarFunction,
+    function: &legalized_operations::native_geometry::NativeBody<'_>,
     plan: &SelectedInstructionPlan,
     definitions: &mut super::OperandDefinitions,
 ) {
@@ -623,8 +631,7 @@ mod tests {
     use calling_conventions::{CallSignature, CallingPolicy, ValuePlacement, ValueShape};
     use legalized_operations::{
         LegalizedCallUnitParameter, LegalizedExactIntegerOperator, LegalizedOperationPlan,
-        LegalizedScalarBlock, LegalizedScalarReturn, LegalizedScalarReturnValue,
-        LegalizedValueDefinition,
+        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedValueDefinition,
     };
     use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
     use operation_evidence::value_ranges::ProvedValueRanges;
@@ -869,7 +876,7 @@ mod tests {
         )
         .unwrap();
 
-        let legalized_fn = LegalizedScalarFunction {
+        let legalized_fn = crate::fact_transport::fixtures::FunctionFixture {
             machine,
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -877,7 +884,7 @@ mod tests {
             structural: Some(contract),
             entry_block: block_id,
             parameters: Vec::new(),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::fact_transport::fixtures::BlockFixture {
                 id: block_id,
                 parameters: Vec::new(),
                 structural_parameters: Default::default(),
@@ -909,7 +916,7 @@ mod tests {
             entry: machine,
             invariant_scalar_parameters: Default::default(),
             installation_operations: Vec::new(),
-            scalar_functions: vec![legalized_fn],
+            scalar_slabs: vec![crate::fact_transport::fixture_slab(legalized_fn)],
             function_abis: std::sync::Arc::from([]),
             borrowed_storage_layouts: Default::default(),
             publication: Default::default(),
@@ -1081,7 +1088,9 @@ mod tests {
             let mut defs = super::super::OperandDefinitions::default();
             collect_register_fields(
                 &module,
-                &legalized.scalar_functions[0],
+                &legalized_operations::native_geometry::NativeBody::from_slab(
+                    &legalized.scalar_slabs[0],
+                ),
                 &selected,
                 &mut defs,
             );
@@ -1243,15 +1252,25 @@ mod tests {
         };
 
         // Positive: Jump cleanup call touching another place preserves `place`.
-        legalized.scalar_functions[0].blocks[0].terminator =
+        legalized.scalar_slabs[0].header_mut().blocks[0].terminator =
             jump_cleanup(other_place, StructuralAccess::Owned);
-        assert!(place_is_immutable(&legalized.scalar_functions[0], place));
+        assert!(place_is_immutable(
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &legalized.scalar_slabs[0]
+            ),
+            place
+        ));
         // Negative: Jump cleanup call taking `place` as Owned rejects immutability.
-        legalized.scalar_functions[0].blocks[0].terminator =
+        legalized.scalar_slabs[0].header_mut().blocks[0].terminator =
             jump_cleanup(place, StructuralAccess::Owned);
-        assert!(!place_is_immutable(&legalized.scalar_functions[0], place));
+        assert!(!place_is_immutable(
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &legalized.scalar_slabs[0]
+            ),
+            place
+        ));
         // Negative: ReturnCleanup call mutably borrowing `place` rejects immutability.
-        legalized.scalar_functions[0].blocks[0].terminator =
+        legalized.scalar_slabs[0].header_mut().blocks[0].terminator =
             LegalizedScalarTerminator::ReturnCleanup {
                 returned: LegalizedScalarReturn {
                     edge: EdgeId::new(1).unwrap(),
@@ -1266,6 +1285,11 @@ mod tests {
                 )]
                 .into(),
             };
-        assert!(!place_is_immutable(&legalized.scalar_functions[0], place));
+        assert!(!place_is_immutable(
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &legalized.scalar_slabs[0]
+            ),
+            place
+        ));
     }
 }

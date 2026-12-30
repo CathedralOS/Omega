@@ -44,6 +44,13 @@ public const MULTI_LOWER_ERR_NATIVE_BINDING: u8 = 8u8;
 public const MULTI_LOWER_ERR_ENTRY: u8 = 9u8;
 public const MULTI_LOWER_ERR_CAPACITY: u8 = 10u8;
 
+// Selected from validated request owners. Package aliases and filenames
+// alone never confer installed provenance.
+public data CorePackage [copy] {
+    present: bool8;
+    index: u32;
+}
+
 public data MultiLowerEntry [copy] {
     package_index: u32;
     path_start: u64;
@@ -102,7 +109,17 @@ public data ImportQueue [linear] {
     bindings: |dynamic_buffer|::DynamicBuffer<|sources|::SourceImportBinding>;
 }
 
+public data SourceRefusal [copy] {
+    stage: u8;
+    source_id: u64;
+    kind: u8;
+    span_start: u64;
+    span_end: u64;
+}
+
 public data MultiFileLowerWorkspace [linear] {
+    refusal: SourceRefusal;
+    implementation_flags: |dynamic_buffer|::DynamicBuffer<bool8>;
     queue: ImportQueue;
     entry_parsed: |syntax|::ParsedText;
     additional: |batch|::ParsedSource;
@@ -342,21 +359,40 @@ public machine multi_file_lower_workspace_create(
                         MultiFileLowerWorkspaceCreateOutcome::Failed
                     },
                     |syntax|::ParsedTextCreateOutcome::Ok { parsed as scratch } ->
-                        MultiFileLowerWorkspaceCreateOutcome::Ok {
-                            workspace: MultiFileLowerWorkspace {
-                                queue: ImportQueue { catalog: move catalog, bindings: move imports },
-                                entry_parsed: move entry_parsed,
-                                additional: move additional,
-                                bindings: move bindings,
-                                typed_pages: move typed_pages,
-                                prepared_pages: move prepared_pages,
-                                resolved: move resolved,
-                                typed: move typed,
-                                prepared: move prepared,
-                                pages_scratch: move pages_scratch,
-                                scratch: move scratch,
-                                ..
-                            }
+                        match |dynamic_buffer|::allocate::<bool8>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |syntax|::parsed_text_release(move scratch);
+                                |lower|::stage_page_scratch_release(move pages_scratch);
+                                |prepare|::release_batch(move prepared_pages);
+                                |type_batch|::release_batch(move typed_pages);
+                                |dynamic_buffer|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+                                |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+                                |dynamic_buffer|::release::<u64>(move catalog);
+                                |prep|::prepared_syntax_side_table_release(move prepared);
+                                |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+                                |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                |packed|::block_release(move additional);
+                                |syntax|::parsed_text_release(move entry_parsed);
+                                MultiFileLowerWorkspaceCreateOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as implementation_flags } ->
+                                MultiFileLowerWorkspaceCreateOutcome::Ok {
+                                    workspace: MultiFileLowerWorkspace {
+                                        implementation_flags: move implementation_flags,
+                                        queue: ImportQueue { catalog: move catalog, bindings: move imports },
+                                        entry_parsed: move entry_parsed,
+                                        additional: move additional,
+                                        bindings: move bindings,
+                                        typed_pages: move typed_pages,
+                                        prepared_pages: move prepared_pages,
+                                        resolved: move resolved,
+                                        typed: move typed,
+                                        prepared: move prepared,
+                                        pages_scratch: move pages_scratch,
+                                        scratch: move scratch,
+                                        ..
+                                    }
+                                }
                         }
                 }
         };
@@ -370,6 +406,7 @@ public machine multi_file_lower_workspace_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
+        implementation_flags,
         queue,
         entry_parsed,
         additional,
@@ -384,6 +421,7 @@ public machine multi_file_lower_workspace_release(
         ..
     } = move workspace;
     let { catalog, bindings as imports } = move queue;
+    |dynamic_buffer|::release::<bool8>(move implementation_flags);
     |syntax|::parsed_text_release(move scratch);
     |lower|::stage_page_scratch_release(move pages_scratch);
     |prepare|::release_batch(move prepared_pages);
@@ -419,14 +457,29 @@ public machine make_source_file(
 ) -> |custody|::SourceFile
     reaches none
 {
+    source_file_for_package(entry, key, source_id, CorePackage { .. })
+}
+
+machine source_file_for_package(
+    entry: MultiLowerEntry,
+    key: [u8; 32],
+    source_id: u64,
+    core: CorePackage
+) -> |custody|::SourceFile
+    reaches none
+{
+    let installed: bool8 = core.present && entry.package_index == core.index;
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(source_id),
         path: |custody|::TextSpan { start: entry.path_start, len: entry.path_len },
         package_root: |custody|::TextSpan { start: 0u64, len: 0u64 },
-        has_package_identity: true,
+        has_package_identity: !installed,
         package_identity: |provenance|::PackageKeyIdentity { digest: key },
         dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
-        origin: |custody|::SOURCE_ORIGIN_USER,
+        origin: match installed {
+            true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            false -> |custody|::SOURCE_ORIGIN_USER
+        },
         resolution_stratum: |custody|::STRATUM_BASE,
         source: |custody|::TextSpan { start: entry.source_start, len: entry.source_len }
     }
@@ -508,7 +561,64 @@ machine find_product_edge_target(
     outcome
 }
 
+machine component_equals(
+    source: @[u8],
+    component: |syntax_ids|::Identifier,
+    expected: @[u8]
+) -> bool8
+    reaches none
+{
+    let start: u64 = component.source_span.span.start as u64;
+    let end: u64 = component.source_span.span.end as u64;
+    start < end && end <= source.length && bytes_equal(@source[start..end], expected, 0u64)
+}
+
+// Normalize both sides only inside the installed package. The original
+// path stays in custody for foundation_import's path and digest checks.
+machine matches_import(
+    installed: bool8,
+    path: @[u8],
+    source: @[u8],
+    components: @[|syntax_ids|::Identifier]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match installed {
+        false -> |import_path|::exact_path_matches_components(path, source, components),
+        true -> {
+            let prefix: |custody|::StripResult = |custody|::strip_path_prefix(path, "language/core");
+            let start: u64 = match prefix.ok {
+                true -> prefix.offset,
+                false -> 0u64
+            };
+            match {
+                start >= path.length -> false,
+                components.length > 2u64 && component_equals(source, components[0u64], "language") && component_equals(source, components[1u64], "core") ->
+                    |import_path|::exact_path_matches_components(@path[start..], source, @components[2u64..]),
+                _ -> |import_path|::exact_path_matches_components(@path[start..], source, components)
+            }
+        }
+    };
+    outcome
+}
+
+machine same_projection(
+    arena: @[u8],
+    first: MultiLowerEntry,
+    second: MultiLowerEntry
+) -> bool8
+    reaches none
+{
+    first.path_len != second.path_len && first.source_start <= arena.length && first.source_len <= arena.length - first.source_start && second.source_start <= arena.length
+        && second.source_len <= arena.length - second.source_start && bytes_equal(
+        @arena[first.source_start..first.source_start + first.source_len],
+        @arena[second.source_start..second.source_start + second.source_len],
+        0u64
+    )
+}
+
 machine find_file_in_package(
+    core: CorePackage,
     source_arena: @[u8],
     files: @[MultiLowerEntry],
     target_package: u32,
@@ -530,16 +640,46 @@ machine find_file_in_package(
             },
         false -> {
             let candidate: MultiLowerEntry = files[file_index];
+            let installed: bool8 = core.present && core.index == target_package;
             let candidate_matches: bool8 = candidate.package_index == target_package && candidate.path_start <= source_arena.length && candidate.path_len <= source_arena.length - candidate.path_start
-                && |import_path|::exact_path_matches_components(
-                @source_arena[candidate.path_start..candidate.path_start + candidate.path_len],
-                importer_source,
-                components
-            );
-            match candidate_matches {
-                true ->
-                    find_file_in_package(source_arena, files, target_package, importer_source, components, file_index + 1u64, matched_count +| 1u64, file_index),
-                false -> find_file_in_package(source_arena, files, target_package, importer_source, components, file_index + 1u64, matched_count, matched_index)
+                && matches_import(installed, @source_arena[candidate.path_start..candidate.path_start + candidate.path_len], importer_source, components);
+            match {
+                !candidate_matches ->
+                    find_file_in_package(
+                        core,
+                        source_arena,
+                        files,
+                        target_package,
+                        importer_source,
+                        components,
+                        file_index + 1u64,
+                        matched_count,
+                        matched_index
+                    ),
+                installed && matched_count == 1u64 && matched_index < files.length && same_projection(source_arena, files[matched_index], candidate) ->
+                    find_file_in_package(
+                        core,
+                        source_arena,
+                        files,
+                        target_package,
+                        importer_source,
+                        components,
+                        file_index + 1u64,
+                        matched_count,
+                        matched_index
+                    ),
+                _ ->
+                    find_file_in_package(
+                        core,
+                        source_arena,
+                        files,
+                        target_package,
+                        importer_source,
+                        components,
+                        file_index + 1u64,
+                        matched_count +| 1u64,
+                        file_index
+                    )
             }
         }
     };
@@ -547,6 +687,7 @@ machine find_file_in_package(
 }
 
 machine resolve_import_from_page(
+    core: CorePackage,
     source_arena: @[u8],
     files: @[MultiLowerEntry],
     product_edges: @[MultiLowerProductEdge],
@@ -558,7 +699,7 @@ machine resolve_import_from_page(
     reaches none
 {
     let outcome: TargetLookup = match root_ident.kind == |syntax_ids|::IDENT_KIND_MISSING {
-        true -> find_file_in_package(source_arena, files, importer_package, importer_source, components, 0u64, 0u64, 0u64),
+        true -> find_file_in_package(core, source_arena, files, importer_package, importer_source, components, 0u64, 0u64, 0u64),
         false -> {
             let alias_start: u64 = root_ident.source_span.span.start as u64;
             let alias_end: u64 = root_ident.source_span.span.end as u64;
@@ -580,7 +721,7 @@ machine resolve_import_from_page(
                                 ambiguous: edge_lookup.ambiguous,
                                 catalog_index: 0u64
                             },
-                        true -> find_file_in_package(source_arena, files, edge_lookup.catalog_index as u32, importer_source, components, 0u64, 0u64, 0u64)
+                        true -> find_file_in_package(core, source_arena, files, edge_lookup.catalog_index as u32, importer_source, components, 0u64, 0u64, 0u64)
                     }
                 }
             }
@@ -590,6 +731,7 @@ machine resolve_import_from_page(
 }
 
 machine resolve_import_from_roots(
+    core: CorePackage,
     source_arena: @[u8],
     files: @[MultiLowerEntry],
     product_edges: @[MultiLowerProductEdge],
@@ -617,6 +759,7 @@ machine resolve_import_from_roots(
                         false -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
                         true ->
                             resolve_import_from_page(
+                                core,
                                 source_arena,
                                 files,
                                 product_edges,
@@ -739,6 +882,7 @@ machine enqueue_providers_for_subject_file(
 }
 
 machine enqueue_imports(
+    core: CorePackage,
     source_arena: @[u8],
     files: @[MultiLowerEntry],
     product_edges: @[MultiLowerProductEdge],
@@ -756,7 +900,7 @@ machine enqueue_imports(
     let outcome: u8 = match ordinal == roots.import_count {
         true -> MULTI_LOWER_OK,
         false -> {
-            let target: TargetLookup = resolve_import_from_roots(source_arena, files, product_edges, package_index, source, roots, ordinal);
+            let target: TargetLookup = resolve_import_from_roots(core, source_arena, files, product_edges, package_index, source, roots, ordinal);
             let target_file_index: u64 = target.catalog_index;
             let loaded_count: u64 = queue.catalog.length;
             let destination_slot: u64 = find_loaded_slot(|dynamic_buffer|::as_slice::<u64>(@queue.catalog), loaded_count, target_file_index, 0u64);
@@ -766,7 +910,7 @@ machine enqueue_imports(
                     MULTI_LOWER_ERR_CAPACITY,
                 !|dynamic_buffer|::push_in_place::<|sources|::SourceImportBinding>(@mutable queue.bindings, |sources|::SourceImportBinding { importer_source_id: slot, import_ordinal: ordinal, declaration_source_id: destination_slot }) ->
                     MULTI_LOWER_ERR_CAPACITY,
-                _ -> enqueue_imports(source_arena, files, product_edges, slot, package_index, source, roots, queue, ordinal + 1u64)
+                _ -> enqueue_imports(core, source_arena, files, product_edges, slot, package_index, source, roots, queue, ordinal + 1u64)
             }
         }
     };
@@ -774,6 +918,7 @@ machine enqueue_imports(
 }
 
 machine parse_page(
+    core: CorePackage,
     source_arena: @[u8],
     files: @[MultiLowerEntry],
     product_edges: @[MultiLowerProductEdge],
@@ -797,7 +942,7 @@ machine parse_page(
             match {
                 !(parse_result in |syntax|::ParseResult::Complete) -> MULTI_LOWER_ERR_PARSE,
                 parsed.roots.import_count > parsed.roots.imports.length -> MULTI_LOWER_ERR_CAPACITY,
-                _ -> enqueue_imports(source_arena, files, product_edges, slot, file.package_index, source, @parsed.roots, queue, 0u64)
+                _ -> enqueue_imports(core, source_arena, files, product_edges, slot, file.package_index, source, @parsed.roots, queue, 0u64)
             }
         }
     };
@@ -805,6 +950,7 @@ machine parse_page(
 }
 
 machine load_pages(
+    core: CorePackage,
     source_arena: @[u8],
     files: @[MultiLowerEntry],
     keys: @[|blake3|::Digest32],
@@ -839,12 +985,12 @@ machine load_pages(
                         true -> {
                             let key: [u8; 32] = keys[owner_package].bytes;
                             let parse_status: u8 = match slot == 0u64 {
-                                true -> parse_page(source_arena, files, product_edges, slot, file, entry, parse_scratch, queue),
-                                false -> parse_page(source_arena, files, product_edges, slot, file, scratch, parse_scratch, queue)
+                                true -> parse_page(core, source_arena, files, product_edges, slot, file, entry, parse_scratch, queue),
+                                false -> parse_page(core, source_arena, files, product_edges, slot, file, scratch, parse_scratch, queue)
                             };
                             match {
                                 parse_status != MULTI_LOWER_OK -> parse_status,
-                                slot > 0u64 && !|packed|::append(additional, slot - 1u64, make_source_file(file, key, slot), scratch) ->
+                                slot > 0u64 && !|packed|::append(additional, slot - 1u64, source_file_for_package(file, key, slot, core), scratch) ->
                                     MULTI_LOWER_ERR_CAPACITY,
                                 _ -> {
                                     let provider_enqueue_status: u8 = enqueue_providers_for_subject_file(
@@ -859,6 +1005,7 @@ machine load_pages(
                                         true -> provider_enqueue_status,
                                         false ->
                                             load_pages(
+                                                core,
                                                 source_arena,
                                                 files,
                                                 keys,
@@ -901,6 +1048,26 @@ public machine load_multi_file_pages(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    load_catalog(CorePackage { .. }, source_arena, files, keys, product_edges, providers, type_args, entry_file_index, queue, entry_parsed, additional, scratch)
+}
+
+machine load_catalog(
+    core: CorePackage,
+    source_arena: @[u8],
+    files: @[MultiLowerEntry],
+    keys: @[|blake3|::Digest32],
+    product_edges: @[MultiLowerProductEdge],
+    providers: @[ManifestProviderSelection],
+    type_args: @[ManifestTypeArg],
+    entry_file_index: u64,
+    queue: @mutable ImportQueue,
+    entry_parsed: @mutable |syntax|::ParsedText,
+    additional: @mutable |batch|::ParsedSource,
+    scratch: @mutable |syntax|::ParsedText
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     |packed|::block_clear(additional);
     |dynamic_buffer|::clear::<u64>(@mutable queue.catalog);
     |dynamic_buffer|::clear::<|sources|::SourceImportBinding>(@mutable queue.bindings);
@@ -912,6 +1079,7 @@ public machine load_multi_file_pages(
                 false -> MULTI_LOWER_ERR_CAPACITY,
                 true ->
                     load_pages(
+                        core,
                         source_arena,
                         files,
                         keys,
@@ -934,59 +1102,103 @@ public machine load_multi_file_pages(
 }
 
 machine map_resolve_result(
+    detail: @mutable SourceRefusal,
     result: |resolve_batch|::ModuleResult
 ) -> u8
     reaches none
 {
-    transition result {
+    let status: u8 = match result {
         |resolve_batch|::ModuleResult::Complete -> MULTI_LOWER_OK,
         |resolve_batch|::ModuleResult::Capacity -> MULTI_LOWER_ERR_CAPACITY,
         |resolve_batch|::ModuleResult::InvalidPage { .. } -> MULTI_LOWER_ERR_RESOLVE,
-        |resolve_batch|::ModuleResult::Refused { .. } -> MULTI_LOWER_ERR_RESOLVE
-    }
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            $detail = SourceRefusal {
+                stage: MULTI_LOWER_ERR_RESOLVE,
+                source_id: source_id,
+                kind: refusal.kind,
+                span_start: refusal.span_start,
+                span_end: refusal.span_end
+            };
+            MULTI_LOWER_ERR_RESOLVE
+        }
+    };
+    status
 }
 
 machine map_type_result(
+    detail: @mutable SourceRefusal,
     result: |type_batch|::ModuleResult
 ) -> u8
     reaches none
 {
-    transition result {
+    let status: u8 = match result {
         |type_batch|::ModuleResult::Complete -> MULTI_LOWER_OK,
         |type_batch|::ModuleResult::Capacity -> MULTI_LOWER_ERR_CAPACITY,
         |type_batch|::ModuleResult::ResolutionFailed -> MULTI_LOWER_ERR_TYPE,
         |type_batch|::ModuleResult::InvalidPage { .. } -> MULTI_LOWER_ERR_TYPE,
-        |type_batch|::ModuleResult::Refused { .. } -> MULTI_LOWER_ERR_TYPE
-    }
+        |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            $detail = SourceRefusal {
+                stage: MULTI_LOWER_ERR_TYPE,
+                source_id: source_id,
+                kind: refusal.kind,
+                span_start: refusal.span_start,
+                span_end: refusal.span_end
+            };
+            MULTI_LOWER_ERR_TYPE
+        }
+    };
+    status
 }
 
 machine map_prepare_result(
+    detail: @mutable SourceRefusal,
     result: |prepare|::ModuleResult
 ) -> u8
     reaches none
 {
-    transition result {
+    let status: u8 = match result {
         |prepare|::ModuleResult::Complete -> MULTI_LOWER_OK,
         |prepare|::ModuleResult::Capacity -> MULTI_LOWER_ERR_CAPACITY,
         |prepare|::ModuleResult::TypingFailed -> MULTI_LOWER_ERR_PREPARE,
         |prepare|::ModuleResult::InvalidPage { .. } -> MULTI_LOWER_ERR_PREPARE,
-        |prepare|::ModuleResult::Refused { .. } -> MULTI_LOWER_ERR_PREPARE
-    }
+        |prepare|::ModuleResult::Refused { source_id, refusal } -> {
+            $detail = SourceRefusal {
+                stage: MULTI_LOWER_ERR_PREPARE,
+                source_id: source_id,
+                kind: refusal.kind,
+                span_start: refusal.span_start,
+                span_end: refusal.span_end
+            };
+            MULTI_LOWER_ERR_PREPARE
+        }
+    };
+    status
 }
 
 machine map_lower_result(
+    detail: @mutable SourceRefusal,
     result: |lower|::ModuleResult
 ) -> u8
     reaches none
 {
-    transition result {
+    let status: u8 = match result {
         |lower|::ModuleResult::Complete -> MULTI_LOWER_OK,
         |lower|::ModuleResult::Capacity -> MULTI_LOWER_ERR_CAPACITY,
         |lower|::ModuleResult::PreparationFailed -> MULTI_LOWER_ERR_LOWER,
         |lower|::ModuleResult::InvalidPage { .. } -> MULTI_LOWER_ERR_LOWER,
-        |lower|::ModuleResult::Refused { .. } -> MULTI_LOWER_ERR_LOWER,
+        |lower|::ModuleResult::Refused { source_id, refusal } -> {
+            $detail = SourceRefusal {
+                stage: MULTI_LOWER_ERR_LOWER,
+                source_id: source_id,
+                kind: refusal.kind,
+                span_start: refusal.span_start,
+                span_end: refusal.span_end
+            };
+            MULTI_LOWER_ERR_LOWER
+        },
         |lower|::ModuleResult::ProgramRefused { .. } -> MULTI_LOWER_ERR_LOWER
-    }
+    };
+    status
 }
 
 machine lookup_in_resolved_page(
@@ -1720,11 +1932,79 @@ public machine summarize_loaded_pages(
     requires additional_count <= bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<bool8>(additional_count) {
+    mutable detail: SourceRefusal = SourceRefusal { .. };
+    let outcome: u8 = match |dynamic_buffer|::allocate::<bool8>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> MULTI_LOWER_ERR_CAPACITY,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_impl_flags } -> {
-            mutable impl_flags: |dynamic_buffer|::DynamicBuffer<bool8> = move raw_impl_flags;
-            mark_implementation_flags(catalog, providers, type_args, 0u64, |dynamic_buffer|::as_mut_slice::<bool8>(@mutable impl_flags));
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable flags: |dynamic_buffer|::DynamicBuffer<bool8> = move buffer;
+            let status: u8 = summarize_with_refusal(
+                @mutable flags,
+                @mutable detail,
+                source_arena,
+                entry_source,
+                entry_file,
+                entry_parsed,
+                additional,
+                additional_count,
+                catalog,
+                import_bindings,
+                providers,
+                type_args,
+                manifest_text_pool,
+                entry_binding,
+                bindings,
+                typed_pages,
+                prepared_pages,
+                resolved,
+                typed,
+                prepared,
+                lowered,
+                prior,
+                prior_facts,
+                scratch
+            );
+            |dynamic_buffer|::release::<bool8>(move flags);
+            status
+        }
+    };
+    outcome
+}
+
+machine summarize_with_refusal(
+    flags: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+    detail: @mutable SourceRefusal,
+    source_arena: @[u8],
+    entry_source: @[u8],
+    entry_file: |custody|::SourceFile,
+    entry_parsed: @|syntax|::ParsedText,
+    additional: @|batch|::ParsedSource,
+    additional_count: u64,
+    catalog: @[u64],
+    import_bindings: @[|sources|::SourceImportBinding],
+    providers: @[ManifestProviderSelection],
+    type_args: @[ManifestTypeArg],
+    manifest_text_pool: @[u8],
+    entry_binding: @mutable |resolve_batch|::ResolvedPage,
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    typed_pages: @mutable |type_batch|::TypedBatch,
+    prepared_pages: @mutable |prepare|::PreparedBatch,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prep|::PreparedSyntaxSideTable,
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    prior: @mutable |type_batch|::TypedBatch,
+    prior_facts: @mutable |prepare|::PreparedBatch,
+    scratch: @mutable |syntax|::ParsedText
+) -> u8
+    requires additional_count <= bindings.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Start each request with an empty selection, retaining only the backing pages.
+    |dynamic_buffer|::clear::<bool8>(flags);
+    let outcome: u8 = match |dynamic_buffer|::resize_zeroed_in_place::<bool8>(flags, additional_count) {
+        false -> MULTI_LOWER_ERR_CAPACITY,
+        true -> {
+            mark_implementation_flags(catalog, providers, type_args, 0u64, |dynamic_buffer|::as_mut_slice::<bool8>(flags));
             let empty_namespaces: [|sources|::SourceNamespace; 0] = [];
             let empty_adapters: [|adapter_requests|::Request; 0] = [];
             let additional_view: |packed|::View = |packed|::prefix(|packed|::view(additional), additional_count);
@@ -1732,26 +2012,28 @@ public machine summarize_loaded_pages(
                 deferred_bodies: |sources|::DeferredBodies::Imported,
                 shared_count: 0u64,
                 private_count: 0u64,
-                implementations: |dynamic_buffer|::as_slice::<bool8>(@impl_flags),
+                implementations: |dynamic_buffer|::as_slice::<bool8>(@$flags),
                 namespace_count: 0u64,
                 namespaces: @empty_namespaces[..]
             };
-            let resolve_status: u8 = map_resolve_result(|resolve_batch|::resolve_import_view(
-                entry_source,
-                entry_file,
-                @entry_parsed.roots,
-                source_arena,
-                additional_view,
-                root_view,
-                import_bindings,
-                entry_binding,
-                @mutable bindings[..additional_count],
-                resolved,
-                false,
-                "",
-                scratch
-            ));
-            |dynamic_buffer|::release::<bool8>(move impl_flags);
+            let resolve_status: u8 = map_resolve_result(
+                detail,
+                |resolve_batch|::resolve_import_view(
+                    entry_source,
+                    entry_file,
+                    @entry_parsed.roots,
+                    source_arena,
+                    additional_view,
+                    root_view,
+                    import_bindings,
+                    entry_binding,
+                    @mutable bindings[..additional_count],
+                    resolved,
+                    false,
+                    "",
+                    scratch
+                )
+            );
             match resolve_status != MULTI_LOWER_OK {
                 true -> resolve_status,
                 false -> {
@@ -1770,67 +2052,79 @@ public machine summarize_loaded_pages(
                             let deferred_status: u8 = match resolved.outstanding_bodies > 0u64 {
                                 false -> MULTI_LOWER_OK,
                                 true ->
-                                    map_resolve_result(|resolve_batch|::complete_deferred_bodies(
-                                        source_arena,
-                                        additional_view,
-                                        @mutable bindings[..additional_count],
-                                        resolved,
-                                        scratch
-                                    ))
+                                    map_resolve_result(
+                                        detail,
+                                        |resolve_batch|::complete_deferred_bodies(
+                                            source_arena,
+                                            additional_view,
+                                            @mutable bindings[..additional_count],
+                                            resolved,
+                                            scratch
+                                        )
+                                    )
                             };
                             match deferred_status != MULTI_LOWER_OK {
                                 true -> deferred_status,
                                 false -> {
-                                    let type_status: u8 = map_type_result(|type_batch|::type_imports(
-                                        entry_source,
-                                        @entry_parsed.roots,
-                                        @$entry_binding,
-                                        source_arena,
-                                        additional_view,
-                                        @bindings[..additional_count],
-                                        resolved,
-                                        typed,
-                                        typed_pages,
-                                        false,
-                                        scratch
-                                    ));
+                                    let type_status: u8 = map_type_result(
+                                        detail,
+                                        |type_batch|::type_imports(
+                                            entry_source,
+                                            @entry_parsed.roots,
+                                            @$entry_binding,
+                                            source_arena,
+                                            additional_view,
+                                            @bindings[..additional_count],
+                                            resolved,
+                                            typed,
+                                            typed_pages,
+                                            false,
+                                            scratch
+                                        )
+                                    );
                                     match type_status != MULTI_LOWER_OK {
                                         true -> type_status,
                                         false -> {
-                                            let prepare_status: u8 = map_prepare_result(|prepare|::prepare_with_scratch(
-                                                @entry_parsed.roots,
-                                                @$entry_binding,
-                                                additional_view,
-                                                @bindings[..additional_count],
-                                                @$typed_pages,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                prepared_pages,
-                                                @empty_adapters[..],
-                                                prior,
-                                                scratch
-                                            ));
+                                            let prepare_status: u8 = map_prepare_result(
+                                                detail,
+                                                |prepare|::prepare_with_scratch(
+                                                    @entry_parsed.roots,
+                                                    @$entry_binding,
+                                                    additional_view,
+                                                    @bindings[..additional_count],
+                                                    @$typed_pages,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    prepared_pages,
+                                                    @empty_adapters[..],
+                                                    prior,
+                                                    scratch
+                                                )
+                                            );
                                             match prepare_status != MULTI_LOWER_OK {
                                                 true -> prepare_status,
                                                 false ->
-                                                    map_lower_result(|lower|::summarize_with_scratch(
-                                                        entry_source,
-                                                        entry_parsed,
-                                                        @$entry_binding,
-                                                        source_arena,
-                                                        additional_view,
-                                                        @bindings[..additional_count],
-                                                        @$typed_pages,
-                                                        @$prepared_pages,
-                                                        resolved,
-                                                        typed,
-                                                        prepared,
-                                                        lowered,
-                                                        prior,
-                                                        prior_facts,
-                                                        scratch
-                                                    ))
+                                                    map_lower_result(
+                                                        detail,
+                                                        |lower|::summarize_with_scratch(
+                                                            entry_source,
+                                                            entry_parsed,
+                                                            @$entry_binding,
+                                                            source_arena,
+                                                            additional_view,
+                                                            @bindings[..additional_count],
+                                                            @$typed_pages,
+                                                            @$prepared_pages,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            lowered,
+                                                            prior,
+                                                            prior_facts,
+                                                            scratch
+                                                        )
+                                                    )
                                             }
                                         }
                                     }
@@ -1849,6 +2143,7 @@ public machine summarize_loaded_pages(
 // and native bindings for loaded files, and selects the strict root entry
 // machine. Follow with `lower_multi_file_wave` in `[0, total_machines)` steps.
 public machine prepare_multi_file_lowered(
+    core: CorePackage,
     source_arena: @[u8],
     files: @[MultiLowerEntry],
     keys: @[|blake3|::Digest32],
@@ -1865,12 +2160,14 @@ public machine prepare_multi_file_lowered(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
+    workspace.refusal = SourceRefusal { .. };
     workspace.loaded_count = 0u64;
     workspace.import_count = 0u64;
     workspace.entry_machine_id = 0u64;
     workspace.entry_source_start = 0u64;
     workspace.entry_source_len = 0u64;
-    let load_status: u8 = load_multi_file_pages(
+    let load_status: u8 = load_catalog(
+        core,
         source_arena,
         files,
         keys,
@@ -1903,10 +2200,12 @@ public machine prepare_multi_file_lowered(
                 (entry_file_row.package_index as u64) >= keys.length -> failed_summary(MULTI_LOWER_ERR_IMPORT),
                 _ -> {
                     let import_bindings: @[|sources|::SourceImportBinding] = |dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@workspace.queue.bindings);
-                    let summary_status: u8 = summarize_loaded_pages(
+                    let summary_status: u8 = summarize_with_refusal(
+                        @mutable workspace.implementation_flags,
+                        @mutable workspace.refusal,
                         source_arena,
                         @source_arena[entry_start..entry_end],
-                        make_source_file(entry_file_row, keys[entry_file_row.package_index as u64].bytes, 0u64),
+                        source_file_for_package(entry_file_row, keys[entry_file_row.package_index as u64].bytes, 0u64, core),
                         @workspace.entry_parsed,
                         @workspace.additional,
                         additional_count,
@@ -2003,6 +2302,7 @@ public machine lower_multi_file_wave(
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
 {
+    workspace.refusal = SourceRefusal { .. };
     let end: u32 = |wave_limits|::next_limit(first, total);
     let additional_count: u64 = workspace.loaded_count -| 1u64;
     let entry_start: u64 = workspace.entry_source_start;
@@ -2014,24 +2314,27 @@ public machine lower_multi_file_wave(
         _ -> {
             let additional_view: |packed|::View = |packed|::prefix(|packed|::view(@workspace.additional), additional_count);
             let bindings: @[|resolve_batch|::ResolvedPage] = |dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@workspace.bindings);
-            map_lower_result(|lower|::lower_wave_with_scratch(
-                @source_arena[entry_start..entry_end],
-                @workspace.entry_parsed,
-                @workspace.entry_binding,
-                source_arena,
-                additional_view,
-                @bindings[..additional_count],
-                @workspace.typed_pages,
-                @workspace.prepared_pages,
-                @mutable workspace.resolved,
-                @mutable workspace.typed,
-                @mutable workspace.prepared,
-                lowered,
-                @mutable workspace.pages_scratch.prior,
-                @mutable workspace.pages_scratch.prior_facts,
-                @mutable workspace.scratch,
-                end
-            ))
+            map_lower_result(
+                @mutable workspace.refusal,
+                |lower|::lower_wave_with_scratch(
+                    @source_arena[entry_start..entry_end],
+                    @workspace.entry_parsed,
+                    @workspace.entry_binding,
+                    source_arena,
+                    additional_view,
+                    @bindings[..additional_count],
+                    @workspace.typed_pages,
+                    @workspace.prepared_pages,
+                    @mutable workspace.resolved,
+                    @mutable workspace.typed,
+                    @mutable workspace.prepared,
+                    lowered,
+                    @mutable workspace.pages_scratch.prior,
+                    @mutable workspace.pages_scratch.prior_facts,
+                    @mutable workspace.scratch,
+                    end
+                )
+            )
         }
     };
     outcome

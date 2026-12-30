@@ -2689,6 +2689,23 @@ machine write_math_unsigned_literal(
     word(writer, 0u64);
 }
 
+// Every Boolean carrier retains its declared width, including in crash guards.
+machine contract_boolean_width(
+    carrier: |scalar|::ScalarType
+) -> u16 {
+    let wire_type: |places|::ScalarTypeWire = |scalar|::scalar_type_to_wire(carrier);
+    transition carrier.signed || carrier.is_address || carrier.contract_id != 0u64 {
+        true -> 0u16,
+        false -> |places|::boolean_width(wire_type)
+    }
+}
+
+machine contract_integer_carrier(
+    carrier: |scalar|::ScalarType
+) -> bool8 {
+    carrier.tag == |places|::SCALAR_INTEGER && carrier.contract_id == 0u64 && !(carrier.is_address && carrier.signed)
+}
+
 public machine encode_scalar_contract_prop(
     writer: @mutable Payload,
     prop: ScalarContractProp
@@ -2698,9 +2715,9 @@ public machine encode_scalar_contract_prop(
     let right_ok: bool8 = prop.right_value_id != 0u64 || (prop.right_literal >= bounds.minimum && prop.right_literal <= bounds.maximum);
     let outcome: bool8 = match {
         prop.relation_tag == SCALAR_PROP_MATH_LESS_OR_EQUAL -> {
-            match prop.carrier.tag != |places|::SCALAR_INTEGER || prop.carrier.signed || prop.carrier.width == 0u16 || prop.carrier.width > 64u16
-                    || !bounds.valid || prop.left_value_id == 0u64 || prop.right_value_id == 0u64 || prop.left_value_id == prop.right_value_id
-                    || prop.left_literal <= 0i128 || prop.left_literal >(18446744073709551615u64 as i128) || prop.right_literal < 0i128 || prop.right_literal >(18446744073709551615u64 as i128) {
+            match !contract_integer_carrier(prop.carrier) || prop.carrier.signed || prop.carrier.width == 0u16 || prop.carrier.width > 64u16 || !bounds.valid
+                    || prop.left_value_id == 0u64 || prop.right_value_id == 0u64 || prop.left_value_id == prop.right_value_id || prop.left_literal <= 0i128
+                    || prop.left_literal >(18446744073709551615u64 as i128) || prop.right_literal < 0i128 || prop.right_literal >(18446744073709551615u64 as i128) {
                 true -> false,
                 false -> {
                     writer.carrier = prop.carrier;
@@ -2723,7 +2740,8 @@ public machine encode_scalar_contract_prop(
             }
         },
         |scalar|::is_boolean(prop.carrier) && prop.relation_tag == SCALAR_PROP_EQUAL -> {
-            match prop.left_value_id == 0u64 || prop.right_value_id != 0u64 || prop.right_literal < 0i128 || prop.right_literal > 1i128 {
+            let width: u16 = contract_boolean_width(prop.carrier);
+            match width == 0u16 || prop.left_value_id == 0u64 || prop.right_value_id != 0u64 || prop.right_literal < 0i128 || prop.right_literal > 1i128 {
                 true -> false,
                 false -> {
                     writer.carrier = prop.carrier;
@@ -2733,7 +2751,7 @@ public machine encode_scalar_contract_prop(
                     tag(writer, 1u8);
                     word(writer, prop.left_value_id);
                     tag(writer, |places|::SCALAR_BOOLEAN_BITS);
-                    short(writer, prop.carrier.width);
+                    short(writer, width);
                     count(writer, 1u32);
                     tag(writer, 2u8);
                     tag(writer, prop.right_literal as u8);
@@ -2742,7 +2760,7 @@ public machine encode_scalar_contract_prop(
             }
         },
         prop.relation_tag < SCALAR_PROP_EQUAL || prop.relation_tag > SCALAR_PROP_LESS_OR_EQUAL -> false,
-        prop.carrier.tag != |places|::SCALAR_INTEGER || !bounds.valid -> false,
+        !contract_integer_carrier(prop.carrier) || !bounds.valid -> false,
         prop.left_value_id == 0u64 && prop.right_value_id == 0u64 -> false,
         !left_ok || !right_ok -> false,
         _ -> {
@@ -3187,40 +3205,16 @@ public machine write_contract_ensures_list(
 // Unbounded canonical contract-requires writer merging `ScalarContractProp`
 // clauses with pre-encoded raw proposition spans in strictly ascending
 // lexicographical byte order (zero heap allocs, zero fixed-cap ceilings).
-machine encode_scalar_prop_to_buffer(
-    prop: ScalarContractProp,
-    buffer: @mutable [u8]
-) -> u64
-    ensures result <= buffer.length
-{
-    mutable scratch: Payload;
-    scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
-    let ok: bool8 = encode_scalar_contract_prop(@mutable scratch, prop);
-    let len: u64 = scratch.cursor.next_pos;
-    let outcome: u64 = match ok && len > 0u64 && len <= scratch.bytes.length && len <= buffer.length {
-        false -> 0u64,
-        true -> {
-            copy_prop_bytes(@mutable buffer[..len], @scratch.bytes[..len], 0u64);
-            len
-        }
-    };
-    outcome
-
-    machine copy_prop_bytes(
-        destination: @mutable [u8],
-        source: @[u8],
-        offset: u64
-    )
-        requires destination.length == source.length && offset <= source.length
-        terminates by source.length - offset
-    {
-        match offset == source.length {
-            true -> {},
-            false -> {
-                destination[offset] = source[offset];
-                copy_prop_bytes(destination, source, offset + 1u64)
-            }
-        };
+machine append_scalar_clause(
+    payload: @mutable Payload,
+    clause: ScalarContractProp
+) -> |entry_wire|::ByteSpan {
+    let start: u64 = payload.cursor.next_pos;
+    let encoded: bool8 = encode_scalar_contract_prop(payload, clause);
+    let end: u64 = payload.cursor.next_pos;
+    transition encoded && start < end && end <= payload.bytes.length {
+        true -> |entry_wire|::ByteSpan { start: start, len: end - start },
+        false -> |entry_wire|::ByteSpan { .. }
     }
 }
 
@@ -3247,6 +3241,21 @@ machine validate_all_raw_spans(
     outcome
 }
 
+machine requirement_span(
+    payload: @mutable Payload,
+    props: @[ScalarContractProp],
+    raw_spans: @[|entry_wire|::ByteSpan],
+    index: u64
+) -> |entry_wire|::ByteSpan {
+    transition {
+        index < props.length -> append_scalar_clause(payload, props[index]),
+        index - props.length < raw_spans.length -> raw_spans[index - props.length],
+        _ -> |entry_wire|::ByteSpan { .. }
+    }
+}
+
+// Keep raw propositions in place. Only the two bounded scalar keys need
+// temporary bytes, so neither key needs an extra copy or a separate buffer.
 machine compare_merged_require_items(
     props: @[ScalarContractProp],
     raw_bytes: @[u8],
@@ -3254,71 +3263,67 @@ machine compare_merged_require_items(
     first_index: u64,
     second_index: u64
 ) -> i8 {
-    let scalar_count: u64 = props.length;
-    mutable first_buf: [u8; 128];
-    mutable second_buf: [u8; 128];
-    let first_is_raw: bool8 = first_index >= scalar_count;
-    let second_is_raw: bool8 = second_index >= scalar_count;
-    let outcome: i8 = match {
-        !first_is_raw && !second_is_raw -> {
-            let len_a: u64 = encode_scalar_prop_to_buffer(props[first_index], @mutable first_buf[..]);
-            let len_b: u64 = encode_scalar_prop_to_buffer(props[second_index], @mutable second_buf[..]);
-            match len_a == 0u64 || len_b == 0u64 {
-                true -> 2i8,
-                false -> lex_compare_slices_at(@first_buf[..len_a], @second_buf[..len_b], 0u64)
-            }
-        },
-        !first_is_raw && second_is_raw -> {
-            let raw_b: u64 = second_index -| scalar_count;
-            let len_a: u64 = encode_scalar_prop_to_buffer(props[first_index], @mutable first_buf[..]);
-            match len_a == 0u64 || raw_b >= raw_spans.length {
-                true -> 2i8,
-                false -> {
-                    let span_b: |entry_wire|::ByteSpan = raw_spans[raw_b];
-                    match span_b.len > 0u64 && span_b.start <= raw_bytes.length && span_b.len <= raw_bytes.length - span_b.start {
-                        false -> 2i8,
-                        true -> lex_compare_slices_at(@first_buf[..len_a], @raw_bytes[span_b.start..span_b.start + span_b.len], 0u64)
-                    }
-                }
-            }
-        },
-        first_is_raw && !second_is_raw -> {
-            let raw_a: u64 = first_index -| scalar_count;
-            let len_b: u64 = encode_scalar_prop_to_buffer(props[second_index], @mutable second_buf[..]);
-            match len_b == 0u64 || raw_a >= raw_spans.length {
-                true -> 2i8,
-                false -> {
-                    let span_a: |entry_wire|::ByteSpan = raw_spans[raw_a];
-                    match span_a.len > 0u64 && span_a.start <= raw_bytes.length && span_a.len <= raw_bytes.length - span_a.start {
-                        false -> 2i8,
-                        true -> lex_compare_slices_at(@raw_bytes[span_a.start..span_a.start + span_a.len], @second_buf[..len_b], 0u64)
-                    }
-                }
-            }
-        },
-        _ -> {
-            let raw_a: u64 = first_index -| scalar_count;
-            let raw_b: u64 = second_index -| scalar_count;
-            match raw_a >= raw_spans.length || raw_b >= raw_spans.length {
-                true -> 2i8,
-                false -> {
-                    let span_a: |entry_wire|::ByteSpan = raw_spans[raw_a];
-                    let span_b: |entry_wire|::ByteSpan = raw_spans[raw_b];
-                    match span_a.len > 0u64 && span_a.start <= raw_bytes.length && span_a.len <= raw_bytes.length - span_a.start && span_b.len > 0u64
-                            && span_b.start <= raw_bytes.length && span_b.len <= raw_bytes.length - span_b.start {
-                        false -> 2i8,
-                        true ->
-                            lex_compare_slices_at(
-                                @raw_bytes[span_a.start..span_a.start + span_a.len],
-                                @raw_bytes[span_b.start..span_b.start + span_b.len],
-                                0u64
-                            )
-                    }
-                }
+    mutable payload: Payload;
+    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    let first: |entry_wire|::ByteSpan = requirement_span(@mutable payload, props, raw_spans, first_index);
+    let second: |entry_wire|::ByteSpan = requirement_span(@mutable payload, props, raw_spans, second_index);
+    transition {
+        first_index < props.length && second_index < props.length -> compare_spans(@payload.bytes[..], first, @payload.bytes[..], second),
+        first_index < props.length -> compare_spans(@payload.bytes[..], first, raw_bytes, second),
+        second_index < props.length -> compare_spans(raw_bytes, first, @payload.bytes[..], second),
+        _ -> compare_spans(raw_bytes, first, raw_bytes, second)
+    }
+
+    machine compare_spans(
+        first_bytes: @[u8],
+        first: |entry_wire|::ByteSpan,
+        second_bytes: @[u8],
+        second: |entry_wire|::ByteSpan
+    ) -> i8 {
+        transition {
+            first.len == 0u64 || first.start > first_bytes.length || first.len > first_bytes.length - first.start -> 2i8,
+            second.len == 0u64 || second.start > second_bytes.length || second.len > second_bytes.length - second.start -> 2i8,
+            _ -> lex_compare_slices_at(@first_bytes[first.start..first.start + first.len], @second_bytes[second.start..second.start + second.len], 0u64)
+        }
+    }
+}
+
+data RequirementOrder [copy] {
+    case Ascending;
+    case Descending;
+    case Unsorted;
+    case Invalid;
+}
+
+// A strictly ordered sequence can be walked directly in either direction.
+// A direction change still needs the full cross-source duplicate check.
+machine requirement_order(
+    props: @[ScalarContractProp],
+    raw_bytes: @[u8],
+    raw_spans: @[|entry_wire|::ByteSpan],
+    total: u64,
+    index: u64,
+    descending: bool8
+) -> RequirementOrder
+    requires index > 0u64, index <= total
+    terminates by total - index
+{
+    let result: RequirementOrder = match index == total {
+        true ->
+            match descending {
+                true -> RequirementOrder::Descending,
+                false -> RequirementOrder::Ascending
+            },
+        false -> {
+            let comparison: i8 = compare_merged_require_items(props, raw_bytes, raw_spans, index - 1u64, index);
+            match {
+                comparison != -1i8 && comparison != 1i8 -> RequirementOrder::Invalid,
+                index > 1u64 && descending != (comparison > 0i8) -> RequirementOrder::Unsorted,
+                _ -> requirement_order(props, raw_bytes, raw_spans, total, index + 1u64, comparison > 0i8)
             }
         }
     };
-    outcome
+    result
 }
 
 data MergedRequirePick [copy] {
@@ -3389,6 +3394,26 @@ machine pick_next_merged_require(
     outcome
 }
 
+machine next_requirement(
+    props: @[ScalarContractProp],
+    raw_bytes: @[u8],
+    raw_spans: @[|entry_wire|::ByteSpan],
+    total: u64,
+    step: u64,
+    order: RequirementOrder,
+    previous: u64
+) -> MergedRequirePick
+    requires step < total
+{
+    transition order {
+        RequirementOrder::Ascending -> MergedRequirePick { ok: true, found: true, index: step },
+        RequirementOrder::Descending -> MergedRequirePick { ok: true, found: true, index: total - step - 1u64 },
+        RequirementOrder::Unsorted ->
+            pick_next_merged_require(props, raw_bytes, raw_spans, total, step != 0u64, previous, 0u64, MergedRequirePick { ok: true,.. }),
+        RequirementOrder::Invalid -> MergedRequirePick { .. }
+    }
+}
+
 machine emit_merged_require_item(
     output_writer: @mutable [u8],
     offset: u64,
@@ -3397,31 +3422,25 @@ machine emit_merged_require_item(
     raw_spans: @[|entry_wire|::ByteSpan],
     item_index: u64
 ) -> |bytes|::WriteResult {
-    let scalar_count: u64 = props.length;
-    let outcome: |bytes|::WriteResult = match item_index < scalar_count {
-        true -> {
-            mutable scratch_buf: [u8; 128];
-            let len: u64 = encode_scalar_prop_to_buffer(props[item_index], @mutable scratch_buf[..]);
-            match len == 0u64 {
-                true -> |bytes|::WriteResult { ok: false, next_pos: offset },
-                false -> |bytes|::write_bytes(output_writer, offset, @scratch_buf[..len])
-            }
-        },
-        false -> {
-            let raw_idx: u64 = item_index -| scalar_count;
-            match raw_idx < raw_spans.length {
-                false -> |bytes|::WriteResult { ok: false, next_pos: offset },
-                true -> {
-                    let span: |entry_wire|::ByteSpan = raw_spans[raw_idx];
-                    match span.len > 0u64 && span.start <= raw_bytes.length && span.len <= raw_bytes.length - span.start {
-                        false -> |bytes|::WriteResult { ok: false, next_pos: offset },
-                        true -> |bytes|::write_bytes(output_writer, offset, @raw_bytes[span.start..span.start + span.len])
-                    }
-                }
-            }
+    mutable payload: Payload;
+    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+    let span: |entry_wire|::ByteSpan = requirement_span(@mutable payload, props, raw_spans, item_index);
+    transition item_index < props.length {
+        true -> write_span(output_writer, offset, @payload.bytes[..], span),
+        false -> write_span(output_writer, offset, raw_bytes, span)
+    }
+
+    machine write_span(
+        output_writer: @mutable [u8],
+        offset: u64,
+        source: @[u8],
+        span: |entry_wire|::ByteSpan
+    ) -> |bytes|::WriteResult {
+        transition span.len > 0u64 && span.start <= source.length && span.len <= source.length - span.start {
+            true -> |bytes|::write_bytes(output_writer, offset, @source[span.start..span.start + span.len]),
+            false -> |bytes|::WriteResult { ok: false, next_pos: offset }
         }
-    };
-    outcome
+    }
 }
 
 machine write_merged_requires_loop(
@@ -3432,7 +3451,7 @@ machine write_merged_requires_loop(
     raw_spans: @[|entry_wire|::ByteSpan],
     total: u64,
     step: u64,
-    has_prev: bool8,
+    order: RequirementOrder,
     prev_index: u64
 ) -> |bytes|::WriteResult
     requires step <= total
@@ -3441,22 +3460,13 @@ machine write_merged_requires_loop(
     let outcome: |bytes|::WriteResult = match step == total {
         true -> |bytes|::WriteResult { ok: true, next_pos: offset },
         false -> {
-            let pick: MergedRequirePick = pick_next_merged_require(
-                props,
-                raw_bytes,
-                raw_spans,
-                total,
-                has_prev,
-                prev_index,
-                0u64,
-                MergedRequirePick { ok: true, found: false, index: 0u64 }
-            );
+            let pick: MergedRequirePick = next_requirement(props, raw_bytes, raw_spans, total, step, order, prev_index);
             match !pick.ok || !pick.found {
                 true -> |bytes|::WriteResult { ok: false, next_pos: offset },
                 false -> {
                     let written: |bytes|::WriteResult = emit_merged_require_item(output_writer, offset, props, raw_bytes, raw_spans, pick.index);
                     match written.ok {
-                        true -> write_merged_requires_loop(output_writer, written.next_pos, props, raw_bytes, raw_spans, total, step + 1u64, true, pick.index),
+                        true -> write_merged_requires_loop(output_writer, written.next_pos, props, raw_bytes, raw_spans, total, step + 1u64, order, pick.index),
                         false -> written
                     }
                 }
@@ -3482,9 +3492,12 @@ public machine write_contract_requires_and_raw_list(
         _ -> {
             let total: u64 = scalar_count + raw_count;
             let header: |bytes|::WriteResult = |bytes|::write_u32(output_writer, offset, total as u32);
-            match header.ok {
-                true -> write_merged_requires_loop(output_writer, header.next_pos, props, raw_bytes, raw_spans, total, 0u64, false, 0u64),
-                false -> header
+            match header.ok && total > 0u64 {
+                true -> {
+                    let order: RequirementOrder = requirement_order(props, raw_bytes, raw_spans, total, 1u64, false);
+                    write_merged_requires_loop(output_writer, header.next_pos, props, raw_bytes, raw_spans, total, 0u64, order, 0u64)
+                },
+                false -> |bytes|::WriteResult { ok: false, next_pos: offset }
             }
         }
     };

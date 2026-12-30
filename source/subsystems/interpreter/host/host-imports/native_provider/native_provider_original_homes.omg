@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Native-provider original-home address provenance, repetition-aware pointer-slot
 // resolution, byte-loan window contiguity, and O(P) parameter ordinal admission.
 // The root-to-home index lives in original_home_table.omg.
@@ -140,28 +142,6 @@ machine checked_multiply_u64(
     checked_multiply_u64_loop(factor_left, factor_right, 0u64)
 }
 
-machine has_duplicate_position_before(
-    dimensions: @[PointerRepetitionDimension],
-    scan_index: u64,
-    limit_index: u64,
-    target_position: u64
-) -> bool8
-    requires limit_index <= dimensions.length
-    requires scan_index <= limit_index
-    reaches none
-    terminates by limit_index - scan_index
-{
-    let outcome: bool8 = match scan_index == limit_index {
-        true -> false,
-        false ->
-            match dimensions[scan_index].path_position == target_position {
-                true -> true,
-                false -> has_duplicate_position_before(dimensions, scan_index + 1u64, limit_index, target_position)
-            }
-    };
-    outcome
-}
-
 const VALIDATE_DIMS_ACTIVE: u8 = 0u8;
 const VALIDATE_DIMS_EMPTY: u8 = 1u8;
 const VALIDATE_DIMS_INVALID: u8 = 2u8;
@@ -169,63 +149,6 @@ const VALIDATE_DIMS_INVALID: u8 = 2u8;
 // Validates repetition dimensions in declaration order, matching the exact
 // zero-length short-circuit and max-offset overflow rules of coordinate expansion
 // without enumerating the Cartesian product.
-const DIM_HASH_SLOTS: u64 = 512u64;
-const DIM_HASH_MASK: u64 = 511u64;
-const DIM_HASH_LIMIT: u64 = 256u64;
-const DIM_HASH_THRESHOLD: u64 = 12u64;
-
-machine dim_hash_u64(
-    key: u64
-) -> u64
-    ensures result < DIM_HASH_SLOTS
-{
-    let limb0: u64 = key & 65535u64;
-    let limb1: u64 = (key >> 16u64) & 65535u64;
-    let limb2: u64 = (key >> 32u64) & 65535u64;
-    let limb3: u64 = (key >> 48u64) & 65535u64;
-    let folded: u64 = (limb0 + (limb1 * 37u64) + (limb2 * 131u64) + (limb3 * 257u64)) & 65535u64;
-    let mixed: u64 = folded * 40503u64;
-    (mixed ^ (mixed >> 16u64)) & DIM_HASH_MASK
-}
-
-machine dim_pos_insert_if_new(
-    dimensions: @[PointerRepetitionDimension],
-    seen_slots: @mutable [u16],
-    dim_index: u64,
-    target_position: u64,
-    slot_position: u64,
-    step: u64
-) -> bool8
-    requires dim_index < dimensions.length
-        && dim_index < DIM_HASH_LIMIT
-        && seen_slots.length >= DIM_HASH_SLOTS
-        && slot_position < DIM_HASH_SLOTS
-        && step <= DIM_HASH_SLOTS
-    reaches none
-    terminates by DIM_HASH_SLOTS - step
-{
-    let outcome: bool8 = match step == DIM_HASH_SLOTS {
-        true -> false,
-        false -> {
-            let encoded: u64 = seen_slots[slot_position] as u64;
-            match encoded == 0u64 {
-                true -> {
-                    seen_slots[slot_position] = (dim_index + 1u64) as u16;
-                    false
-                },
-                false -> {
-                    let stored: u64 = encoded - 1u64;
-                    match stored < dim_index && dimensions[stored].path_position == target_position {
-                        true -> true,
-                        false -> dim_pos_insert_if_new(dimensions, seen_slots, dim_index, target_position, (slot_position + 1u64) & DIM_HASH_MASK, step + 1u64)
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
 machine validate_repetition_dimensions_indexed(
     template_segments: @[u64],
     template_count: u64,
@@ -233,12 +156,12 @@ machine validate_repetition_dimensions_indexed(
     dimension_index: u64,
     dimension_count: u64,
     maximum_byte_offset: u64,
-    seen_slots: @mutable [u16]
+    positions: @mutable [u64]
 ) -> u8
     requires template_count <= template_segments.length
-    requires dimension_count <= dimensions.length && dimension_count <= DIM_HASH_LIMIT
+    requires dimension_count <= dimensions.length
     requires dimension_index <= dimension_count
-    requires seen_slots.length >= DIM_HASH_SLOTS
+    requires positions.length >= template_count
     reaches none
     terminates by dimension_count - dimension_index
 {
@@ -253,17 +176,10 @@ machine validate_repetition_dimensions_indexed(
                         true -> VALIDATE_DIMS_INVALID,
                         false -> {
                             let template_segment: u64 = template_segments[dimension.path_position];
-                            let duplicate: bool8 = dim_pos_insert_if_new(
-                                dimensions,
-                                seen_slots,
-                                dimension_index,
-                                dimension.path_position,
-                                dim_hash_u64(dimension.path_position),
-                                0u64
-                            );
-                            match template_segment != 0u64 || duplicate {
+                            match template_segment != 0u64 || positions[dimension.path_position] != 0u64 {
                                 true -> VALIDATE_DIMS_INVALID,
                                 false -> {
+                                    positions[dimension.path_position] = dimension_index + 1u64;
                                     let maximum_element_index: u64 = dimension.element_length - 1u64;
                                     let displacement: CheckedProduct = checked_multiply_u64(maximum_element_index, dimension.byte_stride);
                                     match displacement.overflowed || maximum_byte_offset >(U64_MAX_VALUE - displacement.value) {
@@ -276,7 +192,7 @@ machine validate_repetition_dimensions_indexed(
                                                 dimension_index + 1u64,
                                                 dimension_count,
                                                 maximum_byte_offset + displacement.value,
-                                                seen_slots
+                                                positions
                                             )
                                     }
                                 }
@@ -285,110 +201,6 @@ machine validate_repetition_dimensions_indexed(
                     }
             }
         }
-    };
-    outcome
-}
-
-machine validate_repetition_dimensions_dispatch(
-    template_segments: @[u64],
-    template_count: u64,
-    dimensions: @[PointerRepetitionDimension],
-    dimension_count: u64,
-    base_byte_offset: u64
-) -> u8
-    requires template_count <= template_segments.length
-    requires dimension_count <= dimensions.length
-    reaches none
-{
-    let outcome: u8 = match dimension_count > DIM_HASH_THRESHOLD && dimension_count <= DIM_HASH_LIMIT {
-        true -> {
-            mutable seen_slots: [u16; DIM_HASH_SLOTS];
-            validate_repetition_dimensions_indexed(
-                template_segments,
-                template_count,
-                dimensions,
-                0u64,
-                dimension_count,
-                base_byte_offset,
-                @mutable seen_slots[..]
-            )
-        },
-        false -> validate_repetition_dimensions(template_segments, template_count, dimensions, 0u64, dimension_count, base_byte_offset)
-    };
-    outcome
-}
-
-machine validate_repetition_dimensions(
-    template_segments: @[u64],
-    template_count: u64,
-    dimensions: @[PointerRepetitionDimension],
-    dimension_index: u64,
-    dimension_count: u64,
-    maximum_byte_offset: u64
-) -> u8
-    requires template_count <= template_segments.length
-    requires dimension_count <= dimensions.length
-    requires dimension_index <= dimension_count
-    reaches none
-    terminates by dimension_count - dimension_index
-{
-    let outcome: u8 = match dimension_index == dimension_count {
-        true -> VALIDATE_DIMS_ACTIVE,
-        false -> {
-            let dimension: PointerRepetitionDimension = dimensions[dimension_index];
-            match dimension.element_length == 0u64 {
-                true -> VALIDATE_DIMS_EMPTY,
-                false ->
-                    match dimension.path_position >= template_count {
-                        true -> VALIDATE_DIMS_INVALID,
-                        false -> {
-                            let template_segment: u64 = template_segments[dimension.path_position];
-                            let duplicate: bool8 = has_duplicate_position_before(dimensions, 0u64, dimension_index, dimension.path_position);
-                            match template_segment != 0u64 || duplicate {
-                                true -> VALIDATE_DIMS_INVALID,
-                                false -> {
-                                    let maximum_element_index: u64 = dimension.element_length - 1u64;
-                                    let displacement: CheckedProduct = checked_multiply_u64(maximum_element_index, dimension.byte_stride);
-                                    match displacement.overflowed || maximum_byte_offset >(U64_MAX_VALUE - displacement.value) {
-                                        true -> VALIDATE_DIMS_INVALID,
-                                        false ->
-                                            validate_repetition_dimensions(
-                                                template_segments,
-                                                template_count,
-                                                dimensions,
-                                                dimension_index + 1u64,
-                                                dimension_count,
-                                                maximum_byte_offset + displacement.value
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-machine find_repetition_for_position(
-    dimensions: @[PointerRepetitionDimension],
-    dimension_index: u64,
-    dimension_count: u64,
-    target_position: u64
-) -> u64
-    requires dimension_count <= dimensions.length
-    requires dimension_index <= dimension_count
-    reaches none
-    terminates by dimension_count - dimension_index
-{
-    let outcome: u64 = match dimension_index == dimension_count {
-        true -> INDEX_ABSENT,
-        false ->
-            match dimensions[dimension_index].path_position == target_position {
-                true -> dimension_index,
-                false -> find_repetition_for_position(dimensions, dimension_index + 1u64, dimension_count, target_position)
-            }
     };
     outcome
 }
@@ -400,11 +212,12 @@ machine match_reference_segments(
     segment_count: u64,
     dimensions: @[PointerRepetitionDimension],
     dimension_count: u64,
+    positions: @[u64],
     current_offset: u64,
     region_byte_size: u64,
     allocation_byte_size: u64
 ) -> ReferenceSlotOffsetResult
-    requires segment_count <= template_segments.length
+    requires segment_count <= positions.length && segment_count <= template_segments.length
     requires segment_count <= actual_segments.length
     requires segment_index <= segment_count
     requires dimension_count <= dimensions.length
@@ -423,8 +236,8 @@ machine match_reference_segments(
         false -> {
             let expected_segment: u64 = template_segments[segment_index];
             let actual_segment: u64 = actual_segments[segment_index];
-            let dimension_index: u64 = find_repetition_for_position(dimensions, 0u64, dimension_count, segment_index);
-            match dimension_index == INDEX_ABSENT || dimension_index >= dimension_count {
+            let encoded: u64 = positions[segment_index];
+            match encoded == 0u64 || encoded > dimension_count {
                 true ->
                     match expected_segment == actual_segment {
                         true ->
@@ -435,6 +248,7 @@ machine match_reference_segments(
                                 segment_count,
                                 dimensions,
                                 dimension_count,
+                                positions,
                                 current_offset,
                                 region_byte_size,
                                 allocation_byte_size
@@ -442,7 +256,7 @@ machine match_reference_segments(
                         false -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_NO_MATCH, byte_offset: 0u64 }
                     },
                 false -> {
-                    let dimension: PointerRepetitionDimension = dimensions[dimension_index];
+                    let dimension: PointerRepetitionDimension = dimensions[encoded - 1u64];
                     match actual_segment >= dimension.element_length {
                         true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_NO_MATCH, byte_offset: 0u64 },
                         false -> {
@@ -457,6 +271,7 @@ machine match_reference_segments(
                                         segment_count,
                                         dimensions,
                                         dimension_count,
+                                        positions,
                                         current_offset + displacement.value,
                                         region_byte_size,
                                         allocation_byte_size
@@ -485,32 +300,52 @@ public machine resolve_reference_slot_offset(
     dimensions: @[PointerRepetitionDimension],
     dimension_count: u64
 ) -> ReferenceSlotOffsetResult
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ReferenceSlotOffsetResult = match template_count > template_segments.length || actual_count > actual_segments.length || dimension_count > dimensions.length {
         true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_RECIPE, byte_offset: 0u64 },
-        false -> {
-            let validation: u8 = validate_repetition_dimensions_dispatch(template_segments, template_count, dimensions, dimension_count, base_byte_offset);
-            match validation == VALIDATE_DIMS_INVALID {
-                true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_RECIPE, byte_offset: 0u64 },
-                false ->
-                    match validation == VALIDATE_DIMS_EMPTY || template_count != actual_count {
-                        true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_NO_MATCH, byte_offset: 0u64 },
-                        false ->
-                            match_reference_segments(
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(template_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_RECIPE, byte_offset: 0u64 },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable owned: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                    let slots: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable owned);
+                    let checked: ReferenceSlotOffsetResult = match slots.length < template_count {
+                        true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_RECIPE, byte_offset: 0u64 },
+                        false -> {
+                            let validation: u8 = validate_repetition_dimensions_indexed(
                                 template_segments,
-                                actual_segments,
-                                0u64,
                                 template_count,
                                 dimensions,
+                                0u64,
                                 dimension_count,
                                 base_byte_offset,
-                                region_byte_size,
-                                allocation_byte_size
-                            )
-                    }
+                                slots
+                            );
+                            match {
+                                validation == VALIDATE_DIMS_INVALID -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_INVALID_RECIPE, byte_offset: 0u64 },
+                                validation == VALIDATE_DIMS_EMPTY || template_count != actual_count ->
+                                    ReferenceSlotOffsetResult { status: REFERENCE_SLOT_NO_MATCH, byte_offset: 0u64 },
+                                _ ->
+                                    match_reference_segments(
+                                        template_segments,
+                                        actual_segments,
+                                        0u64,
+                                        template_count,
+                                        dimensions,
+                                        dimension_count,
+                                        @slots[..],
+                                        base_byte_offset,
+                                        region_byte_size,
+                                        allocation_byte_size
+                                    )
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move owned);
+                    checked
+                }
             }
-        }
     };
     outcome
 }

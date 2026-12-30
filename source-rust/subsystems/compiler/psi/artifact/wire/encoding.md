@@ -65,6 +65,13 @@ execution authority. Full decoding expands compressed pages into disjoint
 private mapped ranges, verifies canonical spelling, and constructs the
 owned execution rows. The mapping ends before the module packs its columns.
 
+Binding folded constants changes only the declarations table. Repack that
+table in canonical field order and retain the other five encoded tables.
+The semantic fingerprint covers the complete resulting image. If a validated
+debug section accompanies the program, replace its header fingerprint with
+the new one. File and site bytes stay unchanged because folding preserves
+all debug subjects.
+
 ### Canonical table packing
 
 Unsigned varints use shortest-form little-endian base 128. Bit 7 continues

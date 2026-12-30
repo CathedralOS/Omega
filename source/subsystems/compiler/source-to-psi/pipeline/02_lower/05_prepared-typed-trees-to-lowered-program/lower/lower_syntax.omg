@@ -4353,13 +4353,28 @@ machine can_zero_declaration(
                     }
                 },
                 |references|::TypeReferenceNode::Constrained { .. } -> declared == ty && kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER,
-                |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
+                |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } -> {
+                    let symbol: u32 = match index <= resolved.type_syms.length {
+                        true -> |resolved_syntax_side_table|::type_syms_get(resolved, index - 1),
+                        false -> 0u32
+                    };
                     |typed_syntax_side_table|::closed_boolean_application(resolved, typed, index, arguments.count, lifetime_arguments.count) || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
                         && |record_storage|::plain_default_arguments(tables, resolved, arguments) && (|lowered_program|::can_zero_application(
                         program,
                         owner,
                         ty
-                    ) || can_zero_layout_storage_application(resolved, typed, program, owner, ty))),
+                    ) || ((symbol == owner || |lowered_program|::permits_default_application(program, symbol)) && can_zero_layout_storage_application(
+                        resolved,
+                        typed,
+                        program,
+                        owner,
+                        ty
+                    ))))
+                },
+                |references|::TypeReferenceNode::StaticSelection { selection } ->
+                    can_zero_static_selection(tables, resolved, typed, program, index, selection, declared, ty, kind, owner, remaining),
+                |references|::TypeReferenceNode::ConstructorCarrier { selection } ->
+                    can_zero_static_selection(tables, resolved, typed, program, index, selection, declared, ty, kind, owner, remaining),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                     let extent_ok: bool8 = |record_storage|::matches_extent(length, |typed_syntax_side_table|::array_length(@typed.pool, ty));
                     match |typed_syntax_side_table|::type_kind(@typed.pool, declared) == |typed_syntax_side_table|::TY_KIND_ARRAY && kind == |typed_syntax_side_table|::TY_KIND_ARRAY
@@ -4378,11 +4393,129 @@ machine can_zero_declaration(
                         false -> false
                     }
                 },
-                _ -> false
+                |references|::TypeReferenceNode::Unit -> false,
+                |references|::TypeReferenceNode::Callable { .. } -> false,
+                |references|::TypeReferenceNode::SomeOpening { .. } -> false,
+                |references|::TypeReferenceNode::Reference { .. } -> false,
+                |references|::TypeReferenceNode::Slice { .. } -> false,
+                |references|::TypeReferenceNode::ConstExpression { .. } -> false
             }
         }
     };
     outcome
+
+    machine can_zero_static_selection(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        program: @|lowered_program|::LoweredProgram,
+        index: u64,
+        selection: |relocation|::PageHandle,
+        declared: u32,
+        ty: u32,
+        kind: u8,
+        owner: u32,
+        remaining: u64
+    ) -> bool8
+        requires remaining > 0u64
+        terminates by remaining
+    {
+        let generation: u32 = tables.text.sources[0].generation;
+        let sel_index: u64 = selection.arena_index as u64;
+        let outcome: bool8 = match generation == 0u32 || selection.generation != generation || sel_index == 0u64 || sel_index >(tables.expressions.static_count as u64)
+                || sel_index > tables.expressions.static_arguments.length {
+            true -> false,
+            false ->
+                match |exprs|::expr_static_arguments_get(@tables.expressions, sel_index - 1u64) {
+                    |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                        match type_reference.generation == generation {
+                            true -> can_zero_declaration(tables, resolved, typed, program, type_reference, declared, ty, remaining - 1u64),
+                            false -> false
+                        },
+                    |exprs|::StaticMachineArgument::Name { application,.. } -> {
+                        let static_sym: u32 = match sel_index <= resolved.static_syms.length {
+                            true -> |resolved_syntax_side_table|::static_syms_get(resolved, sel_index - 1u64),
+                            false -> 0u32
+                        };
+                        let symbol: u32 = match static_sym != 0u32 {
+                            true -> static_sym,
+                            false ->
+                                match index > 0u64 && index <= resolved.type_syms.length {
+                                    true -> |resolved_syntax_side_table|::type_syms_get(resolved, index - 1u64),
+                                    false -> 0u32
+                                }
+                        };
+                        match application.member.arena_index != 0u32 || application.lifetime_arguments.count != 0u32 {
+                            true -> false,
+                            false ->
+                                match application.arguments.count == 0u32 {
+                                    true ->
+                                        match {
+                                            |typed_syntax_side_table|::type_kind(@typed.pool, declared) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+                                                symbol != 0u32 && |typed_syntax_side_table|::type_data_a(@typed.pool, declared) == symbol && |record_storage|::zero_available(
+                                                    @typed.pool,
+                                                    program,
+                                                    ty,
+                                                    typed.pool.count
+                                                ),
+                                            declared != ty -> false,
+                                            kind == |typed_syntax_side_table|::TY_KIND_DATA ->
+                                                |resolved_syntax_side_table|::named_declaration(resolved, symbol) == owner && |lowered_program|::can_zero_record(
+                                                    program,
+                                                    owner
+                                                ),
+                                            kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE ->
+                                                (symbol == owner && (|lowered_program|::can_zero_application(program, owner, ty) || can_zero_layout_storage_application(
+                                                    resolved,
+                                                    typed,
+                                                    program,
+                                                    owner,
+                                                    ty
+                                                ))) || can_zero_type_alias(resolved, program, symbol),
+                                            kind == |typed_syntax_side_table|::TY_KIND_ARRAY -> can_zero_type_alias(resolved, program, symbol),
+                                            kind == |typed_syntax_side_table|::TY_KIND_ATOMIC ->
+                                                symbol > 0u32 && (symbol as u64) <= resolved.symbol_kind.length && (symbol as u64) <= typed.sym_types.length
+                                                    && |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol as u64) - 1u64) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE
+                                                    && |typed_syntax_side_table|::sym_types_get(typed, (symbol as u64) - 1u64) == ty && |record_storage|::zero_available(
+                                                    @typed.pool,
+                                                    program,
+                                                    ty,
+                                                    typed.pool.count
+                                                ),
+                                            kind == |typed_syntax_side_table|::TY_KIND_BOOL || |typed_syntax_side_table|::is_numeric_type(@typed.pool, ty) ->
+                                                symbol > 0u32 && (symbol as u64) <= resolved.symbol_kind.length && (symbol as u64) <= typed.sym_types.length
+                                                    && |resolved_syntax_side_table|::symbol_kind_get(resolved, (symbol as u64) - 1u64) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE
+                                                    && |typed_syntax_side_table|::sym_types_get(typed, (symbol as u64) - 1u64) == ty,
+                                            _ -> false
+                                        },
+                                    false ->
+                                        |typed_syntax_side_table|::closed_boolean_application(
+                                            resolved,
+                                            typed,
+                                            index,
+                                            application.arguments.count,
+                                            application.lifetime_arguments.count
+                                        ) || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && |record_storage|::plain_default_static_arguments(
+                                            tables,
+                                            resolved,
+                                            application.arguments
+                                        ) && ((symbol == owner && |lowered_program|::can_zero_application(program, owner, ty)) || ((symbol == owner
+                                            || |lowered_program|::permits_default_application(program, symbol)) && can_zero_layout_storage_application(
+                                            resolved,
+                                            typed,
+                                            program,
+                                            owner,
+                                            ty
+                                        ))))
+                                }
+                        }
+                    },
+                    |exprs|::StaticMachineArgument::ConstLiteral { .. } -> false,
+                    |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> false
+                }
+        };
+        outcome
+    }
 }
 
 machine outside_destination(
@@ -6853,6 +6986,21 @@ machine finish_lower_expr(
                                                                 arguments_start,
                                                                 (value.arguments.count as u64) + (extra_values as u64)
                                                             );
+                                                            match opcode == |lowered_program|::OP_BOUNDARY_CALL && instruction_result != 0u32 {
+                                                                true ->
+                                                                    |parameter_bounds|::record_boundary_call_static_args(
+                                                                        tables,
+                                                                        resolved,
+                                                                        typed,
+                                                                        prepared,
+                                                                        operation,
+                                                                        value,
+                                                                        local_start,
+                                                                        instruction_result,
+                                                                        program
+                                                                    ),
+                                                                false -> {}
+                                                            };
                                                             match opcode == |lowered_program|::OP_FLOAT_OPERATION && runtime.policy != 0u8 && instruction_result != 0u32
                                                                     && ((instruction_result - 1u32) as u64) < program.insts.length {
                                                                 true -> {

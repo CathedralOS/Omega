@@ -366,148 +366,106 @@ public data NameMatch [copy] {
     matched_pkg_id: u64;
 }
 
-machine lower_bound_package_name(
-    packages: @[ClosurePackage],
-    name_id: u64,
-    low_index: u64,
-    remaining_span: u64
-) -> u64
-    requires low_index <= packages.length, remaining_span <= packages.length - low_index
-    ensures result <= packages.length
-    terminates by remaining_span
+public data NameSlot [copy] {
+    row: u64;
+    ambiguous: bool8;
+}
+
+// Slots contain row indices plus one. Clear dirty storage before each build.
+machine clear_slots(
+    slots: @mutable [NameSlot],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
 {
-    let outcome: u64 = match remaining_span == 0 {
-        true -> low_index,
-        false -> {
-            let half_span: u64 = remaining_span / 2;
-            match half_span < remaining_span && half_span < packages.length - low_index {
-                true -> {
-                    let middle_index: u64 = low_index + half_span;
-                    match packages[middle_index].name_id < name_id {
-                        true -> {
-                            let next_low: u64 = middle_index + 1;
-                            let next_span: u64 = remaining_span - half_span - 1;
-                            match next_low <= packages.length && next_span <= packages.length - next_low && next_span < remaining_span {
-                                true -> lower_bound_package_name(packages, name_id, next_low, next_span),
-                                false -> low_index
-                            }
-                        },
-                        false -> lower_bound_package_name(packages, name_id, low_index, half_span)
-                    }
-                },
-                false -> low_index
-            }
+    match index < slots.length {
+        false -> {},
+        true -> {
+            slots[index] = NameSlot { .. };
+            clear_slots(slots, index + 1u64)
         }
     };
-    outcome
 }
 
-machine scan_matching_package_name_run(
-    root_package_id: u64,
+machine probe(
     packages: @[ClosurePackage],
-    name_id: u64,
-    package_index: u64,
-    found_count: u64,
-    matched_package: u64
-) -> NameMatch
-    requires package_index <= packages.length, found_count <= 2
-    terminates by packages.length - package_index
+    slots: @[NameSlot],
+    key: u64,
+    slot: u64,
+    remaining: u64
+) -> u64
+    requires slot < slots.length
+    terminates by remaining
 {
-    let outcome: NameMatch = match package_index < packages.length {
-        true -> {
-            let package: ClosurePackage = packages[package_index];
-            match package.name_id != name_id {
-                true -> NameMatch { match_count: found_count, matched_pkg_id: matched_package },
-                false ->
-                    match package.pkg_id != root_package_id {
-                        true -> {
-                            match found_count == 0 {
-                                true -> scan_matching_package_name_run(root_package_id, packages, name_id, package_index + 1, 1, package.pkg_id),
-                                false -> NameMatch { match_count: 2, matched_pkg_id: matched_package }
-                            }
-                        },
-                        false -> scan_matching_package_name_run(root_package_id, packages, name_id, package_index + 1, found_count, matched_package)
-                    }
-            }
-        },
-        false -> NameMatch { match_count: found_count, matched_pkg_id: matched_package }
+    let stored: u64 = slots[slot].row;
+    let result_slot: u64 = match {
+        remaining == 0u64 -> slots.length,
+        stored == 0u64 -> slot,
+        stored > packages.length -> slots.length,
+        packages[stored - 1u64].name_id == key -> slot,
+        _ -> probe(packages, slots, key, (slot + 1u64) % slots.length, remaining - 1u64)
     };
-    outcome
+    result_slot
 }
 
-machine packages_sorted_by_name_step(
+machine index_packages(
+    root: u64,
     packages: @[ClosurePackage],
+    slots: @mutable [NameSlot],
     index: u64
 ) -> bool8
-    requires index >= 1
     requires index <= packages.length
     terminates by packages.length - index
 {
-    let outcome: bool8 = match index == packages.length {
-        true -> true,
-        false -> {
-            match packages[index - 1].name_id <= packages[index].name_id {
+    let valid: bool8 = match {
+        index == packages.length -> true,
+        slots.length < packages.length -> false,
+        packages[index].pkg_id == root -> index_packages(root, packages, slots, index + 1u64),
+        _ -> {
+            let key: u64 = packages[index].name_id;
+            let position: u64 = probe(packages, @slots[..], key, key % slots.length, slots.length);
+            match position < slots.length {
                 false -> false,
-                true -> packages_sorted_by_name_step(packages, index + 1)
+                true -> {
+                    slots[position] = NameSlot { row: index + 1u64, ambiguous: slots[position].row != 0u64 };
+                    index_packages(root, packages, slots, index + 1u64)
+                }
             }
         }
     };
-    outcome
+    valid
 }
 
-machine packages_sorted_by_name(
-    packages: @[ClosurePackage]
-) -> bool8 {
-    transition packages.length <= 1 {
-        true -> true,
-        false -> packages_sorted_by_name_step(packages, 1)
-    }
-}
-
-machine scan_all_matching_package_names(
-    root_package_id: u64,
+machine lookup_name(
     packages: @[ClosurePackage],
-    name_id: u64,
-    package_index: u64,
-    found_count: u64,
-    matched_package: u64
-) -> NameMatch
-    requires package_index <= packages.length, found_count <= 2
-    terminates by packages.length - package_index
-{
-    let outcome: NameMatch = match package_index < packages.length {
-        true -> {
-            let package: ClosurePackage = packages[package_index];
-            match package.name_id == name_id && package.pkg_id != root_package_id {
-                true ->
-                    match found_count == 0 {
-                        true -> scan_all_matching_package_names(root_package_id, packages, name_id, package_index + 1, 1, package.pkg_id),
-                        false -> NameMatch { match_count: 2, matched_pkg_id: matched_package }
-                    },
-                false -> scan_all_matching_package_names(root_package_id, packages, name_id, package_index + 1, found_count, matched_package)
-            }
-        },
-        false -> NameMatch { match_count: found_count, matched_pkg_id: matched_package }
-    };
-    outcome
-}
-
-// Mirrors `planning.rs::select_packages` O(log P) `partition_point` over
-// `packages` sorted by `name_id`, with linear fallback if unsorted.
-machine find_non_root_by_name(
-    root_package_id: u64,
-    packages: @[ClosurePackage],
-    packages_sorted: bool8,
-    name_id: u64
+    slots: @[NameSlot],
+    name: u64
 ) -> NameMatch {
-    let outcome: NameMatch = match packages_sorted {
-        true -> {
-            let start_index: u64 = lower_bound_package_name(packages, name_id, 0, packages.length);
-            scan_matching_package_name_run(root_package_id, packages, name_id, start_index, 0, 0)
-        },
-        false -> scan_all_matching_package_names(root_package_id, packages, name_id, 0, 0, 0)
+    let result_match: NameMatch = match slots.length == 0u64 {
+        true -> NameMatch { .. },
+        false -> {
+            let position: u64 = probe(packages, slots, name, name % slots.length, slots.length);
+            match position < slots.length {
+                false -> NameMatch { .. },
+                true -> {
+                    let hit: NameSlot = slots[position];
+                    match hit.row > 0u64 && hit.row <= packages.length {
+                        false -> NameMatch { .. },
+                        true ->
+                            NameMatch {
+                                match_count: match hit.ambiguous {
+                                    true -> 2u64,
+                                    false -> 1u64
+                                },
+                                matched_pkg_id: packages[hit.row - 1u64].pkg_id
+                            }
+                    }
+                }
+            }
+        }
     };
-    outcome
+    result_match
 }
 
 machine has_root_edge_for_alias(
@@ -553,7 +511,7 @@ machine prior_names_select_pkg(
     root_package_id: u64,
     root_edges: @[RootDepEdge],
     packages: @[ClosurePackage],
-    packages_sorted: bool8,
+    name_index: @[NameSlot],
     names: @[u64],
     previous_index: u64,
     limit_index: u64,
@@ -568,13 +526,13 @@ machine prior_names_select_pkg(
             let produced: bool8 = match has_root_edge_for_alias(root_edges, previous_name, 0) {
                 true -> has_root_edge_for_alias_and_pkg(root_edges, previous_name, target_package, 0),
                 false -> {
-                    let nm: NameMatch = find_non_root_by_name(root_package_id, packages, packages_sorted, previous_name);
+                    let nm: NameMatch = lookup_name(packages, name_index, previous_name);
                     nm.match_count == 1 && nm.matched_pkg_id == target_package
                 }
             };
             match produced {
                 true -> true,
-                false -> prior_names_select_pkg(root_package_id, root_edges, packages, packages_sorted, names, previous_index + 1, limit_index, target_package)
+                false -> prior_names_select_pkg(root_package_id, root_edges, packages, name_index, names, previous_index + 1, limit_index, target_package)
             }
         },
         false -> false
@@ -586,7 +544,7 @@ machine any_scratch_pkg_in_prior_names(
     root_package_id: u64,
     root_edges: @[RootDepEdge],
     packages: @[ClosurePackage],
-    packages_sorted: bool8,
+    name_index: @[NameSlot],
     names: @[u64],
     limit_index: u64,
     scratch: @[u64],
@@ -598,14 +556,14 @@ machine any_scratch_pkg_in_prior_names(
 {
     let outcome: bool8 = match scratch_index < scratch_length {
         true ->
-            match prior_names_select_pkg(root_package_id, root_edges, packages, packages_sorted, names, 0, limit_index, scratch[scratch_index]) {
+            match prior_names_select_pkg(root_package_id, root_edges, packages, name_index, names, 0, limit_index, scratch[scratch_index]) {
                 true -> true,
                 false ->
                     any_scratch_pkg_in_prior_names(
                         root_package_id,
                         root_edges,
                         packages,
-                        packages_sorted,
+                        name_index,
                         names,
                         limit_index,
                         scratch,
@@ -622,7 +580,7 @@ machine validate_select_update_packages_loop(
     root_package_id: u64,
     root_edges: @[RootDepEdge],
     packages: @[ClosurePackage],
-    packages_sorted: bool8,
+    name_index: @[NameSlot],
     names: @[u64],
     index: u64,
     scratch: @mutable [u64],
@@ -641,23 +599,14 @@ machine validate_select_update_packages_loop(
                 false ->
                     match aliased.selected_len == 0 {
                         true -> {
-                            let nm: NameMatch = find_non_root_by_name(root_package_id, packages, packages_sorted, name_id);
+                            let nm: NameMatch = lookup_name(packages, name_index, name_id);
                             match nm.match_count == 0 {
                                 true -> SelectResult { status: SELECT_ERR_NO_MATCH, selected_len: 0 },
                                 false ->
                                     match nm.match_count > 1 {
                                         true -> SelectResult { status: SELECT_ERR_AMBIGUOUS_NAME, selected_len: 0 },
                                         false ->
-                                            match prior_names_select_pkg(
-                                                    root_package_id,
-                                                    root_edges,
-                                                    packages,
-                                                    packages_sorted,
-                                                    names,
-                                                    0,
-                                                    index,
-                                                    nm.matched_pkg_id
-                                                ) {
+                                            match prior_names_select_pkg(root_package_id, root_edges, packages, name_index, names, 0, index, nm.matched_pkg_id) {
                                                 true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
                                                 false -> {
                                                     match output_length < out_cap {
@@ -666,7 +615,7 @@ machine validate_select_update_packages_loop(
                                                                 root_package_id,
                                                                 root_edges,
                                                                 packages,
-                                                                packages_sorted,
+                                                                name_index,
                                                                 names,
                                                                 index + 1,
                                                                 scratch,
@@ -685,7 +634,7 @@ machine validate_select_update_packages_loop(
                                     root_package_id,
                                     root_edges,
                                     packages,
-                                    packages_sorted,
+                                    name_index,
                                     names,
                                     index,
                                     @scratch[..],
@@ -700,7 +649,7 @@ machine validate_select_update_packages_loop(
                                                 root_package_id,
                                                 root_edges,
                                                 packages,
-                                                packages_sorted,
+                                                name_index,
                                                 names,
                                                 index + 1,
                                                 scratch,
@@ -723,7 +672,7 @@ machine select_update_packages_loop(
     root_package_id: u64,
     root_edges: @[RootDepEdge],
     packages: @[ClosurePackage],
-    packages_sorted: bool8,
+    name_index: @[NameSlot],
     names: @[u64],
     index: u64,
     scratch: @mutable [u64],
@@ -742,7 +691,7 @@ machine select_update_packages_loop(
                 false ->
                     match aliased.selected_len == 0 {
                         true -> {
-                            let nm: NameMatch = find_non_root_by_name(root_package_id, packages, packages_sorted, name_id);
+                            let nm: NameMatch = lookup_name(packages, name_index, name_id);
                             match nm.match_count == 0 {
                                 true -> SelectResult { status: SELECT_ERR_NO_MATCH, selected_len: 0 },
                                 false ->
@@ -759,7 +708,7 @@ machine select_update_packages_loop(
                                                                 root_package_id,
                                                                 root_edges,
                                                                 packages,
-                                                                packages_sorted,
+                                                                name_index,
                                                                 names,
                                                                 index + 1,
                                                                 scratch,
@@ -782,7 +731,7 @@ machine select_update_packages_loop(
                                         root_package_id,
                                         root_edges,
                                         packages,
-                                        packages_sorted,
+                                        name_index,
                                         names,
                                         index + 1,
                                         scratch,
@@ -806,23 +755,19 @@ public machine select_update_packages(
     packages: @[ClosurePackage],
     names: @[u64],
     scratch: @mutable [u64],
+    name_slots: @mutable [NameSlot],
     output: @mutable [u64]
 ) -> SelectResult {
-    let packages_sorted: bool8 = packages_sorted_by_name(packages);
-    let validation: SelectResult = validate_select_update_packages_loop(
-        root_package_id,
-        root_edges,
-        packages,
-        packages_sorted,
-        names,
-        0,
-        scratch,
-        output.length,
-        0
-    );
+    clear_slots(name_slots, 0u64);
+    let indexed: bool8 = index_packages(root_package_id, packages, name_slots, 0u64);
+    let name_index: @[NameSlot] = @name_slots[..];
+    let validation: SelectResult = match indexed {
+        false -> SelectResult { status: SELECT_ERR_BUFFER_TOO_SMALL, selected_len: 0u64 },
+        true -> validate_select_update_packages_loop(root_package_id, root_edges, packages, name_index, names, 0, scratch, output.length, 0)
+    };
     transition validation.status != SELECT_OK {
         true -> validation,
-        false -> select_update_packages_loop(root_package_id, root_edges, packages, packages_sorted, names, 0, scratch, output, 0)
+        false -> select_update_packages_loop(root_package_id, root_edges, packages, name_index, names, 0, scratch, output, 0)
     }
 }
 

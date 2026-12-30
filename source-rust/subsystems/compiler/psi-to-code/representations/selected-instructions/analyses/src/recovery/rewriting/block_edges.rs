@@ -13,15 +13,7 @@ pub fn member_position(
     function: &SelectedFunction,
     member: SelectedInstructionId,
 ) -> Option<(usize, usize)> {
-    function
-        .blocks
-        .iter()
-        .enumerate()
-        .find_map(|(block_index, block)| {
-            block
-                .instruction_index(member)
-                .map(|member_index| (block_index, member_index))
-        })
+    function.blocks.instruction_positions().position(member)
 }
 
 pub fn function_at<E>(

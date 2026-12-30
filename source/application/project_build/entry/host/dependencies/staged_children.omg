@@ -42,6 +42,7 @@ public data Workspace [linear] {
     issued: |dynamic_buffer|::DynamicBuffer<|staged|::IssuedDepRequest>;
     keys: |dynamic_buffer|::DynamicBuffer<|planner|::DependencyIdentity>;
     bindings: |dynamic_buffer|::DynamicBuffer<|staged|::SuccessorBinding>;
+    slots: |dynamic_buffer|::DynamicBuffer<|staged|::SuccessorSlot>;
 }
 
 public data WorkspaceOutcome {
@@ -136,19 +137,33 @@ machine workspace_create_final(
                     WorkspaceOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::<|staged|::SuccessorBinding>::Ok { buffer as bindings } ->
-                    WorkspaceOutcome::Ok {
-                        work: Workspace {
-                            sources: move sources,
-                            pending: 0u64,
-                            checked: false,
-                            used: 0u64,
-                            names: move names,
-                            markers: move markers,
-                            prepared: move prepared,
-                            issued: move issued,
-                            keys: move keys,
-                            bindings: move bindings
-                        }
+                    match |dynamic_buffer|::allocate::<|staged|::SuccessorSlot>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<|staged|::SuccessorSlot>::Failed -> {
+                            |dynamic_buffer|::release::<|staged|::SuccessorBinding>(move bindings);
+                            |dynamic_buffer|::release::<|planner|::DependencyIdentity>(move keys);
+                            |dynamic_buffer|::release::<|staged|::IssuedDepRequest>(move issued);
+                            |dynamic_buffer|::release::<|staged|::PreparedEntry>(move prepared);
+                            |dynamic_buffer|::release::<|handles|::MintedMarker>(move markers);
+                            |dynamic_buffer|::release::<u8>(move names);
+                            |dynamic_buffer|::release::<Captured>(move sources);
+                            WorkspaceOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<|staged|::SuccessorSlot>::Ok { buffer as slots } ->
+                            WorkspaceOutcome::Ok {
+                                work: Workspace {
+                                    sources: move sources,
+                                    pending: 0u64,
+                                    checked: false,
+                                    used: 0u64,
+                                    names: move names,
+                                    markers: move markers,
+                                    prepared: move prepared,
+                                    issued: move issued,
+                                    keys: move keys,
+                                    bindings: move bindings,
+                                    slots: move slots
+                                }
+                            }
                     }
             }
     };
@@ -160,7 +175,18 @@ public machine workspace_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { sources, names, markers, prepared, issued, keys, bindings, .. } = move work;
+    let {
+        sources,
+        names,
+        markers,
+        prepared,
+        issued,
+        keys,
+        bindings,
+        slots,
+        ..
+    } = move work;
+    |dynamic_buffer|::release::<|staged|::SuccessorSlot>(move slots);
     |dynamic_buffer|::release::<|staged|::SuccessorBinding>(move bindings);
     |dynamic_buffer|::release::<|planner|::DependencyIdentity>(move keys);
     |dynamic_buffer|::release::<|staged|::IssuedDepRequest>(move issued);
@@ -884,7 +910,7 @@ public machine check(
             Result::InvalidRegistration,
         aliases > host_text.length || used > work.names.length || count > work.sources.length || count > work.markers.length || count > work.prepared.length ->
             Result::Capacity,
-        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|staged|::IssuedDepRequest>(@mutable work.issued, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|staged|::SuccessorBinding>(@mutable work.bindings, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|planner|::DependencyIdentity>(@mutable work.keys, count) ->
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|staged|::SuccessorSlot>(@mutable work.slots, count +| count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|staged|::IssuedDepRequest>(@mutable work.issued, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|staged|::SuccessorBinding>(@mutable work.bindings, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|planner|::DependencyIdentity>(@mutable work.keys, count) ->
             Result::Capacity,
         _ -> {
             let markers_view: @[|handles|::MintedMarker] = |dynamic_buffer|::as_slice::<|handles|::MintedMarker>(@work.markers);
@@ -910,9 +936,11 @@ public machine check(
                         count,
                         @host_text[..aliases],
                         @names_view[..used],
-                        mutable_bindings
+                        mutable_bindings,
+                        |dynamic_buffer|::as_mut_slice::<|staged|::SuccessorSlot>(@mutable work.slots)
                     );
                     match {
+                        joined.err == |staged|::ERR_CAPACITY -> Result::Capacity,
                         joined.err == |staged|::ERR_DUPLICATE_STAGED_ALIAS -> Result::DuplicateAlias,
                         joined.err == |staged|::ERR_INVALID_STAGED_NAME -> Result::InvalidName,
                         joined.err != |staged|::STATUS_OK || joined.binding_count != count || joined.library_count != count || joined.input_count != count ->

@@ -9421,3 +9421,96 @@ machine check_p17_field_write_shr(
     );
     |support|::check_and_release_refusal_kind(move program)
 }
+
+machine check_exact_affine_offset_copy_bytes_cycle(
+    advance_index: bool8,
+    saturating_add: bool8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+    let length_local: u32 = |support|::add_parameter(@mutable program, 4101u32, |types|::TYPE_U64);
+    let index_local: u32 = |support|::add_parameter(@mutable program, 4102u32, |types|::TYPE_U64);
+    |lowered_program|::set_local_entry_range(
+        @mutable program,
+        (length_local -| 1u32) as u64,
+        |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 4095i128 }
+    );
+    |lowered_program|::set_local_entry_range(
+        @mutable program,
+        (index_local -| 1u32) as u64,
+        |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 4096i128 }
+    );
+
+    let entry_block: u32 = |lowered_program|::append_block(@mutable program);
+    let recurse_block: u32 = |lowered_program|::append_block(@mutable program);
+    let done_block: u32 = |lowered_program|::append_block(@mutable program);
+
+    |lowered_program|::begin_block_insts(@mutable program, entry_block);
+    let length_val: u32 = |support|::emit_load_local(@mutable program, entry_block, |types|::TYPE_U64, length_local);
+    let index_val: u32 = |support|::emit_load_local(@mutable program, entry_block, |types|::TYPE_U64, index_local);
+    let keep_going: u32 = |support|::emit_le(@mutable program, entry_block, index_val, length_val);
+    |support|::terminate_branch(@mutable program, entry_block, keep_going, recurse_block, done_block);
+
+    |lowered_program|::begin_block_insts(@mutable program, recurse_block);
+    let next_length: u32 = |support|::emit_load_local(@mutable program, recurse_block, |types|::TYPE_U64, length_local);
+    let cur_index: u32 = |support|::emit_load_local(@mutable program, recurse_block, |types|::TYPE_U64, index_local);
+    let next_index: u32 = match advance_index {
+        false -> cur_index,
+        true -> {
+            let step_one: u32 = |support|::emit_u64_const(@mutable program, recurse_block, 1u64);
+            let add_policy: u64 = match saturating_add {
+                true -> 2u64,
+                false -> 0u64
+            };
+            |lowered_program|::append_inst(@mutable program, recurse_block, |lowered_program|::OP_ADD, |types|::TYPE_U64, cur_index, step_one, add_policy)
+        }
+    };
+    let arg_start: u32 = |support|::push_call_argument(@mutable program, next_length);
+    _ = |support|::push_call_argument(@mutable program, next_index);
+    let recursive_result: u32 = |support|::emit_call(@mutable program, recurse_block, |types|::TYPE_UNIT, 4100u32, arg_start, 2u64);
+    |support|::terminate_return(@mutable program, recurse_block, recursive_result);
+
+    |lowered_program|::begin_block_insts(@mutable program, done_block);
+    |support|::terminate_return(@mutable program, done_block, 0u32);
+
+    _ = |lowered_program|::append_machine(
+        @mutable program,
+        |fixture|::row(
+            4100u32,
+            |types|::TYPE_UNIT,
+            |fixture|::parameters(length_local -| 1u32, 2u32),
+            |fixture|::block_range(entry_block -| 1u32, entry_block, 3u32)
+        )
+    );
+    let rank_start: u32 = program.rank_component_count;
+    |support|::require_true(|lowered_program|::append_rank_component(
+        @mutable program,
+        |lowered_program|::RankingComponent {
+            rank_local: index_local,
+            rank_upper_local: length_local,
+            rank_upper_is_length: false,
+            bounded_distance: false,
+            rank_scale: 1u64,
+            rank_offset: 1u64,
+            ..
+        }
+    ));
+    |support|::require_true(|lowered_program|::set_progress(
+        @mutable program,
+        0u64,
+        |lowered_program|::MachineProgress { rank_start: rank_start, rank_count: 1u32, .. }
+    ));
+    |support|::check_and_release_refusal_kind(move program)
+}
+
+public machine test_exact_affine_offset_rank_copy_bytes_twins()
+    satisfies Shard1InvocationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |support|::require_true(check_exact_affine_offset_copy_bytes_cycle(true, false) == |verdict|::CHECK_REFUSAL_NONE);
+    |support|::require_true(check_exact_affine_offset_copy_bytes_cycle(false, false) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    |support|::require_true(check_exact_affine_offset_copy_bytes_cycle(true, true) == |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+}

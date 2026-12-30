@@ -304,7 +304,9 @@ mod tests {
     use target::NativeTarget;
     use terminal_psi::{StructuralAccess, StructuralArgument, StructuralMultiplicity};
 
-    fn base_function(terminator: LegalizedScalarTerminator) -> LegalizedScalarFunction {
+    fn base_function(
+        terminator: LegalizedScalarTerminator,
+    ) -> crate::test_support::fixtures::FunctionFixture {
         let block_1 = BlockId::new(1).unwrap();
         let call_plan = evaluate_call_plan(
             CallingPolicy::native_for_target(NativeTarget::macos_arm64()),
@@ -314,7 +316,7 @@ mod tests {
             },
         )
         .unwrap();
-        LegalizedScalarFunction {
+        crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -322,7 +324,7 @@ mod tests {
             parameters: Vec::new(),
             entry_block: block_1,
             structural: None,
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
@@ -404,7 +406,8 @@ mod tests {
             effect,
             ownership: Vec::new().into(),
         });
-        let case_native = NativeFunction::new(&case_func, &geometry);
+        let fixture = crate::test_support::fixture_slab(case_func.clone());
+        let case_native = NativeFunction::new(&fixture, &geometry);
         assert!(referent_used(&case_native, p_used));
         assert!(!referent_used(&case_native, p_unused));
 
@@ -429,7 +432,8 @@ mod tests {
             effect,
             ownership: Vec::new().into(),
         }));
-        let ret_native = NativeFunction::new(&ret_func, &geometry);
+        let fixture = crate::test_support::fixture_slab(ret_func.clone());
+        let ret_native = NativeFunction::new(&fixture, &geometry);
         assert!(referent_used(&ret_native, p_used));
         assert!(!referent_used(&ret_native, p_unused));
 
@@ -464,7 +468,8 @@ mod tests {
             effect,
             ownership: Vec::new().into(),
         });
-        let ext_native = NativeFunction::new(&ext_func, &geometry);
+        let fixture = crate::test_support::fixture_slab(ext_func.clone());
+        let ext_native = NativeFunction::new(&fixture, &geometry);
         assert!(referent_used(&ext_native, p_used));
         assert!(!referent_used(&ext_native, p_unused));
 
@@ -477,7 +482,8 @@ mod tests {
             effect,
             ownership: Vec::new().into(),
         });
-        let empty_native = NativeFunction::new(&empty_func, &geometry);
+        let fixture = crate::test_support::fixture_slab(empty_func.clone());
+        let empty_native = NativeFunction::new(&fixture, &geometry);
         assert!(referent_used(&empty_native, p_used));
         assert!(!referent_used(&empty_native, p_unused));
     }

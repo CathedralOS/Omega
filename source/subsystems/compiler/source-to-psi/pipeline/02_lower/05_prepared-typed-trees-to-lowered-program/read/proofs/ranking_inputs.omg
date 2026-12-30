@@ -30,6 +30,11 @@ data OffsetSplit [copy] {
     offset_val: u64;
 }
 
+data OffsetHandleSplit [copy] {
+    inner: |relocation|::PageHandle;
+    offset_val: u64;
+}
+
 data ScaleSplit [copy] {
     inner_id: u64;
     scale_val: u64;
@@ -316,6 +321,40 @@ machine component(
         outcome
     }
 
+    machine unwrap_offset_handle(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |relocation|::PageHandle
+    ) -> OffsetHandleSplit {
+        let root_id: u64 = handle.arena_index as u64;
+        let slot: u64 = root_id -| 1u64;
+        let outcome: OffsetHandleSplit = match root_id == 0u64 || slot >= tables.expressions.nodes.length {
+            true -> OffsetHandleSplit { inner: handle, offset_val: 0u64 },
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Binary { expression } ->
+                        match expression.operator {
+                            |exprs|::BinaryOperator::Add if expression.policy == |numeric|::ARITH_EXACT ->
+                                match {
+                                    is_integer_literal(tables, expression.right) ->
+                                        OffsetHandleSplit {
+                                            inner: expression.left,
+                                            offset_val: integer_literal_u64(tables, expression.right)
+                                        },
+                                    is_integer_literal(tables, expression.left) ->
+                                        OffsetHandleSplit {
+                                            inner: expression.right,
+                                            offset_val: integer_literal_u64(tables, expression.left)
+                                        },
+                                    _ -> OffsetHandleSplit { inner: handle, offset_val: 0u64 }
+                                },
+                            _ -> OffsetHandleSplit { inner: handle, offset_val: 0u64 }
+                        },
+                    _ -> OffsetHandleSplit { inner: handle, offset_val: 0u64 }
+                }
+        };
+        outcome
+    }
+
     machine unwrap_scale(
         tables: @|trees|::SyntaxTreeTables,
         root_id: u64
@@ -395,25 +434,41 @@ machine component(
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
                             |exprs|::BinaryOperator::Subtract if expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_SATURATING -> {
-                                let distance: |lowered_program|::RankingComponent = distance_progress(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    declaration,
-                                    program,
-                                    first_local,
-                                    expression.right,
-                                    expression.left,
-                                    expression.policy == |numeric|::ARITH_SATURATING,
-                                    scl.scale_val,
-                                    offset.offset_val
-                                );
+                                let left_offset_split: OffsetHandleSplit = match expression.policy == |numeric|::ARITH_EXACT {
+                                    true -> unwrap_offset_handle(tables, expression.left),
+                                    false -> OffsetHandleSplit { inner: expression.left, offset_val: 0u64 }
+                                };
+                                let remaining_offset: u64 = 18446744073709551615u64 - offset.offset_val;
+                                let offset_fits: bool8 = left_offset_split.offset_val == 0u64 || (scl.scale_val > 0u64 && left_offset_split.offset_val <= remaining_offset / scl.scale_val);
+                                let total_offset: u64 = match offset_fits {
+                                    true -> offset.offset_val +| (scl.scale_val *| left_offset_split.offset_val),
+                                    false -> 0u64
+                                };
+                                let distance: |lowered_program|::RankingComponent = match offset_fits {
+                                    true ->
+                                        distance_progress(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            declaration,
+                                            program,
+                                            first_local,
+                                            expression.right,
+                                            left_offset_split.inner,
+                                            expression.policy == |numeric|::ARITH_SATURATING,
+                                            scl.scale_val,
+                                            total_offset
+                                        ),
+                                    false -> |lowered_program|::RankingComponent { .. }
+                                };
                                 // A clamped distance cannot borrow an affine proof for
                                 // the unclamped expression. Only exact wrappers can
-                                // contribute a scale or offset to an exact difference.
-                                let dist_ok: |lowered_program|::RankingComponent = match scl.inner_id != root_id && (distance.rank_upper_path.field != 0
-                                        || distance.bounded_distance) {
+                                // contribute a scale or offset to an exact difference,
+                                // and a peeled upper offset requires a dynamic upper local.
+                                let has_affine_wrapper: bool8 = scl.inner_id != root_id || left_offset_split.offset_val != 0u64;
+                                let dist_ok: |lowered_program|::RankingComponent = match !offset_fits || (has_affine_wrapper && (distance.rank_upper_path.field != 0
+                                        || distance.bounded_distance)) || (left_offset_split.offset_val != 0u64 && distance.rank_upper_local == 0u32) {
                                     true -> |lowered_program|::RankingComponent { .. },
                                     false -> distance
                                 };
@@ -422,7 +477,7 @@ machine component(
                                     false -> {
                                         let left_id: u64 = expression.left.arena_index as u64;
                                         let left_slot: u64 = left_id -| 1u64;
-                                        let left_local: u32 = match scl.inner_id == root_id && left_id > 0u64 && left_slot < typed.expr_types.length
+                                        let left_local: u32 = match !has_affine_wrapper && left_id > 0u64 && left_slot < typed.expr_types.length
                                                 && catalog_natural(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, left_slot)) && is_integer_literal(
                                                 tables,
                                                 expression.right

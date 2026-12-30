@@ -1,3 +1,4 @@
+use {omega_arena}/direct_probe.omg;
 // Package entry point for `package-manager/dependencies/subject-requests-and-construction`.
 //
 // Directory map:
@@ -29,7 +30,9 @@ public machine subject_requests_assemble_resolved_subject_in_slice(
     projs_out: @mutable [u64],
     catalog_count: u64,
     catalog_bytes: u64,
-    limits: |subject_construction_and_budget|::SubjectLimits
+    limits: |subject_construction_and_budget|::SubjectLimits,
+    package_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
+    dependency_slots: @mutable [u64]
 ) -> |subject_construction_and_budget|::ConstructedSubjectSummary {
     |subject_construction_and_budget|::assemble_resolved_subject_in_slice(
         pkgs,
@@ -40,6 +43,8 @@ public machine subject_requests_assemble_resolved_subject_in_slice(
         projs_out,
         catalog_count,
         catalog_bytes,
-        limits
+        limits,
+        package_slots,
+        dependency_slots
     )
 }

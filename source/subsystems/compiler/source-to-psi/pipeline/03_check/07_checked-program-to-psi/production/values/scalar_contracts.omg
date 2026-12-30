@@ -1169,29 +1169,36 @@ machine boolean_result(
     outcome
 }
 
-// Resolve a one-based local to its immutable wire scalar parameter value ID
-// matching the machine's scalar return carrier. Returns 0 on any mismatch.
+// An embedding compares mathematical values. Keep the parameter's own
+// carrier until we know whether the comparison fits a scalar wire clause.
 machine resolve_immutable_scalar_param(
     program: @|lowered_program|::LoweredProgram,
     param_start: u64,
     param_count: u64,
     arenas: @|arenas_mod|::Stage07TranslationArenas,
-    return_scalar_type: |scalar|::ScalarType,
+    spec: |codec|::PublishedMachineSpec,
+    input: @|codec|::CanonicalPublishInput,
     local_one_based: u32
-) -> u64 {
+) -> |scalar|::ScalarValue {
     let parameter: u64 = local_one_based as u64;
     let slot: u64 = parameter -| 1u64;
-    let outcome: u64 = match {
+    let invalid: |scalar|::ScalarValue = |scalar|::ScalarValue { .. };
+    let outcome: |scalar|::ScalarValue = match {
         parameter == 0u64 || parameter <= param_start || slot >= param_start +| param_count || slot >= program.locals.length || slot >= (program.local_count as u64) ->
-            0u64,
+            invalid,
         !|arenas_mod|::contains_local(arenas, slot) || !|lowered_program|::locals_at(program, slot).is_param || |lowered_program|::locals_at(program, slot).is_mutable ->
-            0u64,
+            invalid,
         _ -> {
             let value_id: u64 = |arenas_mod|::local_val_at(arenas, slot);
             let carrier: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::local_types_at(arenas, slot));
-            match value_id != 0u64 && |scalar|::same_type(carrier, return_scalar_type) {
-                true -> value_id,
-                false -> 0u64
+            // Scalar parameter ids start at one within this machine, even
+            // when structural and erased parameters occupy local slots.
+            let position: u64 = spec.first_param +| (value_id -| 1u64);
+            match {
+                value_id == 0u64 || value_id > spec.param_count || position >= input.param_count || position >= input.params.length -> invalid,
+                input.params[position].is_mutable || input.params[position].value.id != value_id || !|scalar|::same_type(input.params[position].value.scalar_type, carrier) ->
+                    invalid,
+                _ -> input.params[position].value
             }
         }
     };
@@ -2702,6 +2709,12 @@ machine merge_stage06_wire_ensures(
     }
 }
 
+data ParameterEnsure [copy] {
+    case Embedding;
+    case Upper;
+    case Lower;
+}
+
 machine try_emit_stage06_param_ensure(
     program: @|lowered_program|::LoweredProgram,
     param_start: u64,
@@ -2719,27 +2732,38 @@ machine try_emit_stage06_param_ensure(
     first_ens: u64,
     local_one_based: u32,
     relation_tag: u8,
-    result_on_left: bool8,
+    kind: ParameterEnsure,
     input: @mutable |codec|::CanonicalPublishInput,
     scratch: @mutable |codec|::CanonicalPublishScratch
 ) -> Stage06WireEnsures {
-    let parameter_value_id: u64 = resolve_immutable_scalar_param(program, param_start, param_count, arenas, return_scalar_type, local_one_based);
-    let outcome: Stage06WireEnsures = match parameter_value_id == 0u64 {
-        true -> Stage06WireEnsures { ok: true, has_valid_row: false, has_invalid_row: true },
-        false -> {
-            let prop: |facts|::ScalarContractProp = match result_on_left {
+    let parameter: |scalar|::ScalarValue = resolve_immutable_scalar_param(program, param_start, param_count, arenas, spec, @$input, local_one_based);
+    let invalid: Stage06WireEnsures = Stage06WireEnsures { ok: true, has_invalid_row: true, .. };
+    let outcome: Stage06WireEnsures = match {
+        parameter.id == 0u64 || declared_result_id == 0u64 || spec.result.id != declared_result_id || !|scalar|::same_type(spec.result.scalar_type, return_scalar_type) ->
+            invalid,
+        // Stage 06 proved embed(result) == embed(parameter). A scalar wire
+        // equality has one carrier, so retain the checked conversion and
+        // publish only its independently verifiable result bounds here.
+        !|scalar|::same_type(parameter.scalar_type, return_scalar_type) ->
+            match kind in ParameterEnsure::Embedding && relation_tag == |facts|::SCALAR_PROP_EQUAL && |scalar|::fixed_integer(parameter.scalar_type)
+                    && |scalar|::fixed_integer(return_scalar_type) {
+                true -> Stage06WireEnsures { ok: true, has_valid_row: true, .. },
+                false -> invalid
+            },
+        _ -> {
+            let prop: |facts|::ScalarContractProp = match !(kind in ParameterEnsure::Lower) {
                 true ->
                     |facts|::ScalarContractProp {
                         relation_tag: relation_tag,
                         left_value_id: declared_result_id,
-                        right_value_id: parameter_value_id,
+                        right_value_id: parameter.id,
                         carrier: return_scalar_type,
                         ..
                     },
                 false ->
                     |facts|::ScalarContractProp {
                         relation_tag: relation_tag,
-                        left_value_id: parameter_value_id,
+                        left_value_id: parameter.id,
                         right_value_id: declared_result_id,
                         carrier: return_scalar_type,
                         ..
@@ -2816,7 +2840,7 @@ machine emit_stage06_upper_bound_ensures(
                                     first_ens,
                                     bound.param_local,
                                     relation_tag,
-                                    true,
+                                    ParameterEnsure::Upper,
                                     input,
                                     scratch
                                 )
@@ -2907,7 +2931,7 @@ machine emit_stage06_lower_bound_ensures(
                                     first_ens,
                                     bound.param_local,
                                     relation_tag,
-                                    false,
+                                    ParameterEnsure::Lower,
                                     input,
                                     scratch
                                 )
@@ -2985,7 +3009,7 @@ machine emit_stage06_wire_ensures(
                 first_ens,
                 embedding_local,
                 |facts|::SCALAR_PROP_EQUAL,
-                true,
+                ParameterEnsure::Embedding,
                 input,
                 scratch
             )

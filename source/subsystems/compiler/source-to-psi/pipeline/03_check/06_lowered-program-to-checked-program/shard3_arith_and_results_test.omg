@@ -10929,3 +10929,742 @@ public machine test_entry_widened_field_sum_twins()
         |support|::check_and_release_refusal_kind(move program)
     }
 }
+
+// Boolean-guard postconditions (`ensures !result || used < capacity`) joined
+// across an `OP_BLOCK_PARAM` return phi discharge when every live arm is
+// either provably `false` or proves the guard; non-strict branches or an
+// unguarded `true` arm fail closed.
+public machine test_bool_guard_phi_has_room_twins()
+    satisfies SignedResultConstSetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let proved: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let postcond: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+    |support|::require_true(run_has_room_case(true, false) == proved);
+    |support|::require_true(run_has_room_case(false, false) == postcond);
+    |support|::require_true(run_has_room_case(true, true) == postcond);
+
+    machine run_has_room_case(
+        strict_branch: bool8,
+        bad_false_arm_true: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
+        |support|::seed_types(@mutable program);
+        let record_type: u32 = |support|::intern_type(@mutable program, |lowered_types|::TY_KIND_DATA, 31u32, 0u32, 0u32);
+        let mutable_ref: u32 = |support|::intern_mutable_reference(@mutable program, record_type);
+        _ = |support|::set_symbol_type(@mutable program, 0u64, |lowered_types|::TYPE_BOOL);
+        |lowered_program|::init_lowered_program(@mutable program);
+        |support|::set_source_field(@mutable program, 0u64, 1u32, |lowered_types|::TYPE_BOOL);
+        program.field_count = 1u64;
+        |lowered_program|::set_record_at(@mutable program, 30u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+
+        let input_local: u32 = |support|::add_parameter(@mutable program, 1u32, mutable_ref);
+        let used_local: u32 = |support|::add_parameter(@mutable program, 2u32, |lowered_types|::TYPE_U64);
+        let capacity_local: u32 = |support|::add_parameter(@mutable program, 3u32, |lowered_types|::TYPE_U64);
+        let entry_block: u32 = |lowered_program|::append_block(@mutable program);
+        let true_block: u32 = |lowered_program|::append_block(@mutable program);
+        let false_block: u32 = |lowered_program|::append_block(@mutable program);
+        let join_block: u32 = |lowered_program|::append_block(@mutable program);
+
+        let input_param: u32 = |support|::emit_param(@mutable program, entry_block, mutable_ref, input_local);
+        let used_param: u32 = |support|::emit_u64_param(@mutable program, entry_block, used_local);
+        let capacity_param: u32 = |support|::emit_u64_param(@mutable program, entry_block, capacity_local);
+        let condition: u32 = match strict_branch {
+            true -> |support|::emit_lt(@mutable program, entry_block, used_param, capacity_param),
+            false -> |support|::emit_le(@mutable program, entry_block, used_param, capacity_param)
+        };
+        |support|::terminate_branch(@mutable program, entry_block, condition, true_block, false_block);
+
+        |lowered_program|::begin_block_insts(@mutable program, true_block);
+        let true_value: u32 = |support|::emit_bool_const(@mutable program, true_block, 1u64);
+        |lowered_program|::set_block_terminator(@mutable program, true_block, |lowered_program|::TERM_JUMP, true_value, 0u32, join_block, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable program, false_block);
+        let exhausted_true: u32 = |support|::emit_bool_const(@mutable program, false_block, 1u64);
+        _ = |support|::emit_field_write(@mutable program, false_block, |lowered_types|::TYPE_BOOL, input_param, exhausted_true, 0u64);
+        let false_arm_value: u32 = |support|::emit_bool_const(
+            @mutable program,
+            false_block,
+            match bad_false_arm_true {
+                true -> 1u64,
+                false -> 0u64
+            }
+        );
+        |lowered_program|::set_block_terminator(@mutable program, false_block, |lowered_program|::TERM_JUMP, false_arm_value, 0u32, join_block, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable program, join_block);
+        let phi_result: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            join_block,
+            |lowered_program|::OP_BLOCK_PARAM,
+            |lowered_types|::TYPE_BOOL,
+            0u32,
+            0u32,
+            0u64
+        );
+        |support|::terminate_return(@mutable program, join_block, phi_result);
+
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(1u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, entry_block, 4u32))
+        );
+        _ = |lowered_program|::append_result_bool_guard_ext(
+            @mutable program,
+            0u64,
+            |lowered_types|::TYPE_U64,
+            |lowered_program|::ScalarGuard::Ordered {
+                lower: |support|::guard_local(used_local),
+                upper: |support|::guard_local(capacity_local),
+                upper_prefix: 0u32
+            },
+            true,
+            false,
+            0u64
+        );
+        |support|::check_and_release_refusal_kind(move program)
+    }
+}
+
+// Nested two-level boolean phis (`span_is_valid`) and exact unsigned
+// subtraction upper bounds (`body.length - prefix > value.length` implying
+// `value.length <= body.length`) discharge `ResultBoolGuard` conjuncts while
+// missing inner checks or unguarded arms fail closed.
+public machine test_bool_guard_nested_phi_and_exact_sub_twins()
+    satisfies SignedResultConstSetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let proved: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let postcond: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+    |support|::require_true(run_span_valid_case(false) == proved);
+    |support|::require_true(run_span_valid_case(true) == postcond);
+    |support|::require_true(run_exact_sub_len_case(true) == proved);
+    |support|::require_true(run_exact_sub_len_case(false) == postcond);
+
+    machine run_span_valid_case(
+        bad_inner_false_true: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
+        |support|::seed_types(@mutable program);
+        let span_type: u32 = |support|::intern_type(@mutable program, |lowered_types|::TY_KIND_DATA, 32u32, 0u32, 0u32);
+        _ = |support|::set_symbol_type(@mutable program, 0u64, |lowered_types|::TYPE_U64);
+        _ = |support|::set_symbol_type(@mutable program, 1u64, |lowered_types|::TYPE_U64);
+        |lowered_program|::init_lowered_program(@mutable program);
+        |support|::set_source_field(@mutable program, 0u64, 1u32, |lowered_types|::TYPE_U64);
+        |support|::set_source_field(@mutable program, 1u64, 2u32, |lowered_types|::TYPE_U64);
+        program.field_count = 2u64;
+        |lowered_program|::set_record_at(@mutable program, 31u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+
+        let pool_length_local: u32 = |support|::add_parameter(@mutable program, 1u32, |lowered_types|::TYPE_U64);
+        let span_local: u32 = |support|::add_parameter(@mutable program, 2u32, span_type);
+        let entry_block: u32 = |lowered_program|::append_block(@mutable program);
+        let outer_false_block: u32 = |lowered_program|::append_block(@mutable program);
+        let inner_test_block: u32 = |lowered_program|::append_block(@mutable program);
+        let inner_true_block: u32 = |lowered_program|::append_block(@mutable program);
+        let inner_false_block: u32 = |lowered_program|::append_block(@mutable program);
+        let inner_join_block: u32 = |lowered_program|::append_block(@mutable program);
+        let outer_join_block: u32 = |lowered_program|::append_block(@mutable program);
+
+        let pool_length_param: u32 = |support|::emit_u64_param(@mutable program, entry_block, pool_length_local);
+        let span_param: u32 = |support|::emit_param(@mutable program, entry_block, span_type, span_local);
+        let offset_value: u32 = |support|::emit_field_read(@mutable program, entry_block, |lowered_types|::TYPE_U64, span_param, 0u32);
+        let offset_ok: u32 = |support|::emit_le(@mutable program, entry_block, offset_value, pool_length_param);
+        |support|::terminate_branch(@mutable program, entry_block, offset_ok, inner_test_block, outer_false_block);
+
+        |lowered_program|::begin_block_insts(@mutable program, outer_false_block);
+        let outer_false_value: u32 = |support|::emit_bool_const(@mutable program, outer_false_block, 0u64);
+        |lowered_program|::set_block_terminator(
+            @mutable program,
+            outer_false_block,
+            |lowered_program|::TERM_JUMP,
+            outer_false_value,
+            0u32,
+            outer_join_block,
+            0u32
+        );
+
+        |lowered_program|::begin_block_insts(@mutable program, inner_test_block);
+        let length_value: u32 = |support|::emit_field_read(@mutable program, inner_test_block, |lowered_types|::TYPE_U64, span_param, 1u32);
+        let remaining_value: u32 = |support|::emit_u64_sub(@mutable program, inner_test_block, pool_length_param, offset_value);
+        let length_ok: u32 = |support|::emit_le(@mutable program, inner_test_block, length_value, remaining_value);
+        |support|::terminate_branch(@mutable program, inner_test_block, length_ok, inner_true_block, inner_false_block);
+
+        |lowered_program|::begin_block_insts(@mutable program, inner_true_block);
+        let inner_true_value: u32 = |support|::emit_bool_const(@mutable program, inner_true_block, 1u64);
+        |lowered_program|::set_block_terminator(
+            @mutable program,
+            inner_true_block,
+            |lowered_program|::TERM_JUMP,
+            inner_true_value,
+            0u32,
+            inner_join_block,
+            0u32
+        );
+
+        |lowered_program|::begin_block_insts(@mutable program, inner_false_block);
+        let inner_false_value: u32 = |support|::emit_bool_const(
+            @mutable program,
+            inner_false_block,
+            match bad_inner_false_true {
+                true -> 1u64,
+                false -> 0u64
+            }
+        );
+        |lowered_program|::set_block_terminator(
+            @mutable program,
+            inner_false_block,
+            |lowered_program|::TERM_JUMP,
+            inner_false_value,
+            0u32,
+            inner_join_block,
+            0u32
+        );
+
+        |lowered_program|::begin_block_insts(@mutable program, inner_join_block);
+        let inner_phi: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            inner_join_block,
+            |lowered_program|::OP_BLOCK_PARAM,
+            |lowered_types|::TYPE_BOOL,
+            0u32,
+            0u32,
+            0u64
+        );
+        |lowered_program|::set_block_terminator(@mutable program, inner_join_block, |lowered_program|::TERM_JUMP, inner_phi, 0u32, outer_join_block, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable program, outer_join_block);
+        let outer_phi: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            outer_join_block,
+            |lowered_program|::OP_BLOCK_PARAM,
+            |lowered_types|::TYPE_BOOL,
+            0u32,
+            0u32,
+            0u64
+        );
+        |support|::terminate_return(@mutable program, outer_join_block, outer_phi);
+
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(1u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry_block, 7u32))
+        );
+        let offset_subject: |lowered_program|::GuardSubject = |support|::guard_field(span_local, 1u32);
+        let length_subject: |lowered_program|::GuardSubject = |support|::guard_field(span_local, 2u32);
+        let pool_subject: |lowered_program|::GuardSubject = |support|::guard_local(pool_length_local);
+        _ = |lowered_program|::append_result_bool_guard_ext(
+            @mutable program,
+            0u64,
+            |lowered_types|::TYPE_U64,
+            |lowered_program|::ScalarGuard::Ordered {
+                lower: offset_subject,
+                upper: pool_subject,
+                upper_prefix: 0u32
+            },
+            false,
+            false,
+            0u64
+        );
+        _ = |lowered_program|::append_result_bool_guard_ext(
+            @mutable program,
+            0u64,
+            |lowered_types|::TYPE_U64,
+            |lowered_program|::ScalarGuard::DifferenceBound {
+                value: length_subject,
+                lower: offset_subject,
+                upper: pool_subject
+            },
+            false,
+            false,
+            0u64
+        );
+        |support|::check_and_release_refusal_kind(move program)
+    }
+
+    machine run_exact_sub_len_case(
+        check_gap_gt_value: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
+        |support|::seed_types(@mutable program);
+        let byte_slice_ref: u32 = |support|::intern_seeded_byte_slice_reference(@mutable program);
+        |lowered_program|::init_lowered_program(@mutable program);
+
+        let body_local: u32 = |support|::add_parameter(@mutable program, 1u32, byte_slice_ref);
+        let value_local: u32 = |support|::add_parameter(@mutable program, 2u32, byte_slice_ref);
+        let flag_local: u32 = |support|::add_parameter(@mutable program, 3u32, |lowered_types|::TYPE_BOOL);
+        let entry_block: u32 = |lowered_program|::append_block(@mutable program);
+        let gap_block: u32 = |lowered_program|::append_block(@mutable program);
+        let true_block: u32 = |lowered_program|::append_block(@mutable program);
+        let false_block: u32 = |lowered_program|::append_block(@mutable program);
+        let join_block: u32 = |lowered_program|::append_block(@mutable program);
+
+        let body_param: u32 = |support|::emit_param(@mutable program, entry_block, byte_slice_ref, body_local);
+        let value_param: u32 = |support|::emit_param(@mutable program, entry_block, byte_slice_ref, value_local);
+        let flag_param: u32 = |support|::emit_param(@mutable program, entry_block, |lowered_types|::TYPE_BOOL, flag_local);
+        let body_len: u32 = |support|::emit_collection_length(@mutable program, entry_block, body_param);
+        let prefix_len: u32 = |support|::emit_u64_const(@mutable program, entry_block, 9u64);
+        let has_prefix: u32 = |support|::emit_gt(@mutable program, entry_block, body_len, prefix_len);
+        |support|::terminate_branch(@mutable program, entry_block, has_prefix, gap_block, false_block);
+
+        |lowered_program|::begin_block_insts(@mutable program, gap_block);
+        let remaining_len: u32 = |support|::emit_u64_sub(@mutable program, gap_block, body_len, prefix_len);
+        let value_len: u32 = |support|::emit_collection_length(@mutable program, gap_block, value_param);
+        let gap_ok: u32 = match check_gap_gt_value {
+            true -> |support|::emit_gt(@mutable program, gap_block, remaining_len, value_len),
+            false -> |support|::emit_gt(@mutable program, gap_block, value_len, remaining_len)
+        };
+        |support|::terminate_branch(@mutable program, gap_block, gap_ok, true_block, false_block);
+
+        |lowered_program|::begin_block_insts(@mutable program, true_block);
+        |lowered_program|::set_block_terminator(@mutable program, true_block, |lowered_program|::TERM_JUMP, flag_param, 0u32, join_block, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable program, false_block);
+        let false_value: u32 = |support|::emit_bool_const(@mutable program, false_block, 0u64);
+        |lowered_program|::set_block_terminator(@mutable program, false_block, |lowered_program|::TERM_JUMP, false_value, 0u32, join_block, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable program, join_block);
+        let phi_result: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            join_block,
+            |lowered_program|::OP_BLOCK_PARAM,
+            |lowered_types|::TYPE_BOOL,
+            0u32,
+            0u32,
+            0u64
+        );
+        |support|::terminate_return(@mutable program, join_block, phi_result);
+
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(1u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(0u32, 3u32), |fixture|::block_range(0u32, entry_block, 5u32))
+        );
+        _ = |lowered_program|::append_result_bool_guard_ext(
+            @mutable program,
+            0u64,
+            |lowered_types|::TYPE_U64,
+            |lowered_program|::ScalarGuard::Ordered {
+                lower: |support|::guard_length(value_local),
+                upper: |support|::guard_length(body_local),
+                upper_prefix: 0u32
+            },
+            false,
+            false,
+            0u64
+        );
+        |support|::check_and_release_refusal_kind(move program)
+    }
+}
+
+// Dominating `ResultBoolGuard` calls (`has_room`, `!has_room || flag`,
+// `flag && has_room`, `span_is_valid` + `span.length > 0`) prove caller slice
+// and mutable-record field-slice indexing while false arms, wrong lengths,
+// residual-ensures callees, non-strict guards, and zero-length spans fail closed.
+public machine test_call_bool_guard_caller_index_bounds_twins()
+    satisfies SignedResultConstSetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let proved: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let oob: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    // mode 0: bare slice direct call (positive)
+    // mode 1: mutable-record field slice across sibling-field write (positive)
+    // mode 2: negated disjunction `!has_room(...) || flag` false arm (positive)
+    // mode 3: conjunction `flag && has_room(...)` true arm (positive)
+    // mode 4: indexing on false arm (negative)
+    // mode 5: wrong slice length passed to callee (negative)
+    // mode 6: callee has residual_ensures == true (negative)
+    // mode 7: non-strict callee guard `used <= capacity` (negative)
+    |support|::require_true(run_caller_case(0u32) == proved);
+    |support|::require_true(run_caller_case(1u32) == proved);
+    |support|::require_true(run_caller_case(2u32) == proved);
+    |support|::require_true(run_caller_case(3u32) == proved);
+    |support|::require_true(run_caller_case(4u32) == oob);
+    |support|::require_true(run_caller_case(5u32) == oob);
+    |support|::require_true(run_caller_case(6u32) == oob);
+    |support|::require_true(run_caller_case(7u32) == oob);
+    |support|::require_true(run_span_caller_case(true) == proved);
+    |support|::require_true(run_span_caller_case(false) == oob);
+
+    machine run_caller_case(
+        mode: u32
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
+        |support|::seed_types(@mutable program);
+        let byte_slice_ref: u32 = |support|::intern_seeded_byte_slice_reference(@mutable program);
+        let record_type: u32 = |support|::intern_type(@mutable program, |lowered_types|::TY_KIND_DATA, 33u32, 0u32, 0u32);
+        let mutable_record_ref: u32 = |support|::intern_mutable_reference(@mutable program, record_type);
+        _ = |support|::set_symbol_type(@mutable program, 0u64, |lowered_types|::TYPE_BOOL);
+        _ = |support|::set_symbol_type(@mutable program, 1u64, byte_slice_ref);
+        |lowered_program|::init_lowered_program(@mutable program);
+        |support|::set_source_field(@mutable program, 0u64, 1u32, |lowered_types|::TYPE_BOOL);
+        |support|::set_source_field(@mutable program, 1u64, 2u32, byte_slice_ref);
+        program.field_count = 2u64;
+        |lowered_program|::set_record_at(@mutable program, 32u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+
+        // Machine 0 (spec 1): caller(input: @mutable Record, buf: @[u8], other: @[u8], idx: u64, flag: bool8) -> u8
+        let caller_input: u32 = |support|::add_parameter(@mutable program, 1u32, mutable_record_ref);
+        let caller_buf: u32 = |support|::add_parameter(@mutable program, 2u32, byte_slice_ref);
+        let caller_other: u32 = |support|::add_parameter(@mutable program, 3u32, byte_slice_ref);
+        let caller_idx: u32 = |support|::add_parameter(@mutable program, 4u32, |lowered_types|::TYPE_U64);
+        let caller_flag: u32 = |support|::add_parameter(@mutable program, 5u32, |lowered_types|::TYPE_BOOL);
+        let caller_entry: u32 = |lowered_program|::append_block(@mutable program);
+        let read_block: u32 = |lowered_program|::append_block(@mutable program);
+        let fallback_block: u32 = |lowered_program|::append_block(@mutable program);
+
+        let p_input: u32 = |support|::emit_param(@mutable program, caller_entry, mutable_record_ref, caller_input);
+        let p_buf: u32 = |support|::emit_param(@mutable program, caller_entry, byte_slice_ref, caller_buf);
+        let p_other: u32 = |support|::emit_param(@mutable program, caller_entry, byte_slice_ref, caller_other);
+        let p_idx: u32 = |support|::emit_u64_param(@mutable program, caller_entry, caller_idx);
+        let p_flag: u32 = |support|::emit_param(@mutable program, caller_entry, |lowered_types|::TYPE_BOOL, caller_flag);
+
+        let use_field_slice: bool8 = mode == 1u32 || mode == 2u32;
+        let len_source: u32 = match {
+            use_field_slice -> |support|::emit_field_read(@mutable program, caller_entry, byte_slice_ref, p_input, 1u32),
+            mode == 5u32 -> p_other,
+            _ -> p_buf
+        };
+        let len_value: u32 = |support|::emit_collection_length(@mutable program, caller_entry, len_source);
+        let first_arg: u32 = |support|::push_call_argument(@mutable program, p_input);
+        _ = |support|::push_call_argument(@mutable program, p_idx);
+        _ = |support|::push_call_argument(@mutable program, len_value);
+        let call_result: u32 = |support|::emit_call(@mutable program, caller_entry, |lowered_types|::TYPE_BOOL, 2u32, first_arg, 3u64);
+
+        match mode {
+            2u32 -> {
+                let negated_call: u32 = |lowered_program|::append_inst(
+                    @mutable program,
+                    caller_entry,
+                    |lowered_program|::OP_LOG_NOT,
+                    |lowered_types|::TYPE_BOOL,
+                    call_result,
+                    0u32,
+                    0u64
+                );
+                let combined_or: u32 = |support|::emit_log_or(@mutable program, caller_entry, negated_call, p_flag);
+                |support|::terminate_branch(@mutable program, caller_entry, combined_or, fallback_block, read_block);
+            },
+            3u32 -> {
+                let combined_and: u32 = |support|::emit_log_and(@mutable program, caller_entry, p_flag, call_result);
+                |support|::terminate_branch(@mutable program, caller_entry, combined_and, read_block, fallback_block);
+            },
+            4u32 -> |support|::terminate_branch(@mutable program, caller_entry, call_result, fallback_block, read_block),
+            _ -> |support|::terminate_branch(@mutable program, caller_entry, call_result, read_block, fallback_block)
+        };
+
+        |lowered_program|::begin_block_insts(@mutable program, read_block);
+        let indexed_collection: u32 = match use_field_slice {
+            true -> |support|::emit_field_read(@mutable program, read_block, byte_slice_ref, p_input, 1u32),
+            false -> p_buf
+        };
+        let loaded_byte: u32 = |support|::emit_index_read(@mutable program, read_block, |lowered_types|::TYPE_U8, indexed_collection, p_idx);
+        |support|::terminate_return(@mutable program, read_block, loaded_byte);
+
+        |lowered_program|::begin_block_insts(@mutable program, fallback_block);
+        let zero_byte: u32 = |support|::emit_uint_const(@mutable program, fallback_block, |lowered_types|::TYPE_U8, 0u64);
+        |support|::terminate_return(@mutable program, fallback_block, zero_byte);
+
+        // Machine 1 (spec 2): has_room(input: @mutable Record, used: u64, capacity: u64) -> bool8
+        let callee_input: u32 = |support|::add_parameter(@mutable program, 6u32, mutable_record_ref);
+        let callee_used: u32 = |support|::add_parameter(@mutable program, 7u32, |lowered_types|::TYPE_U64);
+        let callee_cap: u32 = |support|::add_parameter(@mutable program, 8u32, |lowered_types|::TYPE_U64);
+        let callee_entry: u32 = |lowered_program|::append_block(@mutable program);
+        let callee_true: u32 = |lowered_program|::append_block(@mutable program);
+        let callee_false: u32 = |lowered_program|::append_block(@mutable program);
+        let callee_join: u32 = |lowered_program|::append_block(@mutable program);
+
+        |lowered_program|::begin_block_insts(@mutable program, callee_entry);
+        let c_input: u32 = |support|::emit_param(@mutable program, callee_entry, mutable_record_ref, callee_input);
+        let c_used: u32 = |support|::emit_u64_param(@mutable program, callee_entry, callee_used);
+        let c_cap: u32 = |support|::emit_u64_param(@mutable program, callee_entry, callee_cap);
+        let c_cmp: u32 = match mode == 7u32 {
+            true -> |support|::emit_le(@mutable program, callee_entry, c_used, c_cap),
+            false -> |support|::emit_lt(@mutable program, callee_entry, c_used, c_cap)
+        };
+        |support|::terminate_branch(@mutable program, callee_entry, c_cmp, callee_true, callee_false);
+
+        |lowered_program|::begin_block_insts(@mutable program, callee_true);
+        let c_true_val: u32 = |support|::emit_bool_const(@mutable program, callee_true, 1u64);
+        |lowered_program|::set_block_terminator(@mutable program, callee_true, |lowered_program|::TERM_JUMP, c_true_val, 0u32, callee_join, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable program, callee_false);
+        let c_exhausted: u32 = |support|::emit_bool_const(@mutable program, callee_false, 1u64);
+        _ = |support|::emit_field_write(@mutable program, callee_false, |lowered_types|::TYPE_BOOL, c_input, c_exhausted, 0u64);
+        let c_false_val: u32 = |support|::emit_bool_const(@mutable program, callee_false, 0u64);
+        |lowered_program|::set_block_terminator(@mutable program, callee_false, |lowered_program|::TERM_JUMP, c_false_val, 0u32, callee_join, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable program, callee_join);
+        let c_phi: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            callee_join,
+            |lowered_program|::OP_BLOCK_PARAM,
+            |lowered_types|::TYPE_BOOL,
+            0u32,
+            0u32,
+            0u64
+        );
+        |support|::terminate_return(@mutable program, callee_join, c_phi);
+
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0u32, 5u32), |fixture|::block_range(0u32, caller_entry, 3u32))
+        );
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(2u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(5u32, 3u32), |fixture|::block_range(3u32, callee_entry, 4u32))
+        );
+        match mode == 6u32 {
+            true -> {
+                _ = |lowered_program|::set_residual_ensures(@mutable program, 1u64, true);
+            },
+            false -> {}
+        };
+        _ = |lowered_program|::append_result_bool_guard_ext(
+            @mutable program,
+            1u64,
+            |lowered_types|::TYPE_U64,
+            |lowered_program|::ScalarGuard::Ordered {
+                lower: |support|::guard_local(callee_used),
+                upper: |support|::guard_local(callee_cap),
+                upper_prefix: 0u32
+            },
+            mode != 7u32,
+            false,
+            0u64
+        );
+        |support|::check_and_release_refusal_kind(move program)
+    }
+
+    machine run_span_caller_case(
+        check_length_positive: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
+        |support|::seed_types(@mutable program);
+        let byte_slice_ref: u32 = |support|::intern_seeded_byte_slice_reference(@mutable program);
+        let span_type: u32 = |support|::intern_type(@mutable program, |lowered_types|::TY_KIND_DATA, 34u32, 0u32, 0u32);
+        _ = |support|::set_symbol_type(@mutable program, 0u64, |lowered_types|::TYPE_U64);
+        _ = |support|::set_symbol_type(@mutable program, 1u64, |lowered_types|::TYPE_U64);
+        |lowered_program|::init_lowered_program(@mutable program);
+        |support|::set_source_field(@mutable program, 0u64, 1u32, |lowered_types|::TYPE_U64);
+        |support|::set_source_field(@mutable program, 1u64, 2u32, |lowered_types|::TYPE_U64);
+        program.field_count = 2u64;
+        |lowered_program|::set_record_at(@mutable program, 33u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+
+        // Machine 0 (spec 1): caller(pool: @[u8], span: Span) -> u8
+        let p_pool_local: u32 = |support|::add_parameter(@mutable program, 1u32, byte_slice_ref);
+        let p_span_local: u32 = |support|::add_parameter(@mutable program, 2u32, span_type);
+        let p_entry: u32 = |lowered_program|::append_block(@mutable program);
+        let p_len_check: u32 = |lowered_program|::append_block(@mutable program);
+        let p_read: u32 = |lowered_program|::append_block(@mutable program);
+        let p_zero: u32 = |lowered_program|::append_block(@mutable program);
+
+        let p_pool: u32 = |support|::emit_param(@mutable program, p_entry, byte_slice_ref, p_pool_local);
+        let p_span: u32 = |support|::emit_param(@mutable program, p_entry, span_type, p_span_local);
+        let p_pool_len: u32 = |support|::emit_collection_length(@mutable program, p_entry, p_pool);
+        let first_arg: u32 = |support|::push_call_argument(@mutable program, p_pool_len);
+        _ = |support|::push_call_argument(@mutable program, p_span);
+        let valid_call: u32 = |support|::emit_call(@mutable program, p_entry, |lowered_types|::TYPE_BOOL, 2u32, first_arg, 2u64);
+        |support|::terminate_branch(@mutable program, p_entry, valid_call, p_len_check, p_zero);
+
+        |lowered_program|::begin_block_insts(@mutable program, p_len_check);
+        let span_len: u32 = |support|::emit_field_read(@mutable program, p_len_check, |lowered_types|::TYPE_U64, p_span, 1u32);
+        let zero_u64: u32 = |support|::emit_u64_const(@mutable program, p_len_check, 0u64);
+        let len_gt_zero: u32 = |support|::emit_gt(@mutable program, p_len_check, span_len, zero_u64);
+        match check_length_positive {
+            true -> |support|::terminate_branch(@mutable program, p_len_check, len_gt_zero, p_read, p_zero),
+            false -> |support|::terminate_jump(@mutable program, p_len_check, p_read)
+        };
+
+        |lowered_program|::begin_block_insts(@mutable program, p_read);
+        let span_off: u32 = |support|::emit_field_read(@mutable program, p_read, |lowered_types|::TYPE_U64, p_span, 0u32);
+        let loaded_byte: u32 = |support|::emit_index_read(@mutable program, p_read, |lowered_types|::TYPE_U8, p_pool, span_off);
+        |support|::terminate_return(@mutable program, p_read, loaded_byte);
+
+        |lowered_program|::begin_block_insts(@mutable program, p_zero);
+        let fallback_byte: u32 = |support|::emit_uint_const(@mutable program, p_zero, |lowered_types|::TYPE_U8, 0u64);
+        |support|::terminate_return(@mutable program, p_zero, fallback_byte);
+
+        // Machine 1 (spec 2): span_is_valid(pool_length: u64, span: Span) -> bool8
+        let c_pool_local: u32 = |support|::add_parameter(@mutable program, 3u32, |lowered_types|::TYPE_U64);
+        let c_span_local: u32 = |support|::add_parameter(@mutable program, 4u32, span_type);
+        let c_entry: u32 = |lowered_program|::append_block(@mutable program);
+        let c_false: u32 = |lowered_program|::append_block(@mutable program);
+        let c_inner: u32 = |lowered_program|::append_block(@mutable program);
+        let c_true: u32 = |lowered_program|::append_block(@mutable program);
+        let c_join: u32 = |lowered_program|::append_block(@mutable program);
+
+        |lowered_program|::begin_block_insts(@mutable program, c_entry);
+        let c_pool: u32 = |support|::emit_u64_param(@mutable program, c_entry, c_pool_local);
+        let c_span: u32 = |support|::emit_param(@mutable program, c_entry, span_type, c_span_local);
+        let c_off: u32 = |support|::emit_field_read(@mutable program, c_entry, |lowered_types|::TYPE_U64, c_span, 0u32);
+        let c_off_ok: u32 = |support|::emit_le(@mutable program, c_entry, c_off, c_pool);
+        |support|::terminate_branch(@mutable program, c_entry, c_off_ok, c_inner, c_false);
+
+        |lowered_program|::begin_block_insts(@mutable program, c_false);
+        let c_fval: u32 = |support|::emit_bool_const(@mutable program, c_false, 0u64);
+        |lowered_program|::set_block_terminator(@mutable program, c_false, |lowered_program|::TERM_JUMP, c_fval, 0u32, c_join, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable program, c_inner);
+        let c_len: u32 = |support|::emit_field_read(@mutable program, c_inner, |lowered_types|::TYPE_U64, c_span, 1u32);
+        let c_rem: u32 = |support|::emit_u64_sub(@mutable program, c_inner, c_pool, c_off);
+        let c_len_ok: u32 = |support|::emit_le(@mutable program, c_inner, c_len, c_rem);
+        |support|::terminate_branch(@mutable program, c_inner, c_len_ok, c_true, c_false);
+
+        |lowered_program|::begin_block_insts(@mutable program, c_true);
+        let c_tval: u32 = |support|::emit_bool_const(@mutable program, c_true, 1u64);
+        |lowered_program|::set_block_terminator(@mutable program, c_true, |lowered_program|::TERM_JUMP, c_tval, 0u32, c_join, 0u32);
+
+        |lowered_program|::begin_block_insts(@mutable program, c_join);
+        let c_phi: u32 = |lowered_program|::append_inst(
+            @mutable program,
+            c_join,
+            |lowered_program|::OP_BLOCK_PARAM,
+            |lowered_types|::TYPE_BOOL,
+            0u32,
+            0u32,
+            0u64
+        );
+        |support|::terminate_return(@mutable program, c_join, c_phi);
+
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, p_entry, 4u32))
+        );
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(2u32, |lowered_types|::TYPE_BOOL, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(4u32, c_entry, 5u32))
+        );
+        _ = |lowered_program|::append_result_bool_guard_ext(
+            @mutable program,
+            1u64,
+            |lowered_types|::TYPE_U64,
+            |lowered_program|::ScalarGuard::DifferenceBound {
+                value: |support|::guard_field(c_span_local, 2u32),
+                lower: |support|::guard_field(c_span_local, 1u32),
+                upper: |support|::guard_local(c_pool_local)
+            },
+            false,
+            false,
+            0u64
+        );
+        |support|::check_and_release_refusal_kind(move program)
+    }
+}
+
+// Transitive field-slice entry guards (`cursor <= input.count && input.count <=
+// input.rows.length` plus dominating `cursor != input.count`) prove
+// `input.rows[cursor]` when `input.count` and `input.rows` remain unchanged,
+// and fail closed without the disequality branch or after mutating `input.count`.
+public machine test_field_slice_transitive_entry_guard_index_twins()
+    satisfies SignedResultConstSetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let proved: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let oob: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    |support|::require_true(run_case(false, true, false) == proved);
+    |support|::require_true(run_case(true, true, false) == proved);
+    |support|::require_true(run_case(false, false, false) == oob);
+    |support|::require_true(run_case(true, true, true) == oob);
+
+    machine run_case(
+        mutable_record: bool8,
+        guard_not_equal: bool8,
+        mutate_count_before_read: bool8
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_program|::LoweredProgram = |support|::create_lowered_program();
+        |support|::seed_types(@mutable program);
+        let byte_slice_ref: u32 = |support|::intern_seeded_byte_slice_reference(@mutable program);
+        let record_type: u32 = |support|::intern_type(@mutable program, |lowered_types|::TY_KIND_DATA, 35u32, 0u32, 0u32);
+        let record_ref: u32 = match mutable_record {
+            true -> |support|::intern_mutable_reference(@mutable program, record_type),
+            false -> |support|::intern_shared_reference(@mutable program, record_type)
+        };
+        _ = |support|::set_symbol_type(@mutable program, 0u64, |lowered_types|::TYPE_U64);
+        _ = |support|::set_symbol_type(@mutable program, 1u64, byte_slice_ref);
+        |lowered_program|::init_lowered_program(@mutable program);
+        |support|::set_source_field(@mutable program, 0u64, 1u32, |lowered_types|::TYPE_U64);
+        |support|::set_source_field(@mutable program, 1u64, 2u32, byte_slice_ref);
+        program.field_count = 2u64;
+        |lowered_program|::set_record_at(@mutable program, 34u64, |lowered_program|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+
+        let input_local: u32 = |support|::add_parameter(@mutable program, 1u32, record_ref);
+        let cursor_local: u32 = |support|::add_parameter(@mutable program, 2u32, |lowered_types|::TYPE_U64);
+        let entry_block: u32 = |lowered_program|::append_block(@mutable program);
+        let read_block: u32 = |lowered_program|::append_block(@mutable program);
+        let done_block: u32 = |lowered_program|::append_block(@mutable program);
+
+        let input_param: u32 = |support|::emit_param(@mutable program, entry_block, record_ref, input_local);
+        let cursor_param: u32 = |support|::emit_u64_param(@mutable program, entry_block, cursor_local);
+        let count_value: u32 = |support|::emit_field_read(@mutable program, entry_block, |lowered_types|::TYPE_U64, input_param, 0u32);
+        let eq_count: u32 = |support|::emit_eq(@mutable program, entry_block, cursor_param, count_value);
+        match guard_not_equal {
+            true -> |support|::terminate_branch(@mutable program, entry_block, eq_count, done_block, read_block),
+            false -> |support|::terminate_jump(@mutable program, entry_block, read_block)
+        };
+
+        |lowered_program|::begin_block_insts(@mutable program, read_block);
+        match mutate_count_before_read {
+            true -> {
+                let zero_u64: u32 = |support|::emit_u64_const(@mutable program, read_block, 0u64);
+                _ = |support|::emit_field_write(@mutable program, read_block, |lowered_types|::TYPE_U64, input_param, zero_u64, 0u64);
+            },
+            false -> {}
+        };
+        let rows_slice: u32 = |support|::emit_field_read(@mutable program, read_block, byte_slice_ref, input_param, 1u32);
+        let loaded_byte: u32 = |support|::emit_index_read(@mutable program, read_block, |lowered_types|::TYPE_U8, rows_slice, cursor_param);
+        |support|::terminate_return(@mutable program, read_block, loaded_byte);
+
+        |lowered_program|::begin_block_insts(@mutable program, done_block);
+        let zero_byte: u32 = |support|::emit_uint_const(@mutable program, done_block, |lowered_types|::TYPE_U8, 0u64);
+        |support|::terminate_return(@mutable program, done_block, zero_byte);
+
+        _ = |lowered_program|::append_machine(
+            @mutable program,
+            |fixture|::row(1u32, |lowered_types|::TYPE_U8, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry_block, 3u32))
+        );
+        let cursor_subject: |lowered_program|::GuardSubject = |support|::guard_local(cursor_local);
+        let count_subject: |lowered_program|::GuardSubject = |support|::guard_field(input_local, 1u32);
+        let rows_subject: |lowered_program|::GuardSubject = |support|::guard_field_length(input_local, 2u32);
+        |support|::append_entry_guard(
+            @mutable program,
+            1u32,
+            |lowered_types|::TYPE_U64,
+            |lowered_program|::ScalarGuard::Ordered {
+                lower: cursor_subject,
+                upper: count_subject,
+                upper_prefix: 0u32
+            },
+            0u32
+        );
+        |support|::append_entry_guard(
+            @mutable program,
+            1u32,
+            |lowered_types|::TYPE_U64,
+            |lowered_program|::ScalarGuard::LengthBound {
+                value: count_subject,
+                collection: rows_subject,
+                strict: false
+            },
+            0u32
+        );
+        |support|::check_and_release_refusal_kind(move program)
+    }
+}

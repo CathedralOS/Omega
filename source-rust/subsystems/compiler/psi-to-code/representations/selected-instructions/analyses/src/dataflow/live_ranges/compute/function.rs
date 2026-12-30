@@ -329,7 +329,7 @@ pub(crate) fn compute_function(
     );
     Ok(FunctionLiveRanges {
         machine: selected.machine,
-        block_domains,
+        block_domains: block_domains.into(),
         virtual_registers: virtual_rows,
         virtual_occurrences: virtual_occurrences.into_boxed_slice(),
         virtual_fixed_constraints: virtual_fixed_constraints.into_boxed_slice(),

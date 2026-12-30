@@ -3,9 +3,8 @@
 use super::*;
 use crate::instruction_selection::selection::value_transport;
 use legalized_operations::{
-    LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-    LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
-    LegalizedScalarTerminator, LegalizedValueDefinition,
+    LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturn,
+    LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedValueDefinition,
 };
 use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
 use semantic_vocabulary::{
@@ -61,7 +60,7 @@ fn inst(
 fn function_with_instructions(
     instructions: Vec<LegalizedScalarInstruction>,
     returned: ValueId,
-) -> LegalizedScalarFunction {
+) -> crate::test_support::fixtures::FunctionFixture {
     let entry_block = BlockId::new(1).unwrap();
     let call_plan = calling_conventions::evaluate_call_plan(
         calling_conventions::CallingPolicy::native_for_target(target::NativeTarget::host()),
@@ -71,7 +70,7 @@ fn function_with_instructions(
         },
     )
     .unwrap();
-    LegalizedScalarFunction {
+    crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -79,7 +78,7 @@ fn function_with_instructions(
         structural: None,
         parameters: Vec::new(),
         entry_block,
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: entry_block,
             parameters: Vec::new(),
             structural_parameters: std::sync::Arc::new([]),
@@ -111,8 +110,8 @@ fn empty_block(
     id: BlockId,
     instructions: Vec<LegalizedScalarInstruction>,
     terminator: LegalizedScalarTerminator,
-) -> LegalizedScalarBlock {
-    LegalizedScalarBlock {
+) -> crate::test_support::fixtures::BlockFixture {
+    crate::test_support::fixtures::BlockFixture {
         id,
         parameters: Vec::new(),
         structural_parameters: std::sync::Arc::new([]),
@@ -438,13 +437,13 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
-        &all_results,
-        Default::default(),
-    );
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
+    let required_values =
+        value_transport::required_values(&function_body, &all_results, Default::default());
     let aarch64 = ImmediateConstants::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps(target::Architecture::Aarch64),
         &no_branch,
         &[],
@@ -452,11 +451,13 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
         None,
     );
     // Single-use shift count is folded and skipped.
-    assert!(aarch64.is_folded_constant(&function.blocks[0].instructions[1]));
-    assert!(!aarch64.is_folded_constant(&function.blocks[0].instructions[2]));
+    assert!(aarch64.is_folded_constant(function_slab.rows(0).at(1)));
+    assert!(!aarch64.is_folded_constant(function_slab.rows(0).at(2)));
     let mut other_definition = function.blocks[0].instructions[1].clone();
     other_definition.operation = OperationId::new(99).unwrap();
-    assert!(!aarch64.is_folded_constant(&other_definition));
+    let mut other_slab = function_slab.clone();
+    other_slab.op_meta[1].operation = other_definition.operation;
+    assert!(!aarch64.is_folded_constant(other_slab.rows(0).at(1)));
     let folded_shift = aarch64
         .shift_immediate(&function.blocks[0].instructions[2])
         .unwrap();
@@ -465,14 +466,14 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
 
     // A pinned shift count must still be materialized even with one instruction use.
     let pinned = ImmediateConstants::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps(target::Architecture::Aarch64),
         &no_branch,
         &[v_shift],
         &required_values,
         None,
     );
-    assert!(!pinned.is_folded_constant(&function.blocks[0].instructions[1]));
+    assert!(!pinned.is_folded_constant(function_slab.rows(0).at(1)));
     let pinned_shift = pinned
         .shift_immediate(&function.blocks[0].instructions[2])
         .unwrap();
@@ -480,7 +481,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(pinned_shift.folded_constant.is_none());
 
     // Multi-use mask is NOT skipped, yet still folds at both BitwiseAnd sites (including commutative left).
-    assert!(!aarch64.is_folded_constant(&function.blocks[0].instructions[3]));
+    assert!(!aarch64.is_folded_constant(function_slab.rows(0).at(3)));
     let and1 = aarch64
         .bitwise_and_mask(
             &function.blocks[0].instructions[4],
@@ -501,8 +502,8 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(and2.folded_constant.is_none());
 
     // When both operands of BitwiseAnd are single-use constants, only the selected right operand is skipped.
-    assert!(!aarch64.is_folded_constant(&function.blocks[0].instructions[6]));
-    assert!(aarch64.is_folded_constant(&function.blocks[0].instructions[7]));
+    assert!(!aarch64.is_folded_constant(function_slab.rows(0).at(6)));
+    assert!(aarch64.is_folded_constant(function_slab.rows(0).at(7)));
     let two_consts = aarch64
         .bitwise_and_mask(
             &function.blocks[0].instructions[8],
@@ -514,7 +515,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(two_consts.folded_constant.is_some());
 
     // Self-referencing `c << c` has 2 uses, so `c` is NOT skipped, while shift still uses immediate 3.
-    assert!(!aarch64.is_folded_constant(&function.blocks[0].instructions[9]));
+    assert!(!aarch64.is_folded_constant(function_slab.rows(0).at(9)));
     let self_shift = aarch64
         .shift_immediate(&function.blocks[0].instructions[10])
         .unwrap();
@@ -523,7 +524,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
 
     // On x86-64, 0xffff_ffff exceeds the 31-bit immediate mask width.
     let x86 = ImmediateConstants::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps(target::Architecture::X86_64),
         &no_branch,
         &[],
@@ -681,13 +682,13 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
-        &all_results,
-        Default::default(),
-    );
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
+    let required_values =
+        value_transport::required_values(&function_body, &all_results, Default::default());
     let analyzed = ImmediateConstants::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps,
         &branch_suffix,
         &[v_byte],
@@ -696,7 +697,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     );
 
     // v_neg5 + v_x folds to ExactSubtractI64Immediate(5) and elides v_neg5.
-    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[1]));
+    assert!(analyzed.is_folded_constant(function_slab.rows(0).at(1)));
     let add_neg = analyzed
         .exact_add_subtract_immediate(&function.blocks[0].instructions[2], caps)
         .unwrap();
@@ -742,7 +743,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     );
 
     // 7 - v_x does NOT fold left constant on Subtract.
-    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[3]));
+    assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(3)));
     assert!(
         analyzed
             .exact_add_subtract_immediate(&function.blocks[0].instructions[4], caps)
@@ -750,7 +751,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     );
 
     // 4096 exceeds u12 range and does NOT fold.
-    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[5]));
+    assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(5)));
     assert!(
         analyzed
             .exact_add_subtract_immediate(&function.blocks[0].instructions[6], caps)
@@ -758,8 +759,8 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     );
 
     // u8 equality folds right constant 32 and elides v_space (while pinned v_byte stays).
-    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[7]));
-    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[8]));
+    assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(7)));
+    assert!(analyzed.is_folded_constant(function_slab.rows(0).at(8)));
     let cmp_eq = analyzed
         .compare_immediate(&function.blocks[0].instructions[9], caps, false)
         .unwrap();
@@ -768,7 +769,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     assert!(cmp_eq.folded_constant.is_some());
 
     // Branch-suffix LessOrEqual folds left constant 10 (and does NOT fold as non-branch compare).
-    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[10]));
+    assert!(analyzed.is_folded_constant(function_slab.rows(0).at(10)));
     let cmp_le = analyzed
         .compare_immediate(&function.blocks[0].instructions[11], caps, true)
         .unwrap();
@@ -871,19 +872,13 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
-        &all_results,
-        Default::default(),
-    );
-    let analyzed = ImmediateConstants::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
-        caps,
-        &[0usize],
-        &[],
-        &required_values,
-        None,
-    );
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
+    let required_values =
+        value_transport::required_values(&function_body, &all_results, Default::default());
+    let analyzed =
+        ImmediateConstants::analyze(&function_body, caps, &[0usize], &[], &required_values, None);
 
     // Positive: `20 < x` folds to `!(x < 21)` for branch compares only.
     let left_lt = analyzed
@@ -964,9 +959,8 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
 #[test]
 fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-        LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn, LegalizedScalarReturnValue,
-        LegalizedScalarTerminator, LegalizedValueDefinition,
+        LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn,
+        LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedValueDefinition,
     };
     use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
     use semantic_vocabulary::{
@@ -1047,7 +1041,7 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         }
     };
 
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -1064,7 +1058,7 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         parameters: vec![],
         entry_block: block_1,
         structural: None,
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: block_1,
             parameters: vec![],
             structural_parameters: Default::default(),
@@ -1118,21 +1112,14 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         }],
     };
     let caps = all_caps(target::Architecture::Aarch64);
-    let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
-        &[],
-        Default::default(),
-    );
-    let analyzed = ImmediateConstants::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
-        caps,
-        &[usize::MAX],
-        &[],
-        &required,
-        None,
-    );
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
+    let required = value_transport::required_values(&function_body, &[], Default::default());
+    let analyzed =
+        ImmediateConstants::analyze(&function_body, caps, &[usize::MAX], &[], &required, None);
 
-    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[0]));
+    assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(0)));
 
     // Positive: subslice indices 0 and 15 fold and elide their single-use constants.
     let zero = analyzed
@@ -1140,14 +1127,14 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         .unwrap();
     assert_eq!(zero.immediate, 0);
     assert!(zero.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[1]));
+    assert!(analyzed.is_folded_constant(function_slab.rows(0).at(1)));
 
     let fifteen = analyzed
         .byte_subslice_index(&function.blocks[0].instructions[4])
         .unwrap();
     assert_eq!(fifteen.immediate, 15);
     assert!(fifteen.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[3]));
+    assert!(analyzed.is_folded_constant(function_slab.rows(0).at(3)));
 
     // Negative: 4096 exceeds u12, and unsliced root_place is not elided.
     assert!(
@@ -1155,8 +1142,8 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
             .byte_subslice_index(&function.blocks[0].instructions[6])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[5]));
-    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[7]));
+    assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(5)));
+    assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(7)));
 }
 
 #[test]
@@ -1344,8 +1331,11 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
     ];
     let function = function_with_instructions(instructions, v_exact_mul);
     let caps = all_caps(target::Architecture::Aarch64);
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         &[
             v_exact_mul,
             v_comm_wrap_mul,
@@ -1358,7 +1348,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         Default::default(),
     );
     let analyzed = ImmediateConstants::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps,
         &[usize::MAX],
         &[v_x, v_sx],
@@ -1374,7 +1364,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         (v_x, 8, false)
     );
     assert!(exact_mul.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[2]));
+    assert!(analyzed.is_folded_constant(function_slab.rows(0).at(2)));
 
     let wrap_mul = analyzed
         .power_of_two_multiply_or_divide(&function.blocks[0].instructions[5])
@@ -1384,42 +1374,42 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         (v_x, 4, false)
     );
     assert!(wrap_mul.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[4]));
+    assert!(analyzed.is_folded_constant(function_slab.rows(0).at(4)));
 
     let udiv = analyzed
         .power_of_two_multiply_or_divide(&function.blocks[0].instructions[7])
         .unwrap();
     assert_eq!((udiv.other, udiv.shift, udiv.is_divide), (v_x, 3, true));
     assert!(udiv.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[6]));
+    assert!(analyzed.is_folded_constant(function_slab.rows(0).at(6)));
 
     assert!(
         analyzed
             .power_of_two_multiply_or_divide(&function.blocks[0].instructions[9])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[8]));
+    assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(8)));
 
     assert!(
         analyzed
             .power_of_two_multiply_or_divide(&function.blocks[0].instructions[11])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[10]));
+    assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(10)));
 
     let smul = analyzed
         .power_of_two_multiply_or_divide(&function.blocks[0].instructions[13])
         .unwrap();
     assert_eq!((smul.other, smul.shift, smul.is_divide), (v_sx, 2, false));
     assert!(smul.folded_constant.is_some());
-    assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[12]));
+    assert!(analyzed.is_folded_constant(function_slab.rows(0).at(12)));
 
     assert!(
         analyzed
             .power_of_two_multiply_or_divide(&function.blocks[0].instructions[15])
             .is_none()
     );
-    assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[14]));
+    assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(14)));
 }
 
 #[test]
@@ -1665,8 +1655,11 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
     ];
 
     let function = function_with_instructions(instructions, v_sdiv_pos);
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         &[
             v_sdiv_pos,
             v_sdiv_neg,
@@ -1700,7 +1693,7 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
     for architecture in [target::Architecture::Aarch64, target::Architecture::X86_64] {
         let caps = all_caps(architecture);
         let analyzed = ImmediateConstants::analyze_with_aliases(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &function_body,
             caps,
             &[usize::MAX],
             &[v_nonneg, v_signed, v_nonneg32, v_clamped, v_high],
@@ -1719,28 +1712,28 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
             (v_nonneg, 3, true)
         );
         assert!(sdiv_pos.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[0]));
+        assert!(analyzed.is_folded_constant(function_slab.rows(0).at(0)));
 
         assert!(
             analyzed
                 .power_of_two_multiply_or_divide(&function.blocks[0].instructions[3])
                 .is_none()
         );
-        assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[2]));
+        assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(2)));
 
         let srem_pos = analyzed
             .power_of_two_remainder(&function.blocks[0].instructions[5])
             .unwrap();
         assert_eq!((srem_pos.dividend, srem_pos.shift), (v_nonneg, 3));
         assert!(srem_pos.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[4]));
+        assert!(analyzed.is_folded_constant(function_slab.rows(0).at(4)));
 
         assert!(
             analyzed
                 .power_of_two_remainder(&function.blocks[0].instructions[7])
                 .is_none()
         );
-        assert!(!analyzed.is_folded_constant(&function.blocks[0].instructions[6]));
+        assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(6)));
 
         let wdiv32 = analyzed
             .power_of_two_multiply_or_divide(&function.blocks[0].instructions[9])
@@ -1762,21 +1755,21 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
             .unwrap();
         assert!(!lt0.result);
         assert!(lt0.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[12]));
+        assert!(analyzed.is_folded_constant(function_slab.rows(0).at(12)));
 
         let gt255 = analyzed
             .static_compare(&function.blocks[0].instructions[15])
             .unwrap();
         assert!(!gt255.result);
         assert!(gt255.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[14]));
+        assert!(analyzed.is_folded_constant(function_slab.rows(0).at(14)));
 
         let ge0 = analyzed
             .static_compare(&function.blocks[0].instructions[17])
             .unwrap();
         assert!(ge0.result);
         assert!(ge0.folded_constant.is_some());
-        assert!(analyzed.is_folded_constant(&function.blocks[0].instructions[16]));
+        assert!(analyzed.is_folded_constant(function_slab.rows(0).at(16)));
 
         assert!(
             analyzed
@@ -1823,8 +1816,8 @@ fn succ(
 
 fn function_with_blocks(
     parameter_specs: Vec<(ValueId, ClosedScalarType)>,
-    blocks: Vec<LegalizedScalarBlock>,
-) -> LegalizedScalarFunction {
+    blocks: Vec<crate::test_support::fixtures::BlockFixture>,
+) -> crate::test_support::fixtures::FunctionFixture {
     let entry_block = blocks[0].id;
     let call_plan = calling_conventions::evaluate_call_plan(
         calling_conventions::CallingPolicy::native_for_target(target::NativeTarget::host()),
@@ -1846,7 +1839,7 @@ fn function_with_blocks(
             },
         )
         .collect();
-    LegalizedScalarFunction {
+    crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -1882,6 +1875,7 @@ fn mask_identity_requires_every_cleared_bit_to_be_zero() {
         ];
         let blocks = function_with_instructions(operations, result).blocks;
         let function = function_with_blocks(vec![(input, u64_type())], blocks);
+        let function_slab = crate::test_support::fixture_slab(function.clone());
         for (min, max, expected) in [(512, 767, Some(input)), (512, 768, None), (0, 512, None)] {
             let ranges = MachineValueRanges {
                 parameters: vec![(input, ValueRange { min, max })],
@@ -1893,7 +1887,7 @@ fn mask_identity_requires_every_cleared_bit_to_be_zero() {
                 None,
             );
             assert_eq!(
-                scoped.unchanged_bitwise_operand(&function.blocks[0].instructions[1]),
+                scoped.unchanged_bitwise_operand(function_slab.rows(0).at(1)),
                 expected
             );
         }
@@ -1970,7 +1964,7 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                 ),
             ),
         ];
-        let block = LegalizedScalarBlock {
+        let block = crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(1).unwrap(),
             parameters: Vec::new(),
             structural_parameters: Default::default(),
@@ -1992,9 +1986,12 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                 Some(&ranges),
                 None,
             );
+            let function_slab = crate::test_support::fixture_slab(function.clone());
+            let function_body =
+                legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
             let required_for = |roots: &[ValueId]| {
                 value_transport::required_values(
-                    &legalized_operations::native_geometry::NativeBody::new(&function),
+                    &function_body,
                     roots,
                     value_transport::DemandInputs {
                         ranges: Some(&scoped),
@@ -2017,7 +2014,7 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                 assert!(shared.contains(&value));
             }
             let analysis = ImmediateConstants::analyze_with_scoped_ranges(
-                &legalized_operations::native_geometry::NativeBody::new(&function),
+                &function_body,
                 all_caps(target::Architecture::Aarch64),
                 &[usize::MAX],
                 &[],
@@ -2131,14 +2128,17 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
         return_term(EdgeId::new(1).unwrap(), v_div_pos, i64_type()),
     )];
     let function = function_with_blocks(vec![(v_x, i64_type())], blocks);
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         &[v_x, v_masked, v_div_pos, v_rem_pos, v_div_neg],
         Default::default(),
     );
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps,
         &[usize::MAX],
         &[v_x],
@@ -2292,7 +2292,7 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         index,
         length,
     };
-    let analyze = |function: &LegalizedScalarFunction, orders| {
+    let analyze = |function: &crate::test_support::fixtures::FunctionFixture, orders| {
         let mut ranges = ProvedValueRanges::empty();
         ranges.set_sealed_index_orders(orders);
         ScopedValueRanges::analyze(function, None, Some(&ranges))
@@ -2354,7 +2354,10 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
     ] {
         let missing = analyze(&function, stale);
         assert_eq!(missing.sealed_index_decision(value(6)), None);
-        assert_eq!(missing.decided_comparison(&comparisons[2]), None);
+        assert_eq!(
+            missing.decided_comparison(&comparisons[2].kind, comparisons[2].result),
+            None
+        );
     }
 
     // Source indexing creates a private length measurement. Its u64
@@ -2394,7 +2397,10 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(u128::from(u64::MAX - 1)));
     let weaker = analyze(&with_literal, vec![order]);
     assert_eq!(
-        weaker.decided_comparison(&with_literal.blocks[0].instructions[6]),
+        weaker.decided_comparison(
+            &with_literal.blocks[0].instructions[6].kind,
+            with_literal.blocks[0].instructions[6].result
+        ),
         None
     );
 
@@ -2433,7 +2439,7 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         length: value(12),
         ..order
     };
-    let proof = |program: &LegalizedScalarFunction| {
+    let proof = |program: &crate::test_support::fixtures::FunctionFixture| {
         analyze(program, vec![sealed]).sealed_index_decision(value(7))
     };
     reread.blocks[0].instructions = vec![
@@ -2693,7 +2699,10 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
     let stopped = analyze(&interrupted, vec![order]);
     assert_eq!(stopped.sealed_index_decision(value(10)), None);
     assert_eq!(
-        stopped.decided_comparison(&interrupted.blocks[0].instructions[6]),
+        stopped.decided_comparison(
+            &interrupted.blocks[0].instructions[6].kind,
+            interrupted.blocks[0].instructions[6].result
+        ),
         None
     );
     // An unsealed read ends the window even when its token is contiguous.
@@ -2729,12 +2738,14 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
             cmp_kind(predicate, i64_type(), value(left), value(right)),
         )
     };
-    let block = |number, parameters, instructions, terminator| LegalizedScalarBlock {
-        id: BlockId::new(number).unwrap(),
-        parameters,
-        structural_parameters: std::sync::Arc::new([]),
-        instructions,
-        terminator,
+    let block = |number, parameters, instructions, terminator| {
+        crate::test_support::fixtures::BlockFixture {
+            id: BlockId::new(number).unwrap(),
+            parameters,
+            structural_parameters: std::sync::Arc::new([]),
+            instructions,
+            terminator,
+        }
     };
     let jump = |edge, lower, upper| LegalizedScalarTerminator::Jump {
         successor: succ(
@@ -2796,7 +2807,10 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
     );
     let analysis = ScopedValueRanges::analyze(&function, None, None);
     let decision = |block: usize, index: usize| {
-        analysis.decided_comparison(&function.blocks[block].instructions[index])
+        analysis.decided_comparison(
+            &function.blocks[block].instructions[index].kind,
+            function.blocks[block].instructions[index].result,
+        )
     };
     assert_eq!(decision(0, 0), None);
     assert_eq!(decision(1, 0), Some(false));
@@ -2810,9 +2824,12 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
 
     // The sorted pair proves <= but allows equality. Only a strict comparison
     // needs the upper parameter at runtime. The return keeps the lower one.
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
     let demand = |root| {
         value_transport::required_values(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &function_body,
             &[value(root)],
             value_transport::DemandInputs {
                 ranges: Some(&analysis),
@@ -2869,11 +2886,17 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
         *condition = value(16);
         let facts = ScopedValueRanges::analyze(&matched, None, None);
         assert_eq!(
-            facts.decided_comparison(&matched.blocks[1].instructions[0]),
+            facts.decided_comparison(
+                &matched.blocks[1].instructions[0].kind,
+                matched.blocks[1].instructions[0].result
+            ),
             literal.then_some(false)
         );
         assert_eq!(
-            facts.decided_comparison(&matched.blocks[2].instructions[0]),
+            facts.decided_comparison(
+                &matched.blocks[2].instructions[0].kind,
+                matched.blocks[2].instructions[0].result
+            ),
             Some(literal)
         );
     }
@@ -2912,7 +2935,7 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
         let function = function_with_blocks(
             vec![(flag, boolean)],
             vec![
-                LegalizedScalarBlock {
+                crate::test_support::fixtures::BlockFixture {
                     id: BlockId::new(1).unwrap(),
                     parameters: vec![],
                     structural_parameters: Default::default(),
@@ -2929,7 +2952,7 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
                         ownership: vec![].into(),
                     },
                 },
-                LegalizedScalarBlock {
+                crate::test_support::fixtures::BlockFixture {
                     id: BlockId::new(2).unwrap(),
                     parameters: vec![def(4, boolean), def(5, boolean)],
                     structural_parameters: Default::default(),
@@ -2987,12 +3010,14 @@ fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
         }
         successor
     };
-    let block = |number, parameters, instructions, terminator| LegalizedScalarBlock {
-        id: BlockId::new(number).unwrap(),
-        parameters,
-        structural_parameters: Default::default(),
-        instructions,
-        terminator,
+    let block = |number, parameters, instructions, terminator| {
+        crate::test_support::fixtures::BlockFixture {
+            id: BlockId::new(number).unwrap(),
+            parameters,
+            structural_parameters: Default::default(),
+            instructions,
+            terminator,
+        }
     };
     let jump = |successor| LegalizedScalarTerminator::Jump {
         successor,
@@ -3068,7 +3093,10 @@ fn widening_refreshes_outgoing_boolean_bindings_before_replaying_consumers() {
     );
     let facts = ScopedValueRanges::analyze(&function, None, None);
     assert_eq!(
-        facts.decided_comparison(&function.blocks[2].instructions[0]),
+        facts.decided_comparison(
+            &function.blocks[2].instructions[0].kind,
+            function.blocks[2].instructions[0].result
+        ),
         None
     );
 }
@@ -3330,8 +3358,11 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         }
     }
     let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(&function, None, None);
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
     let demands = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         &roots,
         value_transport::DemandInputs {
             ranges: Some(&scoped),
@@ -3348,7 +3379,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         assert_eq!(demands.contains(&intermediate), !guarded);
     }
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         &[
             v_x,
             v_cond_ge0,
@@ -3362,7 +3393,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
     );
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps,
         &[usize::MAX; 5],
         &[v_x],
@@ -3435,7 +3466,7 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
                 ownership: Vec::new().into(),
             },
         ),
-        LegalizedScalarBlock {
+        crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(2).unwrap(),
             parameters: vec![def(2, i64_type())],
             structural_parameters: std::sync::Arc::new([]),
@@ -3524,14 +3555,17 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
     ];
 
     let function = function_with_blocks(Vec::new(), blocks);
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         &[v_zero, v_i_phi, v_cond, v_div, v_rem, v_i_next],
         Default::default(),
     );
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps,
         &[usize::MAX; 4],
         &[],
@@ -3614,7 +3648,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
                 ownership: Vec::new().into(),
             },
         ),
-        LegalizedScalarBlock {
+        crate::test_support::fixtures::BlockFixture {
             id: BlockId::new(4).unwrap(),
             parameters: vec![def(4, i64_type())],
             structural_parameters: std::sync::Arc::new([]),
@@ -3659,8 +3693,11 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
         vec![(v_cond, bool_type), (v_x, i64_type()), (v_y, i64_type())],
         blocks,
     );
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
     let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         &[v_cond, v_x, v_y, v_joined, v_div, v_le20],
         Default::default(),
     );
@@ -3673,7 +3710,7 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
     };
     let caps = all_caps(target::Architecture::Aarch64);
     let analyzed = ImmediateConstants::analyze_with_aliases(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps,
         &[usize::MAX; 4],
         &[v_cond, v_x, v_y],
@@ -3812,8 +3849,11 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
     // Negative twin: `allow_scalar_cleanup = false` disables dead pure-scalar DCE
     // and range-driven bitwise mask elision.
+    let function_slab = crate::test_support::fixture_slab(function.clone());
+    let function_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
     let required_no_cleanup = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         &[v_param, v_cmp, v_masked],
         value_transport::DemandInputs {
             ranges: Some(&scoped),
@@ -3822,7 +3862,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
         },
     );
     assert!(!value_transport::is_dead_elidable_scalar(
-        &function.blocks[0].instructions[6],
+        function_slab.rows(0).at(6),
         &required_no_cleanup,
     ));
     assert!(required_no_cleanup.bitwise_source(v_masked).is_none());
@@ -3830,7 +3870,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     // Positive twin: `allow_scalar_cleanup = true` elides the dead pure scalar
     // and records the unchanged bitwise source.
     let required_with_cleanup = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         &[v_param, v_cmp, v_masked],
         value_transport::DemandInputs {
             ranges: Some(&scoped),
@@ -3838,7 +3878,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
         },
     );
     assert!(value_transport::is_dead_elidable_scalar(
-        &function.blocks[0].instructions[6],
+        function_slab.rows(0).at(6),
         &required_with_cleanup,
     ));
     assert_eq!(
@@ -3850,7 +3890,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
     // Empty folding policy: neither power-of-two mul/div nor static compare folds.
     let empty_policy = ImmediateConstants::analyze_with_scoped_ranges(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps,
         &[usize::MAX],
         &[v_param, v_cmp, v_masked],
@@ -3879,7 +3919,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
     // TargetInstructionFusion only: folds power-of-two mul/div, leaves static compare unfolded.
     let fusion_only = ImmediateConstants::analyze_with_scoped_ranges(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps,
         &[usize::MAX],
         &[v_param, v_cmp, v_masked],
@@ -3913,7 +3953,7 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
     // TargetScalarCleanup only: folds static compare, leaves power-of-two mul/div unfolded.
     let cleanup_only = ImmediateConstants::analyze_with_scoped_ranges(
-        &legalized_operations::native_geometry::NativeBody::new(&function),
+        &function_body,
         caps,
         &[usize::MAX],
         &[v_param, v_cmp, v_masked],
@@ -3964,7 +4004,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
 
     // Case 1: constant used once in ExactBinary::Add and again as an
     // InvokeNoNormal Callable selector must not be folded away.
-    let invoke_func = LegalizedScalarFunction {
+    let invoke_func = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -4030,21 +4070,14 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
             },
         )],
     };
-    let required = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&invoke_func),
-        &[],
-        Default::default(),
-    );
-    let immediate = ImmediateConstants::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&invoke_func),
-        caps,
-        &[2],
-        &[],
-        &required,
-        None,
-    );
+    let invoke_func_slab = crate::test_support::fixture_slab(invoke_func.clone());
+    let invoke_func_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&invoke_func_slab);
+    let required = value_transport::required_values(&invoke_func_body, &[], Default::default());
+    let immediate =
+        ImmediateConstants::analyze(&invoke_func_body, caps, &[2], &[], &required, None);
     assert!(
-        !immediate.is_folded_constant(&invoke_func.blocks[0].instructions[0]),
+        !immediate.is_folded_constant(invoke_func_slab.rows(0).at(0)),
         "constant used as InvokeNoNormal callable selector must remain materialized"
     );
 
@@ -4065,7 +4098,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
         },
     )
     .unwrap();
-    let guard_func = LegalizedScalarFunction {
+    let guard_func = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(2).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -4079,7 +4112,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
         }],
         entry_block: block_1,
         blocks: vec![
-            LegalizedScalarBlock {
+            crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::new([]),
@@ -4146,21 +4179,15 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
             ),
         ],
     };
-    let required_guard = value_transport::required_values(
-        &legalized_operations::native_geometry::NativeBody::new(&guard_func),
-        &[],
-        Default::default(),
-    );
-    let immediate_guard = ImmediateConstants::analyze(
-        &legalized_operations::native_geometry::NativeBody::new(&guard_func),
-        caps,
-        &[3, 0],
-        &[],
-        &required_guard,
-        None,
-    );
+    let guard_func_slab = crate::test_support::fixture_slab(guard_func.clone());
+    let guard_func_body =
+        legalized_operations::native_geometry::NativeBody::from_slab(&guard_func_slab);
+    let required_guard =
+        value_transport::required_values(&guard_func_body, &[], Default::default());
+    let immediate_guard =
+        ImmediateConstants::analyze(&guard_func_body, caps, &[3, 0], &[], &required_guard, None);
     assert!(
-        !immediate_guard.is_folded_constant(&guard_func.blocks[0].instructions[0]),
+        !immediate_guard.is_folded_constant(guard_func_slab.rows(0).at(0)),
         "constant serving as branch-suffix BooleanGuard operand must not be folded away"
     );
 }
@@ -4188,7 +4215,7 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
         (target::Architecture::Aarch64, 0xFFFF_FFFEu128),
         (target::Architecture::X86_64, 0x7FFF_FFFEu128),
     ] {
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -4224,28 +4251,21 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
             )],
         };
         let caps = all_caps(architecture);
-        let required = value_transport::required_values(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
-            &[],
-            Default::default(),
-        );
-        let immediate = ImmediateConstants::analyze(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
-            caps,
-            &[3],
-            &[],
-            &required,
-            None,
-        );
+        let function_slab = crate::test_support::fixture_slab(function.clone());
+        let function_body =
+            legalized_operations::native_geometry::NativeBody::from_slab(&function_slab);
+        let required = value_transport::required_values(&function_body, &[], Default::default());
+        let immediate =
+            ImmediateConstants::analyze(&function_body, caps, &[3], &[], &required, None);
 
         // `emit` tries `bitwise_and_mask` before `bitwise_logical_immediate`, so `v_left` (1)
         // is folded as the mask and `v_right` (logical immediate only) must remain materialized.
         assert!(
-            immediate.is_folded_constant(&function.blocks[0].instructions[0]),
+            immediate.is_folded_constant(function_slab.rows(0).at(0)),
             "left mask constant should be folded for {architecture:?}"
         );
         assert!(
-            !immediate.is_folded_constant(&function.blocks[0].instructions[1]),
+            !immediate.is_folded_constant(function_slab.rows(0).at(1)),
             "right logical-immediate-only constant must stay materialized for {architecture:?}"
         );
         let folded = immediate

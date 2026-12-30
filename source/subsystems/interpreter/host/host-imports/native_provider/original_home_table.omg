@@ -1,5 +1,6 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // The original-home table maps (namespace, allocation) to a home index.
-// Retain the active rows and slots described by the header across calls.
 // Mirrors original_homes.rs. entry_index.omg owns slot growth and placement.
 
 use native_provider/entry_index.omg;
@@ -16,18 +17,17 @@ public data OriginalHomeLookup [copy] {
 }
 
 public machine lookup(
-    header: |entry_index|::Header,
+    header: @|entry_index|::Index,
     entries: @[OriginalHomeEntry],
-    slots: @[u32],
     namespace_id: u64,
     allocation_id: u64
 ) -> OriginalHomeLookup
     reaches none
 {
-    let outcome: OriginalHomeLookup = match header.entry_count <= entries.length {
+    let outcome: OriginalHomeLookup = match header.entry_count <= entries.length && header.entry_count <= header.slots.length / 2u64 {
         false -> OriginalHomeLookup { found: false, home_index: 0u64 },
         true -> {
-            let row: u64 = find_row(@entries[0u64..header.entry_count], slots, header.slot_count, namespace_id, allocation_id);
+            let row: u64 = find_row(@entries[0u64..header.entry_count], |dynamic_buffer|::as_slice::<u64>(@header.slots), namespace_id, allocation_id);
             match row < header.entry_count {
                 true -> OriginalHomeLookup { found: true, home_index: entries[row].home_index },
                 false -> OriginalHomeLookup { found: false, home_index: 0u64 }
@@ -38,20 +38,19 @@ public machine lookup(
 }
 
 public machine insert(
-    header: @mutable |entry_index|::Header,
+    header: @mutable |entry_index|::Index,
     entries: @mutable [OriginalHomeEntry],
-    slots: @mutable [u32],
     namespace_id: u64,
     allocation_id: u64,
     home_index: u64
 ) -> bool8
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = header.entry_count;
-    let outcome: bool8 = match count <= entries.length {
+    let outcome: bool8 = match count <= entries.length && count <= header.slots.length / 2u64 {
         false -> false,
         true -> {
-            let row: u64 = find_row(@entries[0u64..count], @slots[..], header.slot_count, namespace_id, allocation_id);
+            let row: u64 = find_row(@entries[0u64..count], |dynamic_buffer|::as_slice::<u64>(@header.slots), namespace_id, allocation_id);
             match row < count {
                 true -> {
                     entries[row].home_index = home_index;
@@ -61,16 +60,30 @@ public machine insert(
                     match count < entries.length {
                         false -> false,
                         true -> {
-                            entries[count] = OriginalHomeEntry {
-                                namespace_id: namespace_id,
-                                allocation_id: allocation_id,
-                                home_index: home_index
-                            };
-                            let next_count: u64 = count + 1u64;
-                            let active_slots: u64 = index_append(@entries[0u64..next_count], slots, header.slot_count);
-                            header.entry_count = next_count;
-                            header.slot_count = active_slots;
-                            true
+                            let width: u64 = header.slots.length;
+                            match |entry_index|::prepare_append(header) {
+                                false -> false,
+                                true -> {
+                                    entries[count] = OriginalHomeEntry {
+                                        namespace_id: namespace_id,
+                                        allocation_id: allocation_id,
+                                        home_index: home_index
+                                    };
+                                    let next_count: u64 = count + 1u64;
+                                    let first: u64 = match width == header.slots.length {
+                                        true -> count,
+                                        false -> 0u64
+                                    };
+                                    let slots: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable header.slots);
+                                    match next_count <= slots.length && index_rows(@entries[..next_count], slots, first) {
+                                        false -> false,
+                                        true -> {
+                                            header.entry_count = next_count;
+                                            true
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
             }
@@ -91,30 +104,29 @@ machine root_hash(
 
 machine find_row(
     entries: @[OriginalHomeEntry],
-    slots: @[u32],
-    slot_count: u64,
+    slots: @[u64],
     namespace_id: u64,
     allocation_id: u64
 ) -> u64
     reaches none
 {
-    let width: u64 = |entry_index|::lookup_width(slot_count, slots.length);
-    let start: u64 = match width == 0u64 {
-        true -> 0u64,
-        false -> root_hash(namespace_id, allocation_id)
+    let outcome: u64 = match slots.length > 0u64 {
+        false -> entries.length,
+        true -> probe(entries, slots, namespace_id, allocation_id, root_hash(namespace_id, allocation_id), entries.length)
     };
-    probe(entries, @slots[0u64..width], namespace_id, allocation_id, start, entries.length)
+    outcome
 }
 
 machine probe(
     entries: @[OriginalHomeEntry],
-    slots: @[u32],
+    slots: @[u64],
     namespace_id: u64,
     allocation_id: u64,
     cursor: u64,
     remaining: u64
 ) -> u64
     reaches none
+    requires slots.length > 0u64
     terminates by remaining
 {
     let row: u64 = |entry_index|::candidate_row(slots, cursor, entries.length);
@@ -131,39 +143,23 @@ machine probe(
     outcome
 }
 
-machine index_append(
-    entries: @[OriginalHomeEntry],
-    slots: @mutable [u32],
-    slot_count: u64
-) -> u64
-    requires entries.length > 0u64
-    reaches none
-{
-    let plan: |entry_index|::AppendPlan = |entry_index|::prepare_append(entries.length, slot_count, slots);
-    transition plan.slot_count > 0u64 && entries.length <= |entry_index|::U32_ROW_INDEX_BOUND {
-        false -> 0u64,
-        true -> index_rows(entries, @mutable slots[0u64..plan.slot_count], plan.first_row)
-    }
-}
-
 machine index_rows(
     entries: @[OriginalHomeEntry],
-    slots: @mutable [u32],
+    slots: @mutable [u64],
     row: u64
-) -> u64
-    requires entries.length <= |entry_index|::U32_ROW_INDEX_BOUND
-    requires slots.length > 0u64
+) -> bool8
+    requires entries.length <= slots.length
     requires row <= entries.length
     reaches none
     terminates by entries.length - row
 {
-    let outcome: u64 = match row == entries.length {
-        true -> slots.length,
+    let outcome: bool8 = match row == entries.length {
+        true -> true,
         false -> {
             let entry: OriginalHomeEntry = entries[row];
             let hash: u64 = root_hash(entry.namespace_id, entry.allocation_id);
             match |entry_index|::place_row(slots, row, hash) {
-                false -> 0u64,
+                false -> false,
                 true -> index_rows(entries, slots, row + 1u64)
             }
         }

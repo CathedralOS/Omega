@@ -588,6 +588,7 @@ impl SourceHost<'_, '_> {
                 && self.find_settled_by_source(&child).is_none()
                 && self.deferred.find_by_source(&child).is_none()
             {
+                self.prepare_local_wave(&child, &declared, &stage);
                 let registration = SettledRegistration {
                     network: backing.network.clone(),
                     granted_programs: backing.programs.clone(),
@@ -699,6 +700,9 @@ impl SourceHost<'_, '_> {
         {
             let handoff_targets: Vec<(DependencyPurpose, target::TargetProfile)> = match purpose {
                 DependencyPurpose::Build => vec![(DependencyPurpose::Build, self.profile)],
+                // Review can reuse the settled Build. Live Products form their
+                // handoffs once, with the final joined inputs, in handoff_waves.
+                DependencyPurpose::Product if self.keep_live_bundled_builds => Vec::new(),
                 DependencyPurpose::Product => {
                     if self.target_profiles.is_empty() {
                         vec![(DependencyPurpose::Product, self.profile)]
@@ -1313,11 +1317,7 @@ impl DependencyProducts {
             supplier: None,
         });
         let key = (package, purpose, deployment.target_name());
-        if self
-            .completed_index
-            .last()
-            .is_none_or(|(last_key, _)| *last_key < key)
-        {
+        if !matches!(self.completed_index.last(), Some((last_key, _)) if *last_key >= key) {
             self.completed_index.push((key, completed_dependency_index));
         } else {
             match super::search_sorted_by(&self.completed_index, |(existing_key, _)| {
@@ -1419,9 +1419,7 @@ impl HandoffSources<'_> {
                 .iter()
                 .any(|request| {
                     request.composition == Some(CompositionMode::Independent)
-                        && request.target.is_none_or(|selected| {
-                            selected.canonical_name() == target.target_name()
-                        })
+                        && !matches!(request.target, Some(selected) if selected.canonical_name() != target.target_name())
                 })
         };
         let independent = requests_independent(root) || {

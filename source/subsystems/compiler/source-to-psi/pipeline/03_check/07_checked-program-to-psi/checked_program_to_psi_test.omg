@@ -47,6 +47,8 @@ use production/machines/call_arguments.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as boundary_exec;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_codec}/publication/arena_types.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as sem_prefix;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use production/root_bindings.omg as roots;
@@ -5637,4 +5639,303 @@ public machine test_stage07_place_field_bound_rebind_and_numeric_primitive_disch
         };
         same
     }
+}
+
+machine s07_seed_two_machine_module(
+    arena: @mutable |publisher|::CanonicalPublishArena
+)
+    crashes? Trap
+{
+    let next_input_state: |pub_arena|::InputScalarState = seed_workspace(arena);
+    arena.input.state = next_input_state;
+
+    machine seed_workspace(
+        arena: @mutable |publisher|::CanonicalPublishArena
+    ) -> |pub_arena|::InputScalarState
+        crashes? Trap
+    {
+        mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(arena);
+        |codec|::reset_publish_input(@mutable ws.input);
+        |publisher|::require_test_input(@ws.input);
+        let rec_name: u64 = |codec|::push_name_bytes(@mutable ws.input, "root::Cell");
+        let field_name: u64 = |codec|::push_name_bytes(@mutable ws.input, "raw");
+        let m1_name: u64 = |codec|::push_name_bytes(@mutable ws.input, "root::m1");
+        let m2_name: u64 = |codec|::push_name_bytes(@mutable ws.input, "root::m2");
+        let pkg_key: [u8; 32] = [
+            17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8,
+            17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 17u8
+        ];
+        let machine_promises: |codec|::ScalarPromises = |codec|::ScalarPromises { termination: true, crash_mask: 0u8, .. };
+        ws.input.structural_fields[0] = |codec|::PublishedStructuralField {
+            id: 1u64,
+            name_start: field_name,
+            name_len: 3u64,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            field_type: |sfield|::FieldType::Scalar {
+                value: |arena_types|::ScalarTypeWire { tag: 2u8, sub_tag: 2u8, width_bits: 64u16, .. }
+            },
+            ..
+        };
+        ws.input.structural_field_count = 1u64;
+        ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+            id: 1u64,
+            name_start: rec_name,
+            name_len: 10u64,
+            shape_tag: |stype|::TAG_RECORD_PACKED,
+            multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+            first_field: 0u64,
+            field_count: 1u64,
+            ..
+        };
+        ws.input.structural_type_count = 1u64;
+        require_ok(|codec|::push_layout_observation(@mutable ws.input, 1u64, |codec|::LAYOUT_MEASUREMENT_SIZE) == 1u64);
+        require_ok(|codec|::push_layout_observation(@mutable ws.input, 1u64, |codec|::LAYOUT_MEASUREMENT_ALIGNMENT) == 2u64);
+
+        // Machine 1 (Wave 0): reads LayoutObservation 1 and returns u64.
+        require_ok(|codec|::push_read_scalar_application(@mutable ws.input, 1u64, 1u64, 1u64));
+        ws.input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+            id: 1u64,
+            first_op: 0u64,
+            op_count: 1u64,
+            exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+            ..
+        };
+        ws.input.blocks.count = 1u64;
+        ws.input.entry = |sem_prefix|::CallableEntry::Machine { id: 1u64 };
+        ws.input.machines[0] = |codec|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: machine_promises,
+            id: 1u64,
+            name_start: m1_name,
+            name_len: 8u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            ..
+        };
+        ws.input.machines[1] = |codec|::PublishedMachineSpec {
+            package_key: pkg_key,
+            promises: machine_promises,
+            id: 2u64,
+            name_start: m2_name,
+            name_len: 8u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            ..
+        };
+        ws.input.machine_count = 2u64;
+        |pub_arena|::capture_input_state(@ws.input)
+    }
+}
+
+machine s07_run_wave_flush(
+    arena: @mutable |publisher|::CanonicalPublishArena,
+    start_id: u64,
+    end_id: u64,
+    force_mid_stream_overflow: bool8
+) -> bool8
+    crashes? Trap
+{
+    mutable next_input: |pub_arena|::InputScalarState;
+    mutable next_scratch: |pub_arena|::ScratchScalarState;
+    let ok: bool8 = flush_workspace(arena, start_id, end_id, force_mid_stream_overflow, @mutable next_input, @mutable next_scratch);
+    arena.input.state = next_input;
+    arena.scratch.state = next_scratch;
+    ok
+
+    machine flush_workspace(
+        arena: @mutable |publisher|::CanonicalPublishArena,
+        start_id: u64,
+        end_id: u64,
+        force_mid_stream_overflow: bool8,
+        out_input: @mutable |pub_arena|::InputScalarState,
+        out_scratch: @mutable |pub_arena|::ScratchScalarState
+    ) -> bool8
+        crashes? Trap
+    {
+        mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(arena);
+        |publisher|::require_test_input(@ws.input);
+        match start_id == 1u64 {
+            true -> {
+                ws.input.op_count = 0u64;
+                ws.input.struct_op_count = 0u64;
+                ws.input.blocks.count = 0u64;
+                require_ok(|codec|::push_read_scalar_application(@mutable ws.input, 1u64, 1u64, 2u64));
+                ws.input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+                    id: 1u64,
+                    first_op: 0u64,
+                    op_count: 1u64,
+                    exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+                    ..
+                };
+                ws.input.blocks.count = 1u64;
+            },
+            false -> {}
+        };
+        let ok: bool8 = match force_mid_stream_overflow {
+            true -> {
+                require_ok(ws.scratch.columns.header_starts.length >= 1u64);
+                let behavior_len: u64 = ws.scratch.columns.header_starts[0];
+                let limit: u64 = ws.scratch.columns.used +| behavior_len +| 1u64;
+                require_ok(limit <= 1024u64 && limit < ws.scratch.columns.records.length);
+                mutable short_records: [u8; 1024];
+                ws.scratch.columns.records = @mutable short_records[..limit];
+                |codec|::flush_wave(@mutable ws.input, @mutable ws.scratch, start_id, end_id)
+            },
+            false -> |codec|::flush_wave(@mutable ws.input, @mutable ws.scratch, start_id, end_id)
+        };
+        $out_input = |pub_arena|::capture_input_state(@ws.input);
+        $out_scratch = |pub_arena|::capture_scratch_state(@ws.scratch);
+        ok
+    }
+}
+
+public machine test_s07_column_stream_rollback_twins()
+    satisfies Stage07WriteCapacityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            s07_seed_two_machine_module(@mutable arena);
+
+            // Wave 0 flush succeeds
+            require_ok(s07_run_wave_flush(@mutable arena, 0u64, 1u64, false));
+            require_ok(arena.input.state.retired_machines == 1u64 && arena.scratch.state.columns_retired == 1u64);
+            let saved_input_state: |pub_arena|::InputScalarState = arena.input.state;
+            let saved_scratch_state: |pub_arena|::ScratchScalarState = arena.scratch.state;
+
+            // Checkpoint mid-stream ColumnStream before Wave 1
+            require_ok(|pub_arena|::snapshot_column_stream(@mutable arena.scratch));
+
+            // Mid-stream overflow in append_children poisons column_stream[0].failed = true
+            require_ok(!s07_run_wave_flush(@mutable arena, 1u64, 2u64, true));
+
+            // Fail-closed negative twin: snapshotting a poisoned stream must fail closed
+            require_ok(!|pub_arena|::snapshot_column_stream(@mutable arena.scratch));
+
+            // Retry WITHOUT restore_column_stream stays poisoned even at full capacity
+            arena.input.state = saved_input_state;
+            arena.input.state.exhausted = false;
+            arena.scratch.state = saved_scratch_state;
+            require_ok(!s07_run_wave_flush(@mutable arena, 1u64, 2u64, false));
+
+            // Positive twin: restore scalars + ColumnStream checkpoint -> Wave 1 retry succeeds cleanly
+            arena.input.state = saved_input_state;
+            arena.input.state.exhausted = false;
+            arena.scratch.state = saved_scratch_state;
+            require_ok(|pub_arena|::restore_column_stream(@mutable arena.scratch));
+            require_ok(s07_run_wave_flush(@mutable arena, 1u64, 2u64, false));
+            require_ok(arena.input.state.retired_machines == 2u64 && arena.scratch.state.columns_retired == 2u64);
+
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+public machine test_s07_retained_product_scalar_applications_arena_twin()
+    satisfies Stage07WriteCapacityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            s07_seed_two_machine_module(@mutable arena);
+            require_ok(s07_run_wave_flush(@mutable arena, 0u64, 1u64, false));
+            require_ok(s07_run_wave_flush(@mutable arena, 1u64, 2u64, false));
+
+            match |publisher|::create_arena() {
+                |publisher|::CreateArenaOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |publisher|::CreateArenaOutcome::Ok { arena as target_created } -> {
+                    mutable target_arena: |publisher|::CanonicalPublishArena = move target_created;
+                    require_ok(|pub_arena|::ensure_target_for_retained_product(
+                        @arena.input,
+                        @arena.scratch,
+                        @mutable target_arena.input,
+                        @mutable target_arena.scratch,
+                        @mutable target_arena.aux
+                    ));
+                    verify_retained_copy(@arena, @mutable target_arena);
+                    |publisher|::release_arena(move target_arena);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+
+    machine verify_retained_copy(
+        source: @|publisher|::CanonicalPublishArena,
+        target: @mutable |publisher|::CanonicalPublishArena
+    )
+        crashes? Trap
+    {
+        mutable target_ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(target);
+        mutable apps_scratch: [u32; 8];
+        require_ok(|pub_arena|::bind_retained_product_from_arena(
+            @source.input,
+            @source.scratch,
+            @source.aux,
+            1u64,
+            @mutable target_ws.input,
+            @mutable target_ws.scratch,
+            @mutable apps_scratch[..]
+        ));
+        require_ok(target_ws.input.scalar_application_count == 2u64 && target_ws.input.scalar_applications.length >= 2u64);
+        require_ok(target_ws.input.scalar_applications[0].subject_id == 1u64 && target_ws.input.scalar_applications[0].measurement == |codec|::LAYOUT_MEASUREMENT_SIZE);
+        require_ok(target_ws.input.scalar_applications[1].subject_id == 1u64 && target_ws.input.scalar_applications[1].measurement == |codec|::LAYOUT_MEASUREMENT_ALIGNMENT);
+    }
+}
+
+public machine test_s07_streamed_two_machine_layout_observation_seal_twin()
+    satisfies Stage07WriteCapacityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            s07_seed_two_machine_module(@mutable arena);
+            require_ok(s07_run_wave_flush(@mutable arena, 0u64, 1u64, false));
+            require_ok(s07_run_wave_flush(@mutable arena, 1u64, 2u64, false));
+            match |dynamic_buffer|::allocate_zeroed::<u8>(262144u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as out_owned } -> {
+                    mutable out_buf: |dynamic_buffer|::DynamicBuffer<u8> = move out_owned;
+                    let res: |codec|::CanonicalPublishResult = |publisher|::publish_arena_v4(
+                        @mutable arena,
+                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable out_buf)
+                    );
+                    require_ok(res.ok && res.written > 35u64 && res.written <= out_buf.length);
+                    let bytes_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@out_buf);
+                    require_ok(res.written <= bytes_view.length);
+                    require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@bytes_view[..res.written]) == 2u64);
+                    |dynamic_buffer|::release::<u8>(move out_buf);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
 }

@@ -261,6 +261,11 @@ impl LegalizedSlab {
             .expect("missing legalized function header")
     }
 
+    pub fn header_mut(&mut self) -> &mut LegalizedScalarFunction {
+        self.header
+            .as_mut()
+            .expect("missing legalized function header")
+    }
     pub fn with_capacity(blocks: usize, operations: usize) -> Self {
         Self {
             ops: Vec::with_capacity(operations),
@@ -282,70 +287,8 @@ impl LegalizedSlab {
             self.block_ranges.last().map_or(0, |range| range.end),
             offset(self.ops.len())
         );
-        assert!(
-            header
-                .blocks
-                .iter()
-                .all(|block| block.instructions.is_empty())
-        );
         self.header = Some(header);
         self
-    }
-
-    pub fn from_function(function: &LegalizedScalarFunction) -> Self {
-        Self::take_function(function.clone())
-    }
-
-    /// Transfer a finished worker body without duplicating structural payloads.
-    pub fn take_function(mut function: LegalizedScalarFunction) -> Self {
-        let count = function
-            .blocks
-            .iter()
-            .map(|block| block.instructions.len())
-            .sum();
-        let mut slab = Self::with_capacity(function.blocks.len(), count);
-        for block in &mut function.blocks {
-            for instruction in std::mem::take(&mut block.instructions) {
-                slab.push_owned(instruction);
-            }
-            slab.finish_block();
-        }
-        slab.finish(function)
-    }
-
-    /// Restore the existing stage interface once, in canonical block order.
-    pub fn into_function(mut self) -> LegalizedScalarFunction {
-        let mut function = self
-            .header
-            .take()
-            .expect("missing legalized function header");
-        assert_eq!(function.blocks.len(), self.block_ranges.len());
-        let mut structural = std::mem::take(&mut self.cold_structural)
-            .into_iter()
-            .enumerate();
-        // Share one empty work/ownership slice per function instead of allocating
-        // two empty `Arc` headers on the heap for every single legalized operation.
-        let empty_work: Arc<[WorkSettlement]> = Arc::from([]);
-        let empty_ownership: Arc<[OwnershipEvent]> = Arc::from([]);
-        for (block, range) in function.blocks.iter_mut().zip(&self.block_ranges) {
-            let count = (range.end - range.start) as usize;
-            let mut instructions = Vec::with_capacity(count);
-            for index in range.start..range.end {
-                instructions.push(self.view(index as usize).decode_with_empty(
-                    &empty_work,
-                    &empty_ownership,
-                    |expected| {
-                        let (actual, kind) =
-                            structural.next().expect("missing structural operation");
-                        assert_eq!(actual, expected);
-                        kind
-                    },
-                ));
-            }
-            block.instructions = instructions;
-        }
-        assert_eq!(structural.len(), 0);
-        function
     }
 
     pub fn push(&mut self, instruction: &LegalizedScalarInstruction) {
@@ -673,44 +616,30 @@ impl LegalizedOpView<'_> {
 
 /// Random access to a block without allocating instruction storage.
 #[derive(Clone, Copy)]
-pub enum NativeRows<'a> {
-    Source(&'a [LegalizedScalarInstruction]),
-    Slab(&'a LegalizedSlab, &'a [LegalizedOp32]),
-}
-
+pub struct NativeRows<'a>(pub(crate) &'a LegalizedSlab, pub(crate) &'a [LegalizedOp32]);
 impl<'a> NativeRows<'a> {
     pub fn len(self) -> usize {
-        match self {
-            Self::Source(rows) => rows.len(),
-            Self::Slab(_, rows) => rows.len(),
-        }
+        self.1.len()
     }
     pub fn is_empty(self) -> bool {
         self.len() == 0
     }
     pub fn slice(self, range: std::ops::Range<usize>) -> Self {
-        match self {
-            Self::Source(rows) => Self::Source(&rows[range]),
-            Self::Slab(slab, rows) => Self::Slab(slab, &rows[range]),
-        }
+        Self(self.0, &self.1[range])
     }
     pub fn at(self, index: usize) -> NativeRow<'a> {
-        match self {
-            Self::Source(rows) => NativeRow::from(&rows[index]),
-            Self::Slab(slab, rows) => {
-                let row = &rows[index];
-                let meta = slab.op_meta(row);
-                NativeRow {
-                    operation: meta.operation,
-                    result: meta.definition_site,
-                    effect: meta.effect,
-                    work: &slab.work_pool
-                        [meta.work_range.start as usize..meta.work_range.end as usize],
-                    ownership: &slab.ownership_pool
-                        [meta.ownership_range.start as usize..meta.ownership_range.end as usize],
-                    input: Input::Slab(slab, row),
-                }
-            }
+        let Self(slab, rows) = self;
+        let row = &rows[index];
+        let meta = slab.op_meta(row);
+        NativeRow {
+            operation: meta.operation,
+            result: meta.definition_site,
+            effect: meta.effect,
+            work: &slab.work_pool[meta.work_range.start as usize..meta.work_range.end as usize],
+            ownership: &slab.ownership_pool
+                [meta.ownership_range.start as usize..meta.ownership_range.end as usize],
+            slab,
+            row,
         }
     }
     pub fn iter(self) -> impl DoubleEndedIterator<Item = NativeRow<'a>> + ExactSizeIterator {
@@ -719,32 +648,14 @@ impl<'a> NativeRows<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Input<'a> {
-    Source(&'a LegalizedScalarInstruction),
-    Slab(&'a LegalizedSlab, &'a LegalizedOp32),
-}
-
-#[derive(Clone, Copy)]
 pub struct NativeRow<'a> {
-    input: Input<'a>,
+    slab: &'a LegalizedSlab,
+    row: &'a LegalizedOp32,
     pub operation: OperationId,
     pub result: Option<LegalizedValueDefinition>,
     pub effect: EffectLink,
     pub work: &'a [WorkSettlement],
     pub ownership: &'a [OwnershipEvent],
-}
-
-impl<'a> From<&'a LegalizedScalarInstruction> for NativeRow<'a> {
-    fn from(row: &'a LegalizedScalarInstruction) -> Self {
-        Self {
-            input: Input::Source(row),
-            operation: row.operation,
-            result: row.result,
-            effect: row.effect,
-            work: &row.work,
-            ownership: &row.ownership,
-        }
-    }
 }
 
 impl<'a> From<&NativeRow<'a>> for NativeRow<'a> {
@@ -760,93 +671,61 @@ pub struct EmissionScratch {
 }
 impl<'a> NativeRow<'a> {
     pub fn call(self) -> Option<&'a LegalizedScalarCall> {
-        match self.input {
-            Input::Source(row) => {
-                if let Kind::Call(call) = &row.kind {
-                    Some(call)
-                } else {
-                    None
-                }
-            }
-            Input::Slab(slab, row) => slab.call(row),
-        }
+        self.slab.call(self.row)
     }
-    pub fn instruction(
-        self,
-        scratch: &EmissionScratch,
-    ) -> std::borrow::Cow<'a, LegalizedScalarInstruction> {
-        match self.input {
-            Input::Source(row) => std::borrow::Cow::Borrowed(row),
-            Input::Slab(slab, row) => {
-                std::borrow::Cow::Owned(slab.view(row.cold_meta_idx as usize).decode_with_empty(
-                    &scratch.work,
-                    &scratch.ownership,
-                    |index| slab.cold_structural[index].clone(),
-                ))
-            }
-        }
+    pub fn instruction(self, scratch: &EmissionScratch) -> LegalizedScalarInstruction {
+        let Self { slab, row, .. } = self;
+        slab.view(row.cold_meta_idx as usize).decode_with_empty(
+            &scratch.work,
+            &scratch.ownership,
+            |index| slab.cold_structural[index].clone(),
+        )
     }
     pub fn structural_result(self) -> Option<&'a terminal_psi::StructuralOperationResult> {
-        match self.input {
-            Input::Source(row) => row.kind.get_structural_result(),
-            Input::Slab(slab, row) if row.op_tag == Tag::Call as u16 => {
-                slab.call(row)?.structural_result.as_ref()
-            }
-            Input::Slab(slab, row) if row.op_tag == Tag::NormalizedForeignCall as u16 => slab
-                .cold_foreign_calls[row.payload_or_imm as usize]
+        let Self { slab, row, .. } = self;
+        if let Some(call) = slab.call(row) {
+            return call.structural_result.as_ref();
+        }
+        if row.op_tag == Tag::NormalizedForeignCall as u16 {
+            return slab.cold_foreign_calls[row.payload_or_imm as usize]
                 .result
                 .structural_home()?
                 .operation_result()
-                .map(|(_, result)| result),
-            Input::Slab(slab, row) => slab.structural(row)?.get_structural_result(),
+                .map(|(_, result)| result);
         }
+        self.structural()?.get_structural_result()
     }
-
     pub fn constant(self) -> Option<IntegerValue> {
-        match self.input {
-            Input::Source(row) => {
-                if let Kind::Constant(value) = row.kind {
-                    Some(value)
-                } else {
-                    None
-                }
-            }
-            Input::Slab(slab, row) => slab.constant(row),
-        }
+        self.slab.constant(self.row)
     }
-
     pub fn structural(self) -> Option<&'a Kind> {
-        match self.input {
-            Input::Source(row) => {
-                (tag(&row.kind) as u16 >= Tag::BoundarySettlement as u16).then_some(&row.kind)
-            }
-            Input::Slab(slab, row) => slab.structural(row),
-        }
+        self.slab.structural(self.row)
     }
     pub fn kind(self) -> std::borrow::Cow<'a, Kind> {
         use std::borrow::Cow;
-        match self.input {
-            Input::Source(row) => Cow::Borrowed(&row.kind),
-            Input::Slab(slab, row) => match slab.structural(row) {
-                Some(kind) => Cow::Borrowed(kind),
-                None => Cow::Owned(
-                    slab.view(row.cold_meta_idx as usize)
-                        .decode_kind(|_| unreachable!("structural kind already borrowed")),
-                ),
-            },
+        let Self { slab, row, .. } = self;
+        match slab.structural(row) {
+            Some(kind) => Cow::Borrowed(kind),
+            None => Cow::Owned(
+                slab.view(row.cold_meta_idx as usize)
+                    .decode_kind(|_| unreachable!("structural kind already borrowed")),
+            ),
         }
     }
-    pub fn visit_scalar_operands(self, mut visit: impl FnMut(ValueId)) {
-        match self.input {
-            Input::Source(row) => row.visit_scalar_operands(visit),
-            Input::Slab(slab, row) => slab.op_args(row).iter().copied().for_each(&mut visit),
-        }
+    pub fn visit_scalar_operands(self, visit: impl FnMut(ValueId)) {
+        self.slab.op_args(self.row).iter().copied().for_each(visit)
     }
     pub fn references_value(self, value: ValueId) -> bool {
-        match self.input {
-            Input::Source(row) => row.references_value(value),
-            Input::Slab(slab, row) => slab.op_args(row).contains(&value),
-        }
+        self.slab.op_args(self.row).contains(&value)
+    }
+}
+
+impl LegalizedSlab {
+    pub fn rows(&self, block: usize) -> NativeRows<'_> {
+        NativeRows(self, self.block_ops(block))
+    }
+    pub fn instructions(&self) -> impl Iterator<Item = NativeRow<'_>> {
+        NativeRows(self, &self.ops).iter()
     }
 }
 
@@ -854,44 +733,39 @@ impl<'a> NativeRow<'a> {
 mod tests {
     use super::*;
     #[test]
-    fn function_round_trip_preserves_calls_and_contracts() {
-        for plan in [
-            crate::tests::call_aware_plan(),
-            crate::tests::scalar_call_unit_plan(),
+    fn slab_rows_preserve_calls_and_contracts() {
+        for function in [
+            crate::tests::call_aware_fixture(),
+            crate::tests::scalar_call_unit_fixture(),
         ] {
-            for function in plan.scalar_functions {
-                let slab = LegalizedSlab::from_function(&function);
-                for (index, block) in function.blocks.iter().enumerate() {
-                    let rows = slab.block_ops(index);
-                    assert_eq!(slab.checked_header(), Some(slab.header()));
-                    for (view, original) in NativeRows::Slab(&slab, rows)
-                        .iter()
-                        .zip(&block.instructions)
-                    {
-                        assert_eq!(
-                            view.structural_result(),
-                            original.kind.get_structural_result()
-                        );
-                        assert_eq!(view.kind().as_ref(), &original.kind);
-                        assert_eq!(view.work, original.work.as_ref());
-                        assert_eq!(view.ownership, original.ownership.as_ref());
-                    }
-                    assert_eq!(rows.len(), block.instructions.len());
-                    for (row, original) in rows.iter().zip(&block.instructions) {
-                        let call = if let Kind::Call(call) = &original.kind {
-                            Some(call.as_ref())
-                        } else {
-                            None
-                        };
-                        assert_eq!(slab.call(row), call);
-                        assert_eq!(
-                            slab.view(row.cold_meta_idx as usize).materialize(),
-                            *original
-                        );
-                    }
+            let slab = crate::tests::fixture_slab(function.clone());
+            for (index, block) in function.blocks.iter().enumerate() {
+                let rows = slab.block_ops(index);
+                assert_eq!(slab.checked_header(), Some(slab.header()));
+                for (view, original) in slab.rows(index).iter().zip(&block.instructions) {
+                    assert_eq!(
+                        view.structural_result(),
+                        original.kind.get_structural_result()
+                    );
+                    assert_eq!(view.kind().as_ref(), &original.kind);
+                    assert_eq!(view.work, original.work.as_ref());
+                    assert_eq!(view.ownership, original.ownership.as_ref());
                 }
-                assert_eq!(slab.into_function(), function);
+                assert_eq!(rows.len(), block.instructions.len());
+                for (row, original) in rows.iter().zip(&block.instructions) {
+                    let call = if let Kind::Call(call) = &original.kind {
+                        Some(call.as_ref())
+                    } else {
+                        None
+                    };
+                    assert_eq!(slab.call(row), call);
+                    assert_eq!(
+                        slab.view(row.cold_meta_idx as usize).materialize(),
+                        *original
+                    );
+                }
             }
+            assert_eq!(slab.header().call_plan, function.call_plan);
         }
     }
 

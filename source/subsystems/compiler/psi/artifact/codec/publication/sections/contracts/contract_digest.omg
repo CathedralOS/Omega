@@ -1,4 +1,3 @@
-use {psi_types_portable_propositions}/integer_comparisons.omg as comparison;
 use integer_evidence.omg as evidence;
 use publication/sections/contracts/side_table_contract.omg as side_table;
 use {wire}/codec_bytes.omg as cbytes;
@@ -204,54 +203,29 @@ machine compute_contract_digest(
     outcome
 }
 
-machine operand(
-    id: u64,
-    literal: i128
-) -> |comparison|::IntegerTerm {
-    transition id == 0 {
-        true -> |comparison|::IntegerTerm::Literal { value: literal },
-        false -> |comparison|::IntegerTerm::Value { id: id }
+// Use the same typed proposition bytes as the signature writer. This keeps
+// integer carriers, Boolean widths and mathematical literals identical to
+// clauses supplied as framed propositions.
+machine commit_scalar_clause(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @|canon|::CanonicalPublishScratch,
+    outer: @mutable |digest|::DomainDigestEncoder,
+    clause: |evidence|::ScalarContractProp
+) -> bool8 {
+    mutable payload: |evidence|::Payload;
+    payload.cursor = |cbytes|::WriteResult { ok: true, next_pos: 0u64 };
+    let encoded: bool8 = |evidence|::encode_scalar_contract_prop(@mutable payload, clause);
+    let length: u64 = payload.cursor.next_pos;
+    transition encoded && length > 0u64 && length <= payload.bytes.length {
+        true -> commit_framed_proposition(input, scratch, outer, @payload.bytes[..length]),
+        false -> false
     }
 }
 
-machine commit_single_contract_clause(
-    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
-    raw_prop: |evidence|::ScalarContractProp
-) -> bool8 {
-    let prop: |evidence|::ScalarContractProp = |evidence|::canonical_contract_prop(raw_prop);
-    let relation: |comparison|::Relation = match {
-        prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL -> |comparison|::Relation::Equal,
-        prop.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN -> |comparison|::Relation::LessThan,
-        _ -> |comparison|::Relation::LessOrEqual
-    };
-    let clause: |comparison|::Comparison = |comparison|::Comparison {
-        width: prop.carrier.width,
-        signed: prop.carrier.signed,
-        relation: relation,
-        left: operand(prop.left_value_id, prop.left_literal),
-        right: operand(prop.right_value_id, prop.right_literal)
-    };
-    (|scalar|::is_boolean(prop.carrier) && prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL && prop.left_value_id != 0u64 && prop.right_value_id == 0u64
-        && (prop.right_literal == 0i128 || prop.right_literal == 1i128) && commit_boolean_equality_clause(
-        domain_digest_encoder,
-        prop.left_value_id,
-        prop.right_literal == 1i128
-    )) || (prop.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.left_literal > 0i128 && prop.left_literal <= (18446744073709551615u64 as i128)
-        && prop.right_literal >= 0i128 && prop.right_literal <= (18446744073709551615u64 as i128) && |comparison|::hash_embedded_sum_for_commitment(
-        domain_digest_encoder,
-        prop.carrier.width,
-        prop.carrier.signed,
-        prop.left_value_id,
-        prop.right_value_id,
-        prop.left_literal as u64,
-        prop.right_literal as u64
-    )) || ((prop.relation_tag == |evidence|::SCALAR_PROP_EQUAL || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN || prop.relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL)
-        && |comparison|::hash_proposition_for_commitment(domain_digest_encoder, clause))
-}
-
-machine commit_clauses(
-    domain_digest_encoder: @mutable |digest|::DomainDigestEncoder,
-    props: @[|evidence|::ScalarContractProp],
+machine commit_guarantees(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @|canon|::CanonicalPublishScratch,
+    outer: @mutable |digest|::DomainDigestEncoder,
     first: u64,
     count: u64
 ) -> bool8
@@ -259,18 +233,18 @@ machine commit_clauses(
 {
     let outcome: bool8 = match {
         count == 0 -> true,
-        first >= props.length -> false,
+        input.contract_ensure_count > input.contract_ensures.length || first >= input.contract_ensure_count -> false,
         _ ->
-            match commit_single_contract_clause(domain_digest_encoder, props[first]) {
+            match commit_scalar_clause(input, scratch, outer, input.contract_ensures[first]) {
                 false -> false,
-                true -> commit_clauses(domain_digest_encoder, props, first + 1, count - 1)
+                true -> commit_guarantees(input, scratch, outer, first + 1, count - 1)
             }
     };
     outcome
 }
 
 // Match declaration_contract_commitment in the Rust declaration producer.
-// The scalar profile has relevant runtime formals, optional unconditional
+// The scalar profile has relevant runtime formals, optional guarded
 // Trap/Abort crash routes, service rows and scalar requirements and guarantees.
 // Commit the same interned identities used in the declaration.
 machine scalar_contract_digest(
@@ -315,12 +289,7 @@ machine scalar_contract_digest(
     // strictly ascending canonical wire order, each committed via its
     // portable proposition digest) and guarantees.
     let requires_ok: bool8 = typed && commit_merged_requires(input, scratch, spec, @mutable enc);
-    let ensures_ok: bool8 = requires_ok && commit_clauses(
-        @mutable enc,
-        @input.contract_ensures[..],
-        spec.first_contract_ensure as u64,
-        spec.contract_ensure_count as u64
-    );
+    let ensures_ok: bool8 = requires_ok && commit_guarantees(input, scratch, @mutable enc, spec.first_contract_ensure as u64, spec.contract_ensure_count as u64);
     let crash_routes_ok: bool8 = ensures_ok && commit_crash_routes(@mutable enc, promises.crash_mask, spec.trap_guard, spec.abort_guard);
     let outcome: [u8; 32] = match crash_routes_ok {
         true -> {
@@ -558,25 +527,6 @@ machine commit_identity(
     outcome
 }
 
-machine commit_boolean_equality_clause(
-    outer: @mutable |digest|::DomainDigestEncoder,
-    value_id: u64,
-    expected: bool8
-) -> bool8 {
-    mutable inner: |digest|::DomainDigestEncoder;
-    |digest|::dde_init(@mutable inner, "omega.psi.portable-proposition.v1\0");
-    |digest|::dde_byte(@mutable inner, 3u8); // Proposition::Equal
-    |digest|::dde_byte(@mutable inner, 4u8); // ScalarTerm::Value
-    |digest|::dde_len(@mutable inner, 8u64);
-    |digest|::dde_u64(@mutable inner, value_id);
-    |digest|::dde_byte(@mutable inner, 0u8); // ScalarType::Boolean
-    |digest|::dde_byte(@mutable inner, 9u8); // ScalarTerm::Boolean
-    |digest|::dde_bool(@mutable inner, expected);
-    let bytes: [u8; 32] = |digest|::dde_finish(@inner);
-    |digest|::dde_bytes(outer, @bytes[..]);
-    true
-}
-
 // --- H5(c): Guarded crash-route commitments (Rust `boundary_sources.rs:219`) ---
 
 machine decode_guard_literal_i128(
@@ -652,11 +602,8 @@ machine commit_crash_route_bucket(
             match {
                 guard.value_id == 0u64 -> false,
                 |scalar|::is_boolean(guard.carrier) -> {
-                    let width_bits: u16 = match guard.carrier.tag == |decl_places|::SCALAR_BOOLEAN_BITS {
-                        true -> guard.carrier.width,
-                        false -> |decl_places|::BOOLEAN_STORAGE_BITS
-                    };
-                    match guard.relation != |canon|::CRASH_GUARD_EQ || guard.literal > 1u64 || width_bits == 0u16 || width_bits > 4096u16 {
+                    let width_bits: u16 = |evidence|::contract_boolean_width(guard.carrier);
+                    match guard.relation != |canon|::CRASH_GUARD_EQ || guard.literal > 1u64 || width_bits == 0u16 {
                         true -> false,
                         false -> {
                             |digest|::dde_u64(enc, 1u64); // CrashRouteGuard::Predicate
@@ -671,8 +618,8 @@ machine commit_crash_route_bucket(
                         }
                     }
                 },
-                guard.carrier.tag == |decl_places|::SCALAR_INTEGER -> {
-                    let is_signed: bool8 = guard.carrier.signed && !guard.carrier.is_address;
+                |evidence|::contract_integer_carrier(guard.carrier) -> {
+                    let is_signed: bool8 = guard.carrier.signed;
                     let value: i128 = decode_guard_literal_i128(guard.literal, guard.carrier);
                     let relation_valid: bool8 = guard.relation == |canon|::CRASH_GUARD_EQ || guard.relation == |canon|::CRASH_GUARD_LT || guard.relation == |canon|::CRASH_GUARD_LE
                         || guard.relation == |canon|::CRASH_GUARD_GT || guard.relation == |canon|::CRASH_GUARD_GE;
@@ -3005,7 +2952,7 @@ machine walk_prop_table(
     outcome
 }
 
-machine commit_raw_proposition_for_commitment(
+machine commit_framed_proposition(
     input: @|canon|::CanonicalPublishInput,
     scratch: @|canon|::CanonicalPublishScratch,
     outer: @mutable |digest|::DomainDigestEncoder,
@@ -3050,192 +2997,6 @@ machine commit_raw_proposition_for_commitment(
 
 // --- H5(a): Wire-byte-sorted merge of contract_requires and raw_requires ---
 
-machine validate_raw_require_spans(
-    raw_bytes: @[u8],
-    raw_spans: @[|entry_wire|::ByteSpan],
-    byte_limit: u64,
-    index: u64
-) -> bool8
-    requires index <= raw_spans.length, byte_limit <= raw_bytes.length
-    terminates by raw_spans.length - index
-{
-    let outcome: bool8 = match index == raw_spans.length {
-        true -> true,
-        false -> {
-            let span: |entry_wire|::ByteSpan = raw_spans[index];
-            match span.len > 0u64 && span.start <= byte_limit && span.len <= byte_limit - span.start {
-                true -> validate_raw_require_spans(raw_bytes, raw_spans, byte_limit, index + 1u64),
-                false -> false
-            }
-        }
-    };
-    outcome
-}
-
-machine cmp_wire_slices_at(
-    left: @[u8],
-    right: @[u8],
-    offset: u64
-) -> u8
-    terminates by left.length -| offset
-{
-    let outcome: u8 = match {
-        offset >= left.length && offset >= right.length -> 0u8,
-        offset >= left.length -> 1u8,
-        offset >= right.length -> 2u8,
-        left[offset] < right[offset] -> 1u8,
-        left[offset] > right[offset] -> 2u8,
-        _ -> cmp_wire_slices_at(left, right, offset + 1u64)
-    };
-    outcome
-}
-
-// Returns 0 = equal, 1 = left < right, 2 = left > right, 3 = invalid encoding/span.
-machine compare_merged_require_pair(
-    props: @[|evidence|::ScalarContractProp],
-    raw_bytes: @[u8],
-    raw_spans: @[|entry_wire|::ByteSpan],
-    left_index: u64,
-    right_index: u64
-) -> u8 {
-    let scalar_count: u64 = props.length;
-    mutable left_payload: |evidence|::Payload;
-    left_payload.cursor = |cbytes|::WriteResult { ok: true, next_pos: 0u64 };
-    mutable right_payload: |evidence|::Payload;
-    right_payload.cursor = |cbytes|::WriteResult { ok: true, next_pos: 0u64 };
-    let left_is_scalar: bool8 = left_index < scalar_count;
-    let right_is_scalar: bool8 = right_index < scalar_count;
-    let left_enc_ok: bool8 = match left_is_scalar {
-        true -> |evidence|::encode_scalar_contract_prop(@mutable left_payload, |evidence|::canonical_contract_prop(props[left_index])),
-        false -> true
-    };
-    let right_enc_ok: bool8 = match right_is_scalar {
-        true -> |evidence|::encode_scalar_contract_prop(@mutable right_payload, |evidence|::canonical_contract_prop(props[right_index])),
-        false -> true
-    };
-    let left_len: u64 = left_payload.cursor.next_pos;
-    let right_len: u64 = right_payload.cursor.next_pos;
-    let outcome: u8 = match {
-        !left_enc_ok || !right_enc_ok -> 3u8,
-        left_is_scalar && right_is_scalar ->
-            match left_len > 0u64 && left_len <= left_payload.bytes.length && right_len > 0u64 && right_len <= right_payload.bytes.length {
-                true -> cmp_wire_slices_at(@left_payload.bytes[..left_len], @right_payload.bytes[..right_len], 0u64),
-                false -> 3u8
-            },
-        left_is_scalar -> {
-            let r_idx: u64 = right_index -| scalar_count;
-            match r_idx < raw_spans.length && left_len > 0u64 && left_len <= left_payload.bytes.length {
-                false -> 3u8,
-                true -> {
-                    let sp: |entry_wire|::ByteSpan = raw_spans[r_idx];
-                    match sp.len > 0u64 && sp.start <= raw_bytes.length && sp.len <= raw_bytes.length - sp.start {
-                        true -> cmp_wire_slices_at(@left_payload.bytes[..left_len], @raw_bytes[sp.start..sp.start + sp.len], 0u64),
-                        false -> 3u8
-                    }
-                }
-            }
-        },
-        right_is_scalar -> {
-            let l_idx: u64 = left_index -| scalar_count;
-            match l_idx < raw_spans.length && right_len > 0u64 && right_len <= right_payload.bytes.length {
-                false -> 3u8,
-                true -> {
-                    let sp: |entry_wire|::ByteSpan = raw_spans[l_idx];
-                    match sp.len > 0u64 && sp.start <= raw_bytes.length && sp.len <= raw_bytes.length - sp.start {
-                        true -> cmp_wire_slices_at(@raw_bytes[sp.start..sp.start + sp.len], @right_payload.bytes[..right_len], 0u64),
-                        false -> 3u8
-                    }
-                }
-            }
-        },
-        _ -> {
-            let l_idx: u64 = left_index -| scalar_count;
-            let r_idx: u64 = right_index -| scalar_count;
-            match l_idx < raw_spans.length && r_idx < raw_spans.length {
-                false -> 3u8,
-                true -> {
-                    let lsp: |entry_wire|::ByteSpan = raw_spans[l_idx];
-                    let rsp: |entry_wire|::ByteSpan = raw_spans[r_idx];
-                    match lsp.len > 0u64 && lsp.start <= raw_bytes.length && lsp.len <= raw_bytes.length - lsp.start && rsp.len > 0u64 && rsp.start <= raw_bytes.length
-                            && rsp.len <= raw_bytes.length - rsp.start {
-                        true -> cmp_wire_slices_at(@raw_bytes[lsp.start..lsp.start + lsp.len], @raw_bytes[rsp.start..rsp.start + rsp.len], 0u64),
-                        false -> 3u8
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-data MergedDigestPick [copy] {
-    ok: bool8;
-    found: bool8;
-    index: u64;
-}
-
-machine pick_next_merged_digest_require(
-    props: @[|evidence|::ScalarContractProp],
-    raw_bytes: @[u8],
-    raw_spans: @[|entry_wire|::ByteSpan],
-    total: u64,
-    has_prev: bool8,
-    prev_index: u64,
-    candidate: u64,
-    best: MergedDigestPick
-) -> MergedDigestPick
-    requires candidate <= total
-    terminates by total - candidate
-{
-    let outcome: MergedDigestPick = match candidate == total || !best.ok {
-        true -> best,
-        false ->
-            match has_prev && candidate == prev_index {
-                true -> pick_next_merged_digest_require(props, raw_bytes, raw_spans, total, has_prev, prev_index, candidate + 1u64, best),
-                false -> {
-                    let after_prev: u8 = match has_prev {
-                        true -> compare_merged_require_pair(props, raw_bytes, raw_spans, candidate, prev_index),
-                        false -> 2u8
-                    };
-                    match {
-                        after_prev == 3u8 || (has_prev && after_prev == 0u8) -> MergedDigestPick { ok: false, found: false, index: 0u64 },
-                        after_prev != 2u8 -> pick_next_merged_digest_require(props, raw_bytes, raw_spans, total, has_prev, prev_index, candidate + 1u64, best),
-                        !best.found ->
-                            pick_next_merged_digest_require(
-                                props,
-                                raw_bytes,
-                                raw_spans,
-                                total,
-                                has_prev,
-                                prev_index,
-                                candidate + 1u64,
-                                MergedDigestPick { ok: true, found: true, index: candidate }
-                            ),
-                        _ -> {
-                            let vs_best: u8 = compare_merged_require_pair(props, raw_bytes, raw_spans, candidate, best.index);
-                            match {
-                                vs_best == 3u8 || vs_best == 0u8 -> MergedDigestPick { ok: false, found: false, index: 0u64 },
-                                vs_best == 1u8 ->
-                                    pick_next_merged_digest_require(
-                                        props,
-                                        raw_bytes,
-                                        raw_spans,
-                                        total,
-                                        has_prev,
-                                        prev_index,
-                                        candidate + 1u64,
-                                        MergedDigestPick { ok: true, found: true, index: candidate }
-                                    ),
-                                _ -> pick_next_merged_digest_require(props, raw_bytes, raw_spans, total, has_prev, prev_index, candidate + 1u64, best)
-                            }
-                        }
-                    }
-                }
-            }
-    };
-    outcome
-}
-
 machine commit_merged_requires_loop(
     input: @|canon|::CanonicalPublishInput,
     scratch: @|canon|::CanonicalPublishScratch,
@@ -3245,7 +3006,7 @@ machine commit_merged_requires_loop(
     raw_spans: @[|entry_wire|::ByteSpan],
     total: u64,
     step: u64,
-    has_prev: bool8,
+    order: |evidence|::RequirementOrder,
     prev_index: u64
 ) -> bool8
     requires step <= total
@@ -3254,21 +3015,12 @@ machine commit_merged_requires_loop(
     let outcome: bool8 = match step == total {
         true -> true,
         false -> {
-            let pick: MergedDigestPick = pick_next_merged_digest_require(
-                props,
-                raw_bytes,
-                raw_spans,
-                total,
-                has_prev,
-                prev_index,
-                0u64,
-                MergedDigestPick { ok: true, found: false, index: 0u64 }
-            );
+            let pick: |evidence|::MergedRequirePick = |evidence|::next_requirement(props, raw_bytes, raw_spans, total, step, order, prev_index);
             match !pick.ok || !pick.found {
                 true -> false,
                 false -> {
                     let item_ok: bool8 = match pick.index < props.length {
-                        true -> commit_single_contract_clause(outer, props[pick.index]),
+                        true -> commit_scalar_clause(input, scratch, outer, props[pick.index]),
                         false -> {
                             let r_idx: u64 = pick.index -| props.length;
                             match r_idx < raw_spans.length {
@@ -3276,7 +3028,7 @@ machine commit_merged_requires_loop(
                                 true -> {
                                     let sp: |entry_wire|::ByteSpan = raw_spans[r_idx];
                                     match sp.len > 0u64 && sp.start <= raw_bytes.length && sp.len <= raw_bytes.length - sp.start {
-                                        true -> commit_raw_proposition_for_commitment(input, scratch, outer, @raw_bytes[sp.start..sp.start + sp.len]),
+                                        true -> commit_framed_proposition(input, scratch, outer, @raw_bytes[sp.start..sp.start + sp.len]),
                                         false -> false
                                     }
                                 }
@@ -3284,7 +3036,7 @@ machine commit_merged_requires_loop(
                         }
                     };
                     match item_ok {
-                        true -> commit_merged_requires_loop(input, scratch, outer, props, raw_bytes, raw_spans, total, step + 1u64, true, pick.index),
+                        true -> commit_merged_requires_loop(input, scratch, outer, props, raw_bytes, raw_spans, total, step + 1u64, order, pick.index),
                         false -> false
                     }
                 }
@@ -3311,26 +3063,19 @@ machine commit_merged_requires(
             true
         },
         rc > 4294967295u64 || raw_rc > 4294967295u64 - rc -> false,
-        rf > input.contract_requires.length || rc > input.contract_requires.length - rf -> false,
-        raw_rf > input.machine_require_spans.length || raw_rc > input.machine_require_spans.length - raw_rf -> false,
-        byte_limit > input.machine_require_bytes.length -> false,
-        !validate_raw_require_spans(@input.machine_require_bytes[..byte_limit], @input.machine_require_spans[raw_rf..raw_rf + raw_rc], byte_limit, 0u64) ->
+        input.contract_require_count > input.contract_requires.length || rf > input.contract_require_count || rc > input.contract_require_count - rf -> false,
+        input.machine_require_span_count > input.machine_require_spans.length || raw_rf > input.machine_require_span_count || raw_rc > input.machine_require_span_count - raw_rf ->
             false,
+        byte_limit > input.machine_require_bytes.length -> false,
+        !|evidence|::validate_all_raw_spans(@input.machine_require_bytes[..byte_limit], @input.machine_require_spans[raw_rf..raw_rf + raw_rc], 0u64) -> false,
         _ -> {
             let total: u64 = rc + raw_rc;
+            let clauses: @[|evidence|::ScalarContractProp] = @input.contract_requires[rf..rf + rc];
+            let raw_bytes: @[u8] = @input.machine_require_bytes[..byte_limit];
+            let spans: @[|entry_wire|::ByteSpan] = @input.machine_require_spans[raw_rf..raw_rf + raw_rc];
+            let order: |evidence|::RequirementOrder = |evidence|::requirement_order(clauses, raw_bytes, spans, total, 1u64, false);
             |digest|::dde_len(outer, total);
-            commit_merged_requires_loop(
-                input,
-                scratch,
-                outer,
-                @input.contract_requires[rf..rf + rc],
-                @input.machine_require_bytes[..byte_limit],
-                @input.machine_require_spans[raw_rf..raw_rf + raw_rc],
-                total,
-                0u64,
-                false,
-                0u64
-            )
+            commit_merged_requires_loop(input, scratch, outer, clauses, raw_bytes, spans, total, 0u64, order, 0u64)
         }
     };
     outcome

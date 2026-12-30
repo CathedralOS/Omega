@@ -1,0 +1,661 @@
+// Exercise checked publication through the same registered group as the
+// existing conversion tests. To include this file, pass --build-input
+// production and --build-input for each package-root .omg file.
+use extended_opcodes_test.omg as fixture;
+use wc_s07_float_and_guards_test.omg as declarations;
+use production/publication/structure/machines.omg;
+use production/publication/structure/instructions.omg;
+use production/publication/values/value_bindings.omg as bindings;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use production/machines/machine_results.omg as results;
+use production/publication/places/places.omg;
+use production/publication/places/place_uses.omg;
+use production/publication/places/native_borrows.omg;
+use production/publication/structure/block_state.omg;
+use production/publication/translation_arenas.omg as translation;
+use production/storage_types.omg as storage;
+use production/values/collection_views.omg as views;
+use production/values/field_projection.omg as projection;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {lowered_program_names}/publication_facts.omg as symbols;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as shapes;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use publish_canonical_psiart.omg as publisher;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_names}/lowered_types.omg as types;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {system}/virtual_memory/virtual_memory.omg;
+
+machine stage(
+    program: @|lowered|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    arena: @mutable |publisher|::CanonicalPublishArena
+) -> |publisher|::CanonicalPsiPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    let frozen: |publisher|::OptionalPublishArena = |publisher|::OptionalPublishArena::Absent;
+    let result: |publisher|::CanonicalPsiPublishResult = |publisher|::stage_for_entry(program, verdict, @custody, "", @frozen, arena);
+    |publisher|::release_optional_arena(move frozen);
+    result
+}
+
+machine check_conversion_artifact(
+    program: @|lowered|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    arena: @mutable |publisher|::CanonicalPublishArena
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as allocated } -> {
+            mutable output: |dynamic_buffer|::DynamicBuffer<u8> = move allocated;
+            let artifact: |publisher|::CanonicalPsiPublishResult = |publisher|::publish_canonical_psiart(
+                program,
+                verdict,
+                arena,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable output)
+            );
+            let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@output);
+            let verified: bool8 = artifact.ok && artifact.machine_count == 1u64 && artifact.written > 0u64 && artifact.written <= bytes.length
+                && |publisher|::verify_canonical_psiart_v4_bytes(@bytes[..artifact.written]) == 1u64;
+            |dynamic_buffer|::release::<u8>(move output);
+            |fixture|::check(verified);
+        }
+    };
+}
+
+machine conversion(
+    program: @mutable |lowered|::LoweredProgram,
+    verdict: @mutable |checked|::CheckedProgramVerdict,
+    source_type: u32,
+    result_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |declarations|::init_test_program_types(program);
+    |fixture|::check(|lowered|::append_local(program, 5u32, source_type, true, false) == 1u32);
+    |fixture|::check(|lowered|::append_machine(
+        program,
+        |lowered|::LoweredMachine {
+            sym_id: 2u32,
+            spec_id: 1u32,
+            return_type: result_type,
+            param_count: 1u32,
+            local_count: 1u32,
+            entry_block: 1u32,
+            block_count: 1u32,
+            ..
+        }
+    ) == 1u32);
+    let block: u32 = |lowered|::append_block(program);
+    let source: u32 = |lowered|::append_inst(program, block, |lowered|::OP_LOAD_LOCAL, source_type, 1u32, 0u32, 0u64);
+    let converted: u32 = |lowered|::append_inst(program, block, |lowered|::OP_CAST, result_type, source, 0u32, 0u64);
+    |fixture|::check(source == 1u32 && converted == 2u32);
+    |lowered|::set_block_terminator(program, block, |lowered|::TERM_RETURN, converted, 0u32, 0u32, 0u32);
+    program.total_instructions = program.inst_count as u64;
+    |checked|::init_checked_verdict_for_values(verdict, program.inst_count as u64);
+    verdict.checked_machine_count = 1u32;
+    verdict.admitted = true;
+}
+
+public machine checked_integer_embedding_preserves_distinct_carriers()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    conversion(@mutable program, @mutable verdict, |types|::TYPE_U32, |types|::TYPE_U64);
+    |fixture|::check(|lowered|::set_guarantee(@mutable program, 0u64, |lowered|::ScalarGuarantee::Other));
+    |fixture|::check(|lowered|::set_result_embedding(@mutable program, 0u64, 1u32));
+    check_conversion_artifact(@program, @verdict, @mutable arena);
+    // The wire's scalar equality has only one carrier.
+    |fixture|::check(arena.input.state.contract_ensure_count == 0u64);
+    |fixture|::check(|lowered|::set_result_embedding(@mutable program, 0u64, 2u32));
+    |fixture|::check(!stage(@program, @verdict, @mutable arena).ok);
+    |fixture|::check(|lowered|::set_result_embedding(@mutable program, 0u64, 1u32));
+    |fixture|::check(|lowered|::set_residual_ensures(@mutable program, 0u64, true));
+    |fixture|::check(!stage(@program, @verdict, @mutable arena).ok);
+    |publisher|::release_arena(move arena);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+}
+
+public machine checked_borrow_tag_preserves_the_field_path()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |types|::LoweredTypes = |fixture|::make_types();
+    let resolved: |symbols|::Publication = |fixture|::make_publication();
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    |fixture|::reset_workspace(@mutable workspace);
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    |fixture|::seed_pool_type(@mutable typed, |types|::TYPE_U32, |types|::TY_KIND_INT, 0u32, 32u32);
+    |fixture|::seed_pool_type(@mutable typed, 20u32, |types|::TY_KIND_REFERENCE, |types|::TYPE_U32, |types|::REF_ACCESS_SHARED);
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let loan: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_BORROW, 20u32, 0u32, |types|::REF_ACCESS_SHARED, 0u64);
+    |fixture|::check(|lowered|::append_inst(@mutable program, block, |lowered|::OP_CAST, 20u32, loan, 0u32, 3u64) == 2u32);
+    |checked|::init_checked_verdict_for_values(@mutable verdict, 2);
+    let storage_id: u64 = |codec|::scalar_storage_type(@mutable workspace.input, |scalar|::unsigned_type(32), false, 0);
+    workspace.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2, .. };
+    workspace.input.path_seg_count = 1;
+    |translation|::set_value_places(
+        @mutable arenas,
+        0,
+        |projection|::Place {
+            id: 7,
+            storage: storage_id,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            seg_count: 1,
+            ..
+        }
+    );
+    let cast: |lowered|::LoweredInst = |lowered|::insts_at(@program, 1);
+    mutable state: |block_state|::MachineBlockState = |fixture|::fresh_state();
+    |checked|::set_literal_domain(@mutable verdict, 1, 4u32);
+    |instructions|::emit_cast_op(@resolved, @typed, @verdict, @program, cast, 1, 0, 0, 0, @mutable state, @mutable workspace, @mutable arenas);
+    |fixture|::check(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && |translation|::value_places_at(@arenas, 1).id == 0);
+    state = |fixture|::fresh_state();
+    |checked|::set_literal_domain(@mutable verdict, 1, 3u32);
+    |instructions|::emit_cast_op(@resolved, @typed, @verdict, @program, cast, 1, 0, 0, 0, @mutable state, @mutable workspace, @mutable arenas);
+    let tagged: |projection|::Place = |translation|::value_places_at(@arenas, 1);
+    |fixture|::check(state.error_code == |publisher|::CANONICAL_PUB_OK && tagged.id == 7 && tagged.storage == storage_id);
+    |fixture|::check(tagged.first_seg == 0 && tagged.seg_count == 1 && tagged.access == |tags|::ACCESS_SHARED_BORROW && workspace.input.op_count == 0);
+    |translation|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+    |symbols|::publication_release(move resolved);
+    |types|::lowered_types_release(move typed);
+}
+
+public machine byte_range_requires_exact_size_and_compatible_access()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |types|::LoweredTypes = |fixture|::make_types();
+    let resolved: |symbols|::Publication = |fixture|::make_publication();
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    let verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    |fixture|::reset_workspace(@mutable workspace);
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    |fixture|::seed_pool_type(@mutable typed, |types|::TYPE_U64, |types|::TY_KIND_INT, 0u32, 64u32);
+    |fixture|::seed_pool_type(@mutable typed, |types|::TYPE_U8, |types|::TY_KIND_INT, 0u32, 8u32);
+    |fixture|::seed_pool_type(@mutable typed, 20u32, |types|::TY_KIND_ARRAY, |types|::TYPE_U64, 1u32);
+    |fixture|::seed_pool_type(@mutable typed, 21u32, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32);
+    |fixture|::seed_pool_type(@mutable typed, 22u32, |types|::TY_KIND_REFERENCE, 21u32, |types|::REF_ACCESS_SHARED);
+    |fixture|::seed_pool_type(@mutable typed, 23u32, |types|::TY_KIND_ARRAY, |types|::TYPE_U8, 2u32);
+    |fixture|::seed_pool_type(@mutable typed, 24u32, |types|::TY_KIND_REFERENCE, 23u32, |types|::REF_ACCESS_SHARED);
+    typed.pool.length_count = 2u32;
+    |fixture|::check(|types|::set_pool_length_at(@mutable typed.pool, 0, |types|::FixedArrayLength::Literal { value: 7 }));
+    |fixture|::check(|types|::set_pool_length_at(@mutable typed.pool, 1, |types|::FixedArrayLength::Literal { value: 39 }));
+    let local: u32 = |lowered|::append_local(@mutable program, 1u32, 20u32, false, true);
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0u64, program.local_count as u64);
+    |fixture|::check(!workspace.input.exhausted);
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let array: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_LOAD_LOCAL, 20u32, local, 0, 0);
+    let start: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 1);
+    let end: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 6);
+    let window: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_COLLECTION_WINDOW, 22u32, array, start, end as u64);
+    |fixture|::check(|lowered|::append_inst(@mutable program, block, |lowered|::OP_CAST, 24u32, window, 0, 0) == 5);
+    let storage_id: u64 = |codec|::scalar_storage_type(@mutable workspace.input, |scalar|::unsigned_type(64), true, 7);
+    let root: u64 = |codec|::push_zeroed_storage(@mutable workspace.input, 1, storage_id);
+    |fixture|::check(root == 1);
+    let source: |projection|::Place = |projection|::Place {
+        id: root,
+        storage: storage_id,
+        access: |tags|::ACCESS_OWNED,
+        ..
+    };
+    |translation|::set_value_places(@mutable arenas, 0, source);
+    |translation|::set_local_places(@mutable arenas, 0, source);
+    mutable state: |block_state|::MachineBlockState = |fixture|::fresh_state();
+    state.next_op_id = 2;
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 3, 0, 0, 1, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 4, 0, 0, 1, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    |fixture|::check(|types|::set_pool_length_at(@mutable typed.pool, 1, |types|::FixedArrayLength::Literal { value: 40 }));
+    |fixture|::seed_pool_type(@mutable typed, 24u32, |types|::TY_KIND_REFERENCE, 23u32, |types|::REF_ACCESS_MUTABLE);
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 4, 0, 0, 1, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    |fixture|::check(workspace.input.path_seg_count == 0);
+    |fixture|::seed_pool_type(@mutable typed, 22u32, |types|::TY_KIND_REFERENCE, 21u32, |types|::REF_ACCESS_MUTABLE);
+    // A mutable binding cannot upgrade a shared read of its home.
+    mutable shared: |projection|::Place = source;
+    shared.access = |tags|::ACCESS_SHARED_BORROW;
+    |translation|::set_value_places(@mutable arenas, 0, shared);
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 4, 0, 0, 1, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    |fixture|::check(workspace.input.path_seg_count == 0);
+    |translation|::set_value_places(@mutable arenas, 0, source);
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 4, 0, 0, 1, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.path_segs[0].tag == |tags|::SEG_FIXED_RANGE && workspace.input.path_segs[0].u64_a == 1 && workspace.input.path_segs[0].u64_b == 6);
+    |fixture|::check(workspace.input.struct_args[0].place_id == source.id && workspace.input.struct_args[0].seg_count == 1);
+    |fixture|::check(|translation|::value_places_at(@arenas, 4).access == |tags|::ACCESS_MUTABLE_BORROW);
+    |translation|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+    |symbols|::publication_release(move resolved);
+    |types|::lowered_types_release(move typed);
+}
+
+public machine upgraded_loan_ends_after_the_write_and_before_its_parent()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |types|::LoweredTypes = |fixture|::make_types();
+    let resolved: |symbols|::Publication = |fixture|::make_publication();
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    let verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    |fixture|::reset_workspace(@mutable workspace);
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    |fixture|::seed_pool_type(@mutable typed, |types|::TYPE_U32, |types|::TY_KIND_INT, 0u32, 32u32);
+    |fixture|::seed_pool_type(@mutable typed, 20u32, |types|::TY_KIND_REFERENCE, |types|::TYPE_U32, |types|::REF_ACCESS_SHARED);
+    |fixture|::seed_pool_type(@mutable typed, 21u32, |types|::TY_KIND_REFERENCE, |types|::TYPE_U32, |types|::REF_ACCESS_MUTABLE);
+    let source: u32 = |lowered|::append_local(@mutable program, 1u32, 20u32, true, false);
+    let alias: u32 = |lowered|::append_local(@mutable program, 2u32, 21u32, false, false);
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0u64, program.local_count as u64);
+    |fixture|::check(!workspace.input.exhausted);
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let shared: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 20u32, source, 0u32, 0u64);
+    let upgraded: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_UPGRADE_MUTABILITY, 21u32, shared, 0u32, 0u64);
+    |fixture|::check(|lowered|::append_inst(@mutable program, block, |lowered|::OP_STORE_LOCAL, 21u32, alias, upgraded, 0u64) == 3u32);
+    let literal: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_CONST_UINT, |types|::TYPE_U32, 0u32, 0u32, 42u64);
+    |fixture|::check(|lowered|::append_inst(@mutable program, block, |lowered|::OP_STORE_LOCAL, |types|::TYPE_U32, alias, literal, 0u64) == 5u32);
+    let carrier: |scalar|::ScalarType = |scalar|::unsigned_type(32);
+    let cell: u64 = |codec|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
+    let parameter: u64 = |codec|::declare_parameter_place(@mutable workspace.input, 0, cell, |tags|::ACCESS_SHARED_BORROW, false);
+    |fixture|::check(parameter == 1);
+    let root: u64 = |codec|::bind_parameter_place(@mutable workspace.input, 0);
+    |fixture|::check(root == 1);
+    let inst: |lowered|::LoweredInst = |lowered|::insts_at(@program, 1);
+    mutable operand: |projection|::Place = |projection|::Place {
+        id: root,
+        storage: cell,
+        access: |tags|::ACCESS_WRITE_ONLY_BORROW,
+        ..
+    };
+    |translation|::set_value_places(@mutable arenas, 0, operand);
+    |fixture|::check(|native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @typed,
+        @program,
+        inst,
+        1,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    ).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    operand.access = |tags|::ACCESS_SHARED_BORROW;
+    |translation|::set_value_places(@mutable arenas, 0, operand);
+    let issued: |block_state|::MachineBlockState = |native_borrows|::emit_upgrade_mutability_op(
+        @resolved,
+        @typed,
+        @program,
+        inst,
+        1,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(issued.error_code == |publisher|::CANONICAL_PUB_OK && issued.pending_views == 2);
+    let changed: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes);
+    |fixture|::check(changed.length > 0 && changed[0]);
+    mutable bound: |block_state|::MachineBlockState = |places|::emit_place(
+        @resolved,
+        @typed,
+        @verdict,
+        @program,
+        2,
+        0,
+        0,
+        2,
+        issued,
+        @mutable workspace,
+        @mutable arenas
+    );
+    let loan: |projection|::Place = |translation|::local_places_at(@arenas, 1);
+    |fixture|::check(bound.error_code == |publisher|::CANONICAL_PUB_OK && loan.resident_source == upgraded && loan.parent_view != 0);
+    let live: |views|::NllReleaseResult = release_after(@program, @mutable arenas, @mutable workspace, 2, bound);
+    |fixture|::check(live.ok && live.pending_views == 2 && live.next_op_id == bound.next_op_id);
+    |translation|::set_val_remap(@mutable arenas, 3, 1);
+    |translation|::set_val_types(@mutable arenas, 3, |bindings|::pack_scalar_type(carrier));
+    |instructions|::emit_store_scalar_local_with_count(
+        @typed,
+        @program,
+        |lowered|::insts_at(@program, 4),
+        0,
+        5,
+        1,
+        @mutable bound,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(bound.error_code == |publisher|::CANONICAL_PUB_OK && workspace.input.struct_ops[2].id_a == loan.id);
+    let ended: |views|::NllReleaseResult = release_after(@program, @mutable arenas, @mutable workspace, 4, bound);
+    |fixture|::check(ended.ok && ended.pending_views == 0 && workspace.input.struct_op_count == 5);
+    |fixture|::check(workspace.input.struct_ops[3].id_a == loan.id && workspace.input.struct_ops[4].id_a == loan.parent_view);
+    |fixture|::check(|translation|::local_places_at(@arenas, 1).id == 0);
+    |translation|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+    |symbols|::publication_release(move resolved);
+    |types|::lowered_types_release(move typed);
+}
+
+machine release_after(
+    program: @|lowered|::LoweredProgram,
+    arenas: @mutable |translation|::Stage07TranslationArenas,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    slot: u64,
+    state: |block_state|::MachineBlockState
+) -> |views|::NllReleaseResult {
+    |views|::release_dead_pending_views(
+        program,
+        |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.value_places),
+        |dynamic_buffer|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places),
+        0,
+        2,
+        @mutable workspace.input,
+        0,
+        slot,
+        5,
+        0,
+        0,
+        0,
+        state.next_op_id,
+        state.pending_views
+    )
+}
+
+public machine checked_integer_embedding_requires_exact_cast_evidence()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    conversion(@mutable program, @mutable verdict, |types|::TYPE_U64, |types|::TYPE_U8);
+    |fixture|::check(|lowered|::set_guarantee(@mutable program, 0u64, |lowered|::ScalarGuarantee::Other));
+    |fixture|::check(|lowered|::set_result_embedding(@mutable program, 0u64, 1u32));
+    |lowered|::set_local_entry_range(@mutable program, 0u64, |lowered|::EntryRange::Bounded { minimum: 0, maximum: 255 });
+    let exact: |checked|::Interval = |checked|::unsigned_interval(0, 255);
+    |checked|::set_value_range_slot(@mutable verdict, 0u64, exact);
+    |checked|::set_value_range_slot(@mutable verdict, 1u64, exact);
+    |checked|::set_exact_arithmetic_proved(@mutable verdict, 1u64, true);
+    check_conversion_artifact(@program, @verdict, @mutable arena);
+    |checked|::set_exact_arithmetic_proved(@mutable verdict, 1u64, false);
+    |fixture|::check(!stage(@program, @verdict, @mutable arena).ok);
+    |publisher|::release_arena(move arena);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+}
+
+public machine cast_array_field_needs_a_value_before_qualification()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable typed: |types|::LoweredTypes = |fixture|::make_types();
+    let resolved: |symbols|::Publication = |fixture|::make_publication();
+    |fixture|::seed_pool_type(@mutable typed, 20u32, |types|::TY_KIND_ARRAY, |types|::TYPE_U8, 1u32);
+    |fixture|::seed_pool_type(@mutable typed, |types|::TYPE_U8, |types|::TY_KIND_INT, 0u32, 8u32);
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let bytes: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 20u32, 0u32, 0u32, 0u64);
+    let scalar: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, |types|::TYPE_U8, 0u32, 0u32, 0u64);
+    |fixture|::check(|lowered|::append_inst(@mutable program, block, |lowered|::OP_CAST, 20u32, bytes, 2u32, 0u64) == 3u32);
+    |fixture|::check(|lowered|::append_inst(@mutable program, block, |lowered|::OP_CAST, |types|::TYPE_U8, scalar, 3u32, 0u64) == 4u32);
+    mutable needed: [bool8; 4];
+    mutable last_use: [u32; 1];
+    _ = |place_uses|::mark_value_uses(@resolved, @typed, @program, @mutable needed[..], @mutable last_use[..], 0, false);
+    |fixture|::check(needed[0] && !needed[1]);
+    |symbols|::publication_release(move resolved);
+    |types|::lowered_types_release(move typed);
+    |lowered|::lowered_program_release(move program);
+}
+
+public machine opaque_claim_requires_the_whole_linear_owner()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |types|::LoweredTypes = |fixture|::make_types();
+    mutable resolved: |symbols|::Publication = |fixture|::make_publication();
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    |fixture|::reset_workspace(@mutable workspace);
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    resolved.symbol_count = 1u32;
+    |fixture|::seed_record_symbol(
+        @mutable resolved,
+        @mutable typed,
+        1u32,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::KIND_DATA,
+        "Handle",
+        |semantics|::MULTIPLICITY_LINEAR,
+        0u32
+    );
+    |fixture|::seed_pool_type(@mutable typed, 20u32, |types|::TY_KIND_DATA, 1u32, 0u32);
+    |lowered|::set_record_at(@mutable program, 0u64, |lowered|::SourceRecord::Opaque);
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let value: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_BOUNDARY_CALL, 20u32, 0u32, 0u32, 0u64);
+    let shape: |results|::Shape = |results|::describe(@resolved, @typed, @program, 20u32, @mutable arenas.storage_types, @mutable workspace.input);
+    |fixture|::check(shape.storage == 1u64 && shape.multiplicity == |tags|::MULTIPLICITY_LINEAR);
+    |fixture|::check(workspace.input.structural_types.length > 0u64);
+    |fixture|::check(workspace.input.structural_types[0].shape_tag == |shapes|::TAG_OPAQUE && workspace.input.structural_types[0].owns_linear_claim);
+    mutable values: [|projection|::Place; 1];
+    values[0] = |projection|::Place {
+        id: 1u64,
+        storage: shape.storage,
+        access: |tags|::ACCESS_OWNED,
+        ..
+    };
+    |fixture|::check(|results|::return_place(@typed, shape, @program, value, @values[..], 0, 1, 1, 0, 0, @mutable workspace.input));
+    values[0].access = |tags|::ACCESS_SHARED_BORROW;
+    |fixture|::check(!|results|::return_place(@typed, shape, @program, value, @values[..], 0, 2, 2, 0, 0, @mutable workspace.input));
+    values[0].access = |tags|::ACCESS_OWNED;
+    values[0].seg_count = 1u32;
+    |fixture|::check(!|results|::return_place(@typed, shape, @program, value, @values[..], 0, 2, 2, 0, 0, @mutable workspace.input));
+    |fixture|::check(workspace.input.block_ext_count == 1u64);
+    workspace.input.structural_types[0].owns_linear_claim = false;
+    |fixture|::check(|results|::describe(@resolved, @typed, @program, 20u32, @mutable arenas.storage_types, @mutable workspace.input).storage == 0u64);
+    |translation|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |lowered|::lowered_program_release(move program);
+    |symbols|::publication_release(move resolved);
+    |types|::lowered_types_release(move typed);
+}
+
+public machine fresh_owned_results_bind_only_the_published_place()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |types|::LoweredTypes = |fixture|::make_types();
+    let resolved: |symbols|::Publication = |fixture|::make_publication();
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    let verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    |fixture|::reset_workspace(@mutable workspace);
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    |fixture|::seed_pool_type(@mutable typed, 20u32, |types|::TY_KIND_DATA, 1u32, 0u32);
+    |fixture|::seed_pool_type(@mutable typed, 21u32, |types|::TY_KIND_REFERENCE, 20u32, |types|::REF_ACCESS_MUTABLE);
+    |storage|::set_id(@mutable arenas.storage_types, 19, 1);
+    workspace.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    workspace.input.structural_type_count = 1;
+    let parameter: u64 = |codec|::declare_parameter_place(@mutable workspace.input, 0, 1, |tags|::ACCESS_MUTABLE_BORROW, false);
+    |fixture|::check(parameter == 1);
+    let root: u64 = |codec|::bind_parameter_place(@mutable workspace.input, 0);
+    |fixture|::check(root == 1);
+    |fixture|::check(|lowered|::append_local(@mutable program, 1u32, 21u32, true, false) == 1u32);
+    let local: u32 = |lowered|::append_local(@mutable program, 2u32, 20u32, false, false);
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0u64, program.local_count as u64);
+    |fixture|::check(!workspace.input.exhausted);
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let source: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 21u32, 1u32, 0u32, 0u64);
+    let copy: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_DEREF, 20u32, source, 0u32, 0u64);
+    |fixture|::check(|lowered|::append_inst(@mutable program, block, |lowered|::OP_STORE_LOCAL, 20u32, local, copy, 0u64) == 3u32);
+    |translation|::set_value_places(@mutable arenas, 0, |projection|::Place { id: root, storage: 1, access: |tags|::ACCESS_MUTABLE_BORROW,.. });
+    let copied: |block_state|::MachineBlockState = |places|::emit_place(
+        @resolved,
+        @typed,
+        @verdict,
+        @program,
+        1,
+        0,
+        0,
+        2,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(copied.error_code == |publisher|::CANONICAL_PUB_OK);
+    let result: |projection|::Place = |translation|::value_places_at(@arenas, 1);
+    |fixture|::check(result.id != 0 && result.id != root && result.access == |tags|::ACCESS_OWNED);
+    mutable borrowed: |projection|::Place = result;
+    borrowed.access = |tags|::ACCESS_SHARED_BORROW;
+    |translation|::set_value_places(@mutable arenas, 1, borrowed);
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 2, 0, 0, 2, copied, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    |fixture|::check(|translation|::local_places_at(@arenas, 1).id == 0u64);
+    borrowed.access = |tags|::ACCESS_OWNED;
+    borrowed.id = root;
+    |translation|::set_value_places(@mutable arenas, 1, borrowed);
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 2, 0, 0, 2, copied, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    |translation|::set_value_places(@mutable arenas, 1, result);
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 2, 0, 0, 2, copied, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(|translation|::local_places_at(@arenas, 1).id == result.id);
+    |translation|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+    |symbols|::publication_release(move resolved);
+    |types|::lowered_types_release(move typed);
+}
+
+public machine retained_projection_replaces_only_the_mutable_element()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable typed: |types|::LoweredTypes = |fixture|::make_types();
+    let resolved: |symbols|::Publication = |fixture|::make_publication();
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    let verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |publisher|::require_test_input(@workspace.input);
+    |fixture|::reset_workspace(@mutable workspace);
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    |fixture|::seed_pool_type(@mutable typed, 20u32, |types|::TY_KIND_DATA, 1u32, 0u32);
+    |fixture|::seed_pool_type(@mutable typed, 21u32, |types|::TY_KIND_REFERENCE, 20u32, |types|::REF_ACCESS_MUTABLE);
+    |storage|::set_id(@mutable arenas.storage_types, 19, 1);
+    workspace.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        no_code_affine_cleanup: true,
+        ..
+    };
+    workspace.input.structural_type_count = 1;
+    let local: u32 = |lowered|::append_local(@mutable program, 1u32, 21u32, false, false);
+    |machines|::begin_local_bindings(@mutable workspace, @mutable arenas, 0u64, program.local_count as u64);
+    |fixture|::check(!workspace.input.exhausted);
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let item: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_STRUCT_INIT, 20u32, 0u32, 0u32, 0u64);
+    |fixture|::check(|lowered|::append_inst(@mutable program, block, |lowered|::OP_STORE_LOCAL, 20u32, local, item, 0u64) == 2u32);
+    |translation|::set_value_places(@mutable arenas, 0, |projection|::Place { id: 2, storage: 1, access: |tags|::ACCESS_OWNED,.. });
+    let destination: |projection|::Place = |projection|::Place {
+        id: 1,
+        storage: 1,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        seg_count: 1,
+        ..
+    };
+    |translation|::set_local_places(@mutable arenas, 0, destination);
+    workspace.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_RUNTIME_INDEX, u64_a: 4, u64_b: 1, .. };
+    workspace.input.path_seg_count = 1;
+    let state: |block_state|::MachineBlockState = |fixture|::fresh_state();
+    workspace.input.structural_types[0].owns_linear_claim = true;
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 1, 0, 0, 1, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    workspace.input.structural_types[0].owns_linear_claim = false;
+    workspace.input.path_segs[0].u64_b = 0;
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 1, 0, 0, 1, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    workspace.input.path_segs[0].u64_b = 1;
+    |fixture|::check(workspace.input.struct_op_count == 0);
+    |fixture|::check(|places|::emit_place(@resolved, @typed, @verdict, @program, 1, 0, 0, 1, state, @mutable workspace, @mutable arenas).error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_ops[0].id_a == 1 && workspace.input.struct_ops[0].first_a == 1 && workspace.input.struct_ops[0].count_a == 1);
+    |fixture|::check(workspace.input.path_segs[1].u64_a == 4 && workspace.input.path_segs[1].u64_b == 1 && workspace.input.struct_args[0].place_id == 2);
+    |translation|::release(move arenas);
+    |publisher|::release_arena(move arena);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+    |symbols|::publication_release(move resolved);
+    |types|::lowered_types_release(move typed);
+}
+
+public machine float_format_cast_requires_a_plain_conversion()
+    satisfies |fixture|::ExtendedOpcodeTests::checked_values
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_float_conversion(|types|::TYPE_F32, |types|::TYPE_F64);
+    check_float_conversion(|types|::TYPE_F64, |types|::TYPE_F32);
+}
+
+machine check_float_conversion(
+    from_type: u32,
+    to_type: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    conversion(@mutable program, @mutable verdict, from_type, to_type);
+    check_conversion_artifact(@program, @verdict, @mutable arena);
+    |fixture|::check(arena.input.state.boundary_machine_count == 1u64);
+    mutable cast: |lowered|::LoweredInst = |lowered|::insts_at(@program, 1u64);
+    cast.selection = 1u32;
+    |fixture|::check(|lowered|::set_insts_at(@mutable program, 1u64, cast));
+    |fixture|::check(!stage(@program, @verdict, @mutable arena).ok);
+    |publisher|::release_arena(move arena);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+}

@@ -24,6 +24,7 @@ public machine test_unbound_params_and_omitted_callback_ordinals()
     satisfies BaselineInventoryAndDataValidationTests::run
     crashes? Trap
 {
+    mutable order: [u64; 3];
     let pool: [u8; 6] = "abcaab";
     // Ascending unique: "a", "b", "c" -> OK (takes O(N) fast path).
     let asc: [|bidv|::NameSpan; 3] = [
@@ -31,7 +32,7 @@ public machine test_unbound_params_and_omitted_callback_ordinals()
         |bidv|::NameSpan { offset: 1u64, length: 1u64 },
         |bidv|::NameSpan { offset: 2u64, length: 1u64 }
     ];
-    require_ok(|bidv|::validate_unused_generic_unbound_params(@pool[..], @asc[..]) == |bidv|::BIDV_OK);
+    require_ok(|bidv|::validate_unused_generic_unbound_params_with_scratch(@pool[..], @asc[..], @mutable order[..]) == |bidv|::BIDV_OK);
 
     // Unsorted unique: "c", "a", "b" -> OK (fallback passes).
     let unsorted: [|bidv|::NameSpan; 3] = [
@@ -39,7 +40,7 @@ public machine test_unbound_params_and_omitted_callback_ordinals()
         |bidv|::NameSpan { offset: 0u64, length: 1u64 },
         |bidv|::NameSpan { offset: 1u64, length: 1u64 }
     ];
-    require_ok(|bidv|::validate_unused_generic_unbound_params(@pool[..], @unsorted[..]) == |bidv|::BIDV_OK);
+    require_ok(|bidv|::validate_unused_generic_unbound_params_with_scratch(@pool[..], @unsorted[..], @mutable order[..]) == |bidv|::BIDV_OK);
 
     // Duplicate: "a", "b", "a" -> BIDV_ERR_DUPLICATE.
     let duplicate: [|bidv|::NameSpan; 3] = [
@@ -47,14 +48,14 @@ public machine test_unbound_params_and_omitted_callback_ordinals()
         |bidv|::NameSpan { offset: 1u64, length: 1u64 },
         |bidv|::NameSpan { offset: 3u64, length: 1u64 }
     ];
-    require_ok(|bidv|::validate_unused_generic_unbound_params(@pool[..], @duplicate[..]) == |bidv|::BIDV_ERR_DUPLICATE);
+    require_ok(|bidv|::validate_unused_generic_unbound_params_with_scratch(@pool[..], @duplicate[..], @mutable order[..]) == |bidv|::BIDV_ERR_DUPLICATE);
 
     // Empty name -> BIDV_ERR_EMPTY.
     let empty_name: [|bidv|::NameSpan; 2] = [
         |bidv|::NameSpan { offset: 0u64, length: 1u64 },
         |bidv|::NameSpan { offset: 1u64, length: 0u64 }
     ];
-    require_ok(|bidv|::validate_unused_generic_unbound_params(@pool[..], @empty_name[..]) == |bidv|::BIDV_ERR_EMPTY);
+    require_ok(|bidv|::validate_unused_generic_unbound_params_with_scratch(@pool[..], @empty_name[..], @mutable order[..]) == |bidv|::BIDV_ERR_EMPTY);
 
     // Caller-owned slice collection for omitted callback ordinals.
     let binders: [u32; 3] = [2u32, 5u32, 9u32];
@@ -68,13 +69,14 @@ public machine test_data_coordinates_and_provider_plan_lookup()
     satisfies BaselineInventoryAndDataValidationTests::run
     crashes? Trap
 {
+    mutable order: [u64; 3];
     // Strictly ascending names & identities -> NO_DUP_INDEX (O(N) fast path).
     let ok_coords: [|bidv|::DataCoordinate; 3] = [
         |bidv|::DataCoordinate { name_key: 1u64, has_identity: true, identity: 10u64 },
         |bidv|::DataCoordinate { name_key: 2u64, has_identity: false, identity: 0u64 },
         |bidv|::DataCoordinate { name_key: 3u64, has_identity: true, identity: 20u64 }
     ];
-    require_ok(|bidv|::earliest_duplicate_data_coordinate(@ok_coords[..]) == |bidv|::NO_DUP_INDEX);
+    require_ok(|bidv|::earliest_duplicate_data_coordinate_with_scratch(@ok_coords[..], @mutable order[..]) == |bidv|::NO_DUP_INDEX);
 
     // Duplicate identity at index 2 (even with distinct names) returns index 2.
     let dup_id: [|bidv|::DataCoordinate; 3] = [
@@ -82,7 +84,8 @@ public machine test_data_coordinates_and_provider_plan_lookup()
         |bidv|::DataCoordinate { name_key: 2u64, has_identity: true, identity: 88u64 },
         |bidv|::DataCoordinate { name_key: 3u64, has_identity: true, identity: 77u64 }
     ];
-    require_ok(|bidv|::earliest_duplicate_data_coordinate(@dup_id[..]) == 2u64);
+    require_ok(|bidv|::earliest_duplicate_data_coordinate_with_scratch(@dup_id[..], @mutable order[..1u64]) == |bidv|::COORD_CAPACITY);
+    require_ok(|bidv|::earliest_duplicate_data_coordinate_with_scratch(@dup_id[..], @mutable order[..]) == 2u64);
 
     // Duplicate name at index 1 beats later duplicate identity at index 2.
     let dup_early: [|bidv|::DataCoordinate; 3] = [
@@ -90,7 +93,7 @@ public machine test_data_coordinates_and_provider_plan_lookup()
         |bidv|::DataCoordinate { name_key: 5u64, has_identity: true, identity: 2u64 },
         |bidv|::DataCoordinate { name_key: 9u64, has_identity: true, identity: 1u64 }
     ];
-    require_ok(|bidv|::earliest_duplicate_data_coordinate(@dup_early[..]) == 1u64);
+    require_ok(|bidv|::earliest_duplicate_data_coordinate_with_scratch(@dup_early[..], @mutable order[..]) == 1u64);
 
     // Sorted provider plan index check and O(log N) binary search.
     let plans: [|bidv|::ProviderPlanKey; 4] = [

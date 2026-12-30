@@ -29,22 +29,22 @@ pub(crate) fn declared_parameters<'source>(
     )
 }
 
-pub(crate) fn fields<'op>(
+pub(crate) fn fields(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
+    kind: Option<&legalized_operations::LegalizedScalarInstructionKind>,
+    scalar_result: Option<legalized_operations::LegalizedValueDefinition>,
 ) -> Option<Vec<(u32, ValueShape, Option<semantic_vocabulary::ScalarType>)>> {
-    let row = row.into();
     let LegalizedScalarInstructionKind::EstablishRecord {
         result,
         fields,
         instantiated,
         shape,
-    } = row.structural()?
+    } = kind?
     else {
         return None;
     };
     let declarations = source.geometry();
-    if row.result.is_some()
+    if scalar_result.is_some()
         || crate::instruction_selection::structural_inputs::shape(
             result.structural_type,
             declarations,

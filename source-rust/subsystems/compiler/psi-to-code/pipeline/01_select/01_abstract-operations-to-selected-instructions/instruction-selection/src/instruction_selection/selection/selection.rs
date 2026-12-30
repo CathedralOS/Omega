@@ -1,12 +1,4 @@
-// We drive target instruction selection (`select_bound_instructions`) for a
-// prepared execution plan.
-//
-// Given a `BoundExecutionPlan` and a `ValidatedTargetRegisterEnvironment`, we
-// read the target constraint keys, delegate per-function
-// lowering (scalar graph, structural places, call ABI, edge transfers, and
-// post-selection cleanup/fusion) to `construction::build_plan`, and seal the
-// resulting `SelectedInstructionPlan` with a `SelectedInstructionValidationReceipt`
-// computed by `identity::receipt`.
+// A streaming session selects each legalized slab with its target constraints.
 
 // Selection never reads the source module, abstract program, or optimization
 // unit directly: every semantic fact and layout decision it needs arrives
@@ -20,7 +12,6 @@ pub(crate) mod constraints;
 pub(crate) mod construction;
 #[path = "edge_transfers/edge_transfers.rs"]
 pub(crate) mod edge_transfers;
-pub(crate) mod identity;
 pub(crate) mod inputs;
 pub(crate) mod model;
 pub(crate) mod residency_verifier;
@@ -82,24 +73,3 @@ pub(in crate::instruction_selection::selection) fn structural_successors(
 }
 
 pub(crate) use model::SelectedInstructionError;
-#[cfg(feature = "test-support")]
-pub use model::ValidatedSelectedInstructions;
-
-#[cfg(feature = "test-support")]
-pub(crate) use crate::input::BoundExecutionPlan;
-
-/// Selection reads the prepared plan and the target's register environment.
-/// Nothing from the source module, the abstract program or the optimization
-/// unit is passed here; the plan carries what selection needs.
-#[cfg(feature = "test-support")]
-pub(crate) fn select_bound_instructions(
-    legalized: &BoundExecutionPlan<'_>,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
-) -> Result<ValidatedSelectedInstructions, SelectedInstructionError> {
-    let plan = construction::build_plan(legalized, environment)?;
-    let receipt = identity::receipt(legalized);
-    Ok(ValidatedSelectedInstructions {
-        plan: plan.into(),
-        receipt,
-    })
-}

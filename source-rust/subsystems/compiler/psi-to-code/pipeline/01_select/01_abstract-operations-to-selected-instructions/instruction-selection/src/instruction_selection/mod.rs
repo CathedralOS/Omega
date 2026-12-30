@@ -23,8 +23,3 @@ pub(crate) mod selection;
 #[cfg(test)]
 use legalized_operations::structural_inputs::structural_reference_input::reference_formation_geometry;
 pub(crate) use selection::SelectedInstructionError;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg(feature = "test-support")]
-pub use selection::ValidatedSelectedInstructions;
-#[cfg(feature = "test-support")]
-pub(crate) use selection::select_bound_instructions;

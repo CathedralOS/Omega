@@ -4,7 +4,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use compact_module_test.omg as compact;
 use {psi_packed_tables}/packed.omg as packed_table;
 use {psi_packed_tables}/columns.omg;
-use {psi_artifact_wire}/verification/proof_system.omg;
+use inspection/inspection_fixture_test.omg as inspection_fixture;
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use integer_evidence.omg as evidence;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg;
@@ -3111,52 +3111,44 @@ machine check_independent_bodies(
     };
 }
 
-// Append a single intact Truth seal to the named two-machine artifact.
-// Neither body contains an obligation. A fingerprinted proof must be
-// refused for a missing obligation even when its machine is declared.
+// Use the packed evidence writer so a framing error cannot stand in for
+// rejecting a seal that has no matching obligation in either machine.
 machine check_unowned_seal(
     buffers: @mutable PublishTestBufs,
-    size: u64,
+    fingerprint: [u8; 32],
     owner: u64
 )
-    requires size >= 48 && size <= 8110
     crashes? Trap
 {
-    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@buffers.artifact[..size], |closed_module|::default_load_limits());
-    let publication: u64 = decoded.slices.publication_len;
-    require_ok(decoded.status == |env|::ENV_OK && decoded.slices.pub_evidence_len == 49 && !decoded.slices.has_debug);
-    match publication <= size {
-        true -> {
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], 27, publication + 82).ok);
-            require_ok(|bytes|::write_u32(@mutable buffers.artifact[..], size - 4, 1).ok);
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], size, owner).ok);
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], size + 8, 1).ok);
-            // Truth goal, empty hypotheses and axioms, Primitive(Truth).
-            require_ok(|bytes|::write_bytes(@mutable buffers.artifact[..], size + 16, "\x01\0\0\0\x01\0\0\0\0\0\0\0\0").ok);
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], size + 29, 3).ok);
-            require_ok(|bytes|::write_u16(@mutable buffers.artifact[..], size + 37, |proof_system|::CURRENT).ok);
-            require_ok(|bytes|::write_bytes(@mutable buffers.artifact[..], size + 39, "\x01\0\0\0\x02\0\x01\0\0\0\x01").ok);
-            mutable enc: |digest_encoder|::DomainDigestEncoder;
-            |digest_encoder|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
-            |digest_encoder|::dde_bytes(@mutable enc, @buffers.artifact[size..size + 50]);
-            let digest: [u8; 32] = |digest_encoder|::dde_finish(@enc);
-            require_ok(|bytes|::write_bytes(@mutable buffers.artifact[..], size + 50, @digest[..]).ok);
-            let result: |scalar_inspection|::Inspection = read_scalar_published(buffers, size + 82);
-            require_ok(
-                match result {
-                    |scalar_inspection|::Inspection::RecordRefusal { reason } ->
-                        match reason {
-                            |records|::InspectionRecords::InvalidEvidence -> true,
-                            _ -> false
-                        },
-                    _ -> false
-                }
-            );
-            require_ok(|bytes|::write_u64(@mutable buffers.artifact[..], 27, publication).ok);
-            require_ok(|bytes|::write_u32(@mutable buffers.artifact[..], size - 4, 0).ok);
-        },
-        _ -> require_ok(false)
-    };
+    mutable payload: [u8; 64];
+    let length: u64 = |inspection_fixture|::write_truth_raw_seal_payload(3u64, @mutable payload[..]);
+    require_ok(buffers.input.evidence_seal_count == 0u64 && buffers.input.evidence_payload_len == 0u64);
+    require_ok(|canon|::canonical_push_evidence_seal(@mutable buffers.input, owner, 1u64, @payload[..length]));
+    let written: u64 = require_publish_ok(buffers);
+    let receipt: |records|::InspectionRecords = |records|::read(
+        @buffers.artifact[..written],
+        |closed_module|::default_load_limits(),
+        @mutable buffers.scratch.identity_slots[..],
+        @mutable buffers.scratch.encode_arena[..]
+    );
+    require_ok(
+        match receipt {
+            |records|::InspectionRecords::PendingModuleValidation { layout } ->
+                layout.seal_count == 1u64 && !layout.sections.has_debug && |closed_module|::digest32_eq(
+                    @layout.semantic_identity.program_fingerprint,
+                    @fingerprint
+                ),
+            _ -> false
+        }
+    );
+    require_ok(
+        match read_scalar_published(buffers, written) {
+            |scalar_inspection|::Inspection::RecordRefusal { reason } -> reason in |records|::InspectionRecords::InvalidEvidence,
+            _ -> false
+        }
+    );
+    buffers.input.evidence_seal_count = 0u64;
+    buffers.input.evidence_payload_len = 0u64;
 }
 
 public machine test_publication_schema_owners(
@@ -4848,15 +4840,6 @@ public machine test_canonical_publish_roundtrip(
         }
     );
 
-    match artifact_byte_length >= 48 && artifact_byte_length <= 8110 {
-        true -> {
-            check_unowned_seal(buffers, artifact_byte_length, 1);
-            check_unowned_seal(buffers, artifact_byte_length, 2);
-            check_unowned_seal(buffers, artifact_byte_length, 3);
-        },
-        false -> require_ok(false)
-    };
-
     // Negative: tampered byte inside the published semantic section must be refused by inspection.
     buffers.artifact[40u64] = buffers.artifact[40u64] ^ 1u8;
     require_ok(
@@ -4875,6 +4858,11 @@ public machine test_canonical_publish_roundtrip(
             _ -> false
         }
     );
+
+    // Neither declared machine has an obligation. An unknown owner also fails.
+    check_unowned_seal(buffers, publication_result.fingerprint, 1u64);
+    check_unowned_seal(buffers, publication_result.fingerprint, 2u64);
+    check_unowned_seal(buffers, publication_result.fingerprint, 3u64);
 
     // Select the leaf. The caller is outside its call tree, but is still
     // checked, reported, and bound by the semantic fingerprint.

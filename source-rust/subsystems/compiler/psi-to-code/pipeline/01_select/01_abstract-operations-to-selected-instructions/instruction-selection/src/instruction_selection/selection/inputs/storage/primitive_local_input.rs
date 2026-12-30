@@ -172,17 +172,16 @@ pub(crate) fn read_storage_codec_parts(
     }
 }
 
-pub(crate) fn read_storage_fragments<'source, 'op>(
+pub(crate) fn read_storage_fragments<'source>(
     source: &'source crate::instruction_selection::native_geometry::NativeFunction<'source>,
-    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
+    kind: &Instruction,
 ) -> Option<&'source semantic_vocabulary::AuthoredBitFragments> {
-    let row = row.into();
     source.structural.as_ref()?;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match row.structural()? {
+    match kind {
         Instruction::PrimitiveScalarRead {
             source: place,
             path,

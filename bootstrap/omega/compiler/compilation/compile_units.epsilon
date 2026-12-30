@@ -667,7 +667,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine reset_data(index: i32) {
         transition index < self.parser.data_count + self.application_count {
             true -> clear_data(index)
-            _ -> data_names(0)
+            _ -> begin_data_names()
         }
     }
     machine clear_data(index: i32) {
@@ -675,6 +675,10 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.data_fields_retained[index] = 0;
         self.mono_data_of_slot[index] = 0;
         transition true { true -> reset_data(index + 1) }
+    }
+    machine begin_data_names() {
+        self.checked_data_lifetime_end = 0;
+        transition true { true -> data_names(0) }
     }
     machine data_names(index: i32) {
         self.audit_phase = 2;
@@ -687,8 +691,18 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine data_demanded(index: i32) {
         transition self.demand.types[index] {
             1 -> data_name(index, self.declaration_name(OmegaDeclarationKind::Data, index))
+            _ -> skip_data(index)
+        }
+    }
+    machine skip_data(index: i32) {
+        transition self.checked_data_lifetime_end == index {
+            true -> advance_lifetimes(index)
             _ -> data_names(index + 1)
         }
+    }
+    machine advance_lifetimes(index: i32) {
+        self.checked_data_lifetime_end = index + 1;
+        transition true { true -> data_names(index + 1) }
     }
     machine data_lifetimes() {
         self.audit_phase = 0;
@@ -723,14 +737,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine scoped_demanded_item(index: i32) {
         transition (self.demand.types[index] == 1) && (self.parser.data_items[index].is_erased == 0) {
-            true -> scoped_demanded_unit(index)
+            true -> scoped_demanded_row(index, self.parser.data_items[index])
             _ -> check_scoped_demanded_data(index + 1)
-        }
-    }
-    machine scoped_demanded_unit(index: i32) {
-        transition self.select_construction_unit(source, self.construction.types[index].unit) {
-            1 -> scoped_demanded_row(index, self.parser.data_items[index])
-            _ -> audit_fail()
         }
     }
     machine scoped_demanded_row(index: i32, row: OmegaDataSyntax) {
@@ -765,13 +773,26 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition (self.is_generic_template_row(row) == 1) &&
             (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) == 0) {
             true -> check_scoped_demanded_data(index + 1)
-            _ -> incomplete(4, self.parser.static_parameters[row.first_static_parameter].name.start)
+            _ -> template_diagnostic(index, row.first_static_parameter)
+        }
+    }
+    // The binder spelling is local syntax. All other decisions in this pass
+    // use global data headers and the declaring file's scoped type coordinate.
+    machine template_diagnostic(index: i32, parameter: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> incomplete(4, self.parser.static_parameters[parameter].name.start)
+            _ -> audit_fail()
         }
     }
     machine field_scope(index: i32, row: OmegaDataSyntax) {
-        transition (self.parser.first_scoped_data_type >= row.start) &&
-            (self.parser.first_scoped_data_type < row.end) {
-            true -> incomplete(4, self.parser.first_scoped_data_type)
+        transition self.construction.active {
+            1 -> scoped_coordinate(index, row, self.construction.units[self.construction.types[index].unit].first_scoped_data_type)
+            _ -> scoped_coordinate(index, row, self.parser.first_scoped_data_type)
+        }
+    }
+    machine scoped_coordinate(index: i32, row: OmegaDataSyntax, coordinate: i32) {
+        transition (coordinate >= row.start) && (coordinate < row.end) {
+            true -> incomplete(4, coordinate)
             _ -> scoped_demanded_counts(index, row)
         }
     }
@@ -783,9 +804,28 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine data_name(index: i32, name: OmegaRelativeSpan) {
         transition self.select_construction_unit(source, self.construction.types[index].unit) {
-            1 -> loaded_data_name(index, name)
+            1 -> field_lifetimes(index, name)
             _ -> audit_fail()
         }
+    }
+    // Resolution and alias carriers are complete. Check field lifetimes while
+    // their file is resident. Stop advancing the prefix at the first failure
+    // so the diagnostic still follows all name checks, even in an audit.
+    machine field_lifetimes(index: i32, name: OmegaRelativeSpan) {
+        transition (self.construction.active == 1) && (self.checked_data_lifetime_end == index) {
+            true -> check_fields(index, name)
+            _ -> loaded_data_name(index, name)
+        }
+    }
+    machine check_fields(index: i32, name: OmegaRelativeSpan) {
+        transition self.check_field_lifetimes(source, self.parser.data_items[index], 0) {
+            1 -> checked_fields(index, name)
+            _ -> loaded_data_name(index, name)
+        }
+    }
+    machine checked_fields(index: i32, name: OmegaRelativeSpan) {
+        self.checked_data_lifetime_end = index + 1;
+        transition true { true -> loaded_data_name(index, name) }
     }
     machine loaded_data_name(index: i32, name: OmegaRelativeSpan) {
         transition (self.scalar_name(source, name.start, name.end) == 0) &&

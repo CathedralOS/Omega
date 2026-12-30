@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 // Package entry point for `interpreter_embedding_boundary_effects`.
 //
 // Directory map:
@@ -64,6 +65,7 @@ public machine be_evaluate_closed_proposition_with_scratch(
     bound_count: u64,
     returned_aggregate: |boundary_predicates|::ReturnedAggregateObservation
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     requires node_index < nodes.length
     requires bound_count <= bound_entries.length
 {
@@ -90,6 +92,7 @@ public machine be_validate_input_requirements_with_scratch(
     truth_scratch: @mutable [u8],
     nodes: @[|boundary_predicates|::PropositionNode]
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     requires requirement_count <= requirement_roots.length
     requires parameter_count <= parameter_type_tags.length
     requires argument_count <= arguments.length
@@ -144,6 +147,7 @@ public machine be_validate_output_guarantees_with_scratch(
     truth_scratch: @mutable [u8],
     nodes: @[|boundary_predicates|::PropositionNode]
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     requires guarantee_count <= guarantee_roots.length
     requires parameter_count <= parameter_type_tags.length
     requires argument_count <= arguments.length

@@ -49,7 +49,12 @@ fn repeated_field_reads_stop_at_writes_and_do_not_cross_fields() {
     };
     let collect = |rows: &[_]| {
         let mut forwarded = Vec::new();
-        collect_field_reads(machine, rows, &mut forwarded);
+        let mut slab = legalized_operations::LegalizedSlab::default();
+        for row in rows {
+            slab.push(row);
+        }
+        slab.finish_block();
+        collect_field_reads(machine, slab.rows(0), &mut forwarded);
         forwarded
     };
     assert_eq!(
@@ -105,7 +110,12 @@ fn byte_length_reuse_requires_the_whole_descriptor_and_exact_width() {
         )
     };
     let machine = MachineId::new(1).unwrap();
-    let original = whole_byte_length(&length(1, 1)).unwrap();
+    let original = whole_byte_length(
+        crate::fact_transport::fixture_instruction(&length(1, 1))
+            .rows(0)
+            .at(0),
+    )
+    .unwrap();
     let position = ValueId::new(5).unwrap();
     let token = ExactOperationTokenRecord {
         machine,
@@ -120,7 +130,12 @@ fn byte_length_reuse_requires_the_whole_descriptor_and_exact_width() {
         record_parameter_lengths(
             machine,
             &[original],
-            whole_byte_length(&read).into_iter(),
+            whole_byte_length(
+                crate::fact_transport::fixture_instruction(&read)
+                    .rows(0)
+                    .at(0),
+            )
+            .into_iter(),
             &mut inputs.forwarded,
         );
         let selected = ExactOperationTokenRecord {
@@ -144,14 +159,35 @@ fn byte_length_reuse_requires_the_whole_descriptor_and_exact_width() {
     if let LegalizedScalarInstructionKind::ByteSequenceLength { source, .. } = &mut projected.kind {
         source.path.push(StructuralPathSegment::FixedIndex(0));
     }
-    assert_eq!(whole_byte_length(&projected), None);
+    assert_eq!(
+        whole_byte_length(
+            crate::fact_transport::fixture_instruction(&projected)
+                .rows(0)
+                .at(0)
+        ),
+        None
+    );
     let mut changed = length(1, 3);
     changed.ownership = std::sync::Arc::from([OwnershipEvent::Cleanup(vec![])]);
-    assert_eq!(whole_byte_length(&changed), None);
+    assert_eq!(
+        whole_byte_length(
+            crate::fact_transport::fixture_instruction(&changed)
+                .rows(0)
+                .at(0)
+        ),
+        None
+    );
     let mut narrow = length(1, 4);
     narrow.result.as_mut().unwrap().scalar_type =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap());
-    assert_eq!(whole_byte_length(&narrow), None);
+    assert_eq!(
+        whole_byte_length(
+            crate::fact_transport::fixture_instruction(&narrow)
+                .rows(0)
+                .at(0)
+        ),
+        None
+    );
 }
 
 #[test]

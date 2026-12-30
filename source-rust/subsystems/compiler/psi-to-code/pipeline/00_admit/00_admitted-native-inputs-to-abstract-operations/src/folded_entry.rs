@@ -27,16 +27,6 @@ impl FoldedTargetProgram {
             return Err("folded constant custody requires an unbound portable product".into());
         }
         let prior = original.view();
-        folded.validate(prior.module()).map_err(str::to_owned)?;
-        let mut module = prior.module().clone();
-        module.scalars.folded_constants = folded;
-        let debug = original
-            .debug_bytes()
-            .map(|bytes| terminal_codec::decode_debug_map(prior.module(), bytes))
-            .transpose()
-            .map_err(|error| error.to_string())?;
-        let closed =
-            terminal_codec::ClosedTerminalModule::new(module).map_err(|error| error.to_string())?;
         // Published artifacts already carry sealed evidence, so folding cannot
         // silently swap in a different evidence bundle.
         let accepted_evidence = if original.publication_metadata().is_some() {
@@ -50,23 +40,21 @@ impl FoldedTargetProgram {
         } else {
             accepted_evidence
         };
+        let artifact = original
+            .with_folded_constants(folded)
+            .map_err(|error| error.to_string())?;
         let evidence = accepted_evidence
             .map(|evidence| {
                 if evidence.module != prior.identity() {
                     return Err("accepted evidence belongs to another portable program".to_owned());
                 }
-                Ok(Arc::new(closed.evidence_seals(evidence.seals.clone())))
+                Ok(Arc::new(
+                    artifact
+                        .closed_module()
+                        .evidence_seals(evidence.seals.clone()),
+                ))
             })
             .transpose()?;
-        let identity = closed.identity();
-        let record = terminal_codec::PsiOptimizationExecutionRecord::new(
-            optimization::PsiOptimizationSelections::default(),
-            identity,
-            identity,
-        )
-        .map_err(|error| format!("{error:?}"))?;
-        let artifact = CanonicalTerminalArtifact::from_closed_parts(closed, record, debug.as_ref())
-            .map_err(|error| error.to_string())?;
         let artifact = match original.publication_metadata() {
             Some(_) => artifact
                 .with_publication_from_prior(original, evidence)

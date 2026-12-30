@@ -3,6 +3,7 @@ use result_and_check_support_test.omg as test_support;
 use proofs/bounds/ordering/value_origins.omg as origins;
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use bounds/field_bounds.omg;
+use proofs/bounds/structural/projection_bounds.omg;
 use results/result_lifetimes.omg;
 use engine/check_workspace.omg as flow;
 use fixture_types.omg;
@@ -12006,5 +12007,422 @@ public machine check_stage06_dynamic_block_and_worklist_twins(
             }
         };
         outcome
+    }
+}
+
+// Positive and fail-closed negative twins for general depth-1..=8
+// `p.f0...fk == old(p.f0...fk)` and `p.f0...fk <= old(p.f0...fk) + C`
+// postcondition verification (including callee `EnsuresFieldBound` composition,
+// sibling-field mutation, nested sibling field writes, immutable local ref
+// forwarding, CFG joins, and fail-closed `OP_BORROW` escape rejection).
+public machine test_nested_old_field_preservation_path_and_escape_twins()
+    satisfies ShiftedFieldBoundsTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Positive modes:
+    run_case(0u8, true, true); // depth-2 callee preserves via EnsuresFieldBound (`open_call_first_set` -> `column_set`)
+    run_case(1u8, true, true); // depth-3 sibling mutation (`ensure_statement_slot`: mutates `table.other`, preserves `table.dispatches.items.length`)
+    run_case(2u8, true, true); // depth-2 direct sibling field write (`table.col.cap = 7u64`)
+    run_case(3u8, true, true); // depth-2 via immutable local ref (`let r = @mutable table.col; helper(r)`)
+    run_case(4u8, true, true); // depth-2 across CFG join (true: preserving callee, false: sibling write `table.col.cap = 7u64`)
+    run_case(5u8, true, true); // depth-2 `<= old(table.col.length) + 1u64` via mutating callee ensuring `buf.length <= old(buf.length) + 1u64`
+    // Fail-closed negative twins:
+    run_case(6u8, false, true); // callee mutates `buf.length` (no preserving EnsuresFieldBound)
+    run_case(7u8, false, true); // direct write to `table.col.length = 7u64`
+    run_case(8u8, false, true); // whole-parent overwrite `table.col = replacement`
+    run_case(9u8, false, true); // CFG join where false arm writes `table.col.length = 7u64`
+    run_case(10u8, false, false); // adversarial OP_BORROW escape into OP_STRUCT_INIT `Holder { ptr: @mutable table.col }` + direct unchanged_path_with_types check
+    run_case(11u8, false, true); // callee has `residual_ensures == true` despite matching EnsuresFieldBound row
+    run_case(12u8, false, true); // mutating callee `<= old(buf.length) + 2u64` exceeds caller budget `+ 1u64`
+
+    machine run_case(
+        mode: u8,
+        expect_admit: bool8,
+        require_postcondition_refusal: bool8
+    )
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable program: |lowered_program|::LoweredProgram = |test_support|::create_program();
+        mutable verdict: |checked_verdict|::CheckedProgramVerdict = |test_support|::create_verdict();
+        run_case_body(@mutable program, @mutable verdict, mode, expect_admit, require_postcondition_refusal);
+        |checked_verdict|::verdict_release(move verdict);
+        |lowered_program|::lowered_program_release(move program);
+    }
+
+    machine run_case_body(
+        program: @mutable |lowered_program|::LoweredProgram,
+        verdict: @mutable |checked_verdict|::CheckedProgramVerdict,
+        mode: u8,
+        expect_admit: bool8,
+        require_postcondition_refusal: bool8
+    )
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |fixture_types|::seed(@mutable program.types);
+        |lowered_program|::init_lowered_program(program);
+        // Symbols:
+        //  10 = Buf { length: u64 (0), cap: u64 (1) }
+        //  11 = Page { items: Buf (0) }
+        //  12 = Table { col: Buf (0), dispatches: Page (1), other: Buf (2) }
+        //  13 = Holder { ptr: @mutable Buf (0) }
+        let buf_type: u32 = |test_support|::intern_data_type(program, 10u32);
+        let mut_buf_ref: u32 = |test_support|::intern_mutable_ref(program, buf_type);
+        let page_type: u32 = |test_support|::intern_data_type(program, 11u32);
+        let table_type: u32 = |test_support|::intern_data_type(program, 12u32);
+        let mut_table_ref: u32 = |test_support|::intern_mutable_ref(program, table_type);
+        let holder_type: u32 = |test_support|::intern_data_type(program, 13u32);
+
+        |test_support|::set_record_fields(program, 9u64, 0u32, 2u32); // sym 10 (Buf): 0..2
+        |test_support|::set_record_fields(program, 10u64, 2u32, 1u32); // sym 11 (Page): 2..3
+        |test_support|::set_record_fields(program, 11u64, 3u32, 3u32); // sym 12 (Table): 3..6
+        |test_support|::set_record_fields(program, 12u64, 6u32, 1u32); // sym 13 (Holder): 6..7
+        |test_support|::set_field(program, 0u64, 20u32, |lowered_types|::TYPE_U64); // Buf.length
+        |test_support|::set_field(program, 1u64, 21u32, |lowered_types|::TYPE_U64); // Buf.cap
+        |test_support|::set_field(program, 2u64, 22u32, buf_type); // Page.items
+        |test_support|::set_field(program, 3u64, 23u32, buf_type); // Table.col
+        |test_support|::set_field(program, 4u64, 24u32, page_type); // Table.dispatches
+        |test_support|::set_field(program, 5u64, 25u32, buf_type); // Table.other
+        |test_support|::set_field(program, 6u64, 26u32, mut_buf_ref); // Holder.ptr
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 19u64, |lowered_types|::TYPE_U64);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 20u64, |lowered_types|::TYPE_U64);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 21u64, buf_type);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 22u64, buf_type);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 23u64, page_type);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 24u64, buf_type);
+        _ = |lowered_types|::set_sym_type(@mutable program.types, 25u64, mut_buf_ref);
+        program.field_count = 7u64;
+
+        // Machine 0 (spec 100): callee `helper(b: @mutable Buf)` or `consume_holder(h: Holder)`
+        let callee_param: u32 = match mode == 10u8 {
+            true -> |test_support|::append_param(program, 30u32, holder_type),
+            false -> |test_support|::append_param(program, 30u32, mut_buf_ref)
+        };
+        let callee_entry: u32 = |lowered_program|::append_block(program);
+        |lowered_program|::begin_block_insts(program, callee_entry);
+        match mode == 10u8 {
+            true -> {
+                |test_support|::declare_param(program, callee_entry, holder_type, callee_param);
+            },
+            false -> {
+                let buf_param_val: u32 = |test_support|::emit_param(program, callee_entry, mut_buf_ref, callee_param);
+                match {
+                    mode == 6u8 || mode == 1u8 -> {
+                        // Mutates Buf.length (offset 0) directly!
+                        let seven: u32 = |test_support|::const_u64(program, callee_entry, 7u64);
+                        |test_support|::field_write(program, callee_entry, |lowered_types|::TYPE_U64, buf_param_val, seven, 0u64);
+                    },
+                    mode == 5u8 || mode == 12u8 -> {
+                        // Writes Buf.length = Buf.length - 0 so `callee_preserves_direct_field` is FALSE
+                        // and caller MUST discharge via callee's `EnsuresFieldBound` (`<= old + 1` vs `<= old + 2`).
+                        let cur_len: u32 = |test_support|::field_read(program, callee_entry, |lowered_types|::TYPE_U64, buf_param_val, 0u32);
+                        let zero_val: u32 = |test_support|::const_u64(program, callee_entry, 0u64);
+                        let updated_len: u32 = |test_support|::binary_u64(program, callee_entry, |lowered_program|::OP_SUB, cur_len, zero_val);
+                        |test_support|::field_write(program, callee_entry, |lowered_types|::TYPE_U64, buf_param_val, updated_len, 0u64);
+                    },
+                    _ -> {
+                        // Mutates Buf.cap (offset 1), preserving Buf.length (offset 0).
+                        let seven: u32 = |test_support|::const_u64(program, callee_entry, 7u64);
+                        |test_support|::field_write(program, callee_entry, |lowered_types|::TYPE_U64, buf_param_val, seven, 1u64);
+                    }
+                };
+            }
+        };
+        |test_support|::return_block(program, callee_entry, 0u32);
+        |test_support|::set_machine_with_spec(program, 0u64, 40u32, 100u32, |lowered_types|::TYPE_UNIT, 0u32, 1u32, 0u32, 1u32, 0u32, callee_entry, 1u32);
+
+        match mode == 0u8 || mode == 3u8 || mode == 4u8 || mode == 11u8 {
+            true -> {
+                mutable callee_efb: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound {
+                    owner: 0u64,
+                    param_local: callee_param,
+                    prefix_depth: 1u64,
+                    value_param: callee_param,
+                    value_param_same_path: true,
+                    ..
+                };
+                callee_efb.prefix_offsets[0] = 0u32;
+                |test_support|::require_ok(|lowered_program|::append_ensures_field_bound(program, callee_efb, 40u32));
+                _ = |lowered_program|::set_guarantee(program, 0u64, |lowered_program|::ScalarGuarantee::Other);
+                match mode == 11u8 {
+                    true -> {
+                        _ = |lowered_program|::set_residual_ensures(program, 0u64, true);
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+        match mode == 5u8 || mode == 12u8 {
+            true -> {
+                let callee_delta: u64 = match mode == 5u8 {
+                    true -> 1u64,
+                    false -> 2u64
+                };
+                mutable callee_le: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound {
+                    owner: 0u64,
+                    param_local: callee_param,
+                    prefix_depth: 1u64,
+                    value_param: callee_param,
+                    value_param_same_path: true,
+                    upper: true,
+                    endpoint: callee_delta,
+                    ..
+                };
+                callee_le.prefix_offsets[0] = 0u32;
+                |test_support|::require_ok(|lowered_program|::append_ensures_field_bound(program, callee_le, 40u32));
+                _ = |lowered_program|::set_guarantee(program, 0u64, |lowered_program|::ScalarGuarantee::Other);
+            },
+            false -> {}
+        };
+
+        // Machine 1 (spec 101): caller `subject(t: @mutable Table, cond: bool8, repl: Buf)`
+        let caller_param_start: u32 = program.local_count;
+        let table_param: u32 = |test_support|::append_param(program, 31u32, mut_table_ref);
+        let cond_param: u32 = |test_support|::append_param(program, 32u32, |lowered_types|::TYPE_BOOL);
+        let repl_param: u32 = |test_support|::append_param(program, 33u32, buf_type);
+        let ref_local: u32 = match mode == 3u8 {
+            true -> |test_support|::append_var(program, 34u32, mut_buf_ref),
+            false -> 0u32
+        };
+        let caller_local_count: u32 = match mode == 3u8 {
+            true -> 4u32,
+            false -> 3u32
+        };
+        let caller_block_start: u32 = program.block_count;
+        let caller_inst_base: u64 = program.inst_count as u64;
+        let entry: u32 = |lowered_program|::append_block(program);
+        |lowered_program|::begin_block_insts(program, entry);
+        let table_val: u32 = |test_support|::emit_param(program, entry, mut_table_ref, table_param);
+        let cond_val: u32 = |test_support|::emit_param(program, entry, |lowered_types|::TYPE_BOOL, cond_param);
+        let repl_val: u32 = |test_support|::emit_param(program, entry, buf_type, repl_param);
+
+        mutable escape_borrow_id: u32 = 0u32;
+        mutable escape_call_id: u32 = 0u32;
+        let mut_block_count: u32 = match {
+            mode == 0u8 || mode == 5u8 || mode == 6u8 || mode == 11u8 || mode == 12u8 -> {
+                let col_field: u32 = |test_support|::field_read(program, entry, buf_type, table_val, 0u32);
+                let col_borrow: u32 = |test_support|::emit_borrow(program, entry, mut_buf_ref, col_field, |lowered_types|::REF_ACCESS_MUTABLE);
+                let arg_start: u32 = program.arg_count;
+                |test_support|::push_arg(program, col_borrow);
+                _ = |test_support|::emit_call(program, entry, |lowered_types|::TYPE_UNIT, 100u32, arg_start, 1u64);
+                |test_support|::return_block(program, entry, 0u32);
+                1u32
+            },
+            mode == 1u8 -> {
+                // Depth-3 sibling mutation: mutates `table.other` (field 2), preserving `table.dispatches.items.length` ([1, 0, 0]).
+                let other_field: u32 = |test_support|::field_read(program, entry, buf_type, table_val, 2u32);
+                let other_borrow: u32 = |test_support|::emit_borrow(program, entry, mut_buf_ref, other_field, |lowered_types|::REF_ACCESS_MUTABLE);
+                let arg_start: u32 = program.arg_count;
+                |test_support|::push_arg(program, other_borrow);
+                _ = |test_support|::emit_call(program, entry, |lowered_types|::TYPE_UNIT, 100u32, arg_start, 1u64);
+                |test_support|::return_block(program, entry, 0u32);
+                1u32
+            },
+            mode == 2u8 || mode == 7u8 -> {
+                let col_field: u32 = |test_support|::field_read(program, entry, buf_type, table_val, 0u32);
+                let seven: u32 = |test_support|::const_u64(program, entry, 7u64);
+                let write_off: u64 = match mode == 2u8 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                |test_support|::field_write(program, entry, |lowered_types|::TYPE_U64, col_field, seven, write_off);
+                |test_support|::return_block(program, entry, 0u32);
+                1u32
+            },
+            mode == 3u8 -> {
+                let col_field: u32 = |test_support|::field_read(program, entry, buf_type, table_val, 0u32);
+                let col_borrow: u32 = |test_support|::emit_borrow(program, entry, mut_buf_ref, col_field, |lowered_types|::REF_ACCESS_MUTABLE);
+                |test_support|::store_local(program, entry, mut_buf_ref, ref_local, col_borrow);
+                let loaded_ref: u32 = |test_support|::load_local(program, entry, mut_buf_ref, ref_local);
+                let arg_start: u32 = program.arg_count;
+                |test_support|::push_arg(program, loaded_ref);
+                _ = |test_support|::emit_call(program, entry, |lowered_types|::TYPE_UNIT, 100u32, arg_start, 1u64);
+                |test_support|::return_block(program, entry, 0u32);
+                1u32
+            },
+            mode == 4u8 || mode == 9u8 -> {
+                let then_blk: u32 = |lowered_program|::append_block(program);
+                let else_blk: u32 = |lowered_program|::append_block(program);
+                let join_blk: u32 = |lowered_program|::append_block(program);
+                |test_support|::branch_block(program, entry, cond_val, then_blk, else_blk);
+
+                |lowered_program|::begin_block_insts(program, then_blk);
+                let then_col: u32 = |test_support|::field_read(program, then_blk, buf_type, table_val, 0u32);
+                let then_borrow: u32 = |test_support|::emit_borrow(program, then_blk, mut_buf_ref, then_col, |lowered_types|::REF_ACCESS_MUTABLE);
+                let arg_start: u32 = program.arg_count;
+                |test_support|::push_arg(program, then_borrow);
+                _ = |test_support|::emit_call(program, then_blk, |lowered_types|::TYPE_UNIT, 100u32, arg_start, 1u64);
+                |test_support|::jump_block(program, then_blk, join_blk);
+
+                |lowered_program|::begin_block_insts(program, else_blk);
+                let else_col: u32 = |test_support|::field_read(program, else_blk, buf_type, table_val, 0u32);
+                let seven: u32 = |test_support|::const_u64(program, else_blk, 7u64);
+                let else_off: u64 = match mode == 4u8 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                |test_support|::field_write(program, else_blk, |lowered_types|::TYPE_U64, else_col, seven, else_off);
+                |test_support|::jump_block(program, else_blk, join_blk);
+
+                |lowered_program|::begin_block_insts(program, join_blk);
+                |test_support|::return_block(program, join_blk, 0u32);
+                4u32
+            },
+            mode == 8u8 -> {
+                |test_support|::field_write(program, entry, buf_type, table_val, repl_val, 0u64);
+                |test_support|::return_block(program, entry, 0u32);
+                1u32
+            },
+            _ -> {
+                // Mode 10 (adversarial escape): `let h = Holder { ptr: @mutable table.col }; consume_holder(h);`
+                let col_field: u32 = |test_support|::field_read(program, entry, buf_type, table_val, 0u32);
+                let col_borrow: u32 = |test_support|::emit_borrow(program, entry, mut_buf_ref, col_field, |lowered_types|::REF_ACCESS_MUTABLE);
+                escape_borrow_id = col_borrow;
+                let struct_arg_start: u32 = program.arg_count;
+                |test_support|::push_arg(program, col_borrow);
+                let holder_val: u32 = |test_support|::emit_struct_init(program, entry, holder_type, struct_arg_start, 1u32);
+                let call_arg_start: u32 = program.arg_count;
+                |test_support|::push_arg(program, holder_val);
+                let call_id: u32 = |test_support|::emit_call(program, entry, |lowered_types|::TYPE_UNIT, 100u32, call_arg_start, 1u64);
+                escape_call_id = call_id;
+                |test_support|::return_block(program, entry, 0u32);
+                1u32
+            }
+        };
+
+        |test_support|::set_machine_with_spec(
+            program,
+            1u64,
+            41u32,
+            101u32,
+            |lowered_types|::TYPE_UNIT,
+            caller_param_start,
+            3u32,
+            caller_param_start,
+            caller_local_count,
+            caller_block_start,
+            entry,
+            mut_block_count
+        );
+        program.machine_count = 2u32;
+
+        mutable caller_bound: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound {
+            owner: 1u64,
+            param_local: table_param,
+            value_param: table_param,
+            value_param_same_path: true,
+            ..
+        };
+        match {
+            mode == 1u8 -> {
+                caller_bound.prefix_depth = 3u64;
+                caller_bound.prefix_offsets[0] = 1u32; // dispatches
+                caller_bound.prefix_offsets[1] = 0u32; // items
+                caller_bound.prefix_offsets[2] = 0u32; // length
+            },
+            mode == 5u8 || mode == 12u8 -> {
+                caller_bound.prefix_depth = 2u64;
+                caller_bound.prefix_offsets[0] = 0u32; // col
+                caller_bound.prefix_offsets[1] = 0u32; // length
+                caller_bound.upper = true;
+                caller_bound.endpoint = 1u64;
+            },
+            _ -> {
+                caller_bound.prefix_depth = 2u64;
+                caller_bound.prefix_offsets[0] = 0u32; // col
+                caller_bound.prefix_offsets[1] = 0u32; // length
+            }
+        };
+        |test_support|::require_ok(|lowered_program|::append_ensures_field_bound(program, caller_bound, 41u32));
+        _ = |lowered_program|::set_guarantee(program, 1u64, |lowered_program|::ScalarGuarantee::Other);
+
+        // Direct unit assertions on `projection_bounds`:
+        // - Mode 10: `unchanged_path_with_types` MUST refuse `OP_BORROW` escaping into `OP_STRUCT_INIT`!
+        // - Mode 11: `callee_ensures_path_preserved` MUST refuse callee with `residual_ensures == true`!
+        match mode == 10u8 {
+            true -> {
+                let caller_inst_count: u64 = (program.inst_count as u64) -| caller_inst_base;
+                mutable hist: |projection_bounds|::History = |test_support|::create_history();
+                |test_support|::require_ok(|projection_bounds|::history_prepare(@mutable hist, caller_inst_count, 1u64));
+                hist.inst_base = caller_inst_base;
+                let end_slot: u64 = program.inst_count as u64;
+                match caller_inst_base <= end_slot && end_slot <= program.insts.length && end_slot <= 4294967295u64 {
+                    true -> record_range(program, @mutable hist, caller_inst_base, end_slot),
+                    false -> |test_support|::require_ok(false)
+                };
+                |test_support|::require_ok(escape_borrow_id != 0u32 && escape_call_id != 0u32);
+                |test_support|::require_ok(!|projection_bounds|::unchanged_path_with_types(
+                    program,
+                    @program.types,
+                    @hist,
+                    1u64,
+                    hist.latest,
+                    0u32,
+                    table_param,
+                    @caller_bound.prefix_offsets,
+                    2u64,
+                    program.inst_count as u64
+                ));
+                |projection_bounds|::history_release(move hist);
+            },
+            false -> {}
+        };
+        match mode == 11u8 {
+            true -> {
+                |test_support|::require_ok(!|projection_bounds|::callee_ensures_path_preserved(
+                    program,
+                    0u64,
+                    callee_param,
+                    @caller_bound.prefix_offsets,
+                    1u64,
+                    2u64
+                ));
+            },
+            false -> {}
+        };
+        match mode == 0u8 {
+            true -> {
+                |test_support|::require_ok(|projection_bounds|::callee_ensures_path_preserved(
+                    program,
+                    0u64,
+                    callee_param,
+                    @caller_bound.prefix_offsets,
+                    1u64,
+                    2u64
+                ));
+            },
+            false -> {}
+        };
+
+        |checker|::check_lowered_program(program, verdict);
+        match expect_admit {
+            true -> |test_support|::require_ok(|checker|::is_admitted(verdict)),
+            false ->
+                match require_postcondition_refusal {
+                    true -> |test_support|::require_ok(!verdict.admitted && verdict.refusal.kind == |checked_verdict|::CHECK_REFUSAL_POSTCONDITION),
+                    false -> |test_support|::require_ok(!verdict.admitted)
+                }
+        };
+    }
+
+    machine record_range(
+        program: @|lowered_program|::LoweredProgram,
+        history: @mutable |projection_bounds|::History,
+        cursor: u64,
+        end_slot: u64
+    )
+        requires cursor <= end_slot && end_slot <= program.insts.length && end_slot <= 4294967295u64
+        terminates by end_slot - cursor
+    {
+        match cursor == end_slot {
+            true -> {},
+            false -> {
+                |projection_bounds|::record(history, cursor, |lowered_program|::insts_at(program, cursor).op);
+                record_range(program, history, cursor + 1u64, end_slot)
+            }
+        };
     }
 }

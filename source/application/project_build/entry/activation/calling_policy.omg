@@ -2604,6 +2604,7 @@ public machine execute_policy_with_signature(
 public machine evaluate_checked_calling_policy(
     program: @|ir|::LoweredProgram,
     verdict: @|verdict|::CheckedProgramVerdict,
+    frozen: @|psi_publish|::OptionalPublishArena,
     target_profile: u8,
     policy_machine_id: u32,
     policy_symbol: u32,
@@ -2628,6 +2629,7 @@ public machine evaluate_checked_calling_policy(
                     let pub_res: |psi_publish|::CanonicalPsiCustodyPublishResult = publish_growing(
                         program,
                         verdict,
+                        frozen,
                         target_profile,
                         policy_machine_id,
                         policy_symbol,
@@ -2667,6 +2669,7 @@ public machine evaluate_checked_calling_policy(
     machine publish_growing(
         program: @|ir|::LoweredProgram,
         verdict: @|verdict|::CheckedProgramVerdict,
+        frozen: @|psi_publish|::OptionalPublishArena,
         target_profile: u8,
         policy_machine_id: u32,
         policy_symbol: u32,
@@ -2678,7 +2681,6 @@ public machine evaluate_checked_calling_policy(
         terminates by 16u64 - attempt
         reaches |vmem|::OsPageMemory
     {
-        let frozen: |psi_publish|::OptionalPublishArena = |psi_publish|::OptionalPublishArena::Absent;
         let out_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(artifact_buf);
         let pub_res: |psi_publish|::CanonicalPsiCustodyPublishResult = |psi_publish|::publish_calling_policy_callable(
             program,
@@ -2686,11 +2688,10 @@ public machine evaluate_checked_calling_policy(
             target_profile,
             policy_machine_id,
             policy_symbol,
-            @frozen,
+            frozen,
             pub_arena,
             out_slice
         );
-        |psi_publish|::release_optional_arena(move frozen);
         let next_cap: u64 = artifact_buf.length *| 2u64;
         let outcome: |psi_publish|::CanonicalPsiCustodyPublishResult = match !pub_res.result.ok && pub_res.result.error_code == |psi_publish|::CANONICAL_PUB_BUFFER_TOO_SMALL
                 && attempt < 16u64 && next_cap > artifact_buf.length {
@@ -2698,7 +2699,7 @@ public machine evaluate_checked_calling_policy(
             true ->
                 match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(artifact_buf, next_cap) {
                     false -> pub_res,
-                    true -> publish_growing(program, verdict, target_profile, policy_machine_id, policy_symbol, pub_arena, artifact_buf, attempt + 1u64)
+                    true -> publish_growing(program, verdict, frozen, target_profile, policy_machine_id, policy_symbol, pub_arena, artifact_buf, attempt + 1u64)
                 }
         };
         outcome
@@ -2832,14 +2833,29 @@ public data PolicyCallEdge = |plan_check|::PolicyCallEdge;
 public data PolicyProviderBinding = |plan_check|::PolicyProviderBinding;
 public data PolicyProviderClosureResult = |plan_check|::PolicyProviderClosureResult;
 public data BoundaryPlanValidation = |plan_check|::BoundaryPlanValidation;
+public data OptionalPublishArena = |psi_publish|::OptionalPublishArena;
+
+public machine collect_trait_hierarchy(
+    parent_links: @[TraitParentLink],
+    subject_trait: u32,
+    frontier: @mutable [u32]
+) -> u64
+    requires parent_links.length < frontier.length
+    ensures result <= frontier.length
+{
+    |plan_check|::collect_trait_hierarchy(parent_links, subject_trait, frontier)
+}
 
 public machine resolve_active_calling_policy(
     selections: @[SelectedProviderBinding],
     parent_links: @[TraitParentLink],
     attachments: @[PolicyTraitAttachment],
-    called_trait: u32
-) -> PolicyTraitAttachment {
-    |plan_check|::resolve_active_calling_policy(selections, parent_links, attachments, called_trait)
+    called_trait: u32,
+    frontier: @mutable [u32]
+) -> PolicyTraitAttachment
+    requires parent_links.length < frontier.length
+{
+    |plan_check|::resolve_active_calling_policy(selections, parent_links, attachments, called_trait, frontier)
 }
 
 public machine check_calling_policy_provider_closure(
@@ -2896,18 +2912,6 @@ public machine make_trait_parent(
     parent_trait: u32
 ) -> TraitParentLink {
     |plan_check|::TraitParentLink { child_trait: child_trait, parent_trait: parent_trait }
-}
-
-public machine trait_parent_child(
-    row: TraitParentLink
-) -> u32 {
-    row.child_trait
-}
-
-public machine trait_parent_parent(
-    row: TraitParentLink
-) -> u32 {
-    row.parent_trait
 }
 
 public machine make_policy_attachment(

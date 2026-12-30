@@ -1152,7 +1152,7 @@ mod tests {
             target: NativeTarget::macos_arm64(),
             functions: vec![Arc::new(FunctionLiveRanges {
                 machine,
-                block_domains: Vec::new(),
+                block_domains: Default::default(),
                 virtual_occurrences: Box::new([
                     make_occ(SelectedInstructionId(0)),
                     make_occ(SelectedInstructionId(1)),

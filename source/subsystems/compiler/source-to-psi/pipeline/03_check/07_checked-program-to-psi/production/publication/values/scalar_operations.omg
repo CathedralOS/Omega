@@ -300,6 +300,27 @@ machine emit_exact_cast(
     let outcome: |block_state|::MachineBlockState = match {
         instruction.arg_b != 0 || instruction.selection != 0 || operand == 0 || operand > slot || operand > program.insts.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
+        |value_bindings|::is_ieee_float_scalar(source_type) && |value_bindings|::is_ieee_float_scalar(target_type) -> {
+            // A change of IEEE format uses the same sealed primitive as
+            // F32::from_f64 or F64::from_f32. It has no integer range seal.
+            let operation: u32 = match target_type.width == 32u16 {
+                true -> F32_FROM_F64,
+                false -> F64_FROM_F32
+            };
+            let conversion: FloatOpResolution = resolve_float_operation(
+                operation,
+                instruction.selection,
+                source_type.width == 32u16,
+                source_type.width == 64u16
+            );
+            match {
+                instruction.imm_u64 != 0u64 || !conversion.supported || conversion.arity != 1u64 ->
+                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
+                |lowered_ir|::insts_at(program, operand - 1u64).type_id != conversion.param_type_id || instruction.type_id != conversion.result_type_id || !|scalar_body|::same_type(source_type, |storage|::scalar_type_for_type_id(typed, conversion.param_type_id)) || !|scalar_body|::same_type(target_type, |storage|::scalar_type_for_type_id(typed, conversion.result_type_id)) ->
+                    |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                _ -> emit_resolved_float(conversion, operation, source_type, target_type, source, 0u64, 0u64, slot, state, workspace, arenas)
+            }
+        },
         (!|scalar_body|::fixed_integer(source_type) && !|scalar_body|::same_type(source_type, |scalar_body|::address_type())) || (!|scalar_body|::fixed_integer(target_type) && !|scalar_body|::same_type(target_type, |scalar_body|::address_type())) || |storage|::fixed_cast_scalar(typed, instruction.type_id as u32) == |typed_table|::TYPE_NONE ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         slot >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, slot) ->
@@ -719,6 +740,9 @@ public machine emit_cpu_supports_op(
     outcome
 }
 
+const F32_FROM_F64: u32 = 22u32;
+const F64_FROM_F32: u32 = 23u32;
+
 data FloatOpResolution [copy] {
     supported: bool8;
     intrinsic: |ni|::NumericIntrinsic;
@@ -846,7 +870,7 @@ machine resolve_float_operation(
                     }
                 }
             },
-        op_index == 22u32 ->
+        op_index == F32_FROM_F64 ->
             match selection == 0u32 {
                 true ->
                     FloatOpResolution {
@@ -858,7 +882,7 @@ machine resolve_float_operation(
                     },
                 false -> unsupported
             },
-        op_index == 23u32 ->
+        op_index == F64_FROM_F32 ->
             match selection == 0u32 {
                 true ->
                     FloatOpResolution {
@@ -1064,6 +1088,50 @@ machine float_classify_shape_valid(
     outcome
 }
 
+machine emit_resolved_float(
+    resolved: FloatOpResolution,
+    operation: u32,
+    parameter: |scalar_body|::ScalarType,
+    result: |scalar_body|::ScalarType,
+    first: u64,
+    second: u64,
+    third: u64,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+) -> |block_state|::MachineBlockState
+    requires resolved.arity >= 1u64 && resolved.arity <= 3u64
+{
+    let emitted: bool8 = |numeric_calls|::emit_intrinsic(
+        resolved.intrinsic,
+        operation as u64,
+        parameter,
+        result,
+        resolved.arity,
+        first,
+        second,
+        third,
+        state.next_op_id,
+        state.next_value_id,
+        workspace
+    );
+    let outcome: |block_state|::MachineBlockState = match {
+        !emitted && workspace.input.exhausted -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        !emitted -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            |arenas_mod|::set_val_remap(arenas, slot, state.next_value_id);
+            |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(result));
+            |block_state|::block_state_with_op_and_value(
+                state,
+                |block_state|::increment_u64_clamped(state.next_op_id),
+                |block_state|::increment_u64_clamped(state.next_value_id)
+            )
+        }
+    };
+    outcome
+}
+
 public machine emit_float_operation_op(
     resolved_pub: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
@@ -1264,34 +1332,7 @@ public machine emit_float_operation_op(
                     match ok0 && ok1 && ok2 {
                         false -> invalid,
                         true ->
-                            match |numeric_calls|::emit_intrinsic(
-                                    resolved.intrinsic,
-                                    instruction.arg_a as u64,
-                                    param_carrier,
-                                    result_carrier,
-                                    resolved.arity,
-                                    id0,
-                                    id1,
-                                    id2,
-                                    state.next_op_id,
-                                    state.next_value_id,
-                                    workspace
-                                ) {
-                                true -> {
-                                    |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
-                                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_carrier));
-                                    |block_state|::block_state_with_op_and_value(
-                                        state,
-                                        |block_state|::increment_u64_clamped(state.next_op_id),
-                                        |block_state|::increment_u64_clamped(state.next_value_id)
-                                    )
-                                },
-                                false ->
-                                    match workspace.input.exhausted {
-                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-                                        false -> invalid
-                                    }
-                            }
+                            emit_resolved_float(resolved, instruction.arg_a, param_carrier, result_carrier, id0, id1, id2, inst_slot, state, workspace, arenas)
                     }
                 }
             }

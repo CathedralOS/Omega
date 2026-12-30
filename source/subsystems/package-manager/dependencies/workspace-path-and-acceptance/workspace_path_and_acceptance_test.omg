@@ -95,6 +95,7 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap
 {
+    mutable slots: [u64; 4];
     mutable current: [|workspace_path_and_acceptance|::PackageEntry; 2] = [empty_pkg(), empty_pkg()];
     mutable accumulator: [|workspace_path_and_acceptance|::PackageEntry; 2] = [empty_pkg(), empty_pkg()];
 
@@ -115,7 +116,7 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
     accumulator[0u64] = current[0u64];
     accumulator[1u64] = current[1u64];
 
-    // Canonical aligned match: 2 O(1) hits, 0 linear fallbacks
+    // Canonical aligned match: 2 O(1) hits, 0 indexed lookups
     let ok: |workspace_path_and_acceptance|::AcceptanceResult = |workspace_path_and_acceptance|::require_current_acceptance_in_slice(
         true,
         true,
@@ -124,13 +125,14 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
         2u64,
         @accumulator[..],
         2u64,
-        777u64
+        777u64,
+        @mutable slots[..]
     );
     assert_true(ok.err == |workspace_path_and_acceptance|::ACCEPT_OK);
     assert_true(ok.aligned_hits == 2u64);
-    assert_true(ok.linear_fallbacks == 0u64);
+    assert_true(ok.indexed_lookups == 0u64);
 
-    // Swapped order still succeeds via linear fallback
+    // Swapped order still succeeds via indexed lookup
     accumulator[0u64] = current[1u64];
     accumulator[1u64] = current[0u64];
     let swap_ok: |workspace_path_and_acceptance|::AcceptanceResult = |workspace_path_and_acceptance|::require_current_acceptance_in_slice(
@@ -141,10 +143,11 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
         2u64,
         @accumulator[..],
         2u64,
-        777u64
+        777u64,
+        @mutable slots[..]
     );
     assert_true(swap_ok.err == |workspace_path_and_acceptance|::ACCEPT_OK);
-    assert_true(swap_ok.linear_fallbacks == 2u64);
+    assert_true(swap_ok.indexed_lookups == 2u64);
 
     // Compiler mismatch rejected
     let bad_cc: |workspace_path_and_acceptance|::AcceptanceResult = |workspace_path_and_acceptance|::require_current_acceptance_in_slice(
@@ -155,7 +158,8 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
         2u64,
         @accumulator[..],
         2u64,
-        888u64
+        888u64,
+        @mutable slots[..]
     );
     assert_true(bad_cc.err == |workspace_path_and_acceptance|::ACCEPT_COMPILER_CHANGED);
 
@@ -175,7 +179,8 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
         2u64,
         @accumulator[..],
         2u64,
-        777u64
+        777u64,
+        @mutable slots[..]
     );
     assert_true(bad_source.err == |workspace_path_and_acceptance|::ACCEPT_SOURCE_CHANGED);
 
@@ -191,9 +196,20 @@ public machine test_require_current_acceptance_aligned_fast_path_and_staleness()
         2u64,
         @accumulator[..],
         2u64,
-        777u64
+        777u64,
+        @mutable slots[..]
     ).err == |workspace_path_and_acceptance|::ACCEPT_DEPS_CHANGED);
-    assert_true(|workspace_path_and_acceptance|::require_current_acceptance_in_slice(true, true, true, @current[..], 2u64, @duplicate_current[..], 2u64, 777u64).err == |workspace_path_and_acceptance|::ACCEPT_DEPS_CHANGED);
+    assert_true(|workspace_path_and_acceptance|::require_current_acceptance_in_slice(
+        true,
+        true,
+        true,
+        @current[..],
+        2u64,
+        @duplicate_current[..],
+        2u64,
+        777u64,
+        @mutable slots[..]
+    ).err == |workspace_path_and_acceptance|::ACCEPT_DEPS_CHANGED);
 }
 
 public machine test_case_insensitive_blake3_pin_decode_zero_alloc()
@@ -413,6 +429,7 @@ public machine test_require_current_acceptance_in_slice_40_packages()
     satisfies WorkspacePathAndAcceptanceTests::run
     crashes? Trap
 {
+    mutable slots: [u64; 64];
     mutable current: [|workspace_path_and_acceptance|::PackageEntry; 40] = zero_pkg_40();
     mutable accumulator: [|workspace_path_and_acceptance|::PackageEntry; 40] = zero_pkg_40();
     fill_sorted_packages_loop(@mutable current[..], 40u64, 0u64);
@@ -427,16 +444,17 @@ public machine test_require_current_acceptance_in_slice_40_packages()
         40u64,
         @accumulator[..],
         40u64,
-        777u64
+        777u64,
+        @mutable slots[..]
     );
     assert_true(aligned_ok.err == |workspace_path_and_acceptance|::ACCEPT_OK);
     assert_true(aligned_ok.aligned_hits == 40u64);
-    assert_true(aligned_ok.linear_fallbacks == 0u64);
+    assert_true(aligned_ok.indexed_lookups == 0u64);
 
-    // Reversed current against sorted accepted: exercises O(log N) binary search fallback
+    // Reversed current against sorted accepted: exercises indexed lookup
     mutable reversed_current_packages: [|workspace_path_and_acceptance|::PackageEntry; 40] = zero_pkg_40();
     copy_reversed_packages_loop(@current[..], @mutable reversed_current_packages[..], 40u64, 0u64);
-    let bsearch_ok: |workspace_path_and_acceptance|::AcceptanceResult = |workspace_path_and_acceptance|::require_current_acceptance_in_slice(
+    let reversed_ok: |workspace_path_and_acceptance|::AcceptanceResult = |workspace_path_and_acceptance|::require_current_acceptance_in_slice(
         true,
         true,
         true,
@@ -444,13 +462,14 @@ public machine test_require_current_acceptance_in_slice_40_packages()
         40u64,
         @accumulator[..],
         40u64,
-        777u64
+        777u64,
+        @mutable slots[..]
     );
-    assert_true(bsearch_ok.err == |workspace_path_and_acceptance|::ACCEPT_OK);
-    assert_true(bsearch_ok.aligned_hits == 0u64);
-    assert_true(bsearch_ok.linear_fallbacks == 40u64);
+    assert_true(reversed_ok.err == |workspace_path_and_acceptance|::ACCEPT_OK);
+    assert_true(reversed_ok.aligned_hits == 0u64);
+    assert_true(reversed_ok.indexed_lookups == 40u64);
 
-    // Unsorted accepted (swap index 0 and 39): exercises linear fallback cleanly
+    // Unsorted accepted (swap index 0 and 39): exercises indexed lookup cleanly
     let package_entry: |workspace_path_and_acceptance|::PackageEntry = accumulator[0u64];
     accumulator[0u64] = accumulator[39u64];
     accumulator[39u64] = package_entry;
@@ -462,11 +481,12 @@ public machine test_require_current_acceptance_in_slice_40_packages()
         40u64,
         @accumulator[..],
         40u64,
-        777u64
+        777u64,
+        @mutable slots[..]
     );
     assert_true(unsorted_ok.err == |workspace_path_and_acceptance|::ACCEPT_OK);
     assert_true(unsorted_ok.aligned_hits == 38u64);
-    assert_true(unsorted_ok.linear_fallbacks == 2u64);
+    assert_true(unsorted_ok.indexed_lookups == 2u64);
 
     // Restore sorted accepted and verify missing key and duplicate key fail closed
     accumulator[39u64] = accumulator[0u64];
@@ -480,7 +500,8 @@ public machine test_require_current_acceptance_in_slice_40_packages()
         40u64,
         @accumulator[..],
         40u64,
-        777u64
+        777u64,
+        @mutable slots[..]
     );
     assert_true(missing_result.err == |workspace_path_and_acceptance|::ACCEPT_MISSING_PACKAGE);
 
@@ -493,7 +514,8 @@ public machine test_require_current_acceptance_in_slice_40_packages()
         40u64,
         @accumulator[..],
         40u64,
-        777u64
+        777u64,
+        @mutable slots[..]
     );
     assert_true(duplicate_result.err == |workspace_path_and_acceptance|::ACCEPT_DEPS_CHANGED);
 }

@@ -1799,10 +1799,28 @@ machine fixed_field(
 // Normalize both operand orders and both edges to the possible orderings
 // of this local against the other operand. A disequality can remove an
 // endpoint, but a hole in the middle is not representable by one interval.
-public machine narrow(
+machine is_unsigned_wide_value(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value_id: u32
+) -> bool8 {
+    let index: u64 = value_id as u64;
+    let outcome: bool8 = match index > 0u64 && index <= (program.inst_count as u64) && index <= program.insts.length {
+        false -> false,
+        true -> {
+            let carrier_type: u32 = unwrap_integer_carrier(facts, |lowered_program|::insts_at(program, index - 1u64).type_id as u32);
+            carrier_type != |types|::TYPE_NONE && |types|::type_data_a(@facts.pool, carrier_type) == 0u32 && |types|::type_data_b(@facts.pool, carrier_type) == 128u32
+        }
+    };
+    outcome
+}
+
+machine narrow_with_wide(
     branch: Branch,
     destination: u64,
     local: u64,
+    left_unsigned_wide: bool8,
+    right_unsigned_wide: bool8,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
     let left: bool8 = (branch.left.local as u64) == local && branch.left.delta == 0i128;
@@ -1810,7 +1828,7 @@ public machine narrow(
     let positive: bool8 = destination == branch.positive;
     let outcome: |checks|::Interval = match positive || destination == branch.negative {
         true -> {
-            let direct: |checks|::Interval = narrow_operand(branch, positive, left, right, prior);
+            let direct: |checks|::Interval = narrow_operand_with_wide(branch, positive, left, right, left_unsigned_wide, right_unsigned_wide, prior);
             let shifted: |checks|::Interval = match branch.left.delta != 0i128 || branch.right.delta != 0i128 {
                 true -> narrow_shifted_pair(branch.op, positive, branch.left, branch.right, local, direct),
                 false -> direct
@@ -1820,6 +1838,15 @@ public machine narrow(
         false -> prior
     };
     outcome
+}
+
+public machine narrow(
+    branch: Branch,
+    destination: u64,
+    local: u64,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    narrow_with_wide(branch, destination, local, false, false, prior)
 }
 
 machine narrow_shifted_pair(
@@ -1888,6 +1915,72 @@ machine float_carrier(
     }
 }
 
+machine narrow_unsigned_wide_seed(
+    op: u8,
+    positive: bool8,
+    left: bool8,
+    other: |checks|::Interval,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let edge: Order = order(op, positive, left);
+    let outcome: |checks|::Interval = match {
+        edge.greater || !other.known || other.minimum < 0i128 || other.minimum > other.maximum -> prior,
+        !edge.equal && other.maximum == 0i128 -> prior,
+        _ -> {
+            let maximum: i128 = match !edge.equal {
+                true -> other.maximum -% 1i128,
+                false -> other.maximum
+            };
+            let minimum: i128 = match !edge.less {
+                true -> other.minimum,
+                false -> 0i128
+            };
+            match minimum >= 0i128 && minimum <= maximum {
+                true -> |checks|::Interval { known: true, minimum: minimum, maximum: maximum },
+                false -> prior
+            }
+        }
+    };
+    outcome
+}
+
+machine narrow_operand_with_wide(
+    branch: Branch,
+    positive: bool8,
+    left: bool8,
+    right: bool8,
+    left_unsigned_wide: bool8,
+    right_unsigned_wide: bool8,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let any_float: bool8 = branch.left.float_kind != FLOAT_NONE || branch.right.float_kind != FLOAT_NONE;
+    let self_operand: Operand = match left {
+        true -> branch.left,
+        false -> branch.right
+    };
+    let other_operand: Operand = match left {
+        true -> branch.right,
+        false -> branch.left
+    };
+    let self_unsigned_wide: bool8 = match left {
+        true -> left_unsigned_wide,
+        false -> right_unsigned_wide
+    };
+    let outcome: |checks|::Interval = match {
+        left == right -> prior,
+        any_float -> narrow_float_operand(branch, positive, left, prior),
+        !other_operand.range.known -> prior,
+        self_operand.range.known -> narrow_ordered_intervals(branch.op, positive, left, self_operand.range, other_operand.range, prior),
+        self_unsigned_wide && other_operand.range.minimum >= 0i128 && other_operand.range.minimum <= other_operand.range.maximum ->
+            match prior.known && prior.minimum >= 0i128 && prior.minimum <= prior.maximum {
+                true -> narrow_ordered_intervals(branch.op, positive, left, prior, other_operand.range, prior),
+                false -> narrow_unsigned_wide_seed(branch.op, positive, left, other_operand.range, prior)
+            },
+        _ -> prior
+    };
+    outcome
+}
+
 public machine narrow_operand(
     branch: Branch,
     positive: bool8,
@@ -1895,28 +1988,7 @@ public machine narrow_operand(
     right: bool8,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let any_float: bool8 = branch.left.float_kind != FLOAT_NONE || branch.right.float_kind != FLOAT_NONE;
-    let outcome: |checks|::Interval = match {
-        left == right -> prior,
-        any_float -> narrow_float_operand(branch, positive, left, prior),
-        !branch.left.range.known || !branch.right.range.known -> prior,
-        _ ->
-            narrow_ordered_intervals(
-                branch.op,
-                positive,
-                left,
-                match left {
-                    true -> branch.left.range,
-                    false -> branch.right.range
-                },
-                match left {
-                    true -> branch.right.range,
-                    false -> branch.left.range
-                },
-                prior
-            )
-    };
-    outcome
+    narrow_operand_with_wide(branch, positive, left, right, false, false, prior)
 }
 
 // IEEE-754 ordered comparisons (`<`, `<=`, `>`, `>=`, `==`) prove both
@@ -2049,6 +2121,8 @@ public machine branch_call(
 // Mutable locals never match via (2)/(3), and match via (1) only when the exact
 // pre-mutation SSA instruction itself was tested and forwarded unchanged.
 machine narrow_target_branch(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     branch: Branch,
     destination: u64,
     value_id: u32,
@@ -2063,6 +2137,8 @@ machine narrow_target_branch(
     let outcome: |checks|::Interval = match !on_edge {
         true -> prior,
         false -> {
+            let left_wide: bool8 = is_unsigned_wide_value(program, facts, branch.left_value);
+            let right_wide: bool8 = is_unsigned_wide_value(program, facts, branch.right_value);
             let after_value: |checks|::Interval = match value_id != 0u32 {
                 false -> prior,
                 true -> {
@@ -2070,15 +2146,15 @@ machine narrow_target_branch(
                         || (immutable_init_id != 0u32 && branch.left_value == immutable_init_id));
                     let match_right: bool8 = branch.right_value != 0u32 && (branch.right_value == value_id || (unwrapped_id != 0u32 && branch.right_value == unwrapped_id)
                         || (immutable_init_id != 0u32 && branch.right_value == immutable_init_id));
-                    narrow_operand(branch, positive, match_left, match_right, prior)
+                    narrow_operand_with_wide(branch, positive, match_left, match_right, left_wide, right_wide, prior)
                 }
             };
             let after_local: |checks|::Interval = match local != 0u64 {
-                true -> narrow(branch, destination, local, after_value),
+                true -> narrow_with_wide(branch, destination, local, left_wide, right_wide, after_value),
                 false -> after_value
             };
             match cast_source_local != 0u64 {
-                true -> narrow(branch, destination, cast_source_local, after_local),
+                true -> narrow_with_wide(branch, destination, cast_source_local, left_wide, right_wide, after_local),
                 false -> after_local
             }
         }
@@ -2158,7 +2234,18 @@ machine narrow_target_with_program(
     cast_source_local: u64,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    let direct: |checks|::Interval = narrow_target_branch(branch, destination, value_id, unwrapped_id, immutable_init_id, local, cast_source_local, prior);
+    let direct: |checks|::Interval = narrow_target_branch(
+        program,
+        facts,
+        branch,
+        destination,
+        value_id,
+        unwrapped_id,
+        immutable_init_id,
+        local,
+        cast_source_local,
+        prior
+    );
     let positive: bool8 = destination == branch.positive;
     let on_edge: bool8 = positive || destination == branch.negative;
     let outcome: |checks|::Interval = match {
@@ -2337,7 +2424,18 @@ machine step_local_condition(
                     };
                     ConditionStep {
                         next_count: top,
-                        interval: narrow_target_branch(branch, target, value_id, unwrapped_id, immutable_init_id, local, cast_source_local, prior)
+                        interval: narrow_target_branch(
+                            program,
+                            facts,
+                            branch,
+                            target,
+                            value_id,
+                            unwrapped_id,
+                            immutable_init_id,
+                            local,
+                            cast_source_local,
+                            prior
+                        )
                     }
                 }
             }
@@ -2399,4 +2497,56 @@ machine narrow_local_worklist(
         }
     };
     outcome
+}
+
+public machine narrow_local_by_dominators(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    branches: @[Branch],
+    positive: @BlockSet,
+    negative: @BlockSet,
+    local: u64,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let max_limit: u64 = match positive.limit > negative.limit {
+        true -> positive.limit,
+        false -> negative.limit
+    };
+    let limit: u64 = match max_limit <= branches.length {
+        true -> max_limit,
+        false -> branches.length
+    };
+    scan(program, facts, verdict, branches, positive, negative, local, 0u64, limit, prior)
+
+    machine scan(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        branches: @[Branch],
+        positive: @BlockSet,
+        negative: @BlockSet,
+        local: u64,
+        slot: u64,
+        limit: u64,
+        current: |checks|::Interval
+    ) -> |checks|::Interval
+        requires slot <= limit && limit <= branches.length
+        terminates by limit - slot
+    {
+        let next_slot: u64 = next_dominating_branch(positive, negative, slot, limit);
+        let outcome: |checks|::Interval = match next_slot >= limit {
+            true -> current,
+            false -> {
+                let branch: Branch = branches[next_slot];
+                let target: u64 = match has_block(positive, next_slot) {
+                    true -> branch.positive,
+                    false -> branch.negative
+                };
+                let updated: |checks|::Interval = narrow_with_program(program, facts, verdict, branch, target, local, current);
+                scan(program, facts, verdict, branches, positive, negative, local, next_slot + 1u64, limit, updated)
+            }
+        };
+        outcome
+    }
 }

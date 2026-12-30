@@ -282,20 +282,21 @@ pub(crate) fn validate_scalar_foreign_export(
 /// additionally carry its canonical codec into reads, writes and foreign calls.
 pub(crate) fn native_address<'row>(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
+    kind: Option<&'row legalized_operations::LegalizedScalarInstructionKind>,
+    scalar_result: Option<legalized_operations::LegalizedValueDefinition>,
+    operation: semantic_vocabulary::OperationId,
 ) -> Option<(
     &'row terminal_psi::StructuralOperationResult,
     semantic_vocabulary::ValueId,
     Option<semantic_vocabulary::ValueId>,
     Option<runtime_abi::ScalarStorageCodec>,
 )> {
-    let row = row.into();
     let LegalizedScalarInstructionKind::BorrowAt {
         result,
         address,
         element_count,
         shape,
-    } = row.structural()?
+    } = kind?
     else {
         return None;
     };
@@ -315,11 +316,11 @@ pub(crate) fn native_address<'row>(
     if result.multiplicity != StructuralMultiplicity::Affine
         || !result.qualification_establishments.is_empty()
         || !result.claims.is_empty()
-        || row.result.is_some()
+        || scalar_result.is_some()
         || crate::instruction_selection::structural_inputs::shape(result.structural_type, geometry)
             != Some(*shape)
         || super::super::aggregate_result_input::home(function, result.place)
-            != Some((row.operation, result))
+            != Some((operation, result))
     {
         return None;
     }
@@ -330,16 +331,17 @@ pub(crate) fn native_address<'row>(
     Some((result, *address, *element_count, codec))
 }
 
-pub(crate) fn establishment<'op>(
+pub(crate) fn establishment(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: impl Into<legalized_operations::native_geometry::NativeRow<'op>>,
+    kind: Option<&legalized_operations::LegalizedScalarInstructionKind>,
+    scalar_result: Option<legalized_operations::LegalizedValueDefinition>,
+    operation: semantic_vocabulary::OperationId,
 ) -> Option<ReferenceAddress> {
-    let row = row.into();
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (result, source, storage, indices, shape, placed) = match row.structural()? {
+    let (result, source, storage, indices, shape, placed) = match kind? {
         LegalizedScalarInstructionKind::EstablishReference {
             result,
             source,
@@ -364,7 +366,7 @@ pub(crate) fn establishment<'op>(
     };
     let signature = function.structural.as_ref()?;
     let declarations = function.geometry();
-    if row.result.is_some()
+    if scalar_result.is_some()
         || Some(*shape)
             != crate::instruction_selection::structural_inputs::shape(
                 result.structural_type,
@@ -376,7 +378,7 @@ pub(crate) fn establishment<'op>(
         || crate::instruction_selection::selection::aggregate_result_input::home(
             function,
             result.place,
-        ) != Some((row.operation, result))
+        ) != Some((operation, result))
     {
         return None;
     }
@@ -388,7 +390,7 @@ pub(crate) fn establishment<'op>(
     if source.access == StructuralAccess::Owned
         || !(access == source.access
             || matches!(
-                *row.kind(),
+                kind?,
                 LegalizedScalarInstructionKind::UpgradeMutability { .. }
             ) && access == StructuralAccess::MutableBorrow
                 && source.access == StructuralAccess::SharedBorrow

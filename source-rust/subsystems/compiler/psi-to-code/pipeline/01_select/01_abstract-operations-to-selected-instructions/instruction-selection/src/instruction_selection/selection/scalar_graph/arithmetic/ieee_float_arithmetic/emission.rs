@@ -144,9 +144,11 @@ pub(crate) fn try_emit_immediate_constant(
     if !state.scalar_float_plan.is_vec_only(result.value) {
         return Ok(false);
     }
-    let Some((format, bits)) =
-        encodable_float_constant(operation, state.environment.target().architecture)
-    else {
+    let Some((format, bits)) = encodable_float_constant(
+        &operation.kind,
+        operation.result,
+        state.environment.target().architecture,
+    ) else {
         return Ok(false);
     };
     let destination_vec =
@@ -169,19 +171,17 @@ pub(crate) fn try_emit_immediate_constant(
     Ok(true)
 }
 
-pub(crate) fn fusable_branch_compare<'row>(
-    instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
+pub(crate) fn fusable_branch_compare(
+    kind: &LegalizedScalarInstructionKind,
     target: target::NativeTarget,
 ) -> Option<(
     IeeeFloatFormat,
     semantic_vocabulary::IeeeFloatComparisonOperation,
 )> {
-    let instruction = instruction.into();
-    if classify_supported_float_op(instruction, target) != Some(SupportedFloatOp::Compare) {
+    if classify_supported_float_op(kind, target) != Some(SupportedFloatOp::Compare) {
         return None;
     }
-    let LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { realization, .. } =
-        &*instruction.kind()
+    let LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { realization, .. } = kind
     else {
         return None;
     };
@@ -224,7 +224,8 @@ pub(crate) fn emit_branch_compare(
     else {
         return Err(SelectedInstructionError::custody());
     };
-    let Some((format, cmp)) = fusable_branch_compare(operation, state.environment.target()) else {
+    let Some((format, cmp)) = fusable_branch_compare(&operation.kind, state.environment.target())
+    else {
         return Err(SelectedInstructionError::custody());
     };
     let register_keys = state
@@ -308,7 +309,8 @@ pub(crate) fn emit(
     }
 
     if let Some(reg_keys) = state.scalar_float_plan.keys
-        && let Some(supported) = classify_supported_float_op(operation, state.environment.target())
+        && let Some(supported) =
+            classify_supported_float_op(&operation.kind, state.environment.target())
     {
         let mut vec_operands = [VirtualRegisterId(0); 3];
         let mut vec_operand_len = 0usize;

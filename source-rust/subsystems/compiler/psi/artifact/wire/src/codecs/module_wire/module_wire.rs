@@ -121,25 +121,26 @@ macro_rules! module_wire_record {
     ($model:ident $layout:tt; $vocabulary:ident, $machines:ident; $($table:ident $field:ident: $codec:ty,)*) => {
         struct Module;
         impl Module {
+            fn write_column(
+                module: &$model,
+                target_column: usize,
+            ) -> Result<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes), CodecError> {
+                let $model $layout = module;
+                let _ = ($vocabulary, $machines);
+                let mut writer = Writer::default();
+                $(
+                    if columns::$table == target_column {
+                        <$codec as Field<_>>::write(&mut writer, $field)?;
+                    }
+                )*
+                Ok(writer.finish_with_integer_types())
+            }
+
             fn write_headers_parallel(
                 module: &$model,
             ) -> Result<[(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes); 3], CodecError>
             {
-                let $model $layout = module;
-                let _ = $vocabulary;
-                let _ = $machines;
-                let write_column = |target_column: usize| -> Result<
-                    (Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes),
-                    CodecError,
-                > {
-                    let mut writer = Writer::default();
-                    $(
-                        if columns::$table == target_column {
-                            <$codec as Field<_>>::write(&mut writer, $field)?;
-                        }
-                    )*
-                    Ok(writer.finish_with_integer_types())
-                };
+                let write_column = |column| Self::write_column(module, column);
                 if worker_budget::current_workers() <= 1 {
                     return Ok([
                         write_column(columns::IDENTITIES)?,
@@ -840,6 +841,50 @@ pub(crate) fn encode_raw_closed_consuming(
     Ok((bytes, types, identity))
 }
 
+fn table_reader(bytes: &[u8]) -> Result<Reader<'_>, CodecError> {
+    let mut reader = Reader::new(bytes);
+    if reader.take(MAGIC.len())? != MAGIC {
+        return Err(CodecError::InvalidMagic);
+    }
+    let format_marker = reader.u16()?;
+    if format_marker != WIRE_FORMAT_MARKER {
+        return Err(CodecError::UnsupportedFormatMarker(format_marker));
+    }
+    Vocabulary::read(&mut reader)?;
+    Ok(reader)
+}
+
+/// Replace the declarations of an already sealed image. The caller owns the
+/// invariant that only folded constants changed. Each table restarts packing,
+/// so even a change in page count leaves the following tables byte-identical.
+pub fn rebind_folded_declarations(
+    bytes: &[u8],
+    module: &TerminalModule,
+) -> Result<Vec<u8>, CodecError> {
+    let mut reader = table_reader(bytes)?;
+    let mut account = crate::LoadAccount::open(
+        crate::PsiLoadLimits {
+            max_input_bytes: None,
+            work_units: u64::MAX,
+        },
+        bytes.len(),
+    )?;
+    packed::EncodedPsiTable::frame(&mut reader, &mut account)?;
+    let start = bytes.len() - reader.remaining();
+    packed::EncodedPsiTable::frame(&mut reader, &mut account)?;
+    let end = bytes.len() - reader.remaining();
+
+    let (declarations, _) = Module::write_column(module, columns::DECLARATIONS)?;
+    let mut writer = Writer::default();
+    packed::write(&mut writer, &declarations)?;
+    let packed = writer.finish();
+    let mut rebound = Vec::with_capacity(start + packed.len() + reader.remaining());
+    rebound.extend_from_slice(&bytes[..start]);
+    rebound.extend_from_slice(&packed);
+    rebound.extend_from_slice(&bytes[end..]);
+    Ok(rebound)
+}
+
 /// The six independent wire ranges following the semantic header.
 /// Opening the directory checks extents without decompressing any page.
 /// Read one table without allocating space for any other table's rows.
@@ -858,15 +903,7 @@ impl<'input> EncodedPsiTables<'input> {
         account: &mut crate::LoadAccount,
     ) -> Result<Self, CodecError> {
         account.charge_bytes("parse semantic module", bytes.len())?;
-        let mut reader = Reader::new(bytes);
-        if reader.take(MAGIC.len())? != MAGIC {
-            return Err(CodecError::InvalidMagic);
-        }
-        let format_marker = reader.u16()?;
-        if format_marker != WIRE_FORMAT_MARKER {
-            return Err(CodecError::UnsupportedFormatMarker(format_marker));
-        }
-        Vocabulary::read(&mut reader)?;
+        let mut reader = table_reader(bytes)?;
         let mut next = || packed::EncodedPsiTable::frame(&mut reader, account);
         let ranges = Self {
             identities: next()?,

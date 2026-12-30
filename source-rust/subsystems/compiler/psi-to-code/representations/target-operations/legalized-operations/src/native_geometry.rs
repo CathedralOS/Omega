@@ -731,14 +731,6 @@ pub struct NativeBlock<'a> {
     header: &'a crate::LegalizedScalarBlock,
     pub instructions: NativeRows<'a>,
 }
-impl<'a> NativeBlock<'a> {
-    pub fn new(header: &'a crate::LegalizedScalarBlock) -> Self {
-        Self {
-            header,
-            instructions: NativeRows::Source(&header.instructions),
-        }
-    }
-}
 impl std::ops::Deref for NativeBlock<'_> {
     type Target = crate::LegalizedScalarBlock;
     fn deref(&self) -> &Self::Target {
@@ -757,12 +749,6 @@ impl std::ops::Deref for NativeBody<'_> {
     }
 }
 impl<'a> NativeBody<'a> {
-    pub fn new(header: &'a crate::LegalizedScalarFunction) -> Self {
-        Self {
-            header,
-            blocks: header.blocks.iter().map(NativeBlock::new).collect(),
-        }
-    }
     pub fn from_slab(slab: &'a crate::LegalizedSlab) -> Self {
         let header = slab.header();
         Self {
@@ -773,7 +759,7 @@ impl<'a> NativeBody<'a> {
                 .enumerate()
                 .map(|(index, block)| NativeBlock {
                     header: block,
-                    instructions: NativeRows::Slab(slab, slab.block_ops(index)),
+                    instructions: slab.rows(index),
                 })
                 .collect(),
         }
@@ -854,11 +840,8 @@ struct StructuralParamSlot {
 }
 
 impl<'a> NativeFunction<'a> {
-    pub fn new(
-        source: &'a crate::LegalizedScalarFunction,
-        geometry: &'a NativeGeometry<'a>,
-    ) -> Self {
-        Self::with_body(NativeBody::new(source), geometry)
+    pub fn new(source: &'a crate::LegalizedSlab, geometry: &'a NativeGeometry<'a>) -> Self {
+        Self::with_body(NativeBody::from_slab(source), geometry)
     }
     pub fn with_body(source: NativeBody<'a>, geometry: &'a NativeGeometry<'a>) -> Self {
         Self {

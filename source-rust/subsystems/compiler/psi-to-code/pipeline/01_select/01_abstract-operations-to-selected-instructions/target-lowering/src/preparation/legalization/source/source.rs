@@ -5,7 +5,7 @@
 // structural type catalog, then projects each block's instructions (skipping
 // `CleanupCall` rows, which are materialized on terminator edges rather than block
 // bodies), scalar block parameters, and terminators. When enabled, it runs
-// `invariant_block_parameters::CfgDominance::eliminate` on each projected function and collects
+// `invariant_block_parameters::CfgDominance::eliminate_on_slab` on each projected function and collects
 // the resulting scalar substitutions.
 //
 // Ranges own independent layout caches. Joining them in input order keeps
@@ -16,7 +16,7 @@
 // per-instruction projection lives in `scalar_graph`.
 
 use crate::preparation::LegalizationError;
-use legalized_operations::{InvariantScalarParameter, LegalizedScalarFunction};
+use legalized_operations::{InvariantScalarParameter, LegalizedSlab};
 use target_operations::TargetOperationPlan;
 
 pub(crate) mod custody;
@@ -32,8 +32,8 @@ pub(crate) struct RosterValidation<'a> {
         &'a crate::preparation::legalization::scalar_graph::call_origin::BoundaryOriginValidation,
 }
 
-type ProjectedFunctionWithScalarSubstitutions<Body = LegalizedScalarFunction> = (
-    Body,
+type ProjectedFunctionWithScalarSubstitutions = (
+    LegalizedSlab,
     Vec<InvariantScalarParameter>,
     Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
 );
@@ -41,7 +41,6 @@ type ProjectedFunctionWithScalarSubstitutions<Body = LegalizedScalarFunction> = 
 pub(crate) struct SourceFunctionRosters {
     pub(super) uses: super::OperationUses,
     pub scalar_slabs: Vec<legalized_operations::LegalizedSlab>,
-    pub scalar_functions: Vec<LegalizedScalarFunction>, // One per `TargetFunction`, in the same order as `target.functions`.
     pub invariant_scalar_parameters: Vec<InvariantScalarParameter>, // Sorted by `(machine, parameter)` for deterministic output across parallel runs.
 }
 
@@ -113,13 +112,14 @@ fn project_function_borrowed(
     );
     let mut numeric_rows = Vec::new();
     let mut blocks = Vec::with_capacity(function.graph.blocks.len());
+    let mut columns = legalized_operations::LegalizedSlab::default();
     for block in function.graph.blocks.iter() {
         if let Some(checks) = validation {
             checks
                 .boundary_origins
                 .check_block_terminator(function.machine, block)?;
         }
-        let mut instructions = Vec::with_capacity(block.operations.len());
+
         for row in block.operations.iter() {
             if let Some(checks) = validation {
                 checks
@@ -138,7 +138,7 @@ fn project_function_borrowed(
             ) {
                 continue;
             }
-            instructions.push(
+            columns.push_owned(
                 scalar_graph::instruction::project(
                     function.machine,
                     obligation_facts,
@@ -155,6 +155,7 @@ fn project_function_borrowed(
                 })?,
             );
         }
+        columns.finish_block();
         let parameters = block
             .parameters
             .iter()
@@ -177,7 +178,6 @@ fn project_function_borrowed(
             id: block.block,
             parameters,
             structural_parameters: std::sync::Arc::clone(&block.structural_parameters),
-            instructions,
             terminator: crate::preparation::legalization::control::project(
                 function.machine,
                 block,
@@ -202,11 +202,11 @@ fn project_function_borrowed(
         blocks,
     };
     let eliminated = if eliminate_invariant_block_parameters {
-        dominance.eliminate(&mut legalized, Some(geometry.indexed()))
+        dominance.eliminate_on_slab(&mut columns, &mut legalized, Some(geometry.indexed()))
     } else {
         Vec::new()
     };
-    Ok((legalized, eliminated, numeric_rows))
+    Ok((columns.finish(legalized), eliminated, numeric_rows))
 }
 
 fn project_function_taking(
@@ -218,10 +218,7 @@ fn project_function_taking(
     eliminate_invariant_block_parameters: bool,
     validation: Option<RosterValidation<'_>>,
     dominance: &mut invariant_block_parameters::CfgDominance,
-) -> Result<
-    ProjectedFunctionWithScalarSubstitutions<legalized_operations::LegalizedSlab>,
-    LegalizationError,
-> {
+) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
     let blocks_mut = &mut function.graph.blocks;
     let obligation_facts = crate::preparation::legalization::obligations::ObligationFacts::new(
         evidence.accepted_obligation_facts,
@@ -323,7 +320,6 @@ fn project_function_taking(
             id: block.block,
             parameters,
             structural_parameters: std::sync::Arc::clone(&block.structural_parameters),
-            instructions: Vec::new(),
             terminator,
         });
     }
@@ -436,7 +432,7 @@ pub(crate) struct Projection<'a> {
 pub(crate) struct ProjectedRange {
     // Keep compact bodies until workers join. Dominance must finish
     // rewriting parameters before we freeze each instruction stream.
-    functions: Vec<ProjectedFunctionWithScalarSubstitutions<legalized_operations::LegalizedSlab>>,
+    functions: Vec<ProjectedFunctionWithScalarSubstitutions>,
     uses: super::OperationUseSummary,
     abis: Vec<legalized_operations::LegalizedFunctionAbi>,
 }
@@ -496,7 +492,6 @@ impl<'a> Projection<'a> {
         let (scalar_slabs, invariant_scalar_parameters, numeric_rows) = split_roster(projected);
         let rosters = SourceFunctionRosters {
             uses: uses.finish(),
-            scalar_functions: Vec::new(),
             scalar_slabs,
             invariant_scalar_parameters,
         };
@@ -540,7 +535,7 @@ impl RangeProjector<'_> {
             boundary_origins: &shared.boundary_origins,
         });
         let projected = if retain_original {
-            let (body, substitutions, numeric) = project_function_borrowed(
+            project_function_borrowed(
                 shared.target,
                 shared.evidence,
                 shared.inputs.types,
@@ -549,12 +544,7 @@ impl RangeProjector<'_> {
                 shared.inputs.eliminate_invariants,
                 checks,
                 &mut self.dominance,
-            )?;
-            (
-                legalized_operations::LegalizedSlab::take_function(body),
-                substitutions,
-                numeric,
-            )
+            )?
         } else {
             project_function_taking(
                 shared.target,
@@ -585,28 +575,27 @@ fn finalize_rosters(
     ),
     LegalizationError,
 > {
-    let (scalar_functions, invariant_scalar_parameters, numeric_rows) = split_roster(projected);
+    let (scalar_slabs, invariant_scalar_parameters, numeric_rows) = split_roster(projected);
     Ok((
         SourceFunctionRosters {
             uses,
-            scalar_functions,
-            scalar_slabs: Vec::new(),
+            scalar_slabs,
             invariant_scalar_parameters,
         },
         numeric_rows,
     ))
 }
 
-fn split_roster<Body>(
-    projected: Vec<ProjectedFunctionWithScalarSubstitutions<Body>>,
+fn split_roster(
+    projected: Vec<ProjectedFunctionWithScalarSubstitutions>,
 ) -> (
-    Vec<Body>,
+    Vec<LegalizedSlab>,
     Vec<InvariantScalarParameter>,
     Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
 ) {
     let mut invariant_scalar_parameters = Vec::new();
     let mut numeric_rows = Vec::new();
-    let scalar_functions = projected
+    let scalar_slabs = projected
         .into_iter()
         .map(|(function, eliminated, numeric)| {
             invariant_scalar_parameters.extend(eliminated);
@@ -615,5 +604,5 @@ fn split_roster<Body>(
         })
         .collect();
     invariant_scalar_parameters.sort_unstable_by_key(|row| (row.machine, row.parameter));
-    (scalar_functions, invariant_scalar_parameters, numeric_rows)
+    (scalar_slabs, invariant_scalar_parameters, numeric_rows)
 }

@@ -24,7 +24,7 @@ fn range_receipt_counts_match_fresh_projection_after_partial_carry() {
     let function = |machine| {
         Arc::new(FunctionLiveRanges {
             machine: MachineId::new(machine).unwrap(),
-            block_domains: Vec::new(),
+            block_domains: Default::default(),
             virtual_registers: vec![register],
             virtual_occurrences: Box::new([]),
             virtual_fixed_constraints: Box::new([]),

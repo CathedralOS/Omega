@@ -310,7 +310,11 @@ fn vector_record_sources<'op>(
     let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = &*kind else {
         return None;
     };
-    let layout = crate::instruction_selection::selection::record_input::fields(source, row)?;
+    let layout = crate::instruction_selection::selection::record_input::fields(
+        source,
+        row.structural(),
+        row.result,
+    )?;
     if shape.byte_size != spec.total_bytes || layout.len() != fields.len() {
         return None;
     }
@@ -942,7 +946,10 @@ impl VectorSsaPlan {
                     LegalizedScalarInstructionKind::EstablishReference { result, .. } => {
                         if let Some(addr) =
                             crate::instruction_selection::selection::reference_input::establishment(
-                                source, row,
+                                source,
+                                row.structural(),
+                                row.result,
+                                row.operation,
                             )
                             && addr.byte_offset.is_multiple_of(16)
                             && addr.indices.is_empty()
@@ -1570,7 +1577,9 @@ impl VectorSsaPlan {
                         if let Some(spec) = record_spec {
                             if let Some(record_fields) =
                                 crate::instruction_selection::selection::record_input::fields(
-                                    source, row,
+                                    source,
+                                    row.structural(),
+                                    row.result,
                                 )
                                 && let [(offset, field_shape, _)] = record_fields.as_slice()
                                 && *offset == 0
@@ -1800,7 +1809,9 @@ impl VectorSsaPlan {
                     LegalizedScalarInstructionKind::EstablishScalarArray { result, .. } => {
                         if let Some((established, storage, elements)) =
                             crate::instruction_selection::selection::scalar_array_input::storage(
-                                source, row,
+                                source,
+                                row.structural(),
+                                row.result,
                             )
                             && is_simd_place(established.place)
                             && established.claims.is_empty()
@@ -1926,7 +1937,9 @@ impl VectorSsaPlan {
                     } => {
                         if let Some((established, shape)) =
                             crate::instruction_selection::selection::zeroed_structural_input::home(
-                                source, row,
+                                source,
+                                row.structural(),
+                                row.result,
                             )
                             && is_simd_place(established.place)
                             && is_vector_byte_size(shape.byte_size)
@@ -2002,9 +2015,7 @@ impl VectorSsaPlan {
                             }));
                         if path_admits_vector_ref
                             && let Some(addr) =
-                                crate::instruction_selection::selection::reference_input::establishment(
-                                    source, row,
-                                )
+                                crate::instruction_selection::selection::reference_input::establishment(source, row.structural(), row.result, row.operation)
                             && addr.indices.is_empty()
                             && addr.pointer_slots.len() <= 1
                             && addr.storage.is_none()
@@ -2901,9 +2912,8 @@ mod chunk_tests {
         use crate::instruction_selection::native_geometry::NativeGeometries;
         use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
         use legalized_operations::{
-            LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-            LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
-            LegalizedStructuralContract,
+            LegalizedScalarInstruction, LegalizedScalarReturn, LegalizedScalarReturnValue,
+            LegalizedScalarTerminator, LegalizedStructuralContract,
         };
         use operation_evidence::provenance::EffectLink;
         use operation_operands::place_facts::{PlaceFact, PlaceRegisterClass};
@@ -3051,7 +3061,7 @@ mod chunk_tests {
                 right: projection(8),
             },
         ));
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -3082,7 +3092,7 @@ mod chunk_tests {
                 block_entry_claims: [].into(),
                 published_service_ceiling: [].into(),
             }),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: entry,
                 parameters: Vec::new(),
                 structural_parameters: [].into(),
@@ -3099,18 +3109,21 @@ mod chunk_tests {
                 }),
             }],
         };
-        let geometries =
-            NativeGeometries::new(std::iter::once(function.native_layout_inputs()), target)
-                .unwrap();
-        let (declaration, inputs) = function.native_layout_inputs();
-        let source = NativeFunction::new(&function, geometries.get(declaration, inputs).unwrap());
+        let fixture = crate::test_support::fixture_slab(function.clone());
+        let geometries = NativeGeometries::new(
+            std::iter::once(fixture.header().native_layout_inputs()),
+            target,
+        )
+        .unwrap();
+        let (declaration, inputs) = fixture.header().native_layout_inputs();
+        let source = NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
         assert_eq!(
             projected_element_view_window(&source, &projection(8)),
             Some((224, 32))
         );
         let aliasing = PlaceAliasingFacts::analyze(&source, true);
         let byte_slice_aliases = ByteSliceArrayAliasPlan::analyze(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(&fixture),
             &aliasing,
             None,
         );

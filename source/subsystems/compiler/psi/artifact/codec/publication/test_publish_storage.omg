@@ -85,6 +85,7 @@ public const TEST_REQUIRE_BYTES: u64 = TEST_CONTRACT_PROPS * |evidence|::SCALAR_
 public const TEST_CALLABLE_CONTRACTS: u64 = 256u64;
 public const TEST_CALLABLE_CONTRACT_PARAMS: u64 = 2048u64;
 public const TEST_CALLABLE_DESCRIPTORS: u64 = 1024u64;
+public const TEST_SCALAR_APPLICATIONS: u64 = 256u64;
 public const TEST_SCHEMAS: u64 = 128u64;
 public const TEST_ENTRIES: u64 = 128u64;
 public const TEST_PROVIDERS: u64 = 128u64;
@@ -212,6 +213,7 @@ public data TestPublishInputStorage {
     callable_contracts: [|canon|::PublishedCallableContract; TEST_CALLABLE_CONTRACTS];
     callable_contract_params: [|scalar|::ScalarValue; TEST_CALLABLE_CONTRACT_PARAMS];
     callable_descriptors: [|canon|::PublishedMachineDescriptor; TEST_CALLABLE_DESCRIPTORS];
+    scalar_applications: [|canon|::PublishedScalarApplication; TEST_SCALAR_APPLICATIONS];
 }
 
 public data TestPublishScratchStorage {
@@ -538,6 +540,7 @@ public machine bind_test_input<'storage>(
         callable_contracts: @mutable storage.callable_contracts[..],
         callable_contract_params: @mutable storage.callable_contract_params[..],
         callable_descriptors: @mutable storage.callable_descriptors[..],
+        scalar_applications: @mutable storage.scalar_applications[..],
         ..
     }
 }

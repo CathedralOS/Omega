@@ -1,0 +1,60 @@
+machine repeat(
+    table: @mutable Table,
+    keys: @[u64; 7],
+    index: u64
+)
+    terminates by 7u64 -| index
+{
+    match index < 7 {
+        true -> fill(table, keys[index]),
+        false -> {}
+    };
+    transition {
+        index >= 7 -> {},
+        _ -> repeat(table, keys, index + 1)
+    }
+}
+
+data Cell {
+    value: u64;
+}
+data Table<'storage> {
+    count: u64;
+    cells: @'storage mutable [Cell];
+}
+
+machine fill(
+    table: @mutable Table,
+    value: u64
+) {
+    write(@mutable table.count, table.cells, value);
+}
+
+machine write(
+    count: @mutable u64,
+    cells: @mutable [Cell],
+    value: u64
+) {
+    match cells.length == 2 {
+        true -> {
+            cells[1].value = value;
+            $count = $count +| 1;
+        },
+        false -> {}
+    };
+}
+
+machine main()
+    crashes? Trap
+{
+    mutable storage: [Cell; 4];
+    mutable table: Table = Table { cells: @mutable storage[1..3], .. };
+    let keys: [u64; 7] = [1, 2, 3, 4, 5, 6, 42];
+    repeat(@mutable table, @keys, 0);
+    match table.count == 7 && table.cells.length == 2 && table.cells[0].value == 0 && table.cells[1].value == 42 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}

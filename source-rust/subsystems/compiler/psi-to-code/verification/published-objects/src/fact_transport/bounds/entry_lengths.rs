@@ -1,9 +1,8 @@
 // Verifies hoisted entry-block descriptor length loads (`byte_offset: 8`) on immutable borrowed slice parameters for fact-transport auditing.
+#[cfg(test)]
+use legalized_operations::LegalizedScalarInstruction;
 
-use legalized_operations::{
-    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    LegalizedStructuralContract,
-};
+use legalized_operations::{LegalizedScalarInstructionKind, LegalizedStructuralContract};
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedBlock, SelectedFunction, SelectedInstructionKind, SelectedMemoryAccessOrigin,
@@ -15,11 +14,11 @@ use semantic_vocabulary::{
 use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalModule};
 
 pub(super) fn observed_length(
-    instruction: &LegalizedScalarInstruction,
+    instruction: legalized_operations::native_geometry::NativeRow<'_>,
     elements: bool,
 ) -> Option<(PlaceId, ValueId)> {
     use LegalizedScalarInstructionKind as Kind;
-    let (source, indices) = match (&instruction.kind, elements) {
+    let (source, indices) = match (instruction.structural()?, elements) {
         (
             Kind::ByteSequenceLength {
                 source,
@@ -225,7 +224,7 @@ pub(super) fn verified_descriptor_length_load(
 /// parameter against the lowered contract and descriptor type.
 pub(super) fn matching_length(
     shape: &StructuralTypeShape,
-    instruction: &LegalizedScalarInstruction,
+    instruction: legalized_operations::native_geometry::NativeRow<'_>,
 ) -> Option<(PlaceId, ValueId)> {
     let elements = match shape {
         StructuralTypeShape::ByteSequence(carrier) if carrier.is_shared_readable_view() => false,
@@ -267,7 +266,7 @@ pub(super) fn matching_length(
 /// entry-block scratch length loads to that same canonical identity.
 pub(super) fn collect_hoisted(
     module: &TerminalModule,
-    function: &LegalizedScalarFunction,
+    function: &legalized_operations::native_geometry::NativeBody<'_>,
     plan: &selected_instructions::SelectedInstructionPlan,
     definitions: &mut super::OperandDefinitions,
 ) {
@@ -393,21 +392,68 @@ mod tests {
         };
         for access in [None, Some(shared)] {
             assert_eq!(
-                matching_length(&bytes(access), &byte_length),
+                matching_length(
+                    &bytes(access),
+                    crate::fact_transport::fixture_instruction(&byte_length)
+                        .rows(0)
+                        .at(0)
+                ),
                 Some((place, value))
             );
             assert_eq!(
-                matching_length(&elements(access), &element_length),
+                matching_length(
+                    &elements(access),
+                    crate::fact_transport::fixture_instruction(&element_length)
+                        .rows(0)
+                        .at(0)
+                ),
                 Some((place, value))
             );
-            assert_eq!(matching_length(&bytes(access), &element_length), None);
-            assert_eq!(matching_length(&elements(access), &byte_length), None);
+            assert_eq!(
+                matching_length(
+                    &bytes(access),
+                    crate::fact_transport::fixture_instruction(&element_length)
+                        .rows(0)
+                        .at(0)
+                ),
+                None
+            );
+            assert_eq!(
+                matching_length(
+                    &elements(access),
+                    crate::fact_transport::fixture_instruction(&byte_length)
+                        .rows(0)
+                        .at(0)
+                ),
+                None
+            );
         }
         let mutable = Some(StructuralAccess::MutableBorrow);
-        assert_eq!(matching_length(&bytes(mutable), &byte_length), None);
-        assert_eq!(matching_length(&elements(mutable), &element_length), None);
+        assert_eq!(
+            matching_length(
+                &bytes(mutable),
+                crate::fact_transport::fixture_instruction(&byte_length)
+                    .rows(0)
+                    .at(0)
+            ),
+            None
+        );
+        assert_eq!(
+            matching_length(
+                &elements(mutable),
+                crate::fact_transport::fixture_instruction(&element_length)
+                    .rows(0)
+                    .at(0)
+            ),
+            None
+        );
         let observe = |path, access, offset, bits| {
-            matching_length(&bytes(None), &length(path, access, offset, bits))
+            matching_length(
+                &bytes(None),
+                crate::fact_transport::fixture_instruction(&length(path, access, offset, bits))
+                    .rows(0)
+                    .at(0),
+            )
         };
         assert_eq!(observe(vec![].into(), shared, 8, 64), Some((place, value)));
         assert_eq!(
@@ -429,8 +475,8 @@ mod tests {
             ValueShape, evaluate_call_plan,
         };
         use legalized_operations::{
-            LegalizedCallUnitParameter, LegalizedScalarBlock, LegalizedScalarReturn,
-            LegalizedScalarReturnValue, LegalizedScalarTerminator,
+            LegalizedCallUnitParameter, LegalizedScalarReturn, LegalizedScalarReturnValue,
+            LegalizedScalarTerminator,
         };
         use selected_instructions::{
             SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts,
@@ -547,7 +593,7 @@ mod tests {
             },
             ownership: vec![].into(),
         };
-        let make_block = |id, instructions| LegalizedScalarBlock {
+        let make_block = |id, instructions| crate::fact_transport::fixtures::BlockFixture {
             id,
             parameters: vec![],
             structural_parameters: Default::default(),
@@ -571,7 +617,7 @@ mod tests {
             },
         )
         .unwrap();
-        let function = LegalizedScalarFunction {
+        let function = crate::fact_transport::fixtures::FunctionFixture {
             machine,
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -693,9 +739,17 @@ mod tests {
             }
         };
 
-        let run = |plan: &SelectedInstructionPlan, func: &LegalizedScalarFunction| {
+        let run = |plan: &SelectedInstructionPlan,
+                   func: &crate::fact_transport::fixtures::FunctionFixture| {
             let mut defs = super::super::OperandDefinitions::default();
-            collect_hoisted(&module, func, plan, &mut defs);
+            collect_hoisted(
+                &module,
+                &legalized_operations::native_geometry::NativeBody::from_slab(
+                    &crate::fact_transport::fixture_slab(func.clone()),
+                ),
+                plan,
+                &mut defs,
+            );
             defs
         };
 
@@ -762,7 +816,9 @@ mod tests {
         let mut defs = super::super::OperandDefinitions::default();
         collect_hoisted(
             &mismatched_module,
-            &function,
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::fact_transport::fixture_slab(function.clone()),
+            ),
             &entry_scratch_plan,
             &mut defs,
         );

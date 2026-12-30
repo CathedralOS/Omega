@@ -2,7 +2,7 @@
 // selection, physical register/frame binding, and raw-tape byte encoding.
 //
 // Lowering runs in three linear passes:
-// 1. `selection::select_with_descriptors` lowers a `LegalizedScalarFunction`
+// 1. `selection::select_with_descriptors` lowers a `LegalizedSlab`
 //    into symbolic `Instruction`s where SSA values remain `Register::Value`
 //    and frame operations stay abstract (`EnterFrame`, `LeaveFrame`,
 //    `LocalAddress`, `IncomingStackAddress`).
@@ -106,9 +106,8 @@ pub(crate) enum Instruction {
 impl Tape {
     pub(crate) fn begin(plan: &LegalizedOperationPlan) -> Result<Self, String> {
         let entry = plan
-            .scalar_functions
-            .iter()
-            .find(|function| function.machine == plan.entry)
+            .entry_function()
+            .map(legalized_operations::LegalizedSlab::header)
             .ok_or("missing Alpha program entry")?;
         if !entry.parameters.is_empty() || entry.call_plan.result.is_some() {
             return Err("Alpha requires a parameterless unit program entry".into());

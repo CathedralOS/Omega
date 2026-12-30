@@ -13,9 +13,13 @@ pub(crate) fn establish(
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
-    let address =
-        crate::instruction_selection::selection::reference_input::establishment(source, row)
-            .ok_or(invalid())?;
+    let address = crate::instruction_selection::selection::reference_input::establishment(
+        source,
+        Some(&row.kind),
+        row.result,
+        row.operation,
+    )
+    .ok_or(invalid())?;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
@@ -158,8 +162,13 @@ pub(crate) fn borrow_at(
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let (result, address, element_count, codec) =
-        crate::instruction_selection::selection::reference_input::native_address(source, row)
-            .ok_or_else(invalid)?;
+        crate::instruction_selection::selection::reference_input::native_address(
+            source,
+            Some(&row.kind),
+            row.result,
+            row.operation,
+        )
+        .ok_or_else(invalid)?;
     let (_, value, _, address_type) = builder.resolve(address).ok_or_else(invalid)?;
     if let Some(count) = element_count {
         let (_, count_register, _, count_type) = builder.resolve(count).ok_or_else(invalid)?;

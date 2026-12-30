@@ -411,7 +411,8 @@ pub(super) fn collect_module_obligations(
     let mut inlined_edges: Vec<(MachineId, semantic_vocabulary::EdgeId)> = Vec::new();
     let mut inlined_blocks: Vec<(MachineId, BlockId)> = Vec::new();
     let mut inlined_obligations: Vec<(MachineId, ObligationId)> = Vec::new();
-    for function in &legalized_plan.scalar_functions {
+    for slab in &legalized_plan.scalar_slabs {
+        let function = slab.header();
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }

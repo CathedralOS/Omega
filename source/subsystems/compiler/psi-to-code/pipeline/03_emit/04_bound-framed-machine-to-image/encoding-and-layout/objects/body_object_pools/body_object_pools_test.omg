@@ -41,33 +41,58 @@ public machine test_pack_byte_literals_dedup_and_alignment()
     ];
     mutable pool: [u8; 32];
     mutable offsets: [u64; 4];
-    let outcome: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+    mutable bucket_slots: [u32; 8];
+    mutable entry_literals: [u32; 4];
+    mutable entry_offsets: [u64; 4];
+    let outcome: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
         @source[..],
         @lits[..],
         20u64,
         @mutable pool[..],
-        @mutable offsets[..]
+        @mutable offsets[..],
+        @mutable bucket_slots[..],
+        @mutable entry_literals[..],
+        @mutable entry_offsets[..]
     );
     assert_true(outcome.ok && outcome.pool_len == 12u64);
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 4u64 && offsets[2u64] == 0u64);
     assert_true(pool[0u64] == 0x44u8 && pool[4u64] == 0x47u8 && pool[8u64] == 0u8);
 
+    // An empty table needs no index and still pads to the next pool boundary.
+    let no_literals: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
+        @source[..],
+        @lits[..0],
+        32u64,
+        @mutable pool[..],
+        @mutable offsets[..0],
+        @mutable bucket_slots[..0],
+        @mutable entry_literals[..0],
+        @mutable entry_offsets[..0]
+    );
+    assert_true(no_literals.ok && no_literals.pool_len == 16u64 && pool[0u64] == 0u8 && pool[15u64] == 0u8);
+
     // Empty literal still owns one aligned granule.
     let empty_lit: [|body_object_pools|::LiteralSpan; 1] = [|body_object_pools|::LiteralSpan { start: 0u64, len: 0u64, alignment: 1u64 }];
-    let res_empty_32: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+    let res_empty_32: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
         @source[..],
         @empty_lit[..],
         32u64,
         @mutable pool[..],
-        @mutable offsets[..]
+        @mutable offsets[..],
+        @mutable bucket_slots[..],
+        @mutable entry_literals[..],
+        @mutable entry_offsets[..]
     );
     assert_true(res_empty_32.ok && res_empty_32.pool_len == 16u64 && offsets[0u64] == 0u64);
-    let res_empty_33: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+    let res_empty_33: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
         @source[..],
         @empty_lit[..],
         33u64,
         @mutable pool[..],
-        @mutable offsets[..]
+        @mutable offsets[..],
+        @mutable bucket_slots[..],
+        @mutable entry_literals[..],
+        @mutable entry_offsets[..]
     );
     assert_true(res_empty_33.ok && res_empty_33.pool_len == 15u64);
 
@@ -76,18 +101,30 @@ public machine test_pack_byte_literals_dedup_and_alignment()
         |body_object_pools|::LiteralSpan { start: 4u64, len: 4u64, alignment: 1u64 },
         |body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 4u64 }
     ];
-    let res_align: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+    let res_align: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
         @source[..],
         @aligned_lits[..],
         21u64,
         @mutable pool[..],
-        @mutable offsets[..]
+        @mutable offsets[..],
+        @mutable bucket_slots[..],
+        @mutable entry_literals[..],
+        @mutable entry_offsets[..]
     );
     assert_true(res_align.ok && offsets[0u64] == 0u64 && offsets[1u64] == 7u64);
 
     // Alignment > 64 rejects.
     let bad_align: [|body_object_pools|::LiteralSpan; 1] = [|body_object_pools|::LiteralSpan { start: 0u64, len: 4u64, alignment: 128u64 }];
-    assert_true(!|body_object_pools|::pack_byte_literals(@source[..], @bad_align[..], 0u64, @mutable pool[..], @mutable offsets[..]).ok);
+    assert_true(!|body_object_pools|::pack_byte_literals_indexed(
+        @source[..],
+        @bad_align[..],
+        0u64,
+        @mutable pool[..],
+        @mutable offsets[..],
+        @mutable bucket_slots[..],
+        @mutable entry_literals[..],
+        @mutable entry_offsets[..]
+    ).ok);
 
     // Vector-sized literals (>= 16, >= 32, >= 64 bytes) promote to 16/32/64-byte alignment.
     let vec_source: [u8; 64] = [
@@ -103,12 +140,15 @@ public machine test_pack_byte_literals_dedup_and_alignment()
     ];
     mutable vec_pool: [u8; 256];
     mutable vec_offsets: [u64; 4];
-    let res_vec: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals(
+    let res_vec: |body_object_pools|::PackResult = |body_object_pools|::pack_byte_literals_indexed(
         @vec_source[..],
         @vec_lits[..],
         20u64,
         @mutable vec_pool[..],
-        @mutable vec_offsets[..]
+        @mutable vec_offsets[..],
+        @mutable bucket_slots[..],
+        @mutable entry_literals[..],
+        @mutable entry_offsets[..]
     );
     assert_true(res_vec.ok && vec_offsets[1u64] < 256u64 && vec_offsets[2u64] < 256u64 && vec_offsets[3u64] < 256u64 && ((20u64 + vec_offsets[1u64]) & 15u64) == 0u64
         && ((20u64 + vec_offsets[2u64]) & 31u64) == 0u64 && ((20u64 + vec_offsets[3u64]) & 63u64) == 0u64);

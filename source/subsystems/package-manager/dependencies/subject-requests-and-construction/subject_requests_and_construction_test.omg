@@ -1,3 +1,4 @@
+use {omega_arena}/direct_probe.omg;
 use root_and_dependency_requests.omg as requests;
 use subject_construction_and_budget.omg as construction;
 use subject_requests_and_construction.omg as facade;
@@ -339,6 +340,8 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
 {
+    mutable package_slots: [|direct_probe|::DirectProbeSlotU64U32; 16];
+    mutable dependency_slots: [u64; 4];
     mutable budget: |requests|::RecoveryBudget = |requests|::budget_new(100u64);
     assert_true(|requests|::budget_reserve(@mutable budget, 4u64, 16u64) == |requests|::VALID_OK);
     assert_true(|requests|::budget_copy_string(@mutable budget, 36u64) == |requests|::VALID_OK);
@@ -373,7 +376,9 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         @mutable projections[..],
         2u64,
         128u64,
-        bounded_limits
+        bounded_limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(summary.status == |requests|::VALID_OK && summary.custody_lookups == 3u64 && summary.encode_count == 1u64);
     assert_true(summary.package_sort_runs == 1u64 && summary.dep_sort_runs == 1u64);
@@ -396,7 +401,9 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         @mutable projections[..],
         0u64,
         0u64,
-        bounded_limits
+        bounded_limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(empty_summary.status == |construction|::ERR_PACKAGE_LIMIT);
 
@@ -409,7 +416,9 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         @mutable projections[..],
         0u64,
         0u64,
-        bounded_limits
+        bounded_limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(single_summary.status == |requests|::VALID_OK && single_summary.package_sort_runs == 0u64 && single_summary.dep_sort_runs == 0u64
         && single_summary.encode_count == 1u64);
@@ -432,7 +441,9 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         @mutable projections[..],
         0u64,
         0u64,
-        bounded_limits
+        bounded_limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(bad_navigation_result.status == |requests|::ERR_UNKNOWN_KIND);
     assert_true(atomic_packages[0].package_key_id == 30u64 && navigations[0] == 777u64 && projections[0] == 888u64);
@@ -448,7 +459,9 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         @mutable projections[..],
         0u64,
         0u64,
-        bounded_limits
+        bounded_limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(bad_purpose_result.status == |requests|::ERR_UNKNOWN_KIND);
     assert_true(atomic_packages[0].package_key_id == 30u64 && navigations[0] == 777u64 && projections[0] == 888u64);
@@ -463,7 +476,9 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
         @mutable projections[..],
         0u64,
         0u64,
-        tight_limits
+        tight_limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(tight_result.status == |construction|::ERR_RECORD_BYTES_LIMIT);
     assert_true(atomic_packages[0].package_key_id == 30u64 && navigations[0] == 777u64 && projections[0] == 888u64);
@@ -539,6 +554,8 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
 {
+    mutable package_slots: [|direct_probe|::DirectProbeSlotU64U32; 128];
+    mutable dependency_slots: [u64; 64];
     let limits: |construction|::SubjectLimits = make_subject_limits(1048576u64, 100u64, 100u64, 65536u64, 65536u64);
 
     mutable packages: [|construction|::ResolvedPackageEntry; 40];
@@ -558,7 +575,9 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
         @mutable projections[..],
         2u64,
         64u64,
-        limits
+        limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(capacity_result.status == |construction|::ERR_CAPACITY && packages[0u64].package_key_id == 400u64);
 
@@ -573,7 +592,9 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
         @mutable projections[..],
         2u64,
         64u64,
-        limits
+        limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(duplicate_result.status == |construction|::ERR_DUPLICATE_PACKAGE && packages[0u64].package_key_id == 400u64);
     packages[39u64].package_key_id = 10u64;
@@ -588,7 +609,9 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
         @mutable projections[..],
         2u64,
         64u64,
-        limits
+        limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(success_summary.status == |requests|::VALID_OK && success_summary.package_count == 40u64 && success_summary.dep_request_count == 40u64);
     assert_true(success_summary.custody_lookups == 40u64 && success_summary.encode_count == 1u64);
@@ -605,7 +628,9 @@ public machine test_unbounded_slice_subject_assembly_heapsort_and_fail_closed()
         @mutable projections[..],
         2u64,
         64u64,
-        limits
+        limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(sorted_result.status == |requests|::VALID_OK && sorted_result.fingerprint_hash == success_summary.fingerprint_hash);
 }
@@ -699,12 +724,13 @@ machine init_descending_dependencies_1050(
     };
 }
 
-// Positive + negative twins proving unsorted dependency deduplication exceeds
-// the <= 4 KiB inline hash table (1024 entries) cleanly via the unbounded scan.
-public machine test_assemble_subject_past_1024_inline_dep_dedup_twins()
+// Exercise duplicate detection above the former 1024-entry threshold.
+public machine test_assemble_subject_large_dependency_index()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
 {
+    mutable package_slots: [|direct_probe|::DirectProbeSlotU64U32; 16];
+    mutable dependency_slots: [u64; 2048];
     mutable packages: [|construction|::ResolvedPackageEntry; 2] = [
         make_resolved_package(1u64, |requests|::NAV_ROOT, 1050u64, 10u64),
         make_resolved_package(2u64, |requests|::NAV_ROOT, 0u64, 20u64)
@@ -723,7 +749,9 @@ public machine test_assemble_subject_past_1024_inline_dep_dedup_twins()
         @mutable projections_out[..],
         0u64,
         0u64,
-        limits
+        limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(ok_summary.status == |requests|::VALID_OK && ok_summary.dep_request_count == 1050u64);
 
@@ -739,7 +767,9 @@ public machine test_assemble_subject_past_1024_inline_dep_dedup_twins()
         @mutable projections_out[..],
         0u64,
         0u64,
-        limits
+        limits,
+        @mutable package_slots[..],
+        @mutable dependency_slots[..]
     );
     assert_true(duplicate_summary.status == |construction|::ERR_DUPLICATE_DEP_KEY);
 }

@@ -213,11 +213,10 @@ impl BuildStageSource {
                         && !(file.origin == SourceOrigin::User
                             && file.package_identity == entry_file.package_identity))
             })
-            || syntax.deferred.iter().any(|unit| {
-                !files.source_is_selected(unit.id)
-                    || files.bundled_core_file(unit.id)
-                        == Some(language_core::bundled_files::BundledFile::CoreFloatOperations)
-            })
+            || syntax
+                .deferred
+                .iter()
+                .any(|unit| !files.source_is_selected(unit.id))
         {
             return None;
         }

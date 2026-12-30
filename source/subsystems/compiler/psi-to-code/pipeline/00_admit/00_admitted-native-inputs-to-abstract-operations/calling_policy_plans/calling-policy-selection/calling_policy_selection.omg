@@ -345,16 +345,6 @@ public machine resolve_shape_path_into(
     outcome
 }
 
-public machine resolve_shape_path(
-    shapes: @[BoundaryShapeNode],
-    fields: @[BoundaryShapeField],
-    root_shape_index: u64,
-    target_shape_index: u64
-) -> ShapePathSummary {
-    mutable resolved: [ShapePathSummary; 64];
-    resolve_shape_path_into(shapes, fields, root_shape_index, target_shape_index, @mutable resolved[..])
-}
-
 data ParameterMatchState [copy] {
     had_shape_error: bool8;
     match_count: u64;
@@ -603,19 +593,6 @@ public machine resolve_opaque_movement_into(
         }
     };
     outcome
-}
-
-public machine resolve_opaque_movement(
-    shapes: @[BoundaryShapeNode],
-    fields: @[BoundaryShapeField],
-    parameter_roots: @[u64],
-    has_result: bool8,
-    result_root: u64,
-    native_parameters: @[NativeParameterMapping],
-    target_shape_index: u64
-) -> OpaqueMovementSummary {
-    mutable resolved: [ShapePathSummary; 64];
-    resolve_opaque_movement_into(shapes, fields, parameter_roots, has_result, result_root, native_parameters, target_shape_index, @mutable resolved[..])
 }
 
 machine validate_policy_roster_loop(

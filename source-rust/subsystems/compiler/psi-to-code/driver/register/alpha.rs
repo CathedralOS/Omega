@@ -66,7 +66,7 @@ impl FunctionEmitter for AlphaRange<'_> {
 
     fn select(
         &mut self,
-        source: &legalized_operations::LegalizedScalarFunction,
+        source: &legalized_operations::LegalizedSlab,
     ) -> Result<SelectedFunction, String> {
         let mut function = isa_alpha::select_with_descriptors(source, self.descriptors)?;
         self.defined.push(function.machine);

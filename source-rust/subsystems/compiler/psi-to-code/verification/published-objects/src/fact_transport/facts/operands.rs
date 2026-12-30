@@ -27,28 +27,36 @@ pub(super) struct OperandDefinitions {
 /// an identity. End the run at any other operation or ownership event.
 pub(super) fn collect_field_reads(
     machine: MachineId,
-    instructions: &[legalized_operations::LegalizedScalarInstruction],
+    instructions: legalized_operations::native_geometry::NativeRows<'_>,
     forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
 ) {
     let mut reads = Vec::new();
-    for run in instructions.split(|row| {
-        !row.ownership.is_empty()
-            || !matches!(
-                row.kind,
-                LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
-            )
-    }) {
+    let mut start = 0;
+    for end in 0..=instructions.len() {
+        if end < instructions.len() {
+            let row = instructions.at(end);
+            if row.ownership.is_empty()
+                && matches!(
+                    row.structural(),
+                    Some(LegalizedScalarInstructionKind::PrimitiveScalarRead { .. })
+                )
+            {
+                continue;
+            }
+        }
+        let run = instructions.slice(start..end);
+        start = end + 1;
         if run.len() < 2 {
             continue;
         }
         reads.clear();
         for (position, row) in run.iter().enumerate() {
-            if let LegalizedScalarInstructionKind::PrimitiveScalarRead {
+            if let Some(LegalizedScalarInstructionKind::PrimitiveScalarRead {
                 source,
                 path,
                 indices,
                 storage_scalar,
-            } = &row.kind
+            }) = row.structural()
                 && indices.is_empty()
                 && !path.is_empty()
                 && path
@@ -73,7 +81,7 @@ pub(super) fn collect_field_reads(
 }
 
 pub(super) fn whole_byte_length(
-    row: &legalized_operations::LegalizedScalarInstruction,
+    row: legalized_operations::native_geometry::NativeRow<'_>,
 ) -> Option<(semantic_vocabulary::PlaceId, ValueId)> {
     entry_lengths::observed_length(row, false)
 }
@@ -83,7 +91,7 @@ pub(super) fn whole_byte_length(
 /// treating a reused register as evidence for a later operand.
 pub(super) fn collect_parameter_lengths(
     module: &TerminalModule,
-    function: &legalized_operations::LegalizedScalarFunction,
+    function: &legalized_operations::native_geometry::NativeBody<'_>,
     forwarded: &mut Vec<(MachineId, ValueId, ValueId)>,
 ) {
     let Some(contract) = &function.structural else {
@@ -185,10 +193,11 @@ pub(super) fn collect_single_edge_inputs<'body>(
 
 pub(super) fn initial_field_snapshot(
     module: &TerminalModule,
-    establish: &legalized_operations::LegalizedScalarInstruction,
-    read: &legalized_operations::LegalizedScalarInstruction,
+    establish: legalized_operations::native_geometry::NativeRow<'_>,
+    read: legalized_operations::native_geometry::NativeRow<'_>,
 ) -> Option<(ValueId, ValueId)> {
-    let LegalizedScalarInstructionKind::EstablishRecord { result, fields, .. } = &establish.kind
+    let LegalizedScalarInstructionKind::EstablishRecord { result, fields, .. } =
+        establish.structural()?
     else {
         return None;
     };
@@ -197,7 +206,7 @@ pub(super) fn initial_field_snapshot(
         source,
         path,
         indices,
-    } = &read.kind
+    } = read.structural()?
     else {
         return None;
     };

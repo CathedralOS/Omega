@@ -67,11 +67,7 @@ thread_local! {
     static DEBUG_VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn decode_section(
-    module: &TerminalModule,
-    bytes: &[u8],
-) -> Result<TerminalDebugMap, DebugMapError> {
-    let mut reader = Reader::new(bytes);
+fn read_header(reader: &mut Reader<'_>) -> Result<TerminalPsiIdentity, DebugMapError> {
     if reader.take(MAGIC.len())? != MAGIC {
         return Err(DebugMapError::InvalidMagic);
     }
@@ -84,6 +80,38 @@ fn decode_section(
         DebugMapError::UnsupportedVocabularyMarker(vocabulary_marker_raw),
     )?;
     let program_fingerprint = SemanticFingerprint::from_bytes(reader.array()?);
+    Ok(TerminalPsiIdentity {
+        vocabulary_marker,
+        program_fingerprint,
+    })
+}
+
+/// Rebind an already validated section after a constants-only change. All
+/// debug subjects still identify the same rows in the same vocabulary.
+pub fn rebind_debug_fingerprint(
+    bytes: &[u8],
+    expected: TerminalPsiIdentity,
+    fingerprint: SemanticFingerprint,
+) -> Result<std::sync::Arc<[u8]>, DebugMapError> {
+    let mut reader = Reader::new(bytes);
+    let actual = read_header(&mut reader)?;
+    if actual != expected {
+        return Err(DebugMapError::SemanticIdentityMismatch { expected, actual });
+    }
+    let end = bytes.len() - reader.remaining();
+    let digest = fingerprint.as_bytes();
+    let mut rebound = std::sync::Arc::<[u8]>::from(bytes);
+    std::sync::Arc::get_mut(&mut rebound).expect("fresh debug section")[end - digest.len()..end]
+        .copy_from_slice(digest);
+    Ok(rebound)
+}
+
+fn decode_section(
+    module: &TerminalModule,
+    bytes: &[u8],
+) -> Result<TerminalDebugMap, DebugMapError> {
+    let mut reader = Reader::new(bytes);
+    let semantic = read_header(&mut reader)?;
     // Minimum DebugSourceFile: 4 (id) + 1 (origin) + 8 (byte_len) + 32 (digest) + 4 (path len) = 49 bytes.
     let file_count = bounded_count(&mut reader, 49).map_err(DebugMapError::from)?;
     let mut files = Vec::with_capacity(file_count);
@@ -116,10 +144,7 @@ fn decode_section(
         return Err(DebugMapError::TrailingBytes(reader.remaining()));
     }
     let debug_map = TerminalDebugMap {
-        semantic: TerminalPsiIdentity {
-            vocabulary_marker,
-            program_fingerprint,
-        },
+        semantic,
         files,
         sites,
     };

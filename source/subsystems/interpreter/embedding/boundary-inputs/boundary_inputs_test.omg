@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use access_views_and_initialization.omg;
 use boundary_inputs.omg;
 use boundary_inputs_support_test.omg as support;
@@ -11,11 +12,13 @@ use structural_contents.omg;
 
 public trait InterpreterEmbeddingBoundaryInputsTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 public machine test_access_view_establishments_and_aliasing()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |support|::require_true(|access_views_and_initialization|::access_view_source_covers_target(
@@ -104,6 +107,7 @@ public machine test_access_view_establishments_and_aliasing()
 
 public machine test_initialization_overlap_and_contents_leaf_partition()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let segments: [u32; 3] = [1u32, 2u32, 3u32];
@@ -2595,6 +2599,7 @@ public machine test_wired_type_contents_bitset_slice_entrypoints()
 
 public machine test_out_of_range_field_primitive_and_byte_array_indices_rejected()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let empty_fields: [|access_views_and_initialization|::ArgumentFieldRef; 0] = [];
@@ -2715,6 +2720,7 @@ public machine test_entry_scratch_retains_capacity_without_leaves_or_establishme
 
 public machine test_boundary_inputs_hardening_unknown_tags_atomicity_and_scratch_reuse()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. access_views_and_initialization: reject unknown access tags + clear reused handle scratch.
@@ -3114,9 +3120,10 @@ public machine test_boundary_inputs_hardening_access_coverage_bounds_and_leaf_pa
 
 public machine test_boundary_inputs_past_inline_hash_limits_twins()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    // 1. Access-view establishments past PLACE_BUCKET_LIMIT (64) -> 160 distinct views + aliasing negative twin.
+    // 1. Access-view establishments with 160 distinct views and a late alias.
     let segments: [u32; 1] = [0u32];
     mutable expected_keys: [u64; 160];
     mutable establishments: [|access_views_and_initialization|::AccessViewEstablishmentRow; 160];
@@ -3148,4 +3155,82 @@ public machine test_boundary_inputs_past_inline_hash_limits_twins()
     |support|::require_true(|scalar_fields_and_borrowed_completion|::require_reference_result_captures(@regions[..], 160u64, @captures[..], 160u64) == |scalar_fields_and_borrowed_completion|::REF_RESULT_OK);
     regions[159u64].origin_argument_index = 9999u64;
     |support|::require_true(|scalar_fields_and_borrowed_completion|::require_reference_result_captures(@regions[..], 160u64, @captures[..], 160u64) == |scalar_fields_and_borrowed_completion|::REF_RESULT_MISSING_ADMITTED_CAPTURE);
+}
+
+public machine test_large_initializers_and_erased_membership()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let segments: [u32; 1] = [7u32];
+    mutable arguments: [|access_views_and_initialization|::PathSliceRange; 257];
+    mutable zeros: [u64; 257];
+    mutable fields: [|access_views_and_initialization|::ErasedFieldEntry; 257];
+    mutable initializers: [|access_views_and_initialization|::InitializerEntry; 257];
+    fill(@mutable arguments[..], @mutable zeros[..], @mutable fields[..], @mutable initializers[..], 0u64);
+    mutable others: [|access_views_and_initialization|::PathSliceRange; 1] = [|support|::make_path_slice_range(257u64, 0u64, 0u64)];
+
+    |support|::require_true(|access_views_and_initialization|::validate_structural_input_initialization(
+        @segments[..],
+        @arguments[..],
+        257u64,
+        @zeros[..],
+        257u64,
+        @fields[..],
+        257u64,
+        @initializers[..],
+        257u64,
+        @others[..],
+        1u64
+    ) == |access_views_and_initialization|::INIT_STATUS_OK);
+    others[0u64].opaque_identity = 256u64;
+    |support|::require_true(|access_views_and_initialization|::validate_structural_input_initialization(
+        @segments[..],
+        @arguments[..],
+        257u64,
+        @zeros[..],
+        257u64,
+        @fields[..],
+        257u64,
+        @initializers[..],
+        257u64,
+        @others[..],
+        1u64
+    ) == |access_views_and_initialization|::INIT_STATUS_ZERO_INITIALIZED_INVALID);
+    fields[256u64].argument_index = 257u64;
+    |support|::require_true(|access_views_and_initialization|::validate_structural_input_initialization(
+        @segments[..],
+        @arguments[..],
+        257u64,
+        @zeros[..],
+        257u64,
+        @fields[..],
+        257u64,
+        @initializers[..],
+        257u64,
+        @others[..],
+        1u64
+    ) == |access_views_and_initialization|::INIT_STATUS_ERASED_FIELD_INVALID);
+
+    machine fill(
+        arguments: @mutable [|access_views_and_initialization|::PathSliceRange],
+        zeros: @mutable [u64],
+        fields: @mutable [|access_views_and_initialization|::ErasedFieldEntry],
+        initializers: @mutable [|access_views_and_initialization|::InitializerEntry],
+        index: u64
+    )
+        requires index <= arguments.length && arguments.length == zeros.length && arguments.length == fields.length && arguments.length == initializers.length
+        terminates by arguments.length - index
+    {
+        match index < arguments.length {
+            false -> {},
+            true -> {
+                arguments[index] = |support|::make_path_slice_range(index, 0u64, 1u64);
+                zeros[index] = index;
+                fields[index] = |support|::make_erased_field_entry(index, 1u64, 1u64);
+                initializers[index] = |support|::make_initializer_entry(index, true);
+                fill(arguments, zeros, fields, initializers, index + 1u64)
+            }
+        };
+    }
 }

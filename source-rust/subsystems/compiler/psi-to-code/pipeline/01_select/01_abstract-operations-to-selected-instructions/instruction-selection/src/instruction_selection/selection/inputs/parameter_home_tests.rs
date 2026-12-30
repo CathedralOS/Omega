@@ -166,7 +166,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
             },
         )
     };
-    let block = |id, instructions, terminator| LegalizedScalarBlock {
+    let block = |id, instructions, terminator| crate::test_support::fixtures::BlockFixture {
         id: block_id(id),
         parameters: vec![],
         structural_parameters: Default::default(),
@@ -248,7 +248,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
         effect,
         ownership: vec![].into(),
     };
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: machine(),
         attachment: None,
         provenance: Default::default(),
@@ -270,7 +270,8 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
             block(3, vec![], terminal_call),
         ],
     };
-    let source = NativeFunction::new(&function, &geometry);
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let source = NativeFunction::new(&fixture, &geometry);
     let signature = source.structural.as_ref().unwrap();
     let required = parameter_homes(&source, signature);
     for (index, &(id, access, _, byte_size, needs_home)) in cases.iter().enumerate() {
@@ -427,7 +428,7 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
         effect,
         ownership: vec![].into(),
     };
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: machine(),
         attachment: None,
         provenance: Default::default(),
@@ -443,7 +444,7 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
             block_entry_claims: std::sync::Arc::from([]),
             published_service_ceiling: std::sync::Arc::from([]),
         }),
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: block_id(1),
             parameters: vec![],
             structural_parameters: Default::default(),
@@ -463,7 +464,8 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
         }],
     };
     let geometry = NativeGeometry::new(&types, HOST()).unwrap();
-    let source = NativeFunction::new(&function, &geometry);
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let source = NativeFunction::new(&fixture, &geometry);
     let signature = source.structural.as_ref().unwrap();
     let required = parameter_homes(&source, signature);
     assert_eq!(required, vec![false, true, false]);
@@ -714,7 +716,7 @@ fn direct_slice_parameters_skip_homes_for_writes_subslices_byte_ops_and_upgrade(
             },
         ),
     ];
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: machine(),
         attachment: None,
         provenance: Default::default(),
@@ -730,7 +732,7 @@ fn direct_slice_parameters_skip_homes_for_writes_subslices_byte_ops_and_upgrade(
             block_entry_claims: std::sync::Arc::from([]),
             published_service_ceiling: std::sync::Arc::from([]),
         }),
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![crate::test_support::fixtures::BlockFixture {
             id: block_id(1),
             parameters: vec![],
             structural_parameters: Default::default(),
@@ -745,7 +747,8 @@ fn direct_slice_parameters_skip_homes_for_writes_subslices_byte_ops_and_upgrade(
         }],
     };
     let geometry = NativeGeometry::new(&types, HOST()).unwrap();
-    let source = NativeFunction::new(&function, &geometry);
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let source = NativeFunction::new(&fixture, &geometry);
     let signature = source.structural.as_ref().unwrap();
     let required = parameter_homes(&source, signature);
     assert_eq!(

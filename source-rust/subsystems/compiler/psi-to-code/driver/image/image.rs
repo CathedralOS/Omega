@@ -55,9 +55,12 @@ pub(super) struct PlannedProgramImage<'proposal> {
     image_request: target::ExecutableImageEmissionRequest,
 }
 
-fn program_verification_index(
+// Use the same admitted scope as lowering for both program and component bodies.
+// On Win64 only direct-only machines use the private register convention.
+fn verification_index(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     execution: &target_bound_program::PreparedNativeExecution,
+    context: &'static str,
 ) -> Result<native_pcc_verifier::PsiVerificationIndex, Vec<Diagnostic>> {
     let scope = execution.scope();
     let direct_only = artifact
@@ -71,7 +74,7 @@ fn program_verification_index(
         direct_only,
         &crate::driver::register::RegisterWorkers,
     )
-    .map_err(|error| realization_error("proof verification", error))
+    .map_err(|error| realization_error(context, error))
 }
 
 fn plan_verified_bodies<'proposal, 'contract>(
@@ -90,7 +93,7 @@ fn plan_verified_bodies<'proposal, 'contract>(
     // even without an emitted body, so retain the full independent index.
     let (program, index) = worker_budget::join(
         || self::plan_callables::plan_program(admitted, planning, observation),
-        || program_verification_index(artifact, planning.execution),
+        || verification_index(artifact, planning.execution, "proof verification"),
     );
     let bodies = program?.bodies;
     let pcc_psi_index = index?;

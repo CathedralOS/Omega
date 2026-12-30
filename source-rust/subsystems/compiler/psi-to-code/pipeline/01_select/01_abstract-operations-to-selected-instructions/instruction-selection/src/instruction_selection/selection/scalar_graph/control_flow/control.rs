@@ -496,7 +496,7 @@ pub(crate) fn build(
                 (branch_predicate, operand_type)
             } else if let Some(row) = comparison
                 && let Some((_, cmp)) = super::super::ieee_float_arithmetic::fusable_branch_compare(
-                    row,
+                    &row.kind(),
                     environment.target(),
                 )
             {
@@ -1278,8 +1278,11 @@ pub(crate) fn plan_branch_with_uses<'a>(
                 }
                 LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
                     if float_branch_target.is_some_and(|target| {
-                        super::super::ieee_float_arithmetic::fusable_branch_compare(row, target)
-                            .is_some()
+                        super::super::ieee_float_arithmetic::fusable_branch_compare(
+                            &row.kind(),
+                            target,
+                        )
+                        .is_some()
                     }) =>
                 {
                     (None, None, false)

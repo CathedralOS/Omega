@@ -398,11 +398,11 @@ fn tier4_native_fact_transport_view_extent() {
         .find(|machine| machine_has_name(module, machine, "fill"))
         .expect("fill");
     let function = changed
-        .scalar_functions
+        .scalar_slabs
         .iter_mut()
-        .find(|candidate_function| candidate_function.machine == fill.id)
+        .find(|candidate_function| candidate_function.header().machine == fill.id)
         .unwrap();
-    let structural = function.structural.as_mut().unwrap();
+    let structural = function.header_mut().structural.as_mut().unwrap();
     let mut parameters = structural.parameters.to_vec();
     parameters[0].target.place =
         semantic_vocabulary::PlaceId::new(parameters[0].semantic.place.get() + 1).unwrap();

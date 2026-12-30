@@ -650,8 +650,10 @@ impl SourceHost<'_, '_> {
             project_build::build_execution::DependencyBacking,
         > = std::sync::OnceLock::new();
         let empty_backing = EMPTY_BACKING.get_or_init(Default::default);
-        if owns_defer_scope && allow_pre_execute {
-            self.prepare_local_wave(&acquired, &declaration);
+        if allow_pre_execute
+            && (owns_defer_scope || self.active_bundled_children.has_active_frame())
+        {
+            self.prepare_local_wave(&acquired, &declaration, &root);
         }
         let root_identity = declaration.identity();
         let mut settled_source_indexes = Vec::<usize>::new();
@@ -2133,6 +2135,94 @@ mod parallel_open_tests {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("build.omg"), build).unwrap();
         std::fs::write(dir.join("main.omg"), main).unwrap();
+    }
+
+    #[test]
+    fn bundled_and_transitive_products_agree_across_worker_counts() {
+        // The worker budget and retained bundled records are process-wide.
+        const FIXTURE: &str = "OMEGA_PRODUCT_WAVE_FIXTURE";
+        if let Some(path) = std::env::var_os(FIXTURE) {
+            let scratch = Path::new(&path);
+            let workers = std::env::var("OMEGA_WORKERS").unwrap();
+            package_compilation::toolchain_library::configure(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../source/library"),
+            )
+            .unwrap();
+            let target = TargetProfile::host_if_supported().unwrap();
+            let products = open_products(
+                ProjectInput::File(&scratch.join("app/build.omg")),
+                &[target],
+                false,
+                false,
+                &scratch.join(format!("out-{workers}")),
+                Default::default(),
+            )
+            .unwrap();
+            let planned = products.select(target).unwrap();
+            let inputs = planned.package_inputs().unwrap();
+            let mut commitments = inputs.identity_digest().to_vec();
+            for handoff in inputs.dependency_build_handoffs() {
+                commitments.extend_from_slice(&handoff.identity_digest());
+            }
+            assert!(inputs.dependency_build_handoffs().count() >= 4);
+            std::fs::write(scratch.join(workers), commitments).unwrap();
+            return;
+        }
+        let scratch = TemporaryDirectory::create("product-waves", false).unwrap();
+        let root = scratch.path().join("app");
+        for (name, dependencies) in [
+            ("leaf", ""),
+            (
+                "left",
+                r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../leaf" }));"#,
+            ),
+            (
+                "right",
+                r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../leaf" }));"#,
+            ),
+            (
+                "app",
+                r#"
+                _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "left" }));
+                _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+                _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "right" }));"#,
+            ),
+        ] {
+            let dir = if name == "app" {
+                root.clone()
+            } else {
+                root.join(name)
+            };
+            write_package(
+                &dir,
+                &format!(
+                    r#"use {{omega}}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "{name}" }};
+    {dependencies}
+}}"#
+                ),
+                "public machine value() -> i32 { 1 }",
+            );
+        }
+        for workers in ["1", "4"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--exact")
+                .arg(std::thread::current().name().unwrap())
+                .env(FIXTURE, scratch.path())
+                .env("OMEGA_WORKERS", workers)
+                .env(
+                    "OMEGA_CACHE_DIR",
+                    scratch.path().join(format!("cache-{workers}")),
+                )
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        assert_eq!(
+            std::fs::read(scratch.path().join("1")).unwrap(),
+            std::fs::read(scratch.path().join("4")).unwrap()
+        );
     }
 
     /// A root Build with a successor entry that forwards a frozen Build library
