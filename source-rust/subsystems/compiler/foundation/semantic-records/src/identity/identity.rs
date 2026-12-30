@@ -145,7 +145,24 @@ impl WorkScheduleIdentity {
 }
 
 macro_rules! semantic_id {
-    ($name:ident, $description:literal) => {
+    (@constructor) => {
+        pub fn new(raw: u64) -> Option<Self> {
+            NonZeroU64::new(raw).map(Self)
+        }
+    };
+    (@constructor const) => {
+        pub const fn new(raw: u64) -> Option<Self> {
+            match NonZeroU64::new(raw) {
+                Some(value) => Some(Self::from_nonzero(value)),
+                None => None,
+            }
+        }
+
+        pub const fn from_nonzero(value: NonZeroU64) -> Self {
+            Self(value)
+        }
+    };
+    ($name:ident, $description:literal $(, $mode:ident)?) => {
         #[doc = $description]
         #[derive(
             Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
@@ -153,9 +170,7 @@ macro_rules! semantic_id {
         pub struct $name(NonZeroU64);
 
         impl $name {
-            pub fn new(raw: u64) -> Option<Self> {
-                NonZeroU64::new(raw).map(Self)
-            }
+            semantic_id!(@constructor $($mode)?);
 
             pub const fn get(self) -> u64 {
                 self.0.get()
@@ -188,7 +203,7 @@ semantic_id!(
     SelectionQuestionId,
     "One exact source declaration-selection occurrence."
 );
-semantic_id!(ValueId, "Stable identity of one terminal-Psi value.");
+semantic_id!(ValueId, "Stable identity of one terminal-Psi value.", const);
 semantic_id!(
     ScalarApplicationId,
     "Stable identity of one target-dependent scalar application in terminal Psi."
@@ -368,7 +383,8 @@ semantic_id!(
 );
 semantic_id!(
     OperationId,
-    "Stable identity of one terminal-Psi operation."
+    "Stable identity of one terminal-Psi operation.",
+    const
 );
 semantic_id!(
     SuspensionCrossingId,
@@ -376,7 +392,8 @@ semantic_id!(
 );
 semantic_id!(
     EdgeId,
-    "Stable identity of one terminal-Psi control-flow edge."
+    "Stable identity of one terminal-Psi control-flow edge.",
+    const
 );
 semantic_id!(
     PropositionId,
@@ -400,7 +417,8 @@ semantic_id!(
 );
 semantic_id!(
     ObligationId,
-    "Stable identity of one verifier-reconstructed obligation."
+    "Stable identity of one verifier-reconstructed obligation.",
+    const
 );
 semantic_id!(
     RecursiveComponentId,
