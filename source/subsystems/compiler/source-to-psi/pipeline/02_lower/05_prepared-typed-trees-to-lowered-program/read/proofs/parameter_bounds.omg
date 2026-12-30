@@ -10,6 +10,7 @@ use read/proofs/data_bounds.omg;
 use read/proofs/integer_carrier.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -3925,6 +3926,39 @@ public machine lower_boundary_requirement_clauses(
         outcome
     }
 
+    machine try_boundary_embed_or_unproved(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        signature: |machines|::Machine,
+        member: u32,
+        expression: |exprs|::TableBinaryExpression,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) {
+        let generation: u32 = tables.text.sources[0].generation;
+        let left_index: u64 = expression.left.arena_index as u64;
+        let right_index: u64 = expression.right.arena_index as u64;
+        let lowered: bool8 = expression.left.generation == generation && expression.right.generation == generation && left_index > 0u64 && right_index > 0u64
+            && |embed_equations|::retain_boundary_embed_comparison(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            signature.parameters,
+            member,
+            generation,
+            expression.operator,
+            left_index - 1u64,
+            right_index - 1u64,
+            program
+        );
+        match lowered {
+            true -> {},
+            false -> append_unproved(program, member)
+        };
+    }
+
     machine record_boundary_binary_cmp(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -3973,7 +4007,7 @@ public machine lower_boundary_requirement_clauses(
                                 program
                             ) {
                             true -> {},
-                            false -> append_unproved(program, member)
+                            false -> try_boundary_embed_or_unproved(tables, resolved, typed, prepared, signature, member, expression, program)
                         }
                 },
             false -> {
@@ -4014,7 +4048,7 @@ public machine lower_boundary_requirement_clauses(
                                         program
                                     ) {
                                     true -> {},
-                                    false -> append_unproved(program, member)
+                                    false -> try_boundary_embed_or_unproved(tables, resolved, typed, prepared, signature, member, expression, program)
                                 }
                         },
                     false -> {
@@ -4038,7 +4072,7 @@ public machine lower_boundary_requirement_clauses(
                                             member,
                                             program
                                         ),
-                                    _ -> append_unproved(program, member)
+                                    _ -> try_boundary_embed_or_unproved(tables, resolved, typed, prepared, signature, member, expression, program)
                                 },
                             false -> {
                                 let right_const_param: u32 = read_const_generic_param_index(tables, resolved, typed, member, expression.right);
@@ -4061,9 +4095,9 @@ public machine lower_boundary_requirement_clauses(
                                                     member,
                                                     program
                                                 ),
-                                            _ -> append_unproved(program, member)
+                                            _ -> try_boundary_embed_or_unproved(tables, resolved, typed, prepared, signature, member, expression, program)
                                         },
-                                    false -> append_unproved(program, member)
+                                    false -> try_boundary_embed_or_unproved(tables, resolved, typed, prepared, signature, member, expression, program)
                                 }
                             }
                         }
@@ -4086,24 +4120,27 @@ public machine lower_boundary_requirement_clauses(
         has_param: bool8,
         row: |lowered_program|::BoundaryRequirementPrecondition,
         program: @mutable |lowered_program|::LoweredProgram
-    )
+    ) -> bool8
         requires count <= 16u64 && row.const_count <= 8u8
         terminates by fuel
     {
-        match {
-            !|lowered_program|::is_ok(program) -> {},
+        let outcome: bool8 = match {
+            !|lowered_program|::is_ok(program) -> true,
             count == 0u64 ->
                 match has_param && row.const_count > 0u8 {
-                    true -> append_boundary_req(program, row),
-                    false -> append_unproved(program, member)
+                    true -> {
+                        append_boundary_req(program, row);
+                        true
+                    },
+                    false -> false
                 },
-            fuel == 0u64 -> append_unproved(program, member),
+            fuel == 0u64 -> false,
             _ -> {
                 let top: |relocation|::PageHandle = stack[count - 1u64];
                 let remaining_count: u64 = count - 1u64;
                 let entry_index: u64 = top.arena_index as u64;
                 match entry_index == 0u64 || entry_index - 1u64 >= tables.expressions.nodes.length {
-                    true -> append_unproved(program, member),
+                    true -> false,
                     false ->
                         match |exprs|::expr_nodes_get(@tables.expressions, entry_index - 1u64) {
                             |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) ->
@@ -4126,7 +4163,7 @@ public machine lower_boundary_requirement_clauses(
                                             program
                                         )
                                     },
-                                    false -> append_unproved(program, member)
+                                    false -> false
                                 },
                             |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Equal) -> {
                                 let left_path: |float_and_intervals|::BoundaryFieldPath = extract_param_or_field(
@@ -4167,12 +4204,12 @@ public machine lower_boundary_requirement_clauses(
                                     false -> left_range
                                 };
                                 match chosen_path.valid && chosen_path.depth == 0u64 && !chosen_path.is_length && row.const_count < 8u8 {
-                                    false -> append_unproved(program, member),
+                                    false -> false,
                                     true ->
                                         match chosen_range {
                                             |lowered_program|::EntryRange::Bounded { minimum, maximum } if minimum == maximum && (!chosen_path.require_nonneg || minimum >= 0i128) ->
                                                 match !has_param || (row.param_index == chosen_path.param_index && row.require_nonneg == chosen_path.require_nonneg) {
-                                                    false -> append_unproved(program, member),
+                                                    false -> false,
                                                     true -> {
                                                         mutable next_row: |lowered_program|::BoundaryRequirementPrecondition = row;
                                                         next_row.param_index = chosen_path.param_index;
@@ -4195,15 +4232,16 @@ public machine lower_boundary_requirement_clauses(
                                                         )
                                                     }
                                                 },
-                                            _ -> append_unproved(program, member)
+                                            _ -> false
                                         }
                                 }
                             },
-                            _ -> append_unproved(program, member)
+                            _ -> false
                         }
                 }
             }
         };
+        outcome
     }
 
     machine record_boundary_or_const_set(
@@ -4215,7 +4253,7 @@ public machine lower_boundary_requirement_clauses(
         member: u32,
         expression: |exprs|::TableBinaryExpression,
         program: @mutable |lowered_program|::LoweredProgram
-    ) {
+    ) -> bool8 {
         mutable stack: [|relocation|::PageHandle; 16];
         stack[0] = expression.right;
         stack[1] = expression.left;
@@ -4224,7 +4262,7 @@ public machine lower_boundary_requirement_clauses(
             kind: |lowered_program|::BOUNDARY_REQ_SCALAR_CONST_SET,
             ..
         };
-        drain_boundary_or_const_set(tables, resolved, typed, prepared, signature, member, @mutable stack, 2u64, 32u64, false, initial_row, program);
+        drain_boundary_or_const_set(tables, resolved, typed, prepared, signature, member, @mutable stack, 2u64, 32u64, false, initial_row, program)
     }
 
     machine drain_boundary_expr(
@@ -4278,7 +4316,23 @@ public machine lower_boundary_requirement_clauses(
                                     false -> append_unproved(program, member)
                                 },
                             |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Or) -> {
-                                record_boundary_or_const_set(tables, resolved, typed, prepared, signature, member, expression, program);
+                                let generation: u32 = tables.text.sources[0].generation;
+                                let lowered: bool8 = record_boundary_or_const_set(tables, resolved, typed, prepared, signature, member, expression, program)
+                                    || (top.generation == generation && |embed_equations|::retain_boundary_embed_disjunction(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    signature.parameters,
+                                    member,
+                                    generation,
+                                    entry_index - 1u64,
+                                    program
+                                ));
+                                match lowered {
+                                    true -> {},
+                                    false -> append_unproved(program, member)
+                                };
                                 drain_boundary_expr(tables, resolved, typed, prepared, signature, member, stack, remaining_count, fuel - 1u64, program)
                             },
                             |exprs|::ExpressionNode::Binary { expression } if !expression.negation -> {
@@ -4286,7 +4340,22 @@ public machine lower_boundary_requirement_clauses(
                                 drain_boundary_expr(tables, resolved, typed, prepared, signature, member, stack, remaining_count, fuel - 1u64, program)
                             },
                             _ -> {
-                                append_unproved(program, member);
+                                let generation: u32 = tables.text.sources[0].generation;
+                                let lowered: bool8 = top.generation == generation && |embed_equations|::retain_boundary_no_wrap(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    signature.parameters,
+                                    member,
+                                    generation,
+                                    entry_index - 1u64,
+                                    program
+                                );
+                                match lowered {
+                                    true -> {},
+                                    false -> append_unproved(program, member)
+                                };
                                 drain_boundary_expr(tables, resolved, typed, prepared, signature, member, stack, remaining_count, fuel - 1u64, program)
                             }
                         }
@@ -4310,6 +4379,319 @@ public machine lower_boundary_requirement_clauses(
         mutable stack: [|relocation|::PageHandle; 32];
         stack[0] = handle;
         drain_boundary_expr(tables, resolved, typed, prepared, signature, member, @mutable stack, 1u64, fuel, program)
+    }
+}
+
+// Capture call-site static `Value`/`const` integer arguments of an `OP_BOUNDARY_CALL`
+// into `program.boundary_call_static_args` without mutating `OP_BOUNDARY_CALL`'s
+// runtime argument list or emitting extra SSA instructions.
+public machine record_boundary_call_static_args(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    application_id: u32,
+    call_expr: |exprs|::TableCallExpression,
+    local_start: u32,
+    inst_id: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    let app_idx: u64 = application_id as u64;
+    match application_id == 0u32 || inst_id == 0u32 || app_idx > typed.boundary_count || app_idx > typed.boundary_applications.length {
+        true -> {},
+        false -> {
+            let row: |typed_syntax_side_table|::BoundaryApplication = |typed_syntax_side_table|::boundary_applications_get(typed, app_idx - 1u64);
+            let member: u32 = row.symbol;
+            let owner: u64 = member as u64;
+            match member == 0u32 || owner > resolved.type_parameters.length {
+                true -> {},
+                false -> {
+                    let tspan: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1u64);
+                    match tspan.start.arena_index == 0u32 || tspan.count == 0u32 {
+                        true -> {},
+                        false -> {
+                            let static_span: |relocation|::PageHandleSpan = call_static_span(tables, call_expr);
+                            let sa_base: u64 = (static_span.start.arena_index as u64) -| 1u64;
+                            let sa_count: u64 = static_span.count as u64;
+                            let has_static_span: bool8 = static_span.start.arena_index != 0u32 && sa_base <= tables.expressions.static_arguments.length
+                                && sa_count <= tables.expressions.static_arguments.length - sa_base && sa_base + sa_count <= (tables.expressions.static_count as u64);
+                            scan_binders(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                member,
+                                row.member_arguments,
+                                (tspan.start.arena_index - 1u32) as u64,
+                                tspan.count as u64,
+                                has_static_span,
+                                sa_base,
+                                sa_count,
+                                local_start,
+                                inst_id,
+                                program,
+                                0u64
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    machine call_static_span(
+        tables: @|trees|::SyntaxTreeTables,
+        call_expr: |exprs|::TableCallExpression
+    ) -> |relocation|::PageHandleSpan {
+        let outcome: |relocation|::PageHandleSpan = match call_expr.machine_arguments.count > 0u32 {
+            true -> call_expr.machine_arguments,
+            false -> {
+                let callee_index: u64 = call_expr.callee.arena_index as u64;
+                match callee_index == 0u64 || callee_index > tables.expressions.nodes.length {
+                    true -> |relocation|::PageHandleSpan { .. },
+                    false ->
+                        match |exprs|::expr_nodes_get(@tables.expressions, callee_index - 1u64) {
+                            |exprs|::ExpressionNode::Name { extra,.. } -> |exprs|::name_application(@tables.expressions, extra).arguments,
+                            _ -> |relocation|::PageHandleSpan { .. }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine const_u64_from_type(
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        ty: u32
+    ) -> |lowered_program|::EntryRange {
+        let outcome: |lowered_program|::EntryRange = match |typed_syntax_side_table|::type_kind(@typed.pool, ty) == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER
+                && |typed_syntax_side_table|::type_data_a(@typed.pool, ty) == |typed_syntax_side_table|::TYPE_U64 {
+            true -> {
+                let lo: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, ty) as u64;
+                let hi: u64 = |typed_syntax_side_table|::type_data_c(@typed.pool, ty) as u64;
+                let value: i128 = (lo | (hi << 32u64)) as i128;
+                |lowered_program|::EntryRange::Bounded { minimum: value, maximum: value }
+            },
+            false -> |lowered_program|::EntryRange::Unrestricted
+        };
+        outcome
+    }
+
+    machine member_arg_const(
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        member_arguments: u32,
+        offset: u64
+    ) -> |lowered_program|::EntryRange {
+        let outcome: |lowered_program|::EntryRange = match member_arguments != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::type_kind(
+                @typed.pool,
+                member_arguments
+            ) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+            false -> |lowered_program|::EntryRange::Unrestricted,
+            true -> {
+                let first: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, member_arguments) as u64;
+                let count: u64 = |typed_syntax_side_table|::type_data_c(@typed.pool, member_arguments) as u64;
+                match offset < count && first <= typed.pool.args.length && offset < typed.pool.args.length - first {
+                    true -> const_u64_from_type(typed, |typed_syntax_side_table|::pool_args_get(@typed.pool, first + offset)),
+                    false -> |lowered_program|::EntryRange::Unrestricted
+                }
+            }
+        };
+        outcome
+    }
+
+    machine record_const(
+        inst_id: u32,
+        tp_offset: u32,
+        value: i128,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) {
+        _ = |lowered_program|::append_boundary_call_static_arg(
+            program,
+            |lowered_program|::BoundaryCallStaticArg {
+                inst_id: inst_id,
+                tp_offset: tp_offset,
+                kind: |lowered_program|::BOUNDARY_STATIC_ARG_CONST,
+                local_id: 0u32,
+                field_offset: 0u32,
+                const_value: value
+            }
+        );
+    }
+
+    machine scan_binders(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        member: u32,
+        member_arguments: u32,
+        tp_base: u64,
+        tp_count: u64,
+        has_static_span: bool8,
+        sa_base: u64,
+        sa_count: u64,
+        local_start: u32,
+        inst_id: u32,
+        program: @mutable |lowered_program|::LoweredProgram,
+        offset: u64
+    )
+        requires offset <= tp_count
+        terminates by tp_count - offset
+    {
+        match offset >= tp_count || !|lowered_program|::is_ok(program) {
+            true -> {},
+            false -> {
+                let decl_idx: u64 = tp_base +| offset;
+                let binder_sym: u32 = match decl_idx <= 4294967295u64 {
+                    true ->
+                        |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                            resolved,
+                            member,
+                            decl_idx as u32,
+                            |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                        ),
+                    false -> 0u32
+                };
+                let binder_slot: u64 = (binder_sym as u64) -| 1u64;
+                let role: u8 = match binder_sym != 0u32 && binder_slot < resolved.parameter_role.length {
+                    true -> |resolved_syntax_side_table|::parameter_role_get(resolved, binder_slot),
+                    false -> 255u8
+                };
+                let is_val_or_const: bool8 = role == |resolved_syntax_side_table|::PARAMETER_VALUE;
+                let carrier: u32 = match is_val_or_const && binder_slot < typed.sym_types.length {
+                    true -> |typed_syntax_side_table|::runtime_carrier(typed, |typed_syntax_side_table|::sym_types_get(typed, binder_slot)),
+                    false -> |typed_syntax_side_table|::TYPE_NONE
+                };
+                let is_int_or_addr: bool8 = carrier == |typed_syntax_side_table|::TYPE_ADDRESS || |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_INT;
+                match is_int_or_addr && offset <= 4294967295u64 {
+                    false -> {},
+                    true -> {
+                        let tp_off_u32: u32 = offset as u32;
+                        match has_static_span && offset < sa_count && sa_base +| offset < tables.expressions.static_arguments.length {
+                            true -> {
+                                let slot: u64 = sa_base +| offset;
+                                let argument: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, slot);
+                                match argument {
+                                    |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
+                                        match value.is_large {
+                                            true -> {},
+                                            false ->
+                                                match value.negative {
+                                                    true -> {
+                                                        let parsed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
+                                                        match parsed.some {
+                                                            true -> record_const(inst_id, tp_off_u32, parsed.value as i128, program),
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> record_const(inst_id, tp_off_u32, value.magnitude as i128, program)
+                                                }
+                                        },
+                                    |exprs|::StaticMachineArgument::Name { .. } -> {
+                                        let sym: u32 = match slot < resolved.static_syms.length {
+                                            true -> |resolved_syntax_side_table|::static_syms_get(resolved, slot),
+                                            false -> 0u32
+                                        };
+                                        let local_id: u32 = match sym != 0u32 {
+                                            true -> |lowered_program|::find_local_by_sym(program, local_start, program.local_count -| local_start, sym),
+                                            false -> 0u32
+                                        };
+                                        match local_id != 0u32 {
+                                            true -> {
+                                                _ = |lowered_program|::append_boundary_call_static_arg(
+                                                    program,
+                                                    |lowered_program|::BoundaryCallStaticArg {
+                                                        inst_id: inst_id,
+                                                        tp_offset: tp_off_u32,
+                                                        kind: |lowered_program|::BOUNDARY_STATIC_ARG_LOCAL,
+                                                        local_id: local_id,
+                                                        field_offset: 0u32,
+                                                        const_value: 0i128
+                                                    }
+                                                );
+                                            },
+                                            false -> {
+                                                let st_const: |lowered_program|::EntryRange = match slot < typed.static_types.length {
+                                                    true -> const_u64_from_type(typed, |typed_syntax_side_table|::static_types_get(typed, slot)),
+                                                    false -> |lowered_program|::EntryRange::Unrestricted
+                                                };
+                                                match st_const {
+                                                    |lowered_program|::EntryRange::Bounded { minimum,.. } -> record_const(inst_id, tp_off_u32, minimum, program),
+                                                    |lowered_program|::EntryRange::Unrestricted ->
+                                                        match member_arg_const(typed, member_arguments, offset) {
+                                                            |lowered_program|::EntryRange::Bounded { minimum,.. } ->
+                                                                record_const(inst_id, tp_off_u32, minimum, program),
+                                                            |lowered_program|::EntryRange::Unrestricted -> {}
+                                                        }
+                                                };
+                                            }
+                                        };
+                                    },
+                                    |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> {
+                                        let sym: u32 = match slot < resolved.static_syms.length {
+                                            true -> |resolved_syntax_side_table|::static_syms_get(resolved, slot),
+                                            false -> 0u32
+                                        };
+                                        let local_id: u32 = match sym != 0u32 {
+                                            true -> |lowered_program|::find_local_by_sym(program, local_start, program.local_count -| local_start, sym),
+                                            false -> 0u32
+                                        };
+                                        let field_sym: u32 = match slot < typed.static_fields.length {
+                                            true -> |typed_syntax_side_table|::static_fields_get(typed, slot),
+                                            false -> 0u32
+                                        };
+                                        let encoded: u32 = match field_sym != 0u32 && (field_sym as u64) <= prepared.sym_field_offset.length {
+                                            true ->
+                                                |lowered_program|::embed_field_encode_1(|prepared_syntax_side_table|::get_sym_field_offset(prepared, field_sym)),
+                                            false -> 0u32
+                                        };
+                                        match local_id != 0u32 && encoded != 0u32 {
+                                            true -> {
+                                                _ = |lowered_program|::append_boundary_call_static_arg(
+                                                    program,
+                                                    |lowered_program|::BoundaryCallStaticArg {
+                                                        inst_id: inst_id,
+                                                        tp_offset: tp_off_u32,
+                                                        kind: |lowered_program|::BOUNDARY_STATIC_ARG_LOCAL_FIELD,
+                                                        local_id: local_id,
+                                                        field_offset: encoded,
+                                                        const_value: 0i128
+                                                    }
+                                                );
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    |exprs|::StaticMachineArgument::TypeReference { .. } -> {}
+                                };
+                            },
+                            false ->
+                                match member_arg_const(typed, member_arguments, offset) {
+                                    |lowered_program|::EntryRange::Bounded { minimum,.. } -> record_const(inst_id, tp_off_u32, minimum, program),
+                                    |lowered_program|::EntryRange::Unrestricted -> {}
+                                }
+                        };
+                    }
+                };
+                scan_binders(
+                    tables,
+                    resolved,
+                    typed,
+                    prepared,
+                    member,
+                    member_arguments,
+                    tp_base,
+                    tp_count,
+                    has_static_span,
+                    sa_base,
+                    sa_count,
+                    local_start,
+                    inst_id,
+                    program,
+                    offset + 1u64
+                );
+            }
+        };
     }
 }
 

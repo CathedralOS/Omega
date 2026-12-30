@@ -6853,6 +6853,21 @@ machine finish_lower_expr(
                                                                 arguments_start,
                                                                 (value.arguments.count as u64) + (extra_values as u64)
                                                             );
+                                                            match opcode == |lowered_program|::OP_BOUNDARY_CALL && instruction_result != 0u32 {
+                                                                true ->
+                                                                    |parameter_bounds|::record_boundary_call_static_args(
+                                                                        tables,
+                                                                        resolved,
+                                                                        typed,
+                                                                        prepared,
+                                                                        operation,
+                                                                        value,
+                                                                        local_start,
+                                                                        instruction_result,
+                                                                        program
+                                                                    ),
+                                                                false -> {}
+                                                            };
                                                             match opcode == |lowered_program|::OP_FLOAT_OPERATION && runtime.policy != 0u8 && instruction_result != 0u32
                                                                     && ((instruction_result - 1u32) as u64) < program.insts.length {
                                                                 true -> {
