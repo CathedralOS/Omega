@@ -530,7 +530,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine discover_demand_done() {
         self.audit_phase = 0;
-        self.construction.syntax.reload_phase = OmegaReloadPhase::Layout;
+        self.construction.syntax.reload_phase = OmegaReloadPhase::Headers;
         transition true { true -> templates(0) }
     }
     machine discover_demand_failed() {
@@ -1055,9 +1055,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine check_interfaces() {
         self.audit_phase = 0;
-        self.construction.syntax.reload_phase = OmegaReloadPhase::Interface;
-        let checked: i32 = self.check_public_interfaces(source);
-        self.construction.syntax.reload_phase = OmegaReloadPhase::Ordinary;
+        let checked: i32 = self.check_interface_headers(source);
         transition checked {
             1 -> signatures_ready()
             _ -> check_interfaces_failed()

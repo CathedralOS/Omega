@@ -886,7 +886,35 @@ machine OmegaScalarCompiler::template_type(
     }
 }
 
-machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8]) -> i32 {
+// Interface visibility needs only root declarations. Header reloads use
+// the original file-local rows even when a body introduced nested states.
+// Restore the expanded syntax and its parameter bindings together. Keep
+// diagnostics and any resolved type applications produced by the check.
+machine OmegaScalarCompiler::check_interface_headers(@mutable self, source: @[u8]) -> i32 {
+    let parser: OmegaParser = self.parser;
+    let syntax: OmegaConstructionSyntax = self.construction.syntax;
+    let units: [OmegaConstructionUnit; 16385] = self.construction.units;
+    let states: [OmegaConstructionState; 65536] = self.construction.states;
+    let rows: [i32; 393216] = self.construction.parameter_rows;
+    let owners: [i32; 393216] = self.construction.parameter_states;
+    let first: i32 = self.construction.unit_first;
+    let end: i32 = self.construction.unit_end;
+    let base: i32 = self.construction.state_first;
+    self.construction.syntax.reload_phase = OmegaReloadPhase::Headers;
+    let checked: i32 = self.check_public_interfaces(source, parser.machine_items);
+    self.parser = parser;
+    self.construction.syntax = syntax;
+    self.construction.units = units;
+    self.construction.states = states;
+    self.construction.parameter_rows = rows;
+    self.construction.parameter_states = owners;
+    self.construction.unit_first = first;
+    self.construction.unit_end = end;
+    self.construction.state_first = base;
+    return checked;
+}
+
+machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8], signatures: [OmegaMachineSyntax; 65536]) -> i32 {
     transition true { true -> record(0) }
     machine record(index: i32) {
         transition index < self.parser.data_count {
@@ -1092,7 +1120,7 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     machine parameter_type(index: i32, state_index: i32, offset: i32, row: OmegaMachineParameterSyntax) {
         // A checked type binder is local to the signature. It does not
         // expose a private declaration from the machine's source file.
-        transition (self.copy_binders[state_index].end > 0) &&
+        transition (self.copy_binders[signatures[index].first_state].end > 0) &&
             (omega_slice_element(self.parameter_types[self.state_first_parameter(state_index) + offset]) == omega_copy_element()) {
             true -> parameter(index, state_index, offset + 1)
             _ -> exposed_parameter(index, state_index, offset, row)

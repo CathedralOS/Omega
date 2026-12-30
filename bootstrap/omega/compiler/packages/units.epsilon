@@ -77,8 +77,7 @@ data OmegaRetainedFile {
 
 data OmegaReloadPhase {
     case Ordinary;
-    case Layout;
-    case Interface;
+    case Headers;
 }
 
 // The source directory maps captured ordinals to this dense prefix of retained
@@ -804,20 +803,10 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
             OmegaRetainedFile::Vacant -> missing()
         }
     }
-    // Layout precedes signature binding. Interface checks run afterwards,
-    // when labels and copy binders already use the expanded state ordinals.
     machine evicted_body() {
         transition self.construction.syntax.reload_phase {
             OmegaReloadPhase::Ordinary -> expand_deferred()
-            OmegaReloadPhase::Layout -> header_candidate()
-            OmegaReloadPhase::Interface -> interface_range(self.construction.units[unit])
-        }
-    }
-    machine interface_range(first: OmegaConstructionUnit) {
-        transition (first.state_count == first.state_base) &&
-            (first.state_len == self.construction.units[unit + 1].state_count - first.state_count) {
-            true -> header_candidate()
-            _ -> expand_deferred()
+            OmegaReloadPhase::Headers -> header_candidate()
         }
     }
     machine header_candidate() {
