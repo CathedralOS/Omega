@@ -530,6 +530,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine discover_demand_done() {
         self.audit_phase = 0;
+        self.construction.syntax.checking_data = self.construction.active;
         transition true { true -> templates(0) }
     }
     machine discover_demand_failed() {
@@ -883,6 +884,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine record_consts() {
+        self.construction.syntax.checking_data = 0;
         self.value_tail_expr = -1;
         self.value_transition_type = -1;
         self.value_transition_done = -1;
@@ -997,7 +999,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine declaration_unit(index: i32) {
-        transition self.select_construction_unit(source, self.construction.machines[index].unit) {
+        // A header-only reload may have restored the original state range.
+        // Signatures bind the expanded identities used by body checking.
+        transition self.select_construction_unit_full(source, self.construction.machines[index].unit) {
             1 -> machine_shape(index)
             _ -> audit_fail()
         }
