@@ -1343,13 +1343,22 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
     crashes? Trap
 {
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
-    let caller: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "attempt", true, 0, 0, 0);
+    check_exchange_outcomes(@mutable resolved);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+machine check_exchange_outcomes(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable
+)
+    crashes? Trap
+{
+    let caller: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MACHINE, "attempt", true, 0, 0, 0);
     let cell: u32 = |resolved_table|::intern_name(@mutable resolved.names, "cell");
-    let parameter: u32 = insert_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, caller, cell, false, 0, 0, 4);
+    let parameter: u32 = insert_symbol(resolved, |resolved_table|::KIND_PARAMETER, caller, cell, false, 0, 0, 4);
     let identity: u8 = |atomic_ops|::OUTCOME_COMPARE_EXCHANGE;
     let outcome: u32 = |resolved_table|::intern_name(@mutable resolved.names, |atomic_ops|::outcome_identity_name(identity));
-    let owner: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, outcome, true, 1, 0, 0);
-    |resolved_table|::expr_syms_set(@mutable resolved, 0, parameter);
+    let owner: u32 = insert_root_symbol(resolved, |resolved_table|::KIND_DATA, outcome, true, 1, 0, 0);
+    |resolved_table|::expr_syms_set(resolved, 0, parameter);
     mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
     |expressions|::expr_nodes_set(
         @mutable tables.expressions,
@@ -1388,19 +1397,19 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
     mutable clauses: |machines|::ClausePage = create_test_clauses();
     let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
     let text: @[u8] = "cell.compare_exchange";
-    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(resolved);
     let atomic_u64_missing: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_ATOMIC, |typed_table|::TYPE_U64, 0u32, 0u32);
     |type_declarations|::set_sym_type(@mutable typed, parameter, atomic_u64_missing);
     |fixtures|::prepare(@mutable tables.spellings, text);
-    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
+    |typer|::type_machine_body(@tables, resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNDECLARED_TYPE);
 
     resolved.atomic_outcomes = [owner, 0u32, 0u32, 0u32];
-    reset_typed_page(@resolved, @mutable typed);
+    reset_typed_page(resolved, @mutable typed);
     let atomic_u64: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_ATOMIC, |typed_table|::TYPE_U64, 0u32, 0u32);
     |type_declarations|::set_sym_type(@mutable typed, parameter, atomic_u64);
     |fixtures|::prepare(@mutable tables.spellings, text);
-    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
+    |typer|::type_machine_body(@tables, resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     let arguments: [u32; 1] = [|typed_table|::TYPE_U64];
     let expected: u32 = |typed_table|::find_generic_instance(@typed.pool, owner, @arguments[..]);
     require_ok(|typed_table|::is_ok(@typed) && expected != |typed_table|::TYPE_NONE && |typed_table|::expr_types_get(@typed, 1) == expected && |typed_table|::expr_types_get(
@@ -1409,18 +1418,18 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
     ) == expected);
 
     // Negative twin: plain non-atomic u64 must not expose atomic methods (`LANG-06`).
-    reset_typed_page(@resolved, @mutable typed);
+    reset_typed_page(resolved, @mutable typed);
     |type_declarations|::set_sym_type(@mutable typed, parameter, |typed_table|::TYPE_U64);
     |fixtures|::prepare(@mutable tables.spellings, text);
-    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
+    |typer|::type_machine_body(@tables, resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNKNOWN_FIELD);
 
-    reset_typed_page(@resolved, @mutable typed);
+    reset_typed_page(resolved, @mutable typed);
     let wide: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 0, 128, 0);
     let atomic_wide: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_ATOMIC, wide, 0u32, 0u32);
     |type_declarations|::set_sym_type(@mutable typed, parameter, atomic_wide);
     |fixtures|::prepare(@mutable tables.spellings, text);
-    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
+    |typer|::type_machine_body(@tables, resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     let wide_arguments: [u32; 1] = [wide];
     let exchange: u32 = |typed_table|::find_generic_instance(@typed.pool, owner, @wide_arguments[..]);
     require_ok(|typed_table|::is_ok(@typed) && exchange != |typed_table|::TYPE_NONE && |typed_table|::expr_types_get(@typed, 2) == exchange);
@@ -1435,20 +1444,18 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
             )
         }
     );
-    reset_typed_page(@resolved, @mutable typed);
+    reset_typed_page(resolved, @mutable typed);
     let wide_load: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 0, 128, 0);
     let atomic_wide_load: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_ATOMIC, wide_load, 0u32, 0u32);
     |type_declarations|::set_sym_type(@mutable typed, parameter, atomic_wide_load);
     |fixtures|::prepare(@mutable tables.spellings, "cell.load");
-    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
+    |typer|::type_machine_body(@tables, resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_NOT_CALLABLE);
     |typed_table|::typed_syntax_side_table_release(move typed);
 
     |trees|::syntax_tree_tables_release(move tables);
     |machines|::parameter_page_release(move parameters);
     |machines|::clause_page_release(move clauses);
-
-    |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 
 public machine test_direct_overloads_at_the_end_of_the_argument_pool()
@@ -8859,27 +8866,29 @@ public machine test_sealed_core_resident_and_each_recognition_via_init_twins()
     crashes? Trap
 {
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
-    let module_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MODULE, "prim_mod", true, 0, 0, 8);
-    let result_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, module_symbol, "pin_field", true, 0, 0, 9);
-    let each_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, module_symbol, "each_write", true, 1, 0, 10);
-    let plain_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, module_symbol, "ordinary", true, 2, 0, 8);
-    let declaration_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_DATA, module_symbol, "Each", true, 0, 0, 4);
+    check_sealed_core_bindings(@mutable resolved);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+machine check_sealed_core_bindings(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable
+)
+    crashes? Trap
+{
+    let module_symbol: u32 = add_root_symbol(resolved, |resolved_table|::KIND_MODULE, "prim_mod", true, 0, 0, 8);
+    let result_symbol: u32 = add_symbol(resolved, |resolved_table|::KIND_MACHINE, module_symbol, "pinned_field_mut", true, 0, 0, 16);
+    let each_symbol: u32 = add_symbol(resolved, |resolved_table|::KIND_MACHINE, module_symbol, "shift_left", true, 1, 0, 10);
+    let plain_symbol: u32 = add_symbol(resolved, |resolved_table|::KIND_MACHINE, module_symbol, "ordinary", true, 2, 0, 8);
+    let declaration_symbol: u32 = add_symbol(resolved, |resolved_table|::KIND_DATA, module_symbol, "Each", true, 0, 0, 4);
     require_ok(result_symbol != 0 && each_symbol != 0 && plain_symbol != 0 && declaration_symbol != 0);
 
-    resolved.primitives.sealed_primitives.entries[0u64] = |primitives|::SealedPrimitiveEntry {
-        symbol: result_symbol,
-        kind: |primitives|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
-        op: 0u8
-    };
-    resolved.primitives.sealed_primitives.entries[1u64] = |primitives|::SealedPrimitiveEntry {
-        symbol: each_symbol,
-        kind: |primitives|::PRIMITIVE_KIND_CORE_EACH,
-        op: 12u8
-    };
-    resolved.primitives.sealed_primitives.count = 2u64;
-    resolved.primitives.intrinsic_decls.each = declaration_symbol;
+    |primitives|::index_resident(@mutable resolved.primitives, |core_files|::BF_CORE_RESIDENT, "pinned_field_mut", result_symbol);
+    let resident_only: |primitives|::Bindings = resolved.primitives;
+    |primitives|::index_each(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "shift_left", each_symbol);
+    |primitives|::index_each(@mutable resolved.primitives, |core_files|::BF_CORE_EACH, "Each", declaration_symbol);
+    let complete: |primitives|::Bindings = resolved.primitives;
 
-    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(resolved);
     let signature_type: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 1u32, |typed_table|::TYPE_U64);
     |type_declarations|::set_sym_type(@mutable typed, result_symbol, signature_type);
     |type_declarations|::set_sym_type(@mutable typed, each_symbol, signature_type);
@@ -8893,14 +8902,12 @@ public machine test_sealed_core_resident_and_each_recognition_via_init_twins()
     require_ok(|typed_table|::lookup_intrinsic_decl(@typed, declaration_symbol) == |typed_table|::INTRINSIC_DECL_EACH);
 
     // The same refresh handles a later declaration batch without resetting types.
-    resolved.primitives.sealed_primitives.count = 1u64;
-    resolved.primitives.intrinsic_decls.each = 0u32;
-    |type_declarations|::extend_typed_side_table(@resolved, @mutable typed, resolved.symbol_count as u64);
+    resolved.primitives = resident_only;
+    |type_declarations|::extend_typed_side_table(resolved, @mutable typed, resolved.symbol_count as u64);
     require_ok(!|typed_table|::is_sealed_primitive(@typed, each_symbol));
     require_ok(|typed_table|::lookup_intrinsic_decl(@typed, declaration_symbol) == |typed_table|::INTRINSIC_DECL_NONE);
-    resolved.primitives.sealed_primitives.count = 2u64;
-    resolved.primitives.intrinsic_decls.each = declaration_symbol;
-    |type_declarations|::extend_typed_side_table(@resolved, @mutable typed, resolved.symbol_count as u64);
+    resolved.primitives = complete;
+    |type_declarations|::extend_typed_side_table(resolved, @mutable typed, resolved.symbol_count as u64);
     require_ok(|typed_table|::boundary_signature(@typed, each_symbol) == signature_type);
     require_ok(|typed_table|::lookup_intrinsic_decl(@typed, declaration_symbol) == |typed_table|::INTRINSIC_DECL_EACH);
 
@@ -8909,8 +8916,6 @@ public machine test_sealed_core_resident_and_each_recognition_via_init_twins()
     require_ok(|typed_table|::boundary_signature(@typed, plain_symbol) == |typed_table|::TYPE_NONE);
     require_ok(|typed_table|::lookup_intrinsic_decl(@typed, plain_symbol) == |typed_table|::INTRINSIC_DECL_NONE);
     |typed_table|::typed_syntax_side_table_release(move typed);
-
-    |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 
 public machine test_borrow_propagates_expected_generic_struct_destination_twins()
