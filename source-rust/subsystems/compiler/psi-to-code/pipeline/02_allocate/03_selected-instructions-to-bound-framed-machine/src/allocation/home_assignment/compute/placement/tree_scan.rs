@@ -10,7 +10,7 @@
 //! via `CachedPhysicalConflicts`, propagating one-way forward interference edges in
 //! dominator preorder, and applying `PreservationPreference` + copy-affinity hints.
 //! Falls back cleanly to `mrv_allocator` + runtime spill recovery strictly when
-//! register pressure, non-chordal overflow, early clobbers, or consecutive tuples
+//! register pressure, non-chordal overflow, or consecutive tuples
 //! require the full conflict graph.
 
 use super::super::prepared_conflicts::CachedPhysicalConflicts;
@@ -32,7 +32,6 @@ pub(crate) struct TreeScan {
     fwd_copy_head: Vec<u32>,
     fwd_copy_edges: Vec<(u32, u32)>,
     edge_offsets: Vec<u32>,
-    edge_cursors: Vec<u32>,
     edge_targets: Vec<u32>,
     copy_head: Vec<u32>,
     copy_edges: Vec<(u32, u32)>,
@@ -67,7 +66,6 @@ impl TreeScan {
         self.fwd_copy_head.clear();
         self.fwd_copy_edges.clear();
         self.edge_offsets.clear();
-        self.edge_cursors.clear();
         self.edge_targets.clear();
         self.copy_head.clear();
         self.copy_edges.clear();
@@ -93,7 +91,6 @@ impl TreeScan {
             + self.uncolored_keys.capacity() * size_of::<(usize, u32, u32)>()
             + (self.rank_of.capacity()
                 + self.edge_offsets.capacity()
-                + self.edge_cursors.capacity()
                 + self.edge_targets.capacity()
                 + self.copy_head.capacity()
                 + self.fwd_copy_head.capacity())
@@ -218,14 +215,12 @@ impl TreeScan {
         inputs: PlacementInputs<'_>,
         domains: &[AllocationDomain],
         domain_of: &[u32],
+        preference: &PreservationPreference,
     ) -> Option<FunctionRegisterHomes> {
         let selected = inputs.selected?;
         let ranges = inputs.ranges;
         let domain_count = domains.len();
-        if domain_count == 0
-            || !ranges.early_clobbers.is_empty()
-            || !ranges.consecutive_tuples.is_empty()
-        {
+        if domain_count == 0 || !ranges.consecutive_tuples.is_empty() {
             return None;
         }
         let cached_conflicts = CachedPhysicalConflicts::for_model(inputs.physical)?;
@@ -261,13 +256,6 @@ impl TreeScan {
                 }
             }
         }
-
-        let preference = PreservationPreference::for_convention(
-            inputs.physical,
-            inputs.callee_saved,
-            inputs.avoid_mask,
-            inputs.avoid_views,
-        );
 
         let block_count = selected.blocks.len();
         let has_multi_block_dom = block_count > 1
@@ -337,100 +325,83 @@ impl TreeScan {
         //     (duplicates are idempotent under bitmask AND, so zero sort/dedup needed).
         let has_uncolored = !self.uncolored_keys.is_empty();
         self.edge_offsets.clear();
-        let mut total_forward_edges = 0u32;
+        // Stage only uncolored edges in the scratch reused for copy hints below.
+        // Count by source, then scatter backwards using row ends as cursors.
+        self.copy_edges.clear();
         if has_uncolored {
             self.edge_offsets.resize(domain_count + 1, 0);
         }
-        for (lower, higher_ids) in ranges.interference.runs() {
-            let left = domain_of.get(lower.0 as usize).copied().unwrap_or(u32::MAX);
-            if left == u32::MAX {
-                continue;
-            }
-            let left_idx = left as usize;
-            let left_home = self.domain_homes[left_idx];
-            let left_conflict = left_home.map(|view| cached_conflicts.interference_mask(view));
-            let left_rank = self.rank_of[left_idx];
-            for &higher in higher_ids {
-                let right = domain_of
-                    .get(higher.0 as usize)
-                    .copied()
-                    .unwrap_or(u32::MAX);
-                if right == u32::MAX || right == left {
-                    continue;
+        let mut constrain = |left: u32, right: u32| -> Option<()> {
+            let left_index = left as usize;
+            let right_index = right as usize;
+            let (fixed, other) = match (
+                self.domain_homes[left_index],
+                self.domain_homes[right_index],
+            ) {
+                (Some(view), Some(other)) => {
+                    return (!cached_conflicts
+                        .interference_mask(view)
+                        .contains(usize::from(other.0)))
+                    .then_some(());
                 }
-                let right_idx = right as usize;
-                let right_home = self.domain_homes[right_idx];
-                match (left_conflict, right_home) {
-                    (Some(conflict), Some(rv)) => {
-                        if conflict.contains(usize::from(rv.0)) {
-                            return None;
-                        }
-                    }
-                    (Some(conflict), None) => {
-                        let remaining = self.viable[right_idx] & !conflict;
-                        if remaining == RegisterMask::EMPTY {
-                            return None;
-                        }
-                        self.viable[right_idx] = remaining;
-                    }
-                    (None, Some(rv)) => {
-                        let remaining =
-                            self.viable[left_idx] & !cached_conflicts.interference_mask(rv);
-                        if remaining == RegisterMask::EMPTY {
-                            return None;
-                        }
-                        self.viable[left_idx] = remaining;
-                    }
-                    (None, None) => {
-                        let earlier = if left_rank < self.rank_of[right_idx] {
-                            left_idx
-                        } else {
-                            right_idx
-                        };
-                        self.edge_offsets[earlier + 1] += 1;
-                        total_forward_edges += 1;
-                    }
+                (Some(view), None) => (view, right_index),
+                (None, Some(view)) => (view, left_index),
+                (None, None) => {
+                    let (earlier, later) = if self.rank_of[left_index] < self.rank_of[right_index] {
+                        (left, right)
+                    } else {
+                        (right, left)
+                    };
+                    let count = &mut self.edge_offsets[earlier as usize];
+                    *count = count.checked_add(1)?;
+                    self.copy_edges.push((earlier, later));
+                    return Some(());
+                }
+            };
+            let remaining = self.viable[other] & !cached_conflicts.interference_mask(fixed);
+            self.viable[other] = remaining;
+            (remaining != RegisterMask::EMPTY).then_some(())
+        };
+        let domain = |register: VirtualRegisterId| {
+            domain_of
+                .get(register.0 as usize)
+                .copied()
+                .filter(|&index| index != u32::MAX)
+        };
+        for (lower, higher_ids) in ranges.interference.runs() {
+            let Some(left) = domain(lower) else { continue };
+            for &higher in higher_ids {
+                if let Some(right) = domain(higher)
+                    && right != left
+                {
+                    constrain(left, right)?;
                 }
             }
         }
-
-        if total_forward_edges > 0 {
-            for index in 0..domain_count {
-                self.edge_offsets[index + 1] += self.edge_offsets[index];
+        // Full footprint exclusion conservatively covers directional write/read
+        // overlap even when the input dies before the ordinary definition point.
+        for early in &ranges.early_clobbers {
+            let definition = domain(early.def_virtual_register)?;
+            for used in &early.uses {
+                let input = domain(used.virtual_register)?;
+                if definition == input {
+                    return None;
+                }
+                constrain(definition, input)?;
             }
-            self.edge_cursors.clear();
-            self.edge_cursors
-                .extend_from_slice(&self.edge_offsets[..domain_count]);
-            self.edge_targets.clear();
-            self.edge_targets.resize(total_forward_edges as usize, 0);
-            for (lower, higher_ids) in ranges.interference.runs() {
-                let left = domain_of.get(lower.0 as usize).copied().unwrap_or(u32::MAX);
-                if left == u32::MAX || self.domain_homes[left as usize].is_some() {
-                    continue;
-                }
-                let left_idx = left as usize;
-                let left_rank = self.rank_of[left_idx];
-                for &higher in higher_ids {
-                    let right = domain_of
-                        .get(higher.0 as usize)
-                        .copied()
-                        .unwrap_or(u32::MAX);
-                    if right == u32::MAX
-                        || right == left
-                        || self.domain_homes[right as usize].is_some()
-                    {
-                        continue;
-                    }
-                    let right_idx = right as usize;
-                    let (earlier, later) = if left_rank < self.rank_of[right_idx] {
-                        (left_idx, right)
-                    } else {
-                        (right_idx, left)
-                    };
-                    let slot = self.edge_cursors[earlier] as usize;
-                    self.edge_targets[slot] = later;
-                    self.edge_cursors[earlier] = (slot + 1) as u32;
-                }
+        }
+        let total_forward_edges = self.copy_edges.len();
+        if total_forward_edges > 0 {
+            let mut end = 0u32;
+            for offset in &mut self.edge_offsets {
+                end = end.checked_add(*offset)?;
+                *offset = end;
+            }
+            self.edge_targets.resize(total_forward_edges, 0);
+            for &(earlier, later) in &self.copy_edges {
+                let offset = &mut self.edge_offsets[earlier as usize];
+                *offset -= 1;
+                self.edge_targets[*offset as usize] = later;
             }
         }
 

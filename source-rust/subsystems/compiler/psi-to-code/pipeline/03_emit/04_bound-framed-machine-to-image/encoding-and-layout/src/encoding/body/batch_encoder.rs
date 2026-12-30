@@ -1134,9 +1134,7 @@ impl WorkerBatchState {
 
     fn flush_copy_i64(&mut self) -> Result<(), Error> {
         let count = self.copy_i64.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_copy_i64_batch(
             &self.copy_i64.reg0,
             &self.copy_i64.reg1,
@@ -1166,9 +1164,7 @@ impl WorkerBatchState {
         scratch_lengths: &mut [u16],
     ) -> Result<(), Error> {
         let count = tile.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_frame64_batch(
             opcode,
             &tile.reg0,
@@ -1199,9 +1195,7 @@ impl WorkerBatchState {
         scratch_lengths: &mut [u16],
     ) -> Result<(), Error> {
         let count = tile.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_frame_packed128_batch(
             is_load,
             &tile.reg0,
@@ -1226,9 +1220,7 @@ impl WorkerBatchState {
     fn flush_frame_narrow(&mut self, form: FrameNarrowForm) -> Result<(), Error> {
         let tile = &mut self.frame_narrow[form as usize];
         let count = tile.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_frame_narrow_batch(
             form,
             &tile.reg0,
@@ -1252,9 +1244,7 @@ impl WorkerBatchState {
 
     fn flush_materialize_imm(&mut self) -> Result<(), Error> {
         let count = self.materialize_imm.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_materialize_i64_imm_batch(
             &self.materialize_imm.reg0,
             &self.materialize_imm.immediates,
@@ -1277,9 +1267,7 @@ impl WorkerBatchState {
 
     fn flush_materialize_zero(&mut self) -> Result<(), Error> {
         let count = self.materialize_zero.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_materialize_i64_zero_batch(
             &self.materialize_zero.reg0,
             self.encoded.bytes_buffer_mut(),
@@ -1308,9 +1296,7 @@ impl WorkerBatchState {
         scratch_lengths: &mut [u16],
     ) -> Result<(), Error> {
         let count = tile.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_ordinary_mem64_batch(
             opcode,
             &tile.base_codes,
@@ -1336,9 +1322,7 @@ impl WorkerBatchState {
     fn flush_mem_narrow(&mut self, form: OrdinaryMemNarrowForm) -> Result<(), Error> {
         let tile = &mut self.mem_narrow[form as usize];
         let count = tile.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_ordinary_mem_narrow_batch(
             form,
             &tile.base_codes,
@@ -1363,9 +1347,7 @@ impl WorkerBatchState {
 
     fn flush_compare_zero(&mut self) -> Result<(), Error> {
         let count = self.compare_zero.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_compare_zero_batch(
             &self.compare_zero.reg0,
             self.encoded.bytes_buffer_mut(),
@@ -1387,9 +1369,7 @@ impl WorkerBatchState {
 
     fn flush_compare_reg(&mut self) -> Result<(), Error> {
         let count = self.compare_reg.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_compare_reg_batch(
             &self.compare_reg.reg0,
             &self.compare_reg.reg1,
@@ -1412,9 +1392,7 @@ impl WorkerBatchState {
 
     fn flush_compare_imm(&mut self) -> Result<(), Error> {
         let count = self.compare_imm.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_compare_imm_batch(
             &self.compare_imm.reg0,
             &self.compare_imm.displacements,
@@ -1437,9 +1415,7 @@ impl WorkerBatchState {
 
     fn flush_image_address(&mut self) -> Result<(), Error> {
         let count = self.image_address.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_image_address_batch(
             &self.image_address.reg0,
             self.encoded.bytes_buffer_mut(),
@@ -1461,9 +1437,7 @@ impl WorkerBatchState {
 
     fn flush_returns(&mut self) -> Result<(), Error> {
         let count = self.returns.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         let handle = self.footprints.get_or_intern_zero_reg(&mut self.encoded);
         encode_return_batch(
             count,
@@ -1501,9 +1475,7 @@ impl WorkerBatchState {
         scratch_lengths: &mut [u16],
     ) -> Result<(), Error> {
         let count = tile.row_indices.len();
-        if count == 0 {
-            return Ok(());
-        }
+        debug_assert_ne!(count, 0);
         encode_copy_bytes_batch(
             is_vector,
             &tile.source_codes,
@@ -1529,47 +1501,30 @@ impl WorkerBatchState {
     }
 
     fn flush_all(&mut self) -> Result<(), Error> {
-        self.flush_copy_i64()?;
-        Self::flush_frame64_tile(
-            &mut self.frame_address,
-            0x8d,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
-        Self::flush_frame64_tile(
-            &mut self.load64_frame,
-            0x8b,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
-        Self::flush_frame64_tile(
-            &mut self.store64_frame,
-            0x89,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
-        Self::flush_packed128_tile(
-            &mut self.packed_load128_frame,
-            true,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
-        Self::flush_packed128_tile(
-            &mut self.packed_store128_frame,
-            false,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
+        // Most streamed functions fill only a few tiles. Check lengths here
+        // before entering the batch kernels, preserving their byte-store order.
+        macro_rules! flush_tile {
+            ($tile:ident, $flush:ident, $mode:expr) => {
+                if !self.$tile.row_indices.is_empty() {
+                    Self::$flush(
+                        &mut self.$tile,
+                        $mode,
+                        &mut self.rows,
+                        &mut self.encoded,
+                        &mut self.scratch_offsets,
+                        &mut self.scratch_lengths,
+                    )?;
+                }
+            };
+        }
+        if !self.copy_i64.row_indices.is_empty() {
+            self.flush_copy_i64()?;
+        }
+        flush_tile!(frame_address, flush_frame64_tile, 0x8d);
+        flush_tile!(load64_frame, flush_frame64_tile, 0x8b);
+        flush_tile!(store64_frame, flush_frame64_tile, 0x89);
+        flush_tile!(packed_load128_frame, flush_packed128_tile, true);
+        flush_tile!(packed_store128_frame, flush_packed128_tile, false);
         for form in [
             FrameNarrowForm::Load32,
             FrameNarrowForm::Load16,
@@ -1578,34 +1533,19 @@ impl WorkerBatchState {
             FrameNarrowForm::Store16,
             FrameNarrowForm::Store8,
         ] {
-            self.flush_frame_narrow(form)?;
+            if !self.frame_narrow[form as usize].row_indices.is_empty() {
+                self.flush_frame_narrow(form)?;
+            }
         }
-        self.flush_materialize_imm()?;
-        self.flush_materialize_zero()?;
-        Self::flush_mem64_tile(
-            &mut self.load64_mem,
-            0x8b,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
-        Self::flush_mem64_tile(
-            &mut self.store64_mem,
-            0x89,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
-        Self::flush_mem64_tile(
-            &mut self.address_offset_mem,
-            0x8d,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
+        if !self.materialize_imm.row_indices.is_empty() {
+            self.flush_materialize_imm()?;
+        }
+        if !self.materialize_zero.row_indices.is_empty() {
+            self.flush_materialize_zero()?;
+        }
+        flush_tile!(load64_mem, flush_mem64_tile, 0x8b);
+        flush_tile!(store64_mem, flush_mem64_tile, 0x89);
+        flush_tile!(address_offset_mem, flush_mem64_tile, 0x8d);
         for form in [
             OrdinaryMemNarrowForm::Load32,
             OrdinaryMemNarrowForm::Load16,
@@ -1614,29 +1554,27 @@ impl WorkerBatchState {
             OrdinaryMemNarrowForm::Store16,
             OrdinaryMemNarrowForm::Store8,
         ] {
-            self.flush_mem_narrow(form)?;
+            if !self.mem_narrow[form as usize].row_indices.is_empty() {
+                self.flush_mem_narrow(form)?;
+            }
         }
-        self.flush_compare_zero()?;
-        self.flush_compare_reg()?;
-        self.flush_compare_imm()?;
-        self.flush_image_address()?;
-        self.flush_returns()?;
-        Self::flush_copy_bytes_tile(
-            &mut self.copy_bytes,
-            false,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
-        Self::flush_copy_bytes_tile(
-            &mut self.vector_copy_bytes,
-            true,
-            &mut self.rows,
-            &mut self.encoded,
-            &mut self.scratch_offsets,
-            &mut self.scratch_lengths,
-        )?;
+        if !self.compare_zero.row_indices.is_empty() {
+            self.flush_compare_zero()?;
+        }
+        if !self.compare_reg.row_indices.is_empty() {
+            self.flush_compare_reg()?;
+        }
+        if !self.compare_imm.row_indices.is_empty() {
+            self.flush_compare_imm()?;
+        }
+        if !self.image_address.row_indices.is_empty() {
+            self.flush_image_address()?;
+        }
+        if !self.returns.row_indices.is_empty() {
+            self.flush_returns()?;
+        }
+        flush_tile!(copy_bytes, flush_copy_bytes_tile, false);
+        flush_tile!(vector_copy_bytes, flush_copy_bytes_tile, true);
         Ok(())
     }
 

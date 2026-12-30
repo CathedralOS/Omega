@@ -582,7 +582,9 @@ impl PreparedEmissionSession {
                 OptimizationWorkUsage::default()
             };
 
-        // --- Stage 08c: Per-function whole-function exit contract check ---
+        // Check the final relaxed offsets and bytes before FrameWriter can
+        // change them or report a later error. Layout visits rows before
+        // relaxation and emission can visit blocks in a different order.
         check_streamed_function_exits(
             &self.exit_check,
             physical,
@@ -1844,4 +1846,176 @@ fn place_streamed_fixed_frame(
         unresolved_normalized_foreign_calls: unresolved_foreign,
         unresolved_image_addresses: unresolved_addresses,
     })
+}
+
+#[test]
+fn streamed_returns_match_direct_encoding_and_reject_misplaced_exits() {
+    use crate::exit_contract::WholeFunctionExitContractError;
+    use isa_x86_64::simd_batch::{BatchEffectsTemplate, canonical_batch_effects};
+    use machine_code::{
+        FrameUnwindPlan, OutgoingAbiFrameArea, ReturnAddressFrameCustody, StackProbePlan,
+    };
+    use post_allocation_machine::editable::{EditableBlock, EditableFunction, EditableInstruction};
+    use selected_instructions::{
+        MachineAlternative, MachineAlternativeApplicability, MachineAlternativeKey,
+        MachineLatencyKnowledge, MachineSizeKnowledge, SelectedBlock, SelectedBlockOrigin,
+        SelectedFunctionContracts, SelectedInstruction, SelectedInstructionKind,
+    };
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let physical = environment.physical();
+    let context = StreamedExitCheckContext::new(&environment).unwrap();
+    let alternative = Arc::new(MachineAlternative {
+        key: MachineAlternativeKey {
+            family: MachineAlternativeFamily::ReturnUnit,
+            variant: 0,
+        },
+        applicability: MachineAlternativeApplicability::Always,
+        size: MachineSizeKnowledge::ExactBytes(1),
+        latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+        encoded: canonical_batch_effects(BatchEffectsTemplate::Return).clone(),
+    });
+    let mut worker = WorkerBatchState::new(2);
+    for count in [1u32, 2, 1] {
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: vec![],
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: (0..count)
+                .map(|index| SelectedBlock {
+                    id: SelectedBlockId(index),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(u64::from(index) + 1).unwrap(),
+                    ),
+                    instructions: vec![],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(index),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: isa_x86_64::X86_64_SYSTEM_V_RETURN_UNIT,
+                            operands: Default::default(),
+                            implicit_uses: Default::default(),
+                            implicit_defs: Default::default(),
+                            clobbers: Default::default(),
+                            provenance: Default::default(),
+                        },
+                        psi_return_edge: semantic_vocabulary::EdgeId::new(u64::from(index) + 1)
+                            .unwrap(),
+                    },
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        };
+        let rows = MachineRows::from_editable(&[EditableFunction {
+            machine: function.machine,
+            local_storage_slots: vec![],
+            outgoing_arguments: vec![],
+            blocks: (0..count)
+                .map(|index| EditableBlock {
+                    block: SelectedBlockId(index),
+                    instructions: vec![EditableInstruction {
+                        instruction: SelectedInstructionId(index),
+                        alternative: Arc::clone(&alternative),
+                        operands: vec![],
+                        address: None,
+                        implicit_unit_uses: Default::default(),
+                        implicit_unit_defs: Default::default(),
+                        implicit_unit_clobbers: Default::default(),
+                        unit_uses: Default::default(),
+                        unit_defs: Default::default(),
+                        unit_clobbers: Default::default(),
+                    }],
+                })
+                .collect(),
+        }]);
+        let machine = rows.functions().at(0);
+        let frame = FunctionTargetFrameLayout {
+            machine: function.machine,
+            contains_call: false,
+            stack_pointer: physical.model().view_named("rsp").unwrap().id,
+            pre_call_stack_alignment: 16,
+            frame_size_bytes: 0,
+            red_zone_resident_bytes: 0,
+            abi_stack_alignment_bytes: 16,
+            outgoing_abi_area: OutgoingAbiFrameArea {
+                byte_size: 0,
+                shadow_bytes: 0,
+            },
+            local_storage_slots: Vec::new(),
+            stable_address_loans: Vec::new(),
+            allocated_facts: Default::default(),
+            callee_save_slots: Vec::new(),
+            return_address: ReturnAddressFrameCustody::CallerActivationStack {
+                post_prologue_offset_bytes: 0,
+                size_bytes: 8,
+            },
+            stack_probe: StackProbePlan {
+                interval_bytes: 4096,
+                touches: 0,
+            },
+            unwind: FrameUnwindPlan {
+                restores: Vec::new(),
+                released_bytes: 0,
+                return_address: ReturnAddressFrameCustody::CallerActivationStack {
+                    post_prologue_offset_bytes: 0,
+                    size_bytes: 8,
+                },
+            },
+            use_vex_xmm_saves: false,
+        };
+        for batched in [false, true] {
+            worker
+                .encode_single_function(target, batched, false, &function, &machine, None, physical)
+                .unwrap();
+            assert_eq!(worker.rows().len(), count as usize);
+            for row in worker.rows() {
+                assert_eq!(worker.encoded().bytes(row.code), &[0xc3]);
+            }
+            let (mut layout, _) = OrdinaryOrderScratch::default()
+                .layout_selected_streamed(
+                    target.architecture,
+                    &function,
+                    machine,
+                    worker.rows(),
+                    worker.encoded(),
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                )
+                .unwrap();
+            let check = |layout: &ResolvedSelectedFunctionLayout| {
+                check_streamed_function_exits(
+                    &context,
+                    physical,
+                    &function,
+                    machine,
+                    worker.rows(),
+                    worker.encoded(),
+                    layout,
+                    &frame,
+                    false,
+                    false,
+                )
+            };
+            check(&layout).unwrap();
+            layout.blocks[0].byte_count += 1;
+            assert_eq!(
+                check(&layout),
+                Err(WholeFunctionExitContractError::ReturnPlacementMismatch(
+                    SelectedInstructionId(0)
+                ))
+            );
+        }
+    }
 }

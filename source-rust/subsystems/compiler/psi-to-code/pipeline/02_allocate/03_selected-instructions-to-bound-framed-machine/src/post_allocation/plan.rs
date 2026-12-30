@@ -367,6 +367,7 @@ pub(crate) fn lower_single_function_rows(
     function: &SelectedFunction,
     homes: &FunctionRegisterHomes,
     effects: &selected_instruction_analyses::PreparedFunctionEffects<'_, '_>,
+    preverified: Option<&selected_instructions::PreparedMachineEffectCatalog>,
     physical: &ValidatedPhysicalRegisterModel,
     view_info: &[ViewInfo],
     rules: &DeclaredFormRules,
@@ -390,6 +391,7 @@ pub(crate) fn lower_single_function_rows(
         .lower_function(
             function_index,
             effects,
+            preverified,
             function,
             homes,
             &mut rows,
@@ -463,6 +465,7 @@ fn lower_functions(
                     .lower_function(
                         function_index,
                         &prepared,
+                        None,
                         function,
                         home_function,
                         &mut rows,
@@ -502,6 +505,34 @@ struct LoweringContext<'a> {
     rules: &'a DeclaredFormRules,
 }
 
+/// Stage 05 checked the operands, provenance and implicit units of unchanged
+/// instructions. Calls still need record resolution. Delegate malformed stores
+/// and missing or ambiguous declarations to the original diagnostic path.
+#[inline]
+pub(crate) fn for_instruction_preverified<T>(
+    effects: &selected_instruction_analyses::PreparedFunctionEffects<'_, '_>,
+    preverified: Option<&selected_instructions::PreparedMachineEffectCatalog>,
+    instruction: &SelectedInstruction,
+    consume: impl FnOnce(&Arc<[Arc<MachineAlternative>]>) -> T,
+) -> Result<T, selected_instruction_analyses::MachineEffectError> {
+    use selected_instructions::SelectedInstructionKind;
+    if let Some(catalog) = preverified
+        && instruction.kind.call_target().is_none()
+        && !matches!(
+            instruction.kind,
+            SelectedInstructionKind::NormalizedForeignCall { .. }
+        )
+        && !matches!(instruction.kind, SelectedInstructionKind::Store { byte_size, .. } if !matches!(byte_size, 1 | 2 | 4 | 8))
+        && let Some(Some(declaration)) = catalog.find_declaration(
+            selected_instructions::instructions::machine_semantic_kind(instruction.kind),
+            instruction.constraint,
+        )
+    {
+        return Ok(consume(&declaration.alternatives));
+    }
+    effects.for_instruction(instruction, consume)
+}
+
 impl LoweringContext<'_> {
     /// Append one function's baseline rows and record which of them a selected
     /// rule may rewrite.
@@ -509,6 +540,7 @@ impl LoweringContext<'_> {
         &self,
         function_index: usize,
         prepared_effects: &selected_instruction_analyses::PreparedFunctionEffects<'_, '_>,
+        preverified: Option<&selected_instructions::PreparedMachineEffectCatalog>,
         function: &SelectedFunction,
         homes: &FunctionRegisterHomes,
         rows: &mut MachineRowsBuilder,
@@ -532,8 +564,11 @@ impl LoweringContext<'_> {
         for (block_index, block) in function.blocks.iter().enumerate() {
             rows.begin_block(block.id)?;
             for (instruction_index, instruction) in selected_instructions(block).enumerate() {
-                prepared_effects
-                    .for_instruction(instruction, |alternatives| {
+                for_instruction_preverified(
+                    prepared_effects,
+                    preverified,
+                    instruction,
+                    |alternatives| {
                         append_instruction(
                             function_index,
                             instruction,
@@ -551,8 +586,9 @@ impl LoweringContext<'_> {
                             });
                         }
                         Ok::<(), PostAllocationMachineError>(())
-                    })
-                    .map_err(effect_error)??;
+                    },
+                )
+                .map_err(effect_error)??;
             }
         }
         Ok(())

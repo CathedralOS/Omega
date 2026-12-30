@@ -1738,8 +1738,7 @@ fn x86_two_address_shift_left_immediate_only_ties_shift_four_or_more() {
 }
 
 #[test]
-fn widened_pre_conflict_tree_scan_handles_fixed_tied_edge_usedef_and_defers_pressure_and_early_clobber()
- {
+fn tree_scan_handles_fixed_tied_edge_usedef_and_early_clobber_and_defers_pressure() {
     use crate::allocation::invariants::verify_function_register_homes;
     use register_model::RegisterOperandAccess;
     use selected_instructions::{
@@ -1886,7 +1885,14 @@ fn widened_pre_conflict_tree_scan_handles_fixed_tied_edge_usedef_and_defers_pres
     let homes = run(&function, &legality, &edge, true);
     assert_eq!(homes[0].view, homes[1].view);
 
-    // 6. Directional `early_clobbers` -> defers cleanly to MRV.
+    // 6. Early definitions conflict with dying inputs even without ordinary interference.
+    let mut early_instruction = synthetic_inst(1, SelectedInstructionKind::CopyI64, class, &[0], 1);
+    early_instruction.operands[1].early_clobber = true;
+    let mut early_function = synthetic_selected_function(vec![
+        function.blocks[0].instructions[0].clone(),
+        early_instruction,
+    ]);
+    early_function.contracts = function.contracts.clone();
     let mut directional = ranges.clone();
     directional.interference = interfering(&[]);
     directional.early_clobbers.push(EarlyClobberConstraint {
@@ -1894,18 +1900,26 @@ fn widened_pre_conflict_tree_scan_handles_fixed_tied_edge_usedef_and_defers_pres
         position: LivenessPosition(1),
         instruction: SelectedInstructionId(1),
         early_point: LiveRangePoint(2),
-        def_operand: 0,
+        def_operand: 1,
         def_virtual_register: VirtualRegisterId(1),
         def_class: class,
         def_point: LiveRangePoint(3),
         uses: vec![EarlyClobberUse {
-            operand: 1,
+            operand: 0,
             virtual_register: VirtualRegisterId(0),
             class,
         }],
     });
-    let homes = run(&function, &legality, &directional, false);
+    let mut homes = run(&early_function, &legality, &directional, true);
     assert_ne!(homes[0].view, homes[1].view);
+
+    homes[1].view = homes[0].view;
+    let invalid = FunctionRegisterHomes {
+        machine: early_function.machine,
+        assignments: homes,
+    };
+    assert!(matches!(verify_function_register_homes(&early_function, &directional, &invalid, &environment),
+        Err(crate::allocation::invariants::PostAllocationInvariantError::OverlappingPhysicalRegister { .. })));
 
     // 7. Register-pressure overflow (3-clique with only 2 candidate views) ->
     //    TreeScan rejects cleanly and defers to MRV, which reports recoverable pressure.
@@ -1920,7 +1934,8 @@ fn widened_pre_conflict_tree_scan_handles_fixed_tied_edge_usedef_and_defers_pres
             &views,
         );
     }
-    pressure_ranges.interference = interfering(&[(0, 1), (0, 2), (1, 2)]);
+    pressure_ranges.interference = interfering(&[(0, 2), (1, 2)]);
+    pressure_ranges.early_clobbers = directional.early_clobbers;
     let mut pressure_errors = Vec::new();
     let overflow = place_function(
         PlacementInputs {

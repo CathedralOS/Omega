@@ -255,7 +255,13 @@ pub(crate) fn place_function(
     scratch: &mut PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let mut tree = std::mem::take(&mut scratch.tree);
-    let result = assign_with_scratch(inputs, pressure, scratch, &mut tree);
+    let preference = PreservationPreference::for_convention(
+        inputs.physical,
+        inputs.callee_saved,
+        inputs.avoid_mask,
+        inputs.avoid_views,
+    );
+    let result = assign_with_scratch(inputs, pressure, scratch, &mut tree, &preference);
     scratch.tree = tree;
     result
 }
@@ -265,6 +271,7 @@ pub(crate) fn assign_with_scratch(
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
     tree: &mut tree_scan::TreeScan,
+    preference: &PreservationPreference,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let PlacementInputs {
         function,
@@ -279,7 +286,7 @@ pub(crate) fn assign_with_scratch(
     // Reclaim it on both successful placement and recoverable pressure.
     let mut storage = std::mem::take(&mut scratch.domain_scratch);
     let result = build_domains_reusing(function, legality, ranges, &mut storage)
-        .and_then(|domains| assign_domains(inputs, pressure, scratch, tree, domains));
+        .and_then(|domains| assign_domains(inputs, pressure, scratch, tree, preference, domains));
     scratch.domain_scratch = storage;
     result
 }
@@ -289,6 +296,7 @@ fn assign_domains(
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
     tree: &mut tree_scan::TreeScan,
+    preference: &PreservationPreference,
     domains: &[AllocationDomain],
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let PlacementInputs {
@@ -306,7 +314,7 @@ fn assign_domains(
         });
     }
     fill_domain_indices(legality, domains, &mut scratch.domain_of);
-    if let Some(homes) = tree.allocate(inputs, domains, &scratch.domain_of) {
+    if let Some(homes) = tree.allocate(inputs, domains, &scratch.domain_of, preference) {
         #[cfg(test)]
         {
             scratch.used_tree = true;
@@ -360,7 +368,7 @@ fn assign_domains(
         &scratch.affinities,
         &mut scratch.conflicts_scratch,
     )?;
-    mrv_allocator(inputs, pressure, scratch, domains, max_reg_id)
+    mrv_allocator(inputs, pressure, scratch, domains, max_reg_id, preference)
 }
 
 fn mrv_allocator(
@@ -369,15 +377,14 @@ fn mrv_allocator(
     scratch: &mut PlacementScratch,
     domains: &[AllocationDomain],
     max_reg_id: usize,
+    preference: &PreservationPreference,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let PlacementInputs {
         function,
         legality,
         selected,
         physical,
-        callee_saved,
         avoid_mask,
-        avoid_views,
         ..
     } = inputs;
     let architecture = physical.model().architecture;
@@ -402,8 +409,6 @@ fn mrv_allocator(
         &scratch.conflicts,
         &scratch.loop_topology.depths,
     );
-    let preference =
-        PreservationPreference::for_convention(physical, callee_saved, avoid_mask, avoid_views);
     if scratch.conflicts.uses_bitmasks() {
         let context = PlacementContext {
             function,
@@ -411,7 +416,7 @@ fn mrv_allocator(
             domains,
             max_reg_id,
             physical,
-            preference: &preference,
+            preference,
         };
         return compute_function_bitmask_with_scratch(&context, pressure, scratch);
     }
@@ -461,7 +466,7 @@ fn mrv_allocator(
             &read_state,
             &prepared,
             ViewChoice {
-                preference: &preference,
+                preference,
                 used_mask: RegisterMask::EMPTY,
                 used: &scratch.used_preserved,
             },
@@ -523,7 +528,7 @@ fn mrv_allocator(
             &scratch.conflicts,
             &mut scratch.homes,
             &scratch.affinities,
-            &preference,
+            preference,
             &mut scratch.exchange_scratch,
         );
     }
