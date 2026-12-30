@@ -219,61 +219,45 @@ impl<'a> Reviewer<'a> {
         )
     }
 
-    pub(super) fn expand_boundary(&mut self, boundary: BoundaryMachineId) -> Result<(), String> {
-        if !self.expanded.insert(boundary) {
+    pub(super) fn expand_boundaries<Workers: crate::AdmissionWorkers>(
+        &mut self,
+        boundaries: &[BoundaryMachineId],
+    ) -> Result<(), String> {
+        if boundaries.is_empty() {
             return Ok(());
         }
-        let declaration = self
-            .context
-            .boundary(boundary)
-            .ok_or_else(|| format!("reachable boundary {boundary:?} has no declaration"))?;
-        let intrinsic = match declaration.declaration.as_ref().map(|row| row.execution) {
-            Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(operation)) => Some(
-                native_intrinsics::CompilerIntrinsicExecutionIdentity::FixedActivation(operation),
-            ),
-            Some(terminal_psi::CheckedBoundaryExecution::CoreResident(operation)) => {
-                Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::CoreResident(operation))
-            }
-            Some(terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }) => Some(
-                native_intrinsics::CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut,
-            ),
-            Some(terminal_psi::CheckedBoundaryExecution::CoreEach(operation)) => {
-                Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::CoreEach(operation))
-            }
-            _ => self
-                .context
-                .primitive_lifecycle(boundary)
-                .map(native_intrinsics::CompilerIntrinsicExecutionIdentity::AccessLifecycle)
-                .or_else(|| {
-                    let module = self.context.input.module();
-                    if !crate::access_lifecycles::is_generated_accessor_boundary(module, boundary) {
-                        return None;
-                    }
-                    let requirement = module.identities.text(declaration.identity);
-                    if requirement.is_some_and(|requirement| {
-                        self.context
-                            .selected
-                            .selected_requirement_row(requirement)
-                            .is_some()
-                    }) {
-                        return None;
-                    }
-                    let demand = terminal_semantics::accessor_scalar_boundary_demand(
-                        &module.types.structural_types,
-                        &module.identities,
-                        &module.access.access_view_plans,
-                        &module.interfaces.boundary_machines,
-                        boundary,
-                    )
-                    .ok()?;
-                    Some(
-                        crate::access_lifecycles::generated_accessor_intrinsic(
-                            module, boundary, &demand,
-                        )
-                        .1,
-                    )
-                }),
+        // Resolve declarations and intrinsic demands independently. Apply them
+        // depth-first so shared adapters retain first-visit and refusal order.
+        let resolved = {
+            let lookup = self.context.boundary_lookup();
+            let module = self.context.input.module();
+            let selected = self.context.selected;
+            let resolve = |&boundary: &BoundaryMachineId| {
+                let (declaration, lifecycle) = lookup(boundary)?;
+                let intrinsic =
+                    boundary_intrinsic(module, selected, boundary, declaration, lifecycle);
+                Some((declaration, intrinsic))
+            };
+            crate::admission::ordered_ranges::<Workers, _>(boundaries.len(), |range| {
+                boundaries[range].iter().map(resolve).collect::<Vec<_>>()
+            })
         };
+        for (&boundary, row) in boundaries.iter().zip(resolved.into_iter().flatten()) {
+            if !self.expanded.insert(boundary) {
+                continue;
+            }
+            let (declaration, intrinsic) =
+                row.ok_or_else(|| format!("reachable boundary {boundary:?} has no declaration"))?;
+            self.expand_boundary::<Workers>(boundary, declaration, intrinsic)?;
+        }
+        Ok(())
+    }
+    fn expand_boundary<Workers: crate::AdmissionWorkers>(
+        &mut self,
+        boundary: BoundaryMachineId,
+        declaration: &'a terminal_psi::BoundaryMachineDeclaration,
+        intrinsic: Option<native_intrinsics::CompilerIntrinsicExecutionIdentity>,
+    ) -> Result<(), String> {
         if let Some(intrinsic) = intrinsic {
             let expected = TerminalMechanismIdentity::CompilerIntrinsic(intrinsic);
             if self.context.mechanism(boundary) != Some(&expected) {
@@ -519,7 +503,7 @@ impl<'a> Reviewer<'a> {
                 let nested = self
                     .context
                     .graph
-                    .reachable_authority_edges(candidate.candidate)?;
+                    .reachable_authority_edges::<Workers>(candidate.candidate)?;
                 for mechanism in nested.checked_operations {
                     self.admit_leaf(
                         schema,
@@ -532,9 +516,7 @@ impl<'a> Reviewer<'a> {
                         mechanism.origin,
                     )?;
                 }
-                for nested_boundary in nested.boundaries {
-                    self.expand_boundary(nested_boundary)?;
-                }
+                self.expand_boundaries::<Workers>(&nested.boundaries)?;
             }
             ProviderBinding::CompilerIntrinsic { .. }
             | ProviderBinding::Import { .. }
@@ -567,65 +549,79 @@ impl<'a> Reviewer<'a> {
         Ok(())
     }
 
-    pub(super) fn admit_program_root(
+    pub(super) fn admit_program_roots<Workers: crate::AdmissionWorkers>(
         &mut self,
-        instruction: super::reachability::ReachableCheckedOperation,
+        instructions: &[super::reachability::ReachableCheckedOperation],
     ) -> Result<(), String> {
-        if self.context.permission_policy.is_some() {
-            return Err("direct checked instruction has no exact receiving-permission subject in this policy".into());
+        if instructions.is_empty() {
+            return Ok(());
         }
-        let exercised = self
-            .context
-            .physical_policy
-            .classify(instruction.mechanism)
-            .ok();
-        let services = self.context.input.module().interfaces.services.as_slice();
-        let probe = instruction.service.get().saturating_sub(1) as usize;
-        let declaration = services
-            .get(probe)
-            .filter(|declaration| declaration.id == instruction.service)
-            .or_else(|| {
-                let slot =
-                    services.partition_point(|declaration| declaration.id < instruction.service);
-                services
-                    .get(slot)
-                    .filter(|declaration| declaration.id == instruction.service)
-            })
-            .or_else(|| {
-                services
-                    .iter()
-                    .find(|declaration| declaration.id == instruction.service)
-            })
-            .ok_or_else(|| {
-                format!(
-                    "direct checked instruction references absent service {:?}",
-                    instruction.service
-                )
+        let permission_required = self.context.permission_policy.is_some();
+        let policy = self.context.physical_policy.as_ref();
+        let input = self.context.input;
+        // Service resolution and classification are read-only. Interning and
+        // conflicting leaf detection must observe the original instruction order.
+        let resolve = |instruction: &super::reachability::ReachableCheckedOperation| {
+            if permission_required {
+                return Err("direct checked instruction has no exact receiving-permission subject in this policy".into());
+            }
+            let exercised = policy.classify(instruction.mechanism).ok();
+            let services = input.module().interfaces.services.as_slice();
+            let probe = instruction.service.get().saturating_sub(1) as usize;
+            let declaration = services
+                .get(probe)
+                .filter(|declaration| declaration.id == instruction.service)
+                .or_else(|| {
+                    let slot = services
+                        .partition_point(|declaration| declaration.id < instruction.service);
+                    services
+                        .get(slot)
+                        .filter(|declaration| declaration.id == instruction.service)
+                })
+                .or_else(|| {
+                    services
+                        .iter()
+                        .find(|declaration| declaration.id == instruction.service)
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "direct checked instruction references absent service {:?}",
+                        instruction.service
+                    )
+                })?;
+            let identity = input
+                .plan()
+                .identities
+                .text(declaration.identity)
+                .ok_or_else(|| {
+                    "direct checked instruction's service identity is absent".to_owned()
+                })?;
+            if !instruction.origin.is_checked_root() {
+                return Err("direct checked instruction has no exact source operation".to_owned());
+            }
+            Ok::<_, String>((identity, exercised))
+        };
+        let results = crate::admission::ordered_ranges::<Workers, _>(instructions.len(), |range| {
+            instructions[range].iter().map(resolve).collect::<Vec<_>>()
+        });
+        for (instruction, result) in instructions.iter().zip(results.into_iter().flatten()) {
+            let (identity, exercised) = result?;
+            let leaf = TerminalAuthorityClosureLeaf::program_root(
+                self.identities.intern(identity),
+                instruction.mechanism,
+                instruction.origin,
+                exercised,
+            )
+            .map_err(|error| {
+                format!("direct checked instruction custody is inconsistent: {error:?}")
             })?;
-        let identity = self
-            .context
-            .input
-            .plan()
-            .identities
-            .text(declaration.identity)
-            .ok_or_else(|| "direct checked instruction's service identity is absent".to_owned())?;
-        if !instruction.origin.is_checked_root() {
-            return Err("direct checked instruction has no exact source operation".to_owned());
-        }
-        let leaf = TerminalAuthorityClosureLeaf::program_root(
-            self.identities.intern(identity),
-            instruction.mechanism,
-            instruction.origin,
-            exercised,
-        )
-        .map_err(|error| {
-            format!("direct checked instruction custody is inconsistent: {error:?}")
-        })?;
-        let key = LeafKey::ProgramRoot(instruction.origin);
-        if !self.insert_leaf(key, leaf) {
-            return Err(
-                "direct checked instruction repeats with a distinct mechanism or service".into(),
-            );
+            let key = LeafKey::ProgramRoot(instruction.origin);
+            if !self.insert_leaf(key, leaf) {
+                return Err(
+                    "direct checked instruction repeats with a distinct mechanism or service"
+                        .into(),
+                );
+            }
         }
         Ok(())
     }
@@ -742,6 +738,56 @@ impl<'a> Reviewer<'a> {
             ));
         }
         Ok(())
+    }
+}
+
+fn boundary_intrinsic(
+    module: &terminal_psi::TerminalModule,
+    selected: &build_providers::selections::SelectedProviderPlanFacts,
+    boundary: BoundaryMachineId,
+    declaration: &terminal_psi::BoundaryMachineDeclaration,
+    lifecycle: Option<terminal_psi::TerminalAccessLifecycleOperation>,
+) -> Option<native_intrinsics::CompilerIntrinsicExecutionIdentity> {
+    match declaration.declaration.as_ref().map(|row| row.execution) {
+        Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(operation)) => {
+            Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::FixedActivation(operation))
+        }
+        Some(terminal_psi::CheckedBoundaryExecution::CoreResident(operation)) => {
+            Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::CoreResident(operation))
+        }
+        Some(terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }) => {
+            Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut)
+        }
+        Some(terminal_psi::CheckedBoundaryExecution::CoreEach(operation)) => {
+            Some(native_intrinsics::CompilerIntrinsicExecutionIdentity::CoreEach(operation))
+        }
+        _ => lifecycle
+            .map(native_intrinsics::CompilerIntrinsicExecutionIdentity::AccessLifecycle)
+            .or_else(|| {
+                if !crate::access_lifecycles::is_generated_accessor_boundary(module, boundary) {
+                    return None;
+                }
+                let requirement = module.identities.text(declaration.identity);
+                if requirement.is_some_and(|requirement| {
+                    selected.selected_requirement_row(requirement).is_some()
+                }) {
+                    return None;
+                }
+                let demand = terminal_semantics::accessor_scalar_boundary_demand(
+                    &module.types.structural_types,
+                    &module.identities,
+                    &module.access.access_view_plans,
+                    &module.interfaces.boundary_machines,
+                    boundary,
+                )
+                .ok()?;
+                Some(
+                    crate::access_lifecycles::generated_accessor_intrinsic(
+                        module, boundary, &demand,
+                    )
+                    .1,
+                )
+            }),
     }
 }
 

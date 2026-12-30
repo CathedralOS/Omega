@@ -51,6 +51,13 @@ pub fn release_reference_graph<Workers: optimization_unit::function_ranges::Func
         drop(graph);
         return;
     }
+    clear_flow::<Workers>(&mut graph, false);
+}
+
+fn clear_flow<Workers: optimization_unit::function_ranges::FunctionRanges>(
+    graph: &mut [DescriptorMachine],
+    retain_places: bool,
+) {
     // A single large body can own more allocated flow rows than hundreds
     // of small bodies. Divide teardown by the retained flow rather than by
     // machine count, leaving the graph in place until all borrowers finish.
@@ -58,7 +65,7 @@ pub fn release_reference_graph<Workers: optimization_unit::function_ranges::Func
         graph.iter().map(|machine| machine.flow.len().max(1)),
         Workers::workers(),
     );
-    let mut remaining = graph.as_mut_slice();
+    let mut remaining = graph;
     let mut chunks = Vec::with_capacity(ranges.len());
     for (range, _) in ranges {
         let (chunk, tail) = remaining.split_at_mut(range.len());
@@ -68,11 +75,17 @@ pub fn release_reference_graph<Workers: optimization_unit::function_ranges::Func
     let _ =
         optimization_unit::function_ranges::ordered::<Workers, _, _>(chunks.into_iter(), |chunk| {
             for machine in chunk {
-                let vacant = empty_descriptor_machine(machine.id, machine.entry, 0);
+                let mut vacant = empty_descriptor_machine(machine.id, machine.entry, 0);
+                if retain_places {
+                    vacant.places = std::mem::take(&mut machine.places);
+                    vacant.place_types = std::mem::take(&mut machine.place_types);
+                    for place in &mut vacant.places {
+                        place.producer = None;
+                    }
+                }
                 *machine = vacant;
             }
         });
-    drop(graph);
 }
 
 pub mod access_results;
@@ -82,16 +95,18 @@ mod indexed_queries;
 mod operations;
 pub(crate) mod scalar_expressions;
 
-struct CohortAdaptation {
+struct CohortAdaptation<'a> {
+    views: Option<NativeViewGraph<'a, 'a>>,
     slot_kind: kernel::DescriptorSlotKind,
     retain_scalar_reachability: bool,
     compact_flow: bool,
     known_native_address_effects: Option<bool>,
 }
 
-impl CohortAdaptation {
+impl CohortAdaptation<'_> {
     fn references() -> Self {
         Self {
+            views: None,
             slot_kind: kernel::DescriptorSlotKind::References,
             retain_scalar_reachability: true,
             compact_flow: false,
@@ -104,6 +119,7 @@ impl CohortAdaptation {
             // Match DescriptorAnalysis::for_native_returned_views. A later
             // view may be drawn from an earlier call's returned reference.
             // Returned-view queries never run payload scalar reachability.
+            views: None,
             slot_kind: kernel::DescriptorSlotKind::BorrowedStorage,
             retain_scalar_reachability: false,
             compact_flow: true,
@@ -127,13 +143,50 @@ pub fn abstract_reference_catalog_graph<'function, 'boundary>(
     let (machines, _, _) = adapt_catalog_cohort::<optimization_unit::function_ranges::SingleRange>(
         functions.iter(),
         boundaries,
-        types,
+        &DescriptorTypes::new(types),
         callables,
         |_, node| Some(Cow::Borrowed(node.operation)),
         |_, _| false,
         CohortAdaptation::references(),
     )?;
     Some(machines)
+}
+
+/// One structural inventory for demand scanning and both native flow projections.
+pub struct DescriptorTypes<'a> {
+    types: &'a [StructuralTypeDeclaration],
+    index: StructuralTypeIndex<'a>,
+}
+
+/// Keep the exact input rows so only the same immutable functions can reuse
+/// validated places. The two demand closures can differ.
+pub struct NativeViewGraph<'function, 'a> {
+    functions: Box<[&'function PsiOptimizationFunction]>,
+    machines: Box<[DescriptorMachine]>,
+    types: &'a [StructuralTypeDeclaration],
+}
+
+impl NativeViewGraph<'_, '_> {
+    pub fn release<Workers: optimization_unit::function_ranges::FunctionRanges>(self) {
+        release_reference_graph::<Workers>(self.machines.into_vec());
+    }
+
+    pub fn machines(&self) -> &[DescriptorMachine] {
+        &self.machines
+    }
+}
+
+impl<'a> DescriptorTypes<'a> {
+    pub fn new(types: &'a [StructuralTypeDeclaration]) -> Self {
+        Self {
+            types,
+            index: StructuralTypeIndex::new(types),
+        }
+    }
+
+    pub fn index(&self) -> &StructuralTypeIndex<'a> {
+        &self.index
+    }
 }
 
 /// Build the borrowed-storage descriptor graph across `Workers`. Callers that
@@ -155,16 +208,50 @@ pub fn optimized_catalog_graph<
     + Sync,
     known_native_address_effects: Option<bool>,
 ) -> Option<Vec<DescriptorMachine>> {
-    let (machines, _, _) = adapt_catalog_cohort::<Workers>(
-        functions,
-        boundaries,
-        types,
-        callables,
-        operation,
-        |_, _| false,
-        CohortAdaptation::borrowed_storage(known_native_address_effects),
-    )?;
-    Some(machines)
+    DescriptorTypes::new(types)
+        .views::<Workers>(
+            functions,
+            boundaries,
+            callables,
+            operation,
+            known_native_address_effects,
+        )
+        .map(|graph| graph.machines.into_vec())
+}
+
+impl<'types> DescriptorTypes<'types> {
+    pub fn views<
+        'function,
+        'boundary,
+        Workers: optimization_unit::function_ranges::FunctionRanges,
+    >(
+        &self,
+        functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
+        boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
+        callables: &terminal_psi::TerminalCallableCatalog,
+        operation: impl for<'node> Fn(
+            &PsiOptimizationFunction,
+            &'node OptimizationNode,
+        ) -> Option<Cow<'node, O>>
+        + Sync,
+        known_native_address_effects: Option<bool>,
+    ) -> Option<NativeViewGraph<'function, 'types>> {
+        let functions = functions.into_iter().collect::<Box<[_]>>();
+        let (machines, _, _) = adapt_catalog_cohort::<Workers>(
+            functions.iter().copied(),
+            boundaries,
+            self,
+            callables,
+            operation,
+            |_, _| false,
+            CohortAdaptation::borrowed_storage(known_native_address_effects),
+        )?;
+        Some(NativeViewGraph {
+            functions,
+            machines: machines.into_boxed_slice(),
+            types: self.types,
+        })
+    }
 }
 
 pub fn optimized_reference_catalog_graph<'function, 'boundary>(
@@ -181,7 +268,7 @@ pub fn optimized_reference_catalog_graph<'function, 'boundary>(
     let (machines, _, _) = adapt_catalog_cohort::<optimization_unit::function_ranges::SingleRange>(
         functions,
         boundaries,
-        types,
+        &DescriptorTypes::new(types),
         callables,
         operation,
         |_, _| false,
@@ -222,40 +309,71 @@ pub fn optimized_reference_catalog_graph_tracked<
     preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
     known_native_address_effects: Option<bool>,
 ) -> Option<ReusableReferenceGraph> {
-    let (machines, boundary_adjusted, has_native_address_effects) = adapt_catalog_cohort::<Workers>(
+    DescriptorTypes::new(types).references::<Workers>(
         functions,
         boundaries,
-        types,
         callables,
         operation,
         preserves_boundary,
-        CohortAdaptation {
-            known_native_address_effects,
-            ..CohortAdaptation::references()
-        },
-    )?;
-    Some(ReusableReferenceGraph {
-        machines: machines.into_boxed_slice(),
-        boundary_adjusted: boundary_adjusted.into_boxed_slice(),
-        has_native_address_effects,
-    })
+        known_native_address_effects,
+        None,
+    )
 }
 
-struct PreparedCohortIndex<'function, 'boundary, 'types> {
+impl DescriptorTypes<'_> {
+    pub fn references<
+        'function,
+        'boundary,
+        Workers: optimization_unit::function_ranges::FunctionRanges,
+    >(
+        &self,
+        functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
+        boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
+        callables: &terminal_psi::TerminalCallableCatalog,
+        operation: impl for<'node> Fn(
+            &PsiOptimizationFunction,
+            &'node OptimizationNode,
+        ) -> Option<Cow<'node, O>>
+        + Sync,
+        preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
+        known_native_address_effects: Option<bool>,
+        views: Option<NativeViewGraph<'_, '_>>,
+    ) -> Option<ReusableReferenceGraph> {
+        let (machines, boundary_adjusted, has_native_address_effects) =
+            adapt_catalog_cohort::<Workers>(
+                functions,
+                boundaries,
+                self,
+                callables,
+                operation,
+                preserves_boundary,
+                CohortAdaptation {
+                    known_native_address_effects,
+                    views,
+                    ..CohortAdaptation::references()
+                },
+            )?;
+        Some(ReusableReferenceGraph {
+            machines: machines.into_boxed_slice(),
+            boundary_adjusted: boundary_adjusted.into_boxed_slice(),
+            has_native_address_effects,
+        })
+    }
+}
+
+struct PreparedCohortIndex<'function, 'boundary> {
     functions: Vec<&'function PsiOptimizationFunction>,
     boundaries: Vec<&'boundary BoundaryMachineDeclaration>,
     boundaries_strictly_sorted: bool,
     sorted_boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, usize)>,
     sorted_functions: Vec<(MachineId, usize)>,
     track_native_address_effects: bool,
-    type_index: StructuralTypeIndex<'types>,
 }
 
-impl<'function, 'boundary, 'types> PreparedCohortIndex<'function, 'boundary, 'types> {
+impl<'function, 'boundary> PreparedCohortIndex<'function, 'boundary> {
     fn build(
         functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
         boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-        types: &'types [StructuralTypeDeclaration],
         known_native_address_effects: Option<bool>,
     ) -> Option<Self> {
         let functions = functions.into_iter().collect::<Vec<_>>();
@@ -298,7 +416,6 @@ impl<'function, 'boundary, 'types> PreparedCohortIndex<'function, 'boundary, 'ty
                     .any(|operation| matches!(operation, O::BorrowAt { .. }))
             }),
         };
-        let type_index = StructuralTypeIndex::new(types);
         Some(Self {
             functions,
             boundaries,
@@ -306,7 +423,6 @@ impl<'function, 'boundary, 'types> PreparedCohortIndex<'function, 'boundary, 'ty
             sorted_boundaries,
             sorted_functions,
             track_native_address_effects,
-            type_index,
         })
     }
 }
@@ -326,14 +442,11 @@ fn function_ranges(
 // Neighboring functions can have similar operation counts but very different
 // storage and projection costs. Spread contiguous ranges over the fixed worker
 // lanes and restore their order when publishing the graph.
-fn striped_ranges(
-    mut ranges: Vec<(std::ops::Range<usize>, usize)>,
-    workers: usize,
-) -> Vec<std::ops::Range<usize>> {
+fn striped_ranges<T>(mut ranges: Vec<(T, usize)>, workers: usize) -> Vec<T> {
     for (ordinal, (_, lane)) in ranges.iter_mut().enumerate() {
         *lane = ordinal % workers;
     }
-    ranges.sort_unstable_by_key(|(range, lane)| (*lane, range.start));
+    ranges.sort_by_key(|(_, lane)| *lane);
     ranges.into_iter().map(|(range, _)| range).collect()
 }
 
@@ -354,7 +467,7 @@ fn stripe_descriptor_ranges_across_uneven_worker_lanes() {
         striped_ranges(ranges.to_vec(), 1),
         ranges.map(|(range, _)| range)
     );
-    assert!(striped_ranges(Vec::new(), 1).is_empty());
+    assert!(striped_ranges::<()>(Vec::new(), 1).is_empty());
 }
 
 fn adapt_catalog_cohort<
@@ -364,7 +477,7 @@ fn adapt_catalog_cohort<
 >(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
+    catalog: &DescriptorTypes<'_>,
     callables: &terminal_psi::TerminalCallableCatalog,
     operation: impl for<'node> Fn(
         &PsiOptimizationFunction,
@@ -372,58 +485,107 @@ fn adapt_catalog_cohort<
     ) -> Option<Cow<'node, O>>
     + Sync,
     preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-    adaptation: CohortAdaptation,
+    adaptation: CohortAdaptation<'_>,
 ) -> Option<(Vec<DescriptorMachine>, Vec<bool>, bool)> {
     let CohortAdaptation {
+        views,
         slot_kind,
         retain_scalar_reachability,
         compact_flow,
         known_native_address_effects,
     } = adaptation;
-    let prepared =
-        PreparedCohortIndex::build(functions, boundaries, types, known_native_address_effects)?;
+    let prepared = PreparedCohortIndex::build(functions, boundaries, known_native_address_effects)?;
     let workers = Workers::workers().max(1);
-    let ranges = function_ranges(&prepared.functions, workers.saturating_mul(workers));
-    let jobs = striped_ranges(ranges, workers);
-    let adapt_range = |range: std::ops::Range<usize>| {
-        let mut local_machines = Vec::with_capacity(range.len());
-        let mut local_adjusted = Vec::with_capacity(range.len());
-        for &function in &prepared.functions[range] {
-            let (machine, boundary_adjusted) = adapt(
-                types,
-                &prepared.type_index,
-                &prepared.boundaries,
-                prepared.boundaries_strictly_sorted,
-                &prepared.sorted_boundaries,
-                callables,
-                &prepared.functions,
-                &prepared.sorted_functions,
-                function,
-                &operation,
-                slot_kind,
-                retain_scalar_reachability,
-                compact_flow,
-                &preserves_boundary,
-                prepared.track_native_address_effects,
-            )?;
-            local_machines.push(machine);
-            local_adjusted.push(boundary_adjusted);
-        }
-        Some((local_machines, local_adjusted))
+    let ranges = function_ranges(&prepared.functions, workers.saturating_mul(4));
+    // Reuse the allocation as well as the validated places when both
+    // closures cover the same functions. For different closures, transfer
+    // only rows belonging to the exact same immutable function and types.
+    let functions = &prepared.functions;
+    let mut registered = vec![false; functions.len()];
+    let vacant = |function: &&PsiOptimizationFunction| {
+        empty_descriptor_machine(function.machine, (function.entry, 0), 0)
     };
-    let mut parts =
-        optimization_unit::function_ranges::ordered::<Workers, _, _>(jobs.into_iter(), |range| {
-            (range.start, adapt_range(range))
-        });
-    parts.sort_unstable_by_key(|(start, _)| *start);
-    let mut machines = Vec::with_capacity(prepared.functions.len());
-    let mut adjusted = Vec::with_capacity(prepared.functions.len());
-    for (start, part) in parts {
-        assert_eq!(start, machines.len(), "missing descriptor machine range");
-        let (local_machines, local_adjusted) = part?;
-        machines.extend(local_machines);
-        adjusted.extend(local_adjusted);
+    let mut machines = if let Some(mut previous) = views
+        && std::ptr::eq(previous.types, catalog.types)
+    {
+        clear_flow::<Workers>(&mut previous.machines, true);
+        let prior = previous.machines.into_vec();
+        if previous.functions.len() == functions.len()
+            && previous
+                .functions
+                .iter()
+                .zip(functions)
+                .all(|(left, right)| std::ptr::eq(*left, *right))
+        {
+            registered.fill(true);
+            prior
+        } else {
+            let mut rows = previous.functions.iter().copied().zip(prior).peekable();
+            functions
+                .iter()
+                .zip(&mut registered)
+                .map(|(function, reused)| {
+                    while rows
+                        .peek()
+                        .is_some_and(|(prior, _)| prior.machine < function.machine)
+                    {
+                        rows.next();
+                    }
+                    if let Some((_, row)) =
+                        rows.next_if(|(prior, _)| std::ptr::eq(*prior, *function))
+                    {
+                        *reused = true;
+                        row
+                    } else {
+                        vacant(function)
+                    }
+                })
+                .collect()
+        }
+    } else {
+        functions.iter().map(vacant).collect()
+    };
+    let mut adjusted = vec![false; functions.len()];
+    let mut remaining = machines.as_mut_slice();
+    let mut flags = adjusted.as_mut_slice();
+    let mut chunks = Vec::with_capacity(ranges.len());
+    for (range, weight) in ranges {
+        let (rows, tail) = remaining.split_at_mut(range.len());
+        remaining = tail;
+        let (markers, tail) = flags.split_at_mut(range.len());
+        flags = tail;
+        chunks.push(((range, rows, markers), weight));
     }
+    let parts = optimization_unit::function_ranges::ordered::<Workers, _, _>(
+        striped_ranges(chunks, workers).into_iter(),
+        |(range, rows, markers)| {
+            for (index, (row, marker)) in range.zip(rows.iter_mut().zip(markers)) {
+                let function = functions[index];
+                let (machine, boundary_adjusted) = adapt(
+                    catalog.types,
+                    &catalog.index,
+                    &prepared.boundaries,
+                    prepared.boundaries_strictly_sorted,
+                    &prepared.sorted_boundaries,
+                    callables,
+                    &prepared.functions,
+                    &prepared.sorted_functions,
+                    function,
+                    &operation,
+                    slot_kind,
+                    retain_scalar_reachability,
+                    compact_flow,
+                    &preserves_boundary,
+                    prepared.track_native_address_effects,
+                    registered[index].then_some(&mut *row),
+                )?;
+                *row = machine;
+                *marker = boundary_adjusted;
+            }
+            Some(())
+        },
+    );
+    parts.into_iter().collect::<Option<()>>()?;
     Some((machines, adjusted, prepared.track_native_address_effects))
 }
 
@@ -431,7 +593,8 @@ fn adapt_catalog_cohort<
 // in each projection worker. Compact flows can release their storage as soon
 // as the caller has checked the corresponding invocation operands.
 pub(super) struct CallableReferenceFlows<'a> {
-    prepared: PreparedCohortIndex<'a, 'a, 'a>,
+    prepared: PreparedCohortIndex<'a, 'a>,
+    type_index: StructuralTypeIndex<'a>,
     types: &'a [StructuralTypeDeclaration],
     callables: &'a terminal_psi::TerminalCallableCatalog,
     full_required: Box<[bool]>,
@@ -450,13 +613,14 @@ impl<'a> CallableReferenceFlows<'a> {
         types: &'a [StructuralTypeDeclaration],
         callables: &'a terminal_psi::TerminalCallableCatalog,
     ) -> Option<Self> {
-        let prepared = PreparedCohortIndex::build(functions, boundaries, types, None)?;
+        let prepared = PreparedCohortIndex::build(functions, boundaries, None)?;
         let ranges = function_ranges(&prepared.functions, Workers::workers());
         let full_required = compute_callable_full_flow_requirements::<Workers>(
             &prepared, types, callables, &ranges,
         );
         Some(Self {
             prepared,
+            type_index: StructuralTypeIndex::new(types),
             types,
             callables,
             full_required: full_required.into_boxed_slice(),
@@ -465,7 +629,7 @@ impl<'a> CallableReferenceFlows<'a> {
     }
 
     pub(super) fn type_index(&self) -> &StructuralTypeIndex<'a> {
-        &self.prepared.type_index
+        &self.type_index
     }
 
     pub(super) fn ranges<'graph>(
@@ -554,7 +718,7 @@ impl<'a> CallableReferenceFlows<'a> {
             }
             adapt(
                 self.types,
-                &prepared.type_index,
+                &self.type_index,
                 &prepared.boundaries,
                 prepared.boundaries_strictly_sorted,
                 &prepared.sorted_boundaries,
@@ -568,6 +732,7 @@ impl<'a> CallableReferenceFlows<'a> {
                 false,
                 &|_, _| false,
                 prepared.track_native_address_effects,
+                None,
             )
             .map(|(graph, minimal)| CallableFlow {
                 graph,
@@ -606,7 +771,7 @@ impl CallableBearingTypes<'_> {
 
     #[inline]
     fn contains(&self, id: StructuralTypeId) -> bool {
-        self.slot_of(id).is_none_or(|slot| self.marked[slot])
+        !self.slot_of(id).is_some_and(|slot| !self.marked[slot])
     }
 }
 
@@ -752,7 +917,7 @@ fn find_function_index(
 fn compute_callable_full_flow_requirements<
     Workers: optimization_unit::function_ranges::FunctionRanges,
 >(
-    prepared: &PreparedCohortIndex<'_, '_, '_>,
+    prepared: &PreparedCohortIndex<'_, '_>,
     types: &[StructuralTypeDeclaration],
     callables: &terminal_psi::TerminalCallableCatalog,
     ranges: &[(std::ops::Range<usize>, usize)],
@@ -1594,43 +1759,15 @@ impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
     }
 }
 
-fn adapt<'a>(
-    types: &'a [StructuralTypeDeclaration],
-    type_index: &'a StructuralTypeIndex<'a>,
-    boundaries: &[&BoundaryMachineDeclaration],
-    boundaries_strictly_sorted: bool,
-    sorted_boundaries: &[(semantic_vocabulary::BoundaryMachineId, usize)],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    functions: &[&PsiOptimizationFunction],
-    sorted_functions: &[(MachineId, usize)],
+fn register_places(
     function: &PsiOptimizationFunction,
-    operation_projection: &impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>,
-    slot_kind: kernel::DescriptorSlotKind,
-    retain_scalar_reachability: bool,
-    compact_flow: bool,
-    preserves_boundary: &impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool,
-    track_native_address_effects: bool,
-) -> Option<(DescriptorMachine, bool)> {
-    let scalar_expressions = ScalarExpressions::new(function);
+    type_index: &StructuralTypeIndex<'_>,
+) -> Option<DescriptorMachine> {
     let mut graph = empty_descriptor_machine(
         function.machine,
         (function.entry, 0),
         function.structural_places.len(),
     );
-    graph.returns = function
-        .result
-        .structural()
-        .filter(|result| {
-            slot_kind.tracks_returned_value_indexed(
-                type_index,
-                result.place,
-                result.structural_type,
-            )
-        })
-        .map(|_| Vec::new());
     let places_sorted = function
         .structural_places
         .windows(2)
@@ -1651,7 +1788,6 @@ fn adapt<'a>(
     };
     let mut place_type_rows: Vec<(PlaceId, StructuralTypeId)> =
         Vec::with_capacity(function.structural_places.len());
-    let mut total_nodes = 0usize;
     for (position, parameter) in function.structural_parameters.iter().enumerate() {
         if declaration(parameter.place)?.kind
             != (StructuralPlaceKind::Parameter {
@@ -1672,13 +1808,6 @@ fn adapt<'a>(
         });
     }
     for block in &function.blocks {
-        total_nodes += block.operations().len();
-        if retain_scalar_reachability && !block.parameters.is_empty() {
-            graph.payload_scalar_parameters.insert(
-                block.id,
-                block.parameters.iter().map(|value| value.value).collect(),
-            );
-        }
         for (position, parameter) in block.structural_parameters.iter().enumerate() {
             if declaration(parameter.place)?.kind
                 != (StructuralPlaceKind::BlockParameter {
@@ -1765,6 +1894,60 @@ fn adapt<'a>(
     }
     if graph.places.len() > 1 && !graph.places.is_sorted_by_key(|row| row.place) {
         graph.places.sort_unstable_by_key(|row| row.place);
+    }
+    Some(graph)
+}
+
+fn adapt<'a>(
+    types: &'a [StructuralTypeDeclaration],
+    type_index: &'a StructuralTypeIndex<'a>,
+    boundaries: &[&BoundaryMachineDeclaration],
+    boundaries_strictly_sorted: bool,
+    sorted_boundaries: &[(semantic_vocabulary::BoundaryMachineId, usize)],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    functions: &[&PsiOptimizationFunction],
+    sorted_functions: &[(MachineId, usize)],
+    function: &PsiOptimizationFunction,
+    operation_projection: &impl for<'node> Fn(
+        &PsiOptimizationFunction,
+        &'node OptimizationNode,
+    ) -> Option<Cow<'node, O>>,
+    slot_kind: kernel::DescriptorSlotKind,
+    retain_scalar_reachability: bool,
+    compact_flow: bool,
+    preserves_boundary: &impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool,
+    track_native_address_effects: bool,
+    reused: Option<&mut DescriptorMachine>,
+) -> Option<(DescriptorMachine, bool)> {
+    let scalar_expressions = ScalarExpressions::new(function);
+    let mut graph = if let Some(row) = reused {
+        std::mem::replace(
+            row,
+            empty_descriptor_machine(function.machine, (function.entry, 0), 0),
+        )
+    } else {
+        register_places(function, type_index)?
+    };
+    graph.returns = function
+        .result
+        .structural()
+        .filter(|result| {
+            slot_kind.tracks_returned_value_indexed(
+                type_index,
+                result.place,
+                result.structural_type,
+            )
+        })
+        .map(|_| Vec::new());
+    let mut total_nodes = 0usize;
+    for block in &function.blocks {
+        total_nodes += block.operations().len();
+        if retain_scalar_reachability && !block.parameters.is_empty() {
+            graph.payload_scalar_parameters.insert(
+                block.id,
+                block.parameters.iter().map(|value| value.value).collect(),
+            );
+        }
     }
     let blocks_strictly_sorted = function
         .blocks

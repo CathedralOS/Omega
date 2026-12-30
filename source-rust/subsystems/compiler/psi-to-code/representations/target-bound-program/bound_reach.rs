@@ -22,6 +22,8 @@
 #[path = "issuer/src/lib.rs"]
 pub mod issuer;
 
+// Scope discovery and binding share the caller's execution budget.
+pub use worker_budget;
 pub mod builtins;
 mod execution_preparation;
 pub use execution_preparation::PreparedWorker;
@@ -144,29 +146,32 @@ impl TargetBoundReach {
                 parent,
             )
         };
-        let ((owned_sequence_bounds, demands), (layouts, owners_and_steps)) =
-            if worker_budget::current_workers() > 1 {
-                worker_budget::join(
-                    || worker_budget::join(compute_owned_bounds, compute_demands),
-                    || worker_budget::join(compute_layouts, compute_owners),
-                )
-            } else {
-                (
-                    (compute_owned_bounds(), compute_demands()),
-                    (compute_layouts(), compute_owners()),
-                )
-            };
-        // Propagate errors in exact deterministic left-to-right pass order.
-        let owned_sequence_bounds = owned_sequence_bounds?;
+        // Scalar demand needs bounds, layouts and owners, but has no
+        // dependency on the boundary application census. Let that census
+        // overlap the entire storage computation, including scalar demand.
+        let compute_storage = || {
+            let (bounds, (layouts, owners_and_steps)) =
+                worker_budget::join(compute_owned_bounds, || {
+                    worker_budget::join(compute_layouts, compute_owners)
+                });
+            let bounds = bounds?;
+            let storage = layouts.and_then(|layouts| {
+                let (owners, steps) = owners_and_steps?;
+                let applications = ScalarDemand {
+                    emitted: Some(&emitted),
+                    owned_sequence_bounds: &bounds,
+                    execution_owners: &owners,
+                }
+                .scalar_application_demand(module, &layouts)?;
+                Ok((layouts, owners, steps, applications))
+            });
+            Ok::<_, String>((bounds, storage))
+        };
+        let (storage, demands) = worker_budget::join(compute_storage, compute_demands);
+        // Keep the original refusal order even if the census finishes last.
+        let (owned_sequence_bounds, storage) = storage?;
         let demands = demands?;
-        let layouts = layouts?;
-        let (execution_owners, steps) = owners_and_steps?;
-        let scalar_applications = ScalarDemand {
-            emitted: Some(&emitted),
-            owned_sequence_bounds: &owned_sequence_bounds,
-            execution_owners: &execution_owners,
-        }
-        .scalar_application_demand(module, &layouts)?;
+        let (layouts, execution_owners, steps, scalar_applications) = storage?;
         Ok(Self {
             target_context: targets,
             entry,

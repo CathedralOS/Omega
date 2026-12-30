@@ -49,16 +49,12 @@ impl CallingProgram {
     fn inhabitation(&self) -> Result<&terminal_semantics::inhabitation::Inhabitation, String> {
         self.inhabitation
             .get_or_init(|| {
-                let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
+                let contracts = terminal_semantics::inhabitation::TerminalContracts::from_slice(
                     &self.artifact.semantic_module().types.structural_types,
                 );
-                terminal_semantics::inhabitation::Inhabitation::prepare(&contracts).map_err(
-                    |error| {
-                        std::sync::Arc::from(format!(
-                            "calling result domain is malformed: {error:?}"
-                        ))
-                    },
-                )
+                prepare_inhabitation(&contracts).map_err(|error| {
+                    std::sync::Arc::from(format!("calling result domain is malformed: {error:?}"))
+                })
             })
             .as_ref()
             .map_err(|error| error.to_string())
@@ -333,11 +329,14 @@ impl CallingProgram {
         )
         .map_err(|err| (0, err))?;
         let mut all_results = Vec::with_capacity(requests.len());
-        let mut settled_by_signature: Vec<(
-            super::CallingPolicySignature,
-            calling_conventions::ValidatedBoundaryEntryPlan,
-            Option<u32>,
-        )> = Vec::new();
+        let mut settled_by_signature = Vec::new();
+        let execute =
+            |signature: &super::CallingPolicySignature,
+             account: build_model::accounting::EvaluationInvocationAccount| {
+                let mut meter = build_model::work::sponsored_meter(account.clone(), None)
+                    .map_err(|error| format!("calling policy work: {error:?}"))?;
+                prepared.execute(signature, account, &mut meter)
+            };
         for (req_pos, &(declaring_application, declarations, admission)) in
             requests.iter().enumerate()
         {
@@ -360,7 +359,7 @@ impl CallingProgram {
                 )
                 .map_err(|err| (req_pos, err))?;
             let mut results = Vec::with_capacity(declarations.len());
-            for &declaration in declarations {
+            let materialize = |&declaration: &semantic_vocabulary::CallingSignatureId| {
                 let account = new_account().map_err(|err| (req_pos, err))?;
                 let abi = self
                     .artifact
@@ -386,31 +385,62 @@ impl CallingProgram {
                         providers,
                     )
                     .map_err(|err| (req_pos, err))?;
-                let (plan, dispatch_only) = if let Some((_, existing_plan, existing_dispatch)) =
-                    settled_by_signature
+                Ok::<_, (usize, String)>((canonical, account))
+            };
+            // Keep materialization errors interleaved with execution errors and
+            // reuse each distinct signature's settled execution across requests.
+            let parallel = worker_budget::current_workers() > 1 && declarations.len() >= 4;
+            let mut staged = Vec::new();
+            if parallel {
+                use worker_budget::prelude::*;
+                staged = declarations.par_iter().map(&materialize).collect_vec();
+                let mut distinct = Vec::new();
+                for input in &staged {
+                    let Ok((canonical, account)) = input else {
+                        break;
+                    };
+                    if !settled_by_signature
                         .iter()
-                        .find(|(existing_signature, _, _)| *existing_signature == canonical.policy)
-                {
-                    (existing_plan.clone(), *existing_dispatch)
-                } else {
-                    let mut meter = build_model::work::sponsored_meter(account.clone(), None)
-                        .map_err(|error| (req_pos, format!("calling policy work: {error:?}")))?;
-                    let (plan, dispatch_only) = prepared
-                        .execute(&canonical.policy, account, &mut meter)
-                        .map_err(|err| (req_pos, err))?;
-                    settled_by_signature.push((
-                        canonical.policy.clone(),
-                        plan.clone(),
-                        dispatch_only,
-                    ));
-                    (plan, dispatch_only)
+                        .any(|(signature, _)| *signature == canonical.policy)
+                        && !distinct
+                            .iter()
+                            .any(|(signature, _)| *signature == &canonical.policy)
+                    {
+                        distinct.push((&canonical.policy, account.clone()));
+                    }
+                }
+                let executions = distinct
+                    .par_iter()
+                    .map(|(signature, account)| execute(signature, account.clone()))
+                    .collect_vec();
+                for ((signature, _), result) in distinct.into_iter().zip(executions) {
+                    settled_by_signature.push((signature.clone(), result));
+                }
+            }
+            let mut staged = staged.into_iter();
+            for declaration in declarations {
+                let (canonical, account) = match staged.next() {
+                    Some(result) => result?,
+                    None => materialize(declaration)?,
                 };
+                let result = if let Some((_, result)) = settled_by_signature
+                    .iter()
+                    .find(|(signature, _)| *signature == canonical.policy)
+                {
+                    result
+                } else {
+                    let result = execute(&canonical.policy, account);
+                    settled_by_signature.push((canonical.policy.clone(), result));
+                    &settled_by_signature.last().expect("just settled").1
+                };
+                let (plan, dispatch_only) =
+                    result.as_ref().map_err(|err| (req_pos, err.clone()))?;
                 canonical
-                    .validate_opaque_movements(&plan, dispatch_only)
+                    .validate_opaque_movements(plan, *dispatch_only)
                     .map_err(|err| (req_pos, err))?;
                 results.push(
                     canonical
-                        .native_application_with_owner(&plan, dispatch_only, owner)
+                        .native_application_with_owner(plan, *dispatch_only, owner)
                         .map_err(|err| (req_pos, err))?,
                 );
             }
@@ -543,4 +573,138 @@ impl CallingProgram {
         }
         Ok(extents)
     }
+}
+
+// Extract owned edges in parallel. The fixed point must cover the complete
+// family because a field can reference a type in any other chunk.
+fn prepare_inhabitation(
+    contracts: &terminal_semantics::inhabitation::TerminalContracts<'_>,
+) -> Result<terminal_semantics::inhabitation::Inhabitation, terminal_semantics::inhabitation::Error>
+{
+    use semantic_vocabulary::{Proposition, StructuralCaseId, StructuralTypeId};
+    use terminal_semantics::inhabitation::{Inhabitation, TerminalContracts, TypeContracts};
+    use worker_budget::prelude::*;
+    let workers = worker_budget::current_workers();
+    if workers <= 1 || contracts.len() < 256 {
+        return Inhabitation::prepare(contracts);
+    }
+
+    type Field = (Option<usize>, StructuralTypeId);
+    struct Chunk {
+        offsets: Box<[usize]>,
+        fields: Box<[Field]>,
+    }
+    struct PreparedContracts<'view> {
+        source: &'view TerminalContracts<'view>,
+        width: usize,
+        chunks: &'view [Chunk],
+    }
+    impl TypeContracts for PreparedContracts<'_> {
+        fn len(&self) -> usize {
+            self.source.len()
+        }
+        fn type_id(&self, index: usize) -> StructuralTypeId {
+            self.source.type_id(index)
+        }
+        fn requires(&self, index: usize) -> &[Proposition] {
+            self.source.requires(index)
+        }
+        fn cases(&self, index: usize) -> Option<usize> {
+            self.source.cases(index)
+        }
+        fn case_id(&self, index: usize, case: usize) -> Option<StructuralCaseId> {
+            self.source.case_id(index, case)
+        }
+        fn visit_owned_fields(
+            &self,
+            index: usize,
+            mut visit: impl FnMut(Option<usize>, StructuralTypeId),
+        ) {
+            let chunk = &self.chunks[index / self.width];
+            let row = index % self.width;
+            for &(case, child) in &chunk.fields[chunk.offsets[row]..chunk.offsets[row + 1]] {
+                visit(case, child);
+            }
+        }
+    }
+    let width = contracts.len().div_ceil(workers).max(64);
+    let chunks = (0..contracts.len().div_ceil(width))
+        .into_par_iter()
+        .map(|chunk| {
+            let start = chunk * width;
+            let end = (start + width).min(contracts.len());
+            let mut offsets = Vec::with_capacity(end - start + 1);
+            let mut fields = Vec::new();
+            offsets.push(0);
+            for index in start..end {
+                contracts.visit_owned_fields(index, |case, child| fields.push((case, child)));
+                offsets.push(fields.len());
+            }
+            Chunk {
+                offsets: offsets.into(),
+                fields: fields.into(),
+            }
+        })
+        .collect_vec();
+    Inhabitation::prepare(&PreparedContracts {
+        source: contracts,
+        width,
+        chunks: &chunks,
+    })
+}
+
+#[test]
+fn inhabitation_crosses_worker_chunks_and_retains_first_missing_child() {
+    use semantic_vocabulary::{Proposition, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+    use terminal_semantics::inhabitation::{Error, Status, TerminalContracts};
+    let id = |raw| StructuralTypeId::new(raw).unwrap();
+    let mut declarations = (1..=300)
+        .map(|raw| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: id(raw),
+            identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex::ABSENT,
+                    relevance: Default::default(),
+                    field_type: StructuralFieldType::Structural(id((raw + 1).min(300))),
+                    inline_carrier: None,
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    declarations[299].requires.push(Proposition::Falsehood);
+    let run = |workers, rows: &[StructuralTypeDeclaration]| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                prepare_inhabitation(&TerminalContracts::from_slice(rows)).map(|proof| {
+                    rows.iter()
+                        .map(|row| proof.status(row.id))
+                        .collect::<Vec<_>>()
+                })
+            })
+    };
+    assert_eq!(run(1, &declarations), Ok(vec![Status::ProvedEmpty; 300]));
+    assert_eq!(run(16, &declarations), run(1, &declarations));
+    declarations.retain(|row| row.id != id(70) && row.id != id(270));
+    assert_eq!(run(1, &declarations), Err(Error::MissingType(id(70))));
+    assert_eq!(run(16, &declarations), run(1, &declarations));
 }

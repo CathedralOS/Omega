@@ -58,7 +58,8 @@ fn calling_policy_instances(
         if module
             .identities
             .text(declaration)
-            .is_none_or(str::is_empty)
+            .unwrap_or_default()
+            .is_empty()
         {
             return Err("selected Calling policy lost its source declaration".into());
         }
@@ -196,7 +197,7 @@ pub(crate) struct SelectedPolicies<'program, 'artifact, 'analyses> {
     authority: Option<&'program PackageDeclarationScope>,
     shared_analyses: Option<&'program crate::execution::CallAnalysesAccess<'analyses, 'program>>,
     requests: Vec<(TerminalIdentityIndex, &'artifact CallingPolicyInstance)>,
-    provider_reach: psi_provider_selections::logical_reach::ProviderReach<'artifact>,
+    provider_reach: psi_provider_selections::logical_reach::ProviderReach<'program>,
     empty_providers: Option<psi_provider_selections::AdmittedProviderSelections>, // Cached empty provider installation reused by policies that need no providers.
     evaluated: Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>, // Sorted by `(request_index, signature)` for binary-search memoization.
 }
@@ -236,9 +237,20 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             authority,
             shared_analyses,
             requests: calling_policy_instances(artifact.semantic_module()).map_err(refuse)?,
-            provider_reach: psi_provider_selections::logical_reach::ProviderReach::with_identity(
+            provider_reach: psi_provider_selections::logical_reach::ProviderReach::with_shared(
                 artifact.semantic_module(),
                 artifact.view().identity(),
+                shared_analyses
+                    .filter(|access| {
+                        access.for_module(artifact.semantic_module())
+                            && !artifact
+                                .semantic_module()
+                                .interfaces
+                                .calling_policy_requests
+                                .is_empty()
+                    })
+                    .and_then(|access| access.get().ok()),
+                None,
             ),
             empty_providers: None,
             evaluated: Vec::new(),
@@ -313,9 +325,9 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             }
             let first_request = requests_by_application
                 .partition_point(|&(application, _)| application < schema_application);
-            if requests_by_application
+            if !requests_by_application
                 .get(first_request)
-                .is_none_or(|&(application, _)| application != schema_application)
+                .is_some_and(|&(application, _)| application == schema_application)
             {
                 continue;
             }
@@ -357,7 +369,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         }
         // Group pending (policy_index, signature) pairs by policy so each policy
         // pays `prepare_terminal_calling_policy` once, and execute distinct groups
-        // and declarations sequentially.
+        // and declarations in stable request order.
         if !pending_evaluations.is_empty() {
             let mut to_compute: Vec<(usize, CallingSignatureId)> = Vec::new();
             for &(index, signature) in &pending_evaluations {
@@ -457,48 +469,53 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     ));
                 }
             }
-            for (policy_entry, providers, entries) in policy_batches {
-                let artifact = &self.calling.artifact;
-                let local_analysis;
-                let analysis = if let Some(shared) = self
-                    .shared_analyses
-                    .and_then(|access| access.get().ok())
-                    .filter(|analyses| std::ptr::eq(analyses.module(), artifact.semantic_module()))
-                {
-                    local_analysis = self
-                        .terminal
-                        .callable_analysis_with_shared(shared, Some(&providers));
-                    &local_analysis
-                } else {
-                    local_analysis = self.terminal.callable_analysis(Some(&providers));
-                    &local_analysis
-                };
-                let request_slices: Vec<(
-                    TerminalIdentityIndex,
-                    &[CallingSignatureId],
-                    &super::TerminalCallingPolicyAdmission,
-                )> = entries
-                    .iter()
-                    .map(|(_, _, instance, signatures, admission)| {
-                        (
-                            instance.declaring_application,
-                            signatures.as_slice(),
-                            admission,
+            let batches =
+                ordered_policy_results(&policy_batches, |(policy_entry, providers, entries)| {
+                    let artifact = &self.calling.artifact;
+                    let local_analysis;
+                    let analysis = if let Some(shared) = self
+                        .shared_analyses
+                        .and_then(|access| access.get().ok())
+                        .filter(|analyses| {
+                            std::ptr::eq(analyses.module(), artifact.semantic_module())
+                        }) {
+                        local_analysis = self
+                            .terminal
+                            .callable_analysis_with_shared(shared, Some(providers));
+                        &local_analysis
+                    } else {
+                        local_analysis = self.terminal.callable_analysis(Some(providers));
+                        &local_analysis
+                    };
+                    let request_slices: Vec<(
+                        TerminalIdentityIndex,
+                        &[CallingSignatureId],
+                        &super::TerminalCallingPolicyAdmission,
+                    )> = entries
+                        .iter()
+                        .map(|(_, _, instance, signatures, admission)| {
+                            (
+                                instance.declaring_application,
+                                signatures.as_slice(),
+                                admission,
+                            )
+                        })
+                        .collect();
+                    let batch_results = self
+                        .calling
+                        .evaluate_shared_policy_requests(
+                            analysis,
+                            *policy_entry,
+                            self.profile,
+                            &request_slices,
+                            &[],
                         )
-                    })
-                    .collect();
-                let batch_results = self
-                    .calling
-                    .evaluate_shared_policy_requests(
-                        analysis,
-                        policy_entry,
-                        self.profile,
-                        &request_slices,
-                        &[],
-                    )
-                    .map_err(|(req_pos, reason)| {
-                        refuse_at_calling_declaration(artifact, entries[req_pos].1, reason)
-                    })?;
+                        .map_err(|(req_pos, reason)| {
+                            refuse_at_calling_declaration(artifact, entries[req_pos].1, reason)
+                        })?;
+                    Ok::<_, Vec<Diagnostic>>(batch_results)
+                })?;
+            for ((_, _, entries), batch_results) in policy_batches.into_iter().zip(batches) {
                 for ((index, _, _, signatures, _), results) in
                     entries.into_iter().zip(batch_results)
                 {
@@ -591,6 +608,46 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             }
         }
         Ok::<_, Vec<Diagnostic>>((calling_applications, settled))
+    }
+}
+
+// Collect before propagating errors so scheduling never selects a later refusal.
+pub(super) fn ordered_policy_results<Input: Sync, Output: Send, Error: Send>(
+    inputs: &[Input],
+    evaluate: impl Fn(&Input) -> Result<Output, Error> + Sync,
+) -> Result<Vec<Output>, Error> {
+    use worker_budget::prelude::*;
+    if worker_budget::current_workers() <= 1 || inputs.len() < 2 {
+        return inputs.iter().map(evaluate).collect();
+    }
+    inputs
+        .par_iter()
+        .map(&evaluate)
+        .collect_vec()
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn policy_results_and_refusals_follow_request_order() {
+    for workers in [1, 16] {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let requests = [7, 3, 5, 2];
+                assert_eq!(
+                    ordered_policy_results(&requests, |&value| Ok::<_, usize>(value * 2)),
+                    Ok(vec![14, 6, 10, 4])
+                );
+                assert_eq!(
+                    ordered_policy_results(&requests, |&value| if value == 7 {
+                        Ok(value)
+                    } else {
+                        Err(value)
+                    }),
+                    Err(3)
+                );
+            });
     }
 }
 

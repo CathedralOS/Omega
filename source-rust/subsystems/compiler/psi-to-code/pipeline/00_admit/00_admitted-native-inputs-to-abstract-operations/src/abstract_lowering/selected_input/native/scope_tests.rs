@@ -531,3 +531,125 @@ fn optimizer_only_facts_do_not_claim_an_empty_native_scope() {
         "no native admission must remain distinct from an empty selection"
     );
 }
+
+struct FourWorkers;
+impl optimization_core::function_ranges::FunctionRanges for FourWorkers {
+    fn workers() -> usize {
+        4
+    }
+    fn map<Job: Send, Output: Send>(
+        jobs: Vec<Job>,
+        run: impl Fn(Job) -> Output + Sync + Send,
+    ) -> Vec<Output> {
+        std::thread::scope(|scope| {
+            let handles = jobs
+                .into_iter()
+                .map(|job| scope.spawn(|| run(job)))
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        })
+    }
+    fn join<Left: Send, Right: Send>(
+        left: impl FnOnce() -> Left + Send,
+        right: impl FnOnce() -> Right + Send,
+    ) -> (Left, Right) {
+        std::thread::scope(|scope| {
+            let handle = scope.spawn(right);
+            (left(), handle.join().unwrap())
+        })
+    }
+}
+
+#[test]
+fn worker_count_preserves_lowering_and_provider_review() {
+    use crate::abstract_lowering::admit_providers::admit_prepared_native_realization_with_analyses;
+    use optimization_core::function_ranges::SingleRange;
+    let mut module = TerminalModule::for_entry(machine_id(1));
+    module.machines = (1..=19)
+        .map(|id| {
+            machine(
+                id,
+                if id == 19 {
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(7),
+                    }
+                } else {
+                    call(id + 1)
+                },
+            )
+        })
+        .collect();
+    let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+    let artifact = CanonicalTerminalArtifact::from_parts(module, record, None).unwrap();
+    let authorization = authorize_test_artifact(&artifact);
+    let profile = target::TargetProfile::LinuxX64;
+    let entry = terminal_psi::TargetMachineCallable::Machine(machine_id(1));
+    let plans = build_providers::selections::SelectedProviderPlanFacts::default();
+    let selection = NativeExecutionSelection {
+        x86_features: target::X86FeatureSet::EMPTY,
+        fuse_loops: false,
+        hoist_loop_lengths: false,
+        scope: None,
+        scalar_applications: None,
+        providers: &[],
+        plans: &plans,
+        callbacks: &[],
+    };
+    let prepare =
+        || NativeScopePreparation::prepare(&authorization, profile, entry, &selection).unwrap();
+    let serial = prepare().lower::<SingleRange>(&[], &[], None).unwrap();
+    let parallel = prepare().lower::<FourWorkers>(&[], &[], None).unwrap();
+    assert_eq!(serial.plan(), parallel.plan());
+    assert!(!parallel.plan().proved_value_ranges.is_empty());
+    assert_eq!(
+        parallel.plan().proved_value_ranges,
+        abstract_operations::ProvedValueRanges::from_machines(&artifact.semantic_module().machines)
+    );
+    let request = crate::abstract_lowering::NativeAdmissionRequest {
+        entry,
+        private_entry_ram: &[],
+        providers: provider_admission::ProviderAdmissionRequest {
+            engine: provider_admission::ExecutionEngine::Native,
+            native_bindings: &Default::default(),
+            profile,
+            bootstrap_entry: machine_id(1),
+            program_provider_context: None,
+            installation_assumptions: &[],
+            selected_provider_plans: &plans,
+            checked_adapters: &[],
+            external_binding_rows: &[],
+            settlements: &[],
+            compiler_builtins: &[],
+            native_callbacks: &[],
+            installed_interrupts: &[],
+            callback_occurrences: &[],
+            installed_calling: &[],
+            terminal_authority_policy: &provider_admission::current_terminal_authority_policy(),
+            terminal_authority_permission_policy: &None,
+            x86_scalar_fma_provider: None,
+        },
+        boundary_application_coverage: None,
+        behavior_exclusions: &Default::default(),
+        verified_component_exclusions: &[],
+        isolated_execution_grant: None,
+    };
+    let serial = admit_prepared_native_realization_with_analyses::<SingleRange>(
+        serial, &artifact, &request, None,
+    )
+    .unwrap();
+    let parallel = admit_prepared_native_realization_with_analyses::<FourWorkers>(
+        parallel, &artifact, &request, None,
+    )
+    .unwrap();
+    assert_eq!(
+        serial.providers.terminal_authority_closure_review(),
+        parallel.providers.terminal_authority_closure_review()
+    );
+    assert_eq!(
+        serial.behavior_exclusion_receipt,
+        parallel.behavior_exclusion_receipt
+    );
+}

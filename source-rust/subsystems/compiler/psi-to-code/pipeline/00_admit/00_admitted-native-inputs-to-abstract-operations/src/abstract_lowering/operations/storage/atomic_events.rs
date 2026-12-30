@@ -12,6 +12,12 @@ use terminal_psi::{
 
 use crate::abstract_lowering::operations::LoweringError;
 
+pub(crate) type PreparedEvents = std::vec::IntoIter<(
+    semantic_vocabulary::MachineId,
+    OperationId,
+    Result<AbstractOperation, LoweringError>,
+)>;
+
 pub(crate) fn lower(
     operation: &Operation,
     machine: &TerminalMachine,

@@ -4,8 +4,7 @@
 // operation lowerers need: a recycled
 // `ValueTypeTable` covering machine parameters, scalar results, block
 // parameters, and operation results, side lists of `ByteSequenceLiteral` and
-// `TrivialAffineLocal` places, and `AtomicStorageTypes` derived from the
-// module's structural type declarations. Each block is then lowered in order
+// `TrivialAffineLocal` places, and prepared atomic events. Each block is then lowered in order
 // through `operation::lower_operation` followed by `terminator::lower_terminator`,
 // and finally `assembly_adjacency::physical_blocks` folds any required-adjacent
 // assembly block chain into a single physical block.
@@ -42,7 +41,7 @@ pub(super) fn lower_machine<'module>(
     machine: &'module TerminalMachine,
     structural_types: &[StructuralTypeDeclaration],
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
-    storage_types: &abstract_operations::atomic::AtomicStorageTypes<'_>,
+    atomics: &mut crate::abstract_lowering::operations::storage::atomic_events::PreparedEvents,
     place_type_table: &abstract_operations::PlaceTypeClassificationTable,
     inhabitation: &std::sync::OnceLock<Option<terminal_semantics::inhabitation::Inhabitation>>,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
@@ -89,7 +88,8 @@ pub(super) fn lower_machine<'module>(
                 module,
                 packages,
                 type_index,
-                storage_types,
+                structural_types,
+                atomics,
                 scalar_applications,
                 &module.access.access_view_plans,
                 value_types,

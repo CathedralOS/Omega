@@ -354,12 +354,20 @@ public SystemBackingAcquisition satisfies |backing|::BackingAcquisition<OsPageBa
         // indices. Only the selected erased region acquires authority.
         let fresh: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length> = |region|::Region {};
         let unknown: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
-        transition zeroed {
-            true -> finish_grant::<|region|::UnknownFill,
-            base, length>(move unknown, |backing|::BackingOutcome::AcquiredZeroed { mapping: |backing|::AcquiredRegion { base: base, length: length, region: fresh as + |region|::Region::Backed + |region|::Region::Vacant, ticket: OsPageUnit { } } }), false ->
-                finish_grant::<|region|::ZeroFilled,
-            base, length>(
-                move fresh,
+        let grant: |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageUnit, i32> = match zeroed {
+            true -> {
+                let {} = unknown;
+                |backing|::BackingOutcome::AcquiredZeroed {
+                    mapping: |backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: fresh as + |region|::Region::Backed + |region|::Region::Vacant,
+                        ticket: OsPageUnit {}
+                    }
+                }
+            },
+            false -> {
+                let {} = fresh;
                 |backing|::BackingOutcome::Acquired {
                     mapping: |backing|::AcquiredRegion {
                         base: base,
@@ -368,17 +376,8 @@ public SystemBackingAcquisition satisfies |backing|::BackingAcquisition<OsPageBa
                         ticket: OsPageUnit {}
                     }
                 }
-            )
-        }
+            }
+        };
+        move grant
     }
-}
-
-machine finish_grant<Fill, base: address, length: u64>(
-    unused: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, Fill, base, length>,
-    grant: |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageUnit, i32>
-) -> |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageUnit, i32>
-    reaches none
-{
-    let {} = unused;
-    move grant
 }

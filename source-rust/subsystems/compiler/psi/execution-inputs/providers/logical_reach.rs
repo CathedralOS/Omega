@@ -486,6 +486,15 @@ impl<'m> ProviderReach<'m> {
         }
     }
 
+    /// Attach a scan of the same immutable module while retaining owned analyses.
+    pub fn with_shared_scan(
+        mut self,
+        cache: &'m crate::direct_reach::SharedDirectModuleCache<'m>,
+    ) -> Self {
+        self.shared_direct_cache = Some(cache);
+        self
+    }
+
     pub(crate) fn with_direct_cache<R>(
         &self,
         visit: impl FnOnce(&mut crate::direct_reach::DirectCacheAccess<'_, 'm>) -> Option<R>,
@@ -827,9 +836,9 @@ fn try_direct_close_roots<'a>(
                                     .partition_point(|row| row.boundary < call.boundary_id);
                                 if let Some(row) = candidates.get(first)
                                     && row.boundary == call.boundary_id
-                                    && candidates
+                                    && !candidates
                                         .get(first + 1)
-                                        .is_none_or(|next| next.boundary != call.boundary_id)
+                                        .is_some_and(|next| next.boundary == call.boundary_id)
                                     && invoked_machines.insert(row.machine)
                                 {
                                     let position = crate::direct_reach::machine_position_in(

@@ -106,9 +106,12 @@ impl VerifiedPsiOptimizationInput {
             owned_activation_boundaries.sort_unstable();
             owned_activation_boundaries.dedup();
         }
-        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-            &plan.structural_types,
+        // Keep an Arc-backed catalog handle across the mutable block transfer.
+        let structural_types = plan.structural_types.clone();
+        let descriptors = optimization_unit_semantics::descriptor_results::DescriptorTypes::new(
+            &structural_types,
         );
+        let type_index = descriptors.index();
         let scanned = optimization_unit::function_ranges::map_ranges::<Workers, _>(
             plan.functions.len(),
             |range| {
@@ -122,9 +125,9 @@ impl VerifiedPsiOptimizationInput {
                 let mut local_function_edges = Vec::with_capacity(range.len());
                 for function in &plan.functions[range] {
                     let mut reaches_opaque = false;
-                    let mut demand = FunctionDemand::new(function, &type_index);
+                    let mut demand = FunctionDemand::new(function, type_index);
                     for operation in function.operations() {
-                        demand.observe(operation, &type_index);
+                        demand.observe(operation, type_index);
                         if matches!(
                             operation,
                             AbstractOperation::Jump { .. }
@@ -213,7 +216,7 @@ impl VerifiedPsiOptimizationInput {
                                 None => {
                                     let computed = has_inline_views(
                                         &plan.structural_types,
-                                        &type_index,
+                                        type_index,
                                         result,
                                     );
                                     inline_views_by_type.insert(result.structural_type, computed);
@@ -242,7 +245,6 @@ impl VerifiedPsiOptimizationInput {
                 ))
             },
         );
-        drop(type_index);
         let mut pending = Vec::new();
         let mut demand = ReferenceDemand::default();
         let mut call_graph_offsets = Vec::with_capacity(plan.functions.len() + 1);
@@ -300,10 +302,9 @@ impl VerifiedPsiOptimizationInput {
             .map_err(str::to_owned)?;
         let shared_self: &Self = self;
         let plan = &shared_self.plan;
-        let compute_views = || -> Result<_, String> {
-            if pending.is_empty() {
-                return Ok(Vec::new());
-            }
+        let (view_origins, views) = if pending.is_empty() {
+            (Vec::new(), None)
+        } else {
             // Returned views need borrowed-storage slots and compact flow.
             // Reference writes need reference slots and scalar reachability.
             // Share the call edges, but adapt only each analysis's own closure.
@@ -314,30 +315,29 @@ impl VerifiedPsiOptimizationInput {
                 Some(&mut ranks),
             );
             let functions = scoped.unwrap_or_else(|| seed.functions.iter().collect());
-            let graph = optimization_unit_semantics::descriptor_results::optimized_catalog_graph::<
-                Workers,
-            >(
-                functions,
-                &plan.boundary_machines,
-                &plan.structural_types,
-                &plan.callables,
-                |function, node| {
-                    if let AbstractOperation::BoundaryCall {
-                        psi_operation,
-                        boundary,
-                        ..
-                    } = node.operation
-                        && let Some(callee) =
-                            calls.checked_body(function.machine, *psi_operation, *boundary)
-                    {
-                        return checked_call(node.operation, plan.function(callee)?)
-                            .map(Cow::Owned);
-                    }
-                    Some(Cow::Borrowed(node.operation))
-                },
-                Some(has_borrow_at),
-            )
-            .ok_or("descriptor backing graph is unresolved")?;
+            let views = descriptors
+                .views::<Workers>(
+                    functions,
+                    &plan.boundary_machines,
+                    &plan.callables,
+                    |function, node| {
+                        if let AbstractOperation::BoundaryCall {
+                            psi_operation,
+                            boundary,
+                            ..
+                        } = node.operation
+                            && let Some(callee) =
+                                calls.checked_body(function.machine, *psi_operation, *boundary)
+                        {
+                            return checked_call(node.operation, plan.function(callee)?)
+                                .map(Cow::Owned);
+                        }
+                        Some(Cow::Borrowed(node.operation))
+                    },
+                    Some(has_borrow_at),
+                )
+                .ok_or("descriptor backing graph is unresolved")?;
+            let graph = views.machines();
             // Each machine prepares its storage states once for all requested
             // results. Keep contiguous postorder groups together so a caller
             // can also reuse its callees' prepared states while computing
@@ -362,13 +362,12 @@ impl VerifiedPsiOptimizationInput {
                 groups.iter().map(|group| group.2),
                 Workers::workers(),
             );
-            let shared =
-                DescriptorAnalysis::new_returned_view_table(&plan.structural_types, &graph);
+            let shared = DescriptorAnalysis::new_returned_view_table(&plan.structural_types, graph);
             let results = optimization_unit::function_ranges::ordered::<Workers, _, _>(
                 ranges.into_iter(),
                 |(range, _)| {
                     let mut analysis =
-                        DescriptorAnalysis::for_native_returned_views_shared(&shared, &graph);
+                        DescriptorAnalysis::for_native_returned_views_shared(&shared, graph);
                     let batch = &groups[range];
                     let mut resolved =
                         Vec::with_capacity(batch.iter().map(|group| group.1.len()).sum());
@@ -383,25 +382,21 @@ impl VerifiedPsiOptimizationInput {
                 },
             );
             drop(shared);
-            optimization_unit_semantics::descriptor_results::release_reference_graph::<Workers>(
-                graph,
-            );
-            results
+            let origins = results
                 .into_iter()
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(str::to_owned)
+                .map_err(str::to_owned)?;
+            (origins, Some(views))
         };
-        let (view_origins, (reference_slots, reusable_reference_graph)) =
-            Workers::join(compute_views, || {
-                crate::reference_slots::catalog::<Workers>(
-                    shared_self,
-                    &seed,
-                    &calls,
-                    &call_graph,
-                    demand,
-                )
-            });
-        let view_origins = view_origins?;
+        let (reference_slots, reusable_reference_graph) = crate::reference_slots::catalog::<Workers>(
+            shared_self,
+            &seed,
+            &calls,
+            &call_graph,
+            demand,
+            &descriptors,
+            views,
+        );
         for (index, origins) in view_origins.into_iter().flatten() {
             calls.results[index].origins = origins;
         }
@@ -685,20 +680,42 @@ fn borrow_at_scope_preserves_full_graph_origins_and_fails_closed_on_opaque_calls
         .unwrap();
     assert_eq!(scoped, [&functions[0], &functions[1]]);
     assert_eq!(views, scoped);
-    let origins = |roster: Vec<&optimization_unit::PsiOptimizationFunction>| {
-        let graph = optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_tracked::<SingleRange>(
-            roster, &[], &types, &Default::default(),
-            |_, node| Some(Cow::Borrowed(node.operation)), |_, _| false, Some(true),
-        ).unwrap();
+    let descriptors = optimization_unit_semantics::descriptor_results::DescriptorTypes::new(&types);
+    let origins = |roster: Vec<&optimization_unit::PsiOptimizationFunction>,
+                   view_count: Option<usize>| {
+        let views = view_count.map(|count| {
+            descriptors
+                .views::<SingleRange>(
+                    functions[..count].iter(),
+                    &[],
+                    &Default::default(),
+                    |_, node| Some(Cow::Borrowed(node.operation)),
+                    Some(true),
+                )
+                .unwrap()
+        });
+        let graph = descriptors
+            .references::<SingleRange>(
+                roster,
+                &[],
+                &Default::default(),
+                |_, node| Some(Cow::Borrowed(node.operation)),
+                |_, _| false,
+                Some(true),
+                views,
+            )
+            .unwrap();
         let mut analysis =
             DescriptorAnalysis::with_reference_slots(&types, graph.machines.as_ref());
         analysis
             .symbolic_source_origins(machine(1), (block, 2), &DescriptorLocation::whole(place))
             .unwrap()
     };
-    let full = origins(functions.iter().collect());
+    let full = origins(functions.iter().collect(), None);
     assert!(!full.is_empty());
-    assert_eq!(origins(scoped), full);
+    assert_eq!(origins(scoped.clone(), Some(2)), full);
+    assert_eq!(origins(scoped, Some(3)), full);
+    assert_eq!(origins(functions.iter().collect(), Some(2)), full);
     assert!(
         demand
             .scoped_functions(&calls, &functions, &[], true)
@@ -735,33 +752,28 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
         ValueDeclaration,
     };
 
-    struct FourWorkers;
-    impl FunctionRanges for FourWorkers {
+    struct Team<const WIDTH: usize>;
+    impl<const WIDTH: usize> FunctionRanges for Team<WIDTH> {
         fn workers() -> usize {
-            4
-        }
-        fn join<Left: Send, Right: Send>(
-            left: impl FnOnce() -> Left + Send,
-            right: impl FnOnce() -> Right + Send,
-        ) -> (Left, Right) {
-            std::thread::scope(|scope| {
-                let handle = scope.spawn(right);
-                let left_result = left();
-                let right_result = handle.join().expect("right join branch panicked");
-                (left_result, right_result)
-            })
+            WIDTH
         }
         fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
             std::thread::scope(|scope| {
-                let run = &run;
-                let handles: Vec<_> = jobs
-                    .into_iter()
-                    .map(|job| scope.spawn(move || run(job)))
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|handle| handle.join().expect("worker panicked"))
-                    .collect()
+                let mut pending = jobs.into_iter();
+                let mut results = Vec::with_capacity(pending.len());
+                while pending.len() != 0 {
+                    let handles = pending
+                        .by_ref()
+                        .take(WIDTH)
+                        .map(|job| scope.spawn(|| run(job)))
+                        .collect::<Vec<_>>();
+                    results.extend(
+                        handles
+                            .into_iter()
+                            .map(|handle| handle.join().expect("worker panicked")),
+                    );
+                }
+                results
             })
         }
     }
@@ -811,7 +823,9 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
 
     let mut terminal_machines = Vec::new();
     let mut abstract_functions = Vec::new();
-    for index in 1u64..=8u64 {
+    // Callers 1..32 share a two-level chain and callers 33..40 share
+    // a recursive pair. Both closures cross worker partitions.
+    for index in 1u64..=44u64 {
         let mut contract = MachineContract::empty(ContractId::new(index).unwrap());
         contract.parameters.push(ValueDeclaration {
             id: value(1),
@@ -819,18 +833,36 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
             qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
         });
         contract.parameter_order.push(BoundaryParameterKind::Scalar);
-        let structural_places = if index == 8 {
-            Default::default()
-        } else {
-            vec![terminal_psi::StructuralPlaceDeclaration {
+        let parameter = terminal_psi::StructuralParameterDeclaration {
+            place: PlaceId::new(2).unwrap(),
+            position: 0,
+            structural_type: StructuralTypeId::new(2).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: terminal_psi::StructuralAccess::MutableBorrow,
+            qualifications: Default::default(),
+            projected_qualifications: Default::default(),
+            additional_input_qualifications: Default::default(),
+        };
+        contract.structural_parameters.push(parameter.clone());
+        contract
+            .parameter_order
+            .push(BoundaryParameterKind::Structural);
+        let mut structural_places = Vec::new();
+        if index <= 40 {
+            structural_places.push(terminal_psi::StructuralPlaceDeclaration {
                 id: PlaceId::new(1).unwrap(),
                 kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
                     producer: OperationId::new(2).unwrap(),
                     structural_type: StructuralTypeId::new(2).unwrap(),
                 },
-            }]
-            .into()
-        };
+            });
+        }
+        structural_places.push(terminal_psi::StructuralPlaceDeclaration {
+            id: parameter.place,
+            kind: semantic_vocabulary::StructuralPlaceKind::Parameter {
+                position: parameter.position,
+            },
+        });
         terminal_machines.push(TerminalMachine {
             id: machine(index),
             entry: block,
@@ -848,7 +880,7 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
             assembly_verbatim: false,
             attachment: None,
             ranked_scc: None,
-            structural_places,
+            structural_places: structural_places.into(),
             call_formations: Default::default(),
             block_entry_claims: Default::default(),
             loan_completions: Default::default(),
@@ -856,31 +888,40 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
             content_partition_compositions: Default::default(),
         });
 
-        let operations = if index == 8 {
-            vec![AbstractOperation::Return {
+        let call = |callee| AbstractOperation::CallStructural {
+            psi_operation: OperationId::new(1).unwrap(),
+            suspension_crossing: None,
+            result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                value: value(2),
+                scalar_type: address,
+            }),
+            callee: machine(callee).into(),
+            opening: None,
+            structural_arguments: vec![terminal_psi::StructuralArgument::whole(
+                parameter.place,
+                parameter.access,
+            )],
+            claim_transfers: Vec::new(),
+            arguments: vec![value(1)],
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        };
+        let operations = if index > 40 {
+            let mut operations = Vec::new();
+            if index != 42 {
+                operations.push(call(if index == 44 { 43 } else { index + 1 }));
+            }
+            operations.push(AbstractOperation::Return {
                 psi_edge: edge,
-                result: value(2),
-                value: value(1),
+                result: value(3),
+                value: value(if index == 42 { 1 } else { 2 }),
                 scalar_type: address,
                 cleanup_actions: Vec::new(),
-            }]
+            });
+            operations
         } else {
             vec![
-                AbstractOperation::CallStructural {
-                    psi_operation: OperationId::new(1).unwrap(),
-                    suspension_crossing: None,
-                    result: AbstractStructuralCallResult::Scalar(AbstractResult {
-                        value: value(2),
-                        scalar_type: address,
-                    }),
-                    callee: machine(8).into(),
-                    opening: None,
-                    structural_arguments: Vec::new(),
-                    claim_transfers: Vec::new(),
-                    arguments: vec![value(1)],
-                    requirement_obligations: Vec::new(),
-                    crash_continuations: Vec::new(),
-                },
+                call(if index <= 32 { 41 } else { 43 }),
                 AbstractOperation::BorrowAt {
                     psi_operation: OperationId::new(2).unwrap(),
                     result: terminal_psi::StructuralOperationResult {
@@ -902,9 +943,9 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
                 },
             ]
         };
-        let result = if index == 8 {
+        let result = if index > 40 {
             AbstractFunctionResult::Scalar(AbstractResult {
-                value: value(2),
+                value: value(3),
                 scalar_type: address,
             })
         } else {
@@ -919,7 +960,7 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
                 scalar_type: address,
             }]
             .into(),
-            structural_parameters: Default::default(),
+            structural_parameters: [parameter].into(),
             result,
             entry_claims: Default::default(),
             block_entry_claims: Default::default(),
@@ -966,12 +1007,67 @@ fn parallel_native_calls_and_reference_slots_match_serial_bit_for_bit() {
     };
     let mut serial =
         VerifiedPsiOptimizationInput::lowered::<SingleRange>(plan, authorization, None).unwrap();
+    let mut invalid = serial.clone();
+    let operations = &mut invalid.plan.functions[0].blocks[0].operations;
+    let AbstractOperation::BorrowAt { result, .. } = &operations[1] else {
+        panic!("missing borrow")
+    };
+    let mut unresolved = result.clone();
+    unresolved.structural_type = StructuralTypeId::new(99).unwrap();
+    let AbstractOperation::CallStructural { result, .. } = &mut operations[0] else {
+        panic!("missing call")
+    };
+    *result = AbstractStructuralCallResult::Structural {
+        result: unresolved,
+        selected_evidence: Vec::new(),
+    };
+    let mut invalid_parallel = invalid.clone();
+    let refusal = invalid.seal_native_calls::<SingleRange>(None).unwrap_err();
+    assert_eq!(refusal, "call result has unresolved descriptor slots");
+    assert_eq!(
+        invalid_parallel
+            .seal_native_calls::<Team<16>>(None)
+            .unwrap_err(),
+        refusal
+    );
+
+    let mut wide = serial.clone();
     let mut parallel = serial.clone();
     serial.seal_native_calls::<SingleRange>(None).unwrap();
-    parallel.seal_native_calls::<FourWorkers>(None).unwrap();
+    parallel.seal_native_calls::<Team<4>>(None).unwrap();
+    wide.seal_native_calls::<Team<16>>(None).unwrap();
+    assert_eq!(serial.native_calls, wide.native_calls);
     assert_eq!(serial.native_calls, parallel.native_calls);
-    assert_eq!(serial.native_calls.reference_slots.native_roots.len(), 7);
-    assert_eq!(serial.native_calls.reference_slots.observations.len(), 7);
+    let effects = &serial.native_calls.reference_slots;
+    assert_eq!(effects.observations.len(), 44);
+    assert_eq!(effects.machines.len(), 44);
+    assert_eq!(effects.native_roots.len(), 32);
+    for caller in 1..=40 {
+        let key = (machine(caller), OperationId::new(2).unwrap());
+        assert_eq!(effects.native_roots.contains_key(&key), caller <= 32);
+    }
+    let graph = &serial
+        .native_calls
+        .reusable_reference_graph
+        .as_ref()
+        .unwrap()
+        .0;
+    let mut independent = DescriptorAnalysis::with_reference_slots(
+        &serial.plan.structural_types,
+        graph.machines.as_ref(),
+    );
+    assert!(independent.stored_effects(machine(42)).is_some());
+    assert!(effects.machines.get(&machine(42)).unwrap().is_ok());
+    assert!(independent.stored_effects(machine(43)).is_none());
+    assert_eq!(
+        effects
+            .machines
+            .get(&machine(43))
+            .unwrap()
+            .as_ref()
+            .unwrap_err(),
+        &"callee stored-reference body replay is unresolved or invalidates contents"
+    );
 }
 
 impl AdmittedLoweringFacts {

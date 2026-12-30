@@ -56,7 +56,7 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
         validate_comparison_scope(module, execution_machines)?;
         let scope_membership = DenseExecutionScope::new(execution_machines);
         let workers = worker_budget::current_workers().max(1);
-        let mut comparisons = if workers <= 1 || module.machines.len() < 64 {
+        let comparisons = if workers <= 1 || module.machines.len() < 64 {
             module
                 .machines
                 .iter()
@@ -103,6 +103,24 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             }
             combined
         };
+        Self::validate_scanned(
+            plans,
+            plan_digests,
+            occurrences,
+            execution_machines,
+            comparisons,
+        )
+    }
+
+    pub(super) fn validate_scanned(
+        plans: &[build_providers::plans::ProviderPlan],
+        plan_digests: Option<&[semantic_vocabulary::provider_identity::ProviderPlanDigest]>,
+        occurrences: &[Self],
+        execution_machines: &[semantic_vocabulary::MachineId],
+        mut comparisons: Vec<(&terminal_psi::TerminalMachine, &terminal_psi::Operation)>,
+    ) -> Result<(), &'static str> {
+        let scope_membership = DenseExecutionScope::new(execution_machines);
+        let workers = worker_budget::current_workers().max(1);
         if comparisons.len() != occurrences.len() {
             return Err(
                 "Terminal proposal must retain every IEEE comparison occurrence exactly once",
@@ -172,16 +190,16 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
                     return Err("Terminal IEEE comparison changed operation kind");
                 };
                 if comparison != occurrence.comparison
-                    || operation.result.scalar().is_none_or(|result| {
-                        !matches!(result.scalar_type, ScalarType::BooleanBits(_))
+                    || !operation.result.scalar().is_some_and(|result| {
+                        matches!(result.scalar_type, ScalarType::BooleanBits(_))
                     })
                 {
                     return Err("Terminal IEEE comparison changed operation or result type");
                 }
                 let machine_pointer = machine as *const terminal_psi::TerminalMachine;
-                if current_scalars
+                if !current_scalars
                     .as_ref()
-                    .is_none_or(|(pointer, _)| *pointer != machine_pointer)
+                    .is_some_and(|(pointer, _)| *pointer == machine_pointer)
                 {
                     current_scalars = Some((machine_pointer, sorted_scalar_declarations(machine)));
                 }
@@ -260,6 +278,16 @@ impl TerminalIntegerComparisonOccurrenceProposal {
         execution_machines: &[semantic_vocabulary::MachineId],
     ) -> Result<(), &'static str> {
         validate_comparison_scope(module, execution_machines)?;
+        Self::validate_in_scope(module, plans, plan_digests, occurrences, execution_machines)
+    }
+
+    pub(super) fn validate_in_scope(
+        module: &terminal_psi::TerminalModule,
+        plans: &[build_providers::plans::ProviderPlan],
+        plan_digests: Option<&[semantic_vocabulary::provider_identity::ProviderPlanDigest]>,
+        occurrences: &[Self],
+        execution_machines: &[semantic_vocabulary::MachineId],
+    ) -> Result<(), &'static str> {
         if occurrences.is_empty() {
             return Ok(());
         }
@@ -312,9 +340,9 @@ impl TerminalIntegerComparisonOccurrenceProposal {
                 };
                 let (machine, operation, indexed) = if matching_machines.next().is_none() {
                     let machine_pointer = first_machine as *const terminal_psi::TerminalMachine;
-                    if current_machine
+                    if !current_machine
                         .as_ref()
-                        .is_none_or(|entry| entry.machine_ptr != machine_pointer)
+                        .is_some_and(|entry| entry.machine_ptr == machine_pointer)
                     {
                         current_machine = Some(IndexedComparisonMachine::new(first_machine));
                     }
@@ -719,7 +747,7 @@ impl<'a> IndexedComparisonMachine<'a> {
 
 // Module declarations need not follow scope order. Track each selected ID
 // once so repeated module IDs cannot hide an unknown selected machine.
-fn validate_comparison_scope(
+pub(super) fn validate_comparison_scope(
     module: &terminal_psi::TerminalModule,
     execution_machines: &[semantic_vocabulary::MachineId],
 ) -> Result<(), &'static str> {

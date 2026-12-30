@@ -7,12 +7,24 @@ use diagnostics::Diagnostic;
 use provider_admission::{
     AdmittedNativeProviders, NativeProviderSettlement, PreparedSourceEvaluatedBindings,
     ProviderAdmissionRequest, TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy,
-    admit_native_providers_with_analyses, prepare_source_evaluated_bindings, realization_error,
+    admit_native_providers_with_workers, prepare_source_evaluated_bindings, realization_error,
 };
 use semantic_vocabulary::BoundaryMachineId;
 use target_bound_program::PreparedNativeExecution;
 use target_bound_proposal::TerminalNativeRealizationProposal;
 use terminal_codec::CanonicalTerminalArtifact;
+
+struct AdmissionSchedule<Workers>(std::marker::PhantomData<Workers>);
+impl<Workers: optimization_core::function_ranges::FunctionRanges>
+    provider_admission::AdmissionWorkers for AdmissionSchedule<Workers>
+{
+    fn map_ranges<ResultRow: Send>(
+        count: usize,
+        run: impl Fn(std::ops::Range<usize>) -> ResultRow + Sync + Send,
+    ) -> Vec<ResultRow> {
+        optimization_core::function_ranges::map_ranges::<Workers, _>(count, run)
+    }
+}
 
 pub struct RetainedNativeProviderInputs<'input> {
     pub execution: &'input PreparedNativeExecution, // Selected execution scope whose demands and provider plans we bind.
@@ -354,19 +366,26 @@ pub fn admit_prepared_native_realization_with_analyses<
             .terminal_authority_permission_policy,
         x86_scalar_fma_provider: request.providers.x86_scalar_fma_provider,
     };
-    let mut providers = admit_native_providers_with_analyses(
+    let mut providers = admit_native_providers_with_workers::<AdmissionSchedule<Workers>>(
         &input.admission_source(),
         artifact,
         &scoped_providers,
         shared_analyses,
     )?;
-    let behavior_exclusion_receipt = input.optimization_input().verify_behavior_exclusions(
-        artifact,
-        request.behavior_exclusions,
-        scoped_providers.selected_provider_plans,
-        providers.terminal_authority_closure_review(),
-        scoped_providers.profile,
-        request.verified_component_exclusions,
+    let behavior_exclusion_receipt = native_behavior_exclusions::with_exclusion_workers(
+        |left, right| {
+            Workers::join(left, right);
+        },
+        || {
+            input.optimization_input().verify_behavior_exclusions(
+                artifact,
+                request.behavior_exclusions,
+                scoped_providers.selected_provider_plans,
+                providers.terminal_authority_closure_review(),
+                scoped_providers.profile,
+                request.verified_component_exclusions,
+            )
+        },
     )?;
     if let Some(grant) = request.isolated_execution_grant {
         providers.check_isolated_execution_grant(grant)?;

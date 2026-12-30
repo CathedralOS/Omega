@@ -3267,6 +3267,8 @@ public data NominalSequence [copy] {
 }
 
 // All four shapes depend on the same complete element declaration.
+const EXISTING_CONFLICT: u64 = 18446744073709551615u64;
+
 public machine nominal_sequence_type(
     input: @mutable CanonicalPublishInput,
     element: u64,
@@ -3283,8 +3285,20 @@ public machine nominal_sequence_type(
         NominalSequence::Array { length } -> length
     };
     let slot: u64 = input.structural_type_count;
+    let want_tag: u8 = match sequence {
+        NominalSequence::Slice -> |stype|::TAG_ELEMENT_VIEW,
+        NominalSequence::SharedView -> |stype|::TAG_ELEMENT_VIEW,
+        NominalSequence::MutableView -> |stype|::TAG_ELEMENT_VIEW,
+        NominalSequence::Array { length as _ } -> |stype|::TAG_FIXED_ARRAY
+    };
+    let want_access: u8 = match sequence {
+        NominalSequence::Slice -> 0u8,
+        NominalSequence::SharedView -> |sfield|::TAG_ACCESS_SHARED_BORROW,
+        NominalSequence::MutableView -> |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+        NominalSequence::Array { length as _ } -> 0u8
+    };
     let outcome: u64 = match {
-        slot >= input.structural_types.length -> {
+        slot > input.structural_types.length -> {
             input.exhausted = true;
             0
         },
@@ -3300,89 +3314,119 @@ public machine nominal_sequence_type(
                 || row.shape_tag == |stype|::TAG_ELEMENT_VIEW || row.shape_tag == |stype|::TAG_ATOMIC_CELL || row.shape_tag == |stype|::TAG_OPAQUE;
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
+            let want_multiplicity: u8 = match sequence {
+                NominalSequence::Slice -> row.multiplicity,
+                NominalSequence::SharedView -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                NominalSequence::MutableView -> |decl_tags|::MULTIPLICITY_AFFINE,
+                NominalSequence::Array { length as _ } -> row.multiplicity
+            };
+            let want_no_code: bool8 = borrowed_view || row.no_code_affine_cleanup;
+            let want_descriptor: bool8 = borrowed_view || row.descriptor_cleanup;
             match {
                 row.id != element || (!primitive && !nominal_element) -> 0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
-                    let name_start: u64 = input.name_len;
-                    match name_start > input.name_pool.length {
-                        true -> {
+                    let existing: u64 = find_existing_sequence(
+                        input,
+                        element,
+                        want_tag,
+                        borrowed_view,
+                        want_access,
+                        length,
+                        want_multiplicity,
+                        want_no_code,
+                        want_descriptor,
+                        0u64
+                    );
+                    match {
+                        existing == EXISTING_CONFLICT -> 0,
+                        existing != 0 -> existing,
+                        slot >= input.structural_types.length -> {
                             input.exhausted = true;
                             0
                         },
-                        false -> {
-                            mutable writer: |identity|::Writer = |identity|::start();
-                            let wrap_named: bool8 = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
-                            match {
-                                shared -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "ref("),
-                                _ ->
-                                    match mutable_view {
-                                        true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "ref-mut("),
-                                        false -> {}
-                                    }
-                            };
-                            match slice {
-                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "slice("),
-                                false -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "array(")
-                            };
-                            match wrap_named {
-                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "named(name("),
-                                false -> {}
-                            };
-                            append_name_pool_slice(input, name_start, start, size, @mutable writer);
-                            match wrap_named {
-                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "))"),
-                                false -> {}
-                            };
-                            match slice {
-                                true -> {},
-                                false -> {
-                                    |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ",literal(");
-                                    |identity|::decimal(@mutable input.name_pool[name_start..], @mutable writer, length);
-                                    |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ")");
-                                }
-                            };
-                            |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ")");
-                            match borrowed_view {
-                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ",elided-region)"),
-                                false -> {}
-                            };
-                            let used: u64 = writer.length;
-                            match writer.ok && used <= input.name_pool.length - name_start {
-                                false -> {
+                        _ -> {
+                            let name_start: u64 = input.name_len;
+                            match name_start > input.name_pool.length {
+                                true -> {
                                     input.exhausted = true;
                                     0
                                 },
-                                true -> {
-                                    input.name_len = name_start + used;
-                                    input.structural_types[slot] = PublishedStructuralTypeSpec {
-                                        id: slot + 1,
-                                        name_start: name_start,
-                                        name_len: used,
-                                        has_target_access: borrowed_view,
-                                        target_access: match {
-                                            shared -> |sfield|::TAG_ACCESS_SHARED_BORROW,
-                                            mutable_view -> |sfield|::TAG_ACCESS_MUTABLE_BORROW,
-                                            _ -> 0
-                                        },
-                                        multiplicity: match {
-                                            shared -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
-                                            mutable_view -> |decl_tags|::MULTIPLICITY_AFFINE,
-                                            _ -> row.multiplicity
-                                        },
-                                        no_code_affine_cleanup: borrowed_view || row.no_code_affine_cleanup,
-                                        descriptor_cleanup: borrowed_view || row.descriptor_cleanup,
-                                        has_type_coordinate: true,
-                                        shape_tag: match slice {
-                                            true -> |stype|::TAG_ELEMENT_VIEW,
-                                            false -> |stype|::TAG_FIXED_ARRAY
-                                        },
-                                        target_type: element,
-                                        array_length: length,
-                                        ..
+                                false -> {
+                                    mutable writer: |identity|::Writer = |identity|::start();
+                                    let wrap_named: bool8 = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                                    match {
+                                        shared -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "ref("),
+                                        _ ->
+                                            match mutable_view {
+                                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "ref-mut("),
+                                                false -> {}
+                                            }
                                     };
-                                    input.structural_type_count = slot + 1;
-                                    slot + 1
+                                    match slice {
+                                        true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "slice("),
+                                        false -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "array(")
+                                    };
+                                    match wrap_named {
+                                        true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "named(name("),
+                                        false -> {}
+                                    };
+                                    append_name_pool_slice(input, name_start, start, size, @mutable writer);
+                                    match wrap_named {
+                                        true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "))"),
+                                        false -> {}
+                                    };
+                                    match slice {
+                                        true -> {},
+                                        false -> {
+                                            |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ",literal(");
+                                            |identity|::decimal(@mutable input.name_pool[name_start..], @mutable writer, length);
+                                            |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ")");
+                                        }
+                                    };
+                                    |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ")");
+                                    match borrowed_view {
+                                        true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ",elided-region)"),
+                                        false -> {}
+                                    };
+                                    let used: u64 = writer.length;
+                                    match writer.ok && used <= input.name_pool.length - name_start {
+                                        false -> {
+                                            input.exhausted = true;
+                                            0
+                                        },
+                                        true -> {
+                                            input.name_len = name_start + used;
+                                            input.structural_types[slot] = PublishedStructuralTypeSpec {
+                                                id: slot + 1,
+                                                name_start: name_start,
+                                                name_len: used,
+                                                has_target_access: borrowed_view,
+                                                target_access: match {
+                                                    shared -> |sfield|::TAG_ACCESS_SHARED_BORROW,
+                                                    mutable_view -> |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+                                                    _ -> 0
+                                                },
+                                                multiplicity: match {
+                                                    shared -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                                                    mutable_view -> |decl_tags|::MULTIPLICITY_AFFINE,
+                                                    _ -> row.multiplicity
+                                                },
+                                                no_code_affine_cleanup: borrowed_view || row.no_code_affine_cleanup,
+                                                descriptor_cleanup: borrowed_view || row.descriptor_cleanup,
+                                                has_type_coordinate: true,
+                                                shape_tag: match slice {
+                                                    true -> |stype|::TAG_ELEMENT_VIEW,
+                                                    false -> |stype|::TAG_FIXED_ARRAY
+                                                },
+                                                target_type: element,
+                                                array_length: length,
+                                                ..
+                                            };
+                                            input.structural_type_count = slot + 1;
+                                            slot + 1
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3392,6 +3436,52 @@ public machine nominal_sequence_type(
         }
     };
     outcome
+
+    machine find_existing_sequence(
+        input: @CanonicalPublishInput,
+        element: u64,
+        want_tag: u8,
+        borrowed_view: bool8,
+        want_access: u8,
+        length: u64,
+        want_multiplicity: u8,
+        want_no_code: bool8,
+        want_descriptor: bool8,
+        cursor: u64
+    ) -> u64
+        requires cursor <= input.structural_type_count && input.structural_type_count <= input.structural_types.length
+        terminates by input.structural_type_count - cursor
+    {
+        let outcome: u64 = match cursor == input.structural_type_count {
+            true -> 0u64,
+            false -> {
+                let candidate: PublishedStructuralTypeSpec = input.structural_types[cursor];
+                match candidate.shape_tag == want_tag && candidate.target_type == element && candidate.has_target_access == borrowed_view && candidate.target_access == want_access
+                        && candidate.array_length == length {
+                    false ->
+                        find_existing_sequence(
+                            input,
+                            element,
+                            want_tag,
+                            borrowed_view,
+                            want_access,
+                            length,
+                            want_multiplicity,
+                            want_no_code,
+                            want_descriptor,
+                            cursor + 1u64
+                        ),
+                    true ->
+                        match candidate.id == cursor + 1u64 && candidate.multiplicity == want_multiplicity && !candidate.owns_linear_claim && candidate.no_code_affine_cleanup == want_no_code
+                                && candidate.descriptor_cleanup == want_descriptor {
+                            true -> candidate.id,
+                            false -> EXISTING_CONFLICT
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 // Storage identities retain the source carrier, including the fixed extent.
@@ -4319,7 +4409,7 @@ public machine reference_type(
     let slot: u64 = input.structural_type_count;
     let outcome: u64 = match {
         access != |decl_tags|::ACCESS_SHARED_BORROW && access != |decl_tags|::ACCESS_MUTABLE_BORROW && access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> 0,
-        slot >= input.structural_types.length -> {
+        slot > input.structural_types.length -> {
             input.exhausted = true;
             0
         },
@@ -4336,55 +4426,66 @@ public machine reference_type(
                 row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && primitive_cell(input, target).tag == 0 -> 0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
-                    let name_start: u64 = input.name_len;
-                    match name_start > input.name_pool.length {
-                        true -> {
+                    let existing: u64 = find_existing_reference(input, target, access, 0u64);
+                    match {
+                        existing == EXISTING_CONFLICT -> 0,
+                        existing != 0 -> existing,
+                        slot >= input.structural_types.length -> {
                             input.exhausted = true;
                             0
                         },
-                        false -> {
-                            mutable writer: |identity|::Writer = |identity|::start();
-                            let wrap_named: bool8 = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
-                            let prefix: @[u8] = match {
-                                access == |decl_tags|::ACCESS_MUTABLE_BORROW -> "ref-mut(",
-                                access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> "ref-write(",
-                                _ -> "ref("
-                            };
-                            let suffix: @[u8] = match wrap_named {
-                                false -> ")",
-                                true -> ")))"
-                            };
-                            |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, prefix);
-                            match wrap_named {
-                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "named(name("),
-                                false -> {}
-                            };
-                            append_name_pool_slice(input, name_start, start, size, @mutable writer);
-                            |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, suffix);
-                            let used: u64 = writer.length;
-                            match writer.ok && used <= input.name_pool.length - name_start {
-                                false -> {
+                        _ -> {
+                            let name_start: u64 = input.name_len;
+                            match name_start > input.name_pool.length {
+                                true -> {
                                     input.exhausted = true;
                                     0
                                 },
-                                true -> {
-                                    input.name_len = name_start + used;
-                                    input.structural_types[slot] = PublishedStructuralTypeSpec {
-                                        id: slot + 1,
-                                        name_start: name_start,
-                                        name_len: used,
-                                        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
-                                        shape_tag: |stype|::TAG_REFERENCE,
-                                        has_type_coordinate: true,
-                                        no_code_affine_cleanup: true,
-                                        descriptor_cleanup: true,
-                                        target_type: target,
-                                        target_access: access,
-                                        has_target_access: true,
-                                        ..
+                                false -> {
+                                    mutable writer: |identity|::Writer = |identity|::start();
+                                    let wrap_named: bool8 = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
+                                    let prefix: @[u8] = match {
+                                        access == |decl_tags|::ACCESS_MUTABLE_BORROW -> "ref-mut(",
+                                        access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> "ref-write(",
+                                        _ -> "ref("
                                     };
-                                    input.structural_type_count = slot + 1;
-                                    slot + 1
+                                    let suffix: @[u8] = match wrap_named {
+                                        false -> ")",
+                                        true -> ")))"
+                                    };
+                                    |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, prefix);
+                                    match wrap_named {
+                                        true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "named(name("),
+                                        false -> {}
+                                    };
+                                    append_name_pool_slice(input, name_start, start, size, @mutable writer);
+                                    |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, suffix);
+                                    let used: u64 = writer.length;
+                                    match writer.ok && used <= input.name_pool.length - name_start {
+                                        false -> {
+                                            input.exhausted = true;
+                                            0
+                                        },
+                                        true -> {
+                                            input.name_len = name_start + used;
+                                            input.structural_types[slot] = PublishedStructuralTypeSpec {
+                                                id: slot + 1,
+                                                name_start: name_start,
+                                                name_len: used,
+                                                multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+                                                shape_tag: |stype|::TAG_REFERENCE,
+                                                has_type_coordinate: true,
+                                                no_code_affine_cleanup: true,
+                                                descriptor_cleanup: true,
+                                                target_type: target,
+                                                target_access: access,
+                                                has_target_access: true,
+                                                ..
+                                            };
+                                            input.structural_type_count = slot + 1;
+                                            slot + 1
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -4394,6 +4495,33 @@ public machine reference_type(
         }
     };
     outcome
+
+    machine find_existing_reference(
+        input: @CanonicalPublishInput,
+        target: u64,
+        access: u8,
+        cursor: u64
+    ) -> u64
+        requires cursor <= input.structural_type_count && input.structural_type_count <= input.structural_types.length
+        terminates by input.structural_type_count - cursor
+    {
+        let outcome: u64 = match cursor == input.structural_type_count {
+            true -> 0u64,
+            false -> {
+                let candidate: PublishedStructuralTypeSpec = input.structural_types[cursor];
+                match candidate.shape_tag == |stype|::TAG_REFERENCE && candidate.target_type == target && candidate.target_access == access {
+                    false -> find_existing_reference(input, target, access, cursor + 1u64),
+                    true ->
+                        match candidate.id == cursor + 1u64 && candidate.has_target_access && candidate.has_type_coordinate && candidate.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE
+                                && !candidate.owns_linear_claim && candidate.no_code_affine_cleanup && candidate.descriptor_cleanup {
+                            true -> candidate.id,
+                            false -> EXISTING_CONFLICT
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public data ReferenceOriginList [copy] {

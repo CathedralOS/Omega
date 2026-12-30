@@ -318,7 +318,7 @@ impl<'module> SharedDirectModuleCache<'module> {
                 .collect()
         } else {
             use worker_budget::prelude::*;
-            let chunk_size = machine_count.div_ceil(workers * 4).max(16);
+            let chunk_size = machine_count.div_ceil(workers * 16).max(8);
             let chunk_count = machine_count.div_ceil(chunk_size);
             let scanned_chunks: Vec<Vec<ScannedRow>> = (0..chunk_count)
                 .into_par_iter()

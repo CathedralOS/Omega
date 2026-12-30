@@ -30,7 +30,7 @@ use crate::{TerminalAuthorityPermissionPolicy, TerminalAuthorityPolicy};
 use context::ReviewContext;
 use reviewer::Reviewer;
 
-pub(crate) fn review_terminal_authority_closure(
+pub(crate) fn review_terminal_authority_closure<Workers: crate::AdmissionWorkers>(
     terminal_artifact_identity: [u8; 32],
     target_profile: target::TargetProfile,
     engine: crate::ExecutionEngine,
@@ -61,12 +61,8 @@ pub(crate) fn review_terminal_authority_closure(
         installed_interrupts,
     )?;
     let mut reviewer = Reviewer::new(context);
-    for instruction in root_edges.checked_operations {
-        reviewer.admit_program_root(instruction)?;
-    }
-    for boundary in root_edges.boundaries {
-        reviewer.expand_boundary(boundary)?;
-    }
+    reviewer.admit_program_roots::<Workers>(&root_edges.checked_operations)?;
+    reviewer.expand_boundaries::<Workers>(&root_edges.boundaries)?;
     let (leaves, leaf_identities, physical_identity) = reviewer.into_leaves();
     TerminalAuthorityClosureReviewReceipt::from_reviewed_leaves(
         terminal_artifact_identity,

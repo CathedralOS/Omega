@@ -165,6 +165,9 @@ impl<'a> DescriptorDataflow<'a> {
                     ..
                 } = row.definition
             {
+                // Only initialized parameters supply known values. Reserve their
+                // inventory here so local-only machines need no value buffer.
+                known_values.reserve(1 + sorted_non_empty.len());
                 let origin = if (access != StructuralAccess::WriteOnlyBorrow
                     && template.whole_unknown_value)
                     || self

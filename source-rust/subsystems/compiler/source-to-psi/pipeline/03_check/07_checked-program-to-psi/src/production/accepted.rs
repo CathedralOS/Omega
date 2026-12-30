@@ -199,76 +199,48 @@ fn publication_rows(
     }
 
     // for_root copies existing names. Establish callers before adding names.
-    if boundaries.is_empty() {
-        let collect_machine_names = || -> Result<Vec<(MachineId, Box<str>)>, Vec<Diagnostic>> {
-            let mut machine_names = Vec::with_capacity(module.machines.len());
-            for machine in &module.machines {
-                let name = elaboration.names.get(machine.id).ok_or_else(|| {
-                        vec![
-                            Diagnostic::error(
-                                "no product route yet: accepted machine lost its source name correspondence",
-                            )
-                            .with_refusal_kind(
-                                diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
-                            ),
-                        ]
-                    })?;
-                machine_names.push((machine.id, name.machine.clone()));
-            }
-            Ok(machine_names)
-        };
-        let (root_provenance, machine_names_result) = if let Some(
-            semantic_vocabulary::TargetMachineCallable::Machine(entry),
-        ) = module.entry
-        {
-            if module.machines.len() >= 128 && worker_budget::current_workers() > 1 {
-                worker_budget::join(
-                    || {
-                        psi_publication_records::TerminalMachineProvenance::default()
-                            .for_root(module, entry, None)
-                    },
-                    collect_machine_names,
-                )
-            } else {
-                (
-                    psi_publication_records::TerminalMachineProvenance::default()
-                        .for_root(module, entry, None),
-                    collect_machine_names(),
-                )
-            }
+    let name_for = |machine: &terminal_psi::TerminalMachine| {
+        elaboration.names.get(machine.id).map(|name| (machine.id, name.machine.clone())).ok_or_else(|| {
+            vec![Diagnostic::error("no product route yet: accepted machine lost its source name correspondence")
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed)]
+        })
+    };
+    let root_provenance = || {
+        let empty = psi_publication_records::TerminalMachineProvenance::default();
+        if let Some(semantic_vocabulary::TargetMachineCallable::Machine(entry)) = module.entry {
+            empty.for_root(module, entry, None)
         } else {
-            (
-                psi_publication_records::TerminalMachineProvenance::default(),
-                collect_machine_names(),
-            )
-        };
-        *provenance = root_provenance;
-        for (machine_id, machine_name) in machine_names_result? {
-            // The saved name carries no source span: a span's `SourceId` is
-            // the capture number this invocation gave the file, which means
-            // nothing to a reader of the saved artifact and would make the
-            // published bytes depend on the order the loader met the files.
-            provenance.name(machine_id, machine_name, None);
+            empty
         }
-        return Ok(rows);
-    }
-    if let Some(semantic_vocabulary::TargetMachineCallable::Machine(entry)) = module.entry {
-        *provenance = provenance.for_root(module, entry, None);
-    }
+    };
+    // Saved names omit invocation-local source IDs. Commit in machine order
+    // so the first missing correspondence and all serialized rows are stable.
+    let (root, names) = if module.machines.len() > 1 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        worker_budget::join(root_provenance, || {
+            Some(
+                module
+                    .machines
+                    .par_iter()
+                    .map(name_for)
+                    .collect::<Vec<_>>()
+                    .into_iter(),
+            )
+        })
+    } else {
+        (root_provenance(), None)
+    };
+    *provenance = root;
+    let mut names = names;
     for machine in &module.machines {
-        let name = elaboration.names.get(machine.id).ok_or_else(|| {
-            vec![
-                Diagnostic::error(
-                    "no product route yet: accepted machine lost its source name correspondence",
-                )
-                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed),
-            ]
-        })?;
-        // The saved name carries no source span: a span's `SourceId` is
-        // the capture number this invocation gave the file, which means
-        // nothing to a reader of the saved artifact and would make the
-        // published bytes depend on the order the loader met the files.
-        provenance.name(machine.id, name.machine.clone(), None);
+        let (machine_id, name) = match &mut names {
+            Some(names) => names.next().expect("one name per machine"),
+            None => name_for(machine),
+        }?;
+        provenance.name(machine_id, name, None);
+        if boundaries.is_empty() {
+            continue;
+        }
         for invocation in machine.boundary_invocations() {
             let boundary = invocation.boundary;
             let Some(row) = boundaries.get(boundary.get()) else {

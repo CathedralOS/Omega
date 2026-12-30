@@ -407,6 +407,26 @@ pub struct BehaviorExclusionVerificationInputs<'a> {
     pub realization_identity: Option<[u8; 32]>,
 }
 
+type Check<'a> = &'a mut (dyn FnMut() + Send + 'a);
+type JoinChecks = fn(Check<'_>, Check<'_>);
+
+thread_local! {
+ static JOIN_CHECKS: std::cell::Cell<JoinChecks> = std::cell::Cell::new(|left,right| {left();right();});
+}
+
+/// Supply the native scheduler across the verified input's synchronous scope
+/// check. Restore the caller's scheduler on nested calls and unwinding.
+pub fn with_exclusion_workers<Output>(join: JoinChecks, verify: impl FnOnce() -> Output) -> Output {
+    struct Restore(JoinChecks);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            JOIN_CHECKS.set(self.0);
+        }
+    }
+    let _restore = Restore(JOIN_CHECKS.replace(join));
+    verify()
+}
+
 /// Main entry point: checks semantic exclusions, physical authority exclusions,
 /// and review ownership, then returns a sealed receipt bound to all inputs.
 pub fn verify_behavior_exclusions(
@@ -432,20 +452,34 @@ pub fn verify_behavior_exclusions(
         ]);
     }
     let target = inputs.profile.target_name();
-    exclusions.validate_semantic_scope_with_components(
-        module,
-        inputs.entry,
-        inputs.selected_machines,
-        inputs.providers,
-        target,
-        inputs.verified_components,
-    )?;
-    exclusions.validate_physical_authority_closure(inputs.closure_review)?;
-    let canonical = CanonicalBehaviorExclusionSet::from_behavior_exclusions(exclusions, module)?;
-    let selected_machines = match inputs.selected_machines {
-        Some(machines) => machines.to_vec(),
-        None => module.machines.iter().map(|machine| machine.id).collect(),
-    };
+    let mut semantic = None;
+    let mut physical = None;
+    JOIN_CHECKS.get()(
+        &mut || {
+            semantic = Some(exclusions.validate_semantic_scope_with_components(
+                module,
+                inputs.entry,
+                inputs.selected_machines,
+                inputs.providers,
+                target,
+                inputs.verified_components,
+            ))
+        },
+        &mut || {
+            let check = exclusions.validate_physical_authority_closure(inputs.closure_review);
+            let canonical =
+                CanonicalBehaviorExclusionSet::from_behavior_exclusions(exclusions, module);
+            let selected_machines = match inputs.selected_machines {
+                Some(machines) => machines.to_vec(),
+                None => module.machines.iter().map(|machine| machine.id).collect(),
+            };
+            physical = Some((check, canonical, selected_machines));
+        },
+    );
+    semantic.expect("semantic verification must run")?;
+    let (check, canonical, selected_machines) = physical.expect("physical verification must run");
+    check?;
+    let canonical = canonical?;
     Ok(BehaviorExclusionReceipt::seal(
         artifact_identity,
         reconstructed_psi,
@@ -668,6 +702,18 @@ mod tests {
 
         // Dormant trapping body is outside the selected scope; receipt verifies cleanly.
         let receipt = verify_behavior_exclusions(&inputs, &trap_only).unwrap();
+        let parallel = with_exclusion_workers(
+            |left, right| {
+                std::thread::scope(|scope| {
+                    let handle = scope.spawn(right);
+                    left();
+                    handle.join().unwrap();
+                })
+            },
+            || verify_behavior_exclusions(&inputs, &trap_only),
+        )
+        .unwrap();
+        assert_eq!(receipt, parallel);
         let required_trap =
             CanonicalBehaviorExclusionSet::from_parts(vec![CrashCause::Trap], vec![], vec![]);
         assert_eq!(

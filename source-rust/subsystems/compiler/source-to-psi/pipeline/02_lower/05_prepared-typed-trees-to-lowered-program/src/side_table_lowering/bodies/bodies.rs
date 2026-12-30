@@ -914,60 +914,43 @@ pub(super) fn lower_machine_bodies_with_tail(
         warm_body_types(context, plan_count, frozen_tail, &slot_witness_present)?;
     }
     if workers > 1 && plan_count >= 32 {
-        struct ParallelTask {
-            slot: usize,
-            weight: usize,
-            active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
-            active_spec_type_arg_refs: Vec<syntax_trees::types::TypeReferenceHandle>,
-            contract_texts: (Vec<crate::ClauseText>, Vec<crate::ClauseText>),
-        }
-        let mut tasks = Vec::new();
-        for slot in 0..plan_count {
-            let plan = context.machine_plans[slot];
-            if let Some(tail) = frozen_tail
-                && plan.machine_id >= tail.first_machine_id
-                && plan.machine_id <= tail.last_machine_id
-            {
-                continue;
-            }
-            if slot_witness_present[slot] {
-                continue;
-            }
-            if signatures.get(plan.machine_id).is_none() {
-                continue;
-            }
-            let Some(decl) = context.machine_decl(plan.source) else {
-                continue;
-            };
-            let effective_tparams =
-                context.effective_machine_type_parameters(Some(plan.source), decl);
-
-            let weight = context
-                .machine_state(plan.source, plan.state_index)
-                .map_or(0, |state| {
-                    context.syntax.items.statements(state.statements).len()
-                });
-            let active_spec_type_arg_refs = context.plan_type_arg_refs(Some(plan));
-            let contract_texts = context.take_machine_contract_texts(plan.machine_id);
-            tasks.push(ParallelTask {
-                slot,
-                weight,
-                active_type_parameters: Some(effective_tparams),
-                active_spec_type_arg_refs,
-                contract_texts,
-            });
-        }
+        use worker_budget::prelude::*;
+        let weighted_slots: Vec<_> = (0..plan_count)
+            .into_par_iter()
+            .filter_map(|slot| {
+                let plan = context.machine_plans[slot];
+                if frozen_tail.is_some_and(|tail| {
+                    plan.machine_id >= tail.first_machine_id
+                        && plan.machine_id <= tail.last_machine_id
+                }) || slot_witness_present[slot]
+                {
+                    return None;
+                }
+                signatures.get(plan.machine_id)?;
+                context.machine_decl(plan.source)?;
+                let weight = context
+                    .machine_state(plan.source, plan.state_index)
+                    .map_or(0, |state| {
+                        context.syntax.items.statements(state.statements).len()
+                    });
+                Some((slot, weight))
+            })
+            .collect();
+        // Only contract extraction mutates the shared context.
+        let mut tasks: Vec<_> = weighted_slots
+            .into_iter()
+            .map(|(slot, weight)| {
+                let texts =
+                    context.take_machine_contract_texts(context.machine_plans[slot].machine_id);
+                (slot, weight, texts)
+            })
+            .collect();
         if tasks.len() >= 32 {
             // Balance heavy bodies across worker lanes by descending statement
             // count (snake-ordered LPT) so stragglers never cluster in one lane.
-            tasks.sort_unstable_by(|left, right| {
-                right
-                    .weight
-                    .cmp(&left.weight)
-                    .then_with(|| left.slot.cmp(&right.slot))
-            });
+            tasks.sort_unstable_by_key(|&(slot, weight, _)| (std::cmp::Reverse(weight), slot));
             let lane_count = workers.min(tasks.len());
-            let mut lanes: Vec<Vec<ParallelTask>> = (0..lane_count).map(|_| Vec::new()).collect();
+            let mut lanes: Vec<Vec<_>> = (0..lane_count).map(|_| Vec::new()).collect();
             for (rank, task) in tasks.into_iter().enumerate() {
                 let round = rank / lane_count;
                 let offset = rank % lane_count;
@@ -981,21 +964,26 @@ pub(super) fn lower_machine_bodies_with_tail(
             let context_ref: &SideTableContext<'_> = &*context;
             let carriers = context_ref.qualified_scalar_carriers();
             let lane_outputs: Vec<(SideTableScratchStats, Vec<(usize, ParallelSlotResult)>)> = {
-                use worker_budget::prelude::*;
                 lanes
                     .into_par_iter()
                     .map(|lane_tasks| {
                         let mut lane_scratch = BodyLoweringScratch::default();
                         let mut out = Vec::with_capacity(lane_tasks.len());
-                        for task in lane_tasks {
-                            let plan = context_ref.machine_plans[task.slot];
+                        for (slot, _, contract_texts) in lane_tasks {
+                            let plan = context_ref.machine_plans[slot];
                             let signature = signatures
                                 .get(plan.machine_id)
                                 .expect("validated signature for parallel task");
+                            let declaration = context_ref
+                                .machine_decl(plan.source)
+                                .expect("validated declaration for parallel task");
                             let body_ctx = BodyContext::read_only(
                                 context_ref,
-                                task.active_type_parameters,
-                                task.active_spec_type_arg_refs,
+                                Some(context_ref.effective_machine_type_parameters(
+                                    Some(plan.source),
+                                    declaration,
+                                )),
+                                context_ref.plan_type_arg_refs(Some(plan)),
                                 context_ref.plan_const_overrides(&plan),
                                 &carriers,
                             );
@@ -1008,7 +996,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                                     signature,
                                     &mut lane_scratch,
                                     &mut slot_calls,
-                                    Some(task.contract_texts),
+                                    Some(contract_texts),
                                 );
                             if needs_serial_intern {
                                 let recovered_texts = (
@@ -1017,7 +1005,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                                 );
                                 lane_scratch.names = crate::MachineNames::default();
                                 out.push((
-                                    task.slot,
+                                    slot,
                                     ParallelSlotResult::DeferredIntern {
                                         contract_texts: recovered_texts,
                                     },
@@ -1027,7 +1015,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                                     Ok((body, ranking)) => {
                                         let machine_names = std::mem::take(&mut lane_scratch.names);
                                         out.push((
-                                            task.slot,
+                                            slot,
                                             ParallelSlotResult::Lowered {
                                                 body,
                                                 ranking,
@@ -1039,7 +1027,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                                     }
                                     Err(refusal) => {
                                         lane_scratch.names = crate::MachineNames::default();
-                                        out.push((task.slot, ParallelSlotResult::Refused(refusal)));
+                                        out.push((slot, ParallelSlotResult::Refused(refusal)));
                                     }
                                 }
                             }
@@ -1087,10 +1075,9 @@ pub(super) fn lower_machine_bodies_with_tail(
             }
         } else if !tasks.is_empty() {
             parallel_results.resize_with(plan_count, || None);
-            for task in tasks {
-                parallel_results[task.slot] = Some(ParallelSlotResult::DeferredIntern {
-                    contract_texts: task.contract_texts,
-                });
+            for (slot, _, contract_texts) in tasks {
+                parallel_results[slot] =
+                    Some(ParallelSlotResult::DeferredIntern { contract_texts });
             }
         }
     }
@@ -1240,28 +1227,7 @@ pub(super) fn lower_machine_bodies_with_tail(
             })
             .collect();
         let mut tuple_scratch = Vec::new();
-        let mut callers = arena::IdSet::<MachineId>::new();
-        for (caller, body) in bodies.iter_mut() {
-            visit_body_calls_mut(body, &mut |callee, arguments| {
-                let CallTarget::Machine(target) = *callee else {
-                    return;
-                };
-                let Ok(index) = targets.binary_search_by_key(&target, |row| row.0) else {
-                    return;
-                };
-                let (_, positions, observed_values) = &mut targets[index];
-                if !collect_argument_tuple(arguments, positions, &mut tuple_scratch) {
-                    return;
-                }
-                callers.insert(caller);
-                if !observed_values
-                    .chunks_exact(positions.len())
-                    .any(|existing| existing == tuple_scratch.as_slice())
-                {
-                    observed_values.extend_from_slice(&tuple_scratch);
-                }
-            });
-        }
+        let mut callers = observe_qualified_arguments(&bodies, &mut targets, workers);
 
         let mut retarget = Vec::new();
         let mut first = 0;
@@ -1383,7 +1349,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                 if !callers.contains(caller) {
                     continue;
                 }
-                visit_body_calls_mut(body, &mut |callee, arguments| {
+                rewrite_calls::visit(body, &mut |callee, arguments| {
                     let CallTarget::Machine(target) = *callee else {
                         return;
                     };
@@ -1408,6 +1374,63 @@ pub(super) fn lower_machine_bodies_with_tail(
     Ok((bodies, scratch.stats))
 }
 
+fn observe_qualified_arguments(
+    bodies: &arena::IdTable<MachineId, Body>,
+    targets: &mut [(MachineId, Vec<usize>, Vec<ValueType>)],
+    workers: usize,
+) -> arena::IdSet<MachineId> {
+    let observe = |start: usize, chunk: &[Body]| {
+        // Store tuples contiguously so a call hit needs no separate allocation.
+        let mut hits = Vec::new();
+        let mut values = Vec::new();
+        let mut tuple = Vec::new();
+        for (offset, body) in chunk.iter().enumerate() {
+            let caller = MachineId::new(bodies.first_raw() + (start + offset) as u64)
+                .expect("body table index");
+            read_calls::visit(body, &mut |callee, arguments| {
+                let CallTarget::Machine(target) = *callee else {
+                    return;
+                };
+                let Ok(index) = targets.binary_search_by_key(&target, |row| row.0) else {
+                    return;
+                };
+                if collect_argument_tuple(arguments, &targets[index].1, &mut tuple) {
+                    hits.push((caller, index, values.len()));
+                    values.extend_from_slice(&tuple);
+                }
+            });
+        }
+        (hits, values)
+    };
+    let chunks: Vec<_> = if workers > 1 && bodies.len() >= 256 {
+        use worker_budget::prelude::*;
+        let width = bodies.len().div_ceil(workers);
+        bodies
+            .as_slice()
+            .par_chunks(width)
+            .enumerate()
+            .map(|(index, chunk)| observe(index * width, chunk))
+            .collect()
+    } else {
+        vec![observe(0, bodies.as_slice())]
+    };
+    let mut callers = arena::IdSet::new();
+    for (hits, values) in chunks {
+        for (caller, index, start) in hits {
+            callers.insert(caller);
+            let (_, positions, observed) = &mut targets[index];
+            let tuple = &values[start..start + positions.len()];
+            if !observed
+                .chunks_exact(positions.len())
+                .any(|existing| existing == tuple)
+            {
+                observed.extend_from_slice(tuple);
+            }
+        }
+    }
+    callers
+}
+
 fn collect_argument_tuple(
     arguments: &[Expression],
     positions: &[usize],
@@ -1423,179 +1446,176 @@ fn collect_argument_tuple(
     true
 }
 
-fn visit_body_calls_mut(body: &mut Body, visitor: &mut impl FnMut(&mut CallTarget, &[Expression])) {
-    crate::body::expressions::mutate_arc_slice(&mut body.statements, |statements| {
-        for statement in statements {
-            visit_statement_calls_mut(statement, visitor);
-        }
-    });
-}
-
-fn visit_statement_calls_mut(
-    statement: &mut Statement,
-    visitor: &mut impl FnMut(&mut CallTarget, &[Expression]),
-) {
-    use crate::body::expressions::mutate_arc_slice;
-    match statement {
-        Statement::Bind { value, .. }
-        | Statement::Observe { value, .. }
-        | Statement::Witness { term: value, .. }
-        | Statement::Decompose { subject: value }
-        | Statement::ProveCase { subject: value, .. }
-        | Statement::Evaluate {
-            expression: value, ..
-        }
-        | Statement::GlobalDescriptorTable { operand: value, .. }
-        | Statement::FxState { operand: value, .. } => {
-            visit_expression_calls_mut(value, visitor);
-        }
-        Statement::Store {
-            destination, value, ..
-        } => {
-            visit_expression_calls_mut(destination, visitor);
-            visit_expression_calls_mut(value, visitor);
-        }
-        Statement::RegisterAccess { inputs, .. } => {
-            mutate_arc_slice(inputs, |inputs| {
-                for input in inputs {
-                    visit_expression_calls_mut(input, visitor);
+// Share the exact postorder between immutable observation and retargeting.
+// Only the latter needs copy-on-write access to shared expression storage.
+macro_rules! call_walk {
+    ($module:ident, $access:path $(, $mutable:tt)?) => {
+        mod $module {
+            use super::*;
+            pub(super) fn visit(body: & $($mutable)? Body, visitor: &mut impl FnMut(& $($mutable)? CallTarget, &[Expression])) {
+                for statement in $access(& $($mutable)? body.statements) {
+                    visit_statement_calls(statement, visitor);
                 }
-            });
-        }
-        Statement::Dispatch {
-            subject,
-            arms,
-            default,
-            ..
-        } => {
-            visit_expression_calls_mut(subject, visitor);
-            mutate_arc_slice(arms, |arms| {
-                for (_, target, _) in arms {
-                    visit_target_calls_mut(target, visitor);
-                }
-            });
-            if let Some((target, _)) = default {
-                visit_target_calls_mut(target, visitor);
             }
-        }
-        Statement::Arm { target, .. } => {
-            visit_target_calls_mut(target, visitor);
-        }
-        Statement::AssemblyGraph { blocks, .. } => {
-            mutate_arc_slice(blocks, |blocks| {
-                for block in blocks {
-                    mutate_arc_slice(&mut block.statements, |statements| {
-                        for stmt in statements {
-                            visit_statement_calls_mut(stmt, visitor);
+
+            fn visit_statement_calls(
+                statement: & $($mutable)? Statement,
+                visitor: &mut impl FnMut(& $($mutable)? CallTarget, &[Expression]),
+            ) {
+                match statement {
+                    Statement::Bind { value, .. }
+                    | Statement::Observe { value, .. }
+                    | Statement::Witness { term: value, .. }
+                    | Statement::Decompose { subject: value }
+                    | Statement::ProveCase { subject: value, .. }
+                    | Statement::Evaluate {
+                        expression: value, ..
+                    }
+                    | Statement::GlobalDescriptorTable { operand: value, .. }
+                    | Statement::FxState { operand: value, .. } => {
+                        visit_expression_calls(value, visitor);
+                    }
+                    Statement::Store {
+                        destination, value, ..
+                    } => {
+                        visit_expression_calls(destination, visitor);
+                        visit_expression_calls(value, visitor);
+                    }
+                    Statement::RegisterAccess { inputs, .. } => {
+                        for input in $access(inputs) {
+                            visit_expression_calls(input, visitor);
                         }
-                    });
+                    }
+                    Statement::Dispatch {
+                        subject,
+                        arms,
+                        default,
+                        ..
+                    } => {
+                        visit_expression_calls(subject, visitor);
+                        for (_, target, _) in $access(arms) {
+                            visit_target_calls(target, visitor);
+                        }
+                        if let Some((target, _)) = default {
+                            visit_target_calls(target, visitor);
+                        }
+                    }
+                    Statement::Arm { target, .. } => {
+                        visit_target_calls(target, visitor);
+                    }
+                    Statement::AssemblyGraph { blocks, .. } => {
+                        for block in $access(blocks) {
+                            for statement in $access(& $($mutable)? block.statements) {
+                                visit_statement_calls(statement, visitor);
+                            }
+                        }
+                    }
+                    Statement::AssemblyRegister { .. }
+                    | Statement::AssemblyAdjacent { .. }
+                    | Statement::CaptureReference { .. }
+                    | Statement::Declare { .. }
+                    | Statement::PrivilegeExit { .. } => {}
                 }
-            });
-        }
-        Statement::AssemblyRegister { .. }
-        | Statement::AssemblyAdjacent { .. }
-        | Statement::CaptureReference { .. }
-        | Statement::Declare { .. }
-        | Statement::PrivilegeExit { .. } => {}
-    }
-}
+            }
 
-fn visit_target_calls_mut(
-    target: &mut Target,
-    visitor: &mut impl FnMut(&mut CallTarget, &[Expression]),
-) {
-    match target {
-        Target::Value(expr) | Target::AssemblyReturn(_, expr) => {
-            visit_expression_calls_mut(expr, visitor)
-        }
-        Target::Unit | Target::Crash(_) => {}
-    }
-}
+            fn visit_target_calls(
+                target: & $($mutable)? Target,
+                visitor: &mut impl FnMut(& $($mutable)? CallTarget, &[Expression]),
+            ) {
+                match target {
+                    Target::Value(expr) | Target::AssemblyReturn(_, expr) => {
+                        visit_expression_calls(expr, visitor)
+                    }
+                    Target::Unit | Target::Crash(_) => {}
+                }
+            }
 
-fn visit_expression_calls_mut(
-    expr: &mut Expression,
-    visitor: &mut impl FnMut(&mut CallTarget, &[Expression]),
-) {
-    use crate::body::expressions::mutate_arc_slice;
-    match &mut expr.kind {
-        ExpressionKind::Call {
-            callee, arguments, ..
-        } => {
-            mutate_arc_slice(arguments, |arguments| {
-                for argument in arguments.iter_mut() {
-                    visit_expression_calls_mut(argument, visitor);
+            fn visit_expression_calls(
+                expr: & $($mutable)? Expression,
+                visitor: &mut impl FnMut(& $($mutable)? CallTarget, &[Expression]),
+            ) {
+                match & $($mutable)? expr.kind {
+                    ExpressionKind::Call {
+                        callee, arguments, ..
+                    } => {
+                        for argument in $access(arguments) {
+                            visit_expression_calls(argument, visitor);
+                        }
+                        visitor(callee, arguments);
+                    }
+                    ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
+                        for (_, value) in $access(fields) {
+                            visit_expression_calls(value, visitor);
+                        }
+                    }
+                    ExpressionKind::Field { base, .. }
+                    | ExpressionKind::Cast(base)
+                    | ExpressionKind::Requalify(base)
+                    | ExpressionKind::Establish { operand: base, .. }
+                    | ExpressionKind::RequireValueIndices { operand: base, .. }
+                    | ExpressionKind::Borrow { place: base, .. }
+                    | ExpressionKind::OwnedTemporary { value: base, .. }
+                    | ExpressionKind::CollectionMeasure { base, .. } => {
+                        visit_expression_calls($access(base), visitor);
+                    }
+                    ExpressionKind::Strict { left, right, .. } => {
+                        visit_expression_calls($access(left), visitor);
+                        visit_expression_calls($access(right), visitor);
+                    }
+                    ExpressionKind::CpuSupports(_)
+                    | ExpressionKind::Atomic(_)
+                    | ExpressionKind::RegisterAccess { .. }
+                    | ExpressionKind::DescriptorControl(_)
+                    | ExpressionKind::Applied { .. }
+                    | ExpressionKind::TheoremApplication { .. }
+                    | ExpressionKind::SavedSubject(_)
+                    | ExpressionKind::TestMembership { .. }
+                    | ExpressionKind::Integer(_)
+                    | ExpressionKind::WideInteger(_)
+                    | ExpressionKind::Float(_)
+                    | ExpressionKind::Boolean(_)
+                    | ExpressionKind::Zero
+                    | ExpressionKind::MachineValue { .. }
+                    | ExpressionKind::ByteLiteral(_)
+                    | ExpressionKind::StorageLocation { .. }
+                    | ExpressionKind::PackedInteger { .. }
+                    | ExpressionKind::ByteSequencePredicate { .. }
+                    | ExpressionKind::ErasedApplication(_)
+                    | ExpressionKind::ScalarApplication { .. }
+                    | ExpressionKind::ByteElement { .. }
+                    | ExpressionKind::ByteWordLoad { .. }
+                    | ExpressionKind::CpuHint { .. }
+                    | ExpressionKind::ByteWordStore { .. }
+                    | ExpressionKind::CollectionSubslice { .. }
+                    | ExpressionKind::CollectionFixedArray { .. }
+                    | ExpressionKind::CollectionView { .. }
+                    | ExpressionKind::Array { .. }
+                    | ExpressionKind::Index { .. }
+                    | ExpressionKind::Slot(_)
+                    | ExpressionKind::Payload { .. }
+                    | ExpressionKind::IsCase { .. }
+                    | ExpressionKind::Match { .. }
+                    | ExpressionKind::Block { .. }
+                    | ExpressionKind::Not(_)
+                    | ExpressionKind::BitwiseNot(_)
+                    | ExpressionKind::IntegerBitOp { .. }
+                    | ExpressionKind::ShortCircuit { .. }
+                    | ExpressionKind::EstablishAccessReference { .. }
+                    | ExpressionKind::Referent(_)
+                    | ExpressionKind::NativeBorrow { .. }
+                    | ExpressionKind::EstablishActivationClaim { .. }
+                    | ExpressionKind::ReleaseActivationClaim { .. }
+                    | ExpressionKind::NativeCodeLayout { .. }
+                    | ExpressionKind::MachineAddress { .. } => {}
                 }
-            });
-            visitor(callee, arguments);
+            }
+
+
         }
-        ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
-            mutate_arc_slice(fields, |fields| {
-                for (_, value) in fields {
-                    visit_expression_calls_mut(value, visitor);
-                }
-            });
-        }
-        ExpressionKind::Field { base, .. }
-        | ExpressionKind::Cast(base)
-        | ExpressionKind::Requalify(base)
-        | ExpressionKind::Establish { operand: base, .. }
-        | ExpressionKind::RequireValueIndices { operand: base, .. }
-        | ExpressionKind::Borrow { place: base, .. }
-        | ExpressionKind::OwnedTemporary { value: base, .. }
-        | ExpressionKind::CollectionMeasure { base, .. } => {
-            visit_expression_calls_mut(Arc::make_mut(base), visitor);
-        }
-        ExpressionKind::Strict { left, right, .. } => {
-            visit_expression_calls_mut(Arc::make_mut(left), visitor);
-            visit_expression_calls_mut(Arc::make_mut(right), visitor);
-        }
-        ExpressionKind::CpuSupports(_)
-        | ExpressionKind::Atomic(_)
-        | ExpressionKind::RegisterAccess { .. }
-        | ExpressionKind::DescriptorControl(_)
-        | ExpressionKind::Applied { .. }
-        | ExpressionKind::TheoremApplication { .. }
-        | ExpressionKind::SavedSubject(_)
-        | ExpressionKind::TestMembership { .. }
-        | ExpressionKind::Integer(_)
-        | ExpressionKind::WideInteger(_)
-        | ExpressionKind::Float(_)
-        | ExpressionKind::Boolean(_)
-        | ExpressionKind::Zero
-        | ExpressionKind::MachineValue { .. }
-        | ExpressionKind::ByteLiteral(_)
-        | ExpressionKind::StorageLocation { .. }
-        | ExpressionKind::PackedInteger { .. }
-        | ExpressionKind::ByteSequencePredicate { .. }
-        | ExpressionKind::ErasedApplication(_)
-        | ExpressionKind::ScalarApplication { .. }
-        | ExpressionKind::ByteElement { .. }
-        | ExpressionKind::ByteWordLoad { .. }
-        | ExpressionKind::CpuHint { .. }
-        | ExpressionKind::ByteWordStore { .. }
-        | ExpressionKind::CollectionSubslice { .. }
-        | ExpressionKind::CollectionFixedArray { .. }
-        | ExpressionKind::CollectionView { .. }
-        | ExpressionKind::Array { .. }
-        | ExpressionKind::Index { .. }
-        | ExpressionKind::Slot(_)
-        | ExpressionKind::Payload { .. }
-        | ExpressionKind::IsCase { .. }
-        | ExpressionKind::Match { .. }
-        | ExpressionKind::Block { .. }
-        | ExpressionKind::Not(_)
-        | ExpressionKind::BitwiseNot(_)
-        | ExpressionKind::IntegerBitOp { .. }
-        | ExpressionKind::ShortCircuit { .. }
-        | ExpressionKind::EstablishAccessReference { .. }
-        | ExpressionKind::Referent(_)
-        | ExpressionKind::NativeBorrow { .. }
-        | ExpressionKind::EstablishActivationClaim { .. }
-        | ExpressionKind::ReleaseActivationClaim { .. }
-        | ExpressionKind::NativeCodeLayout { .. }
-        | ExpressionKind::MachineAddress { .. } => {}
-    }
+    };
 }
+call_walk!(read_calls, Arc::as_ref);
+call_walk!(rewrite_calls, Arc::make_mut, mut);
 
 /// Per-slot metadata stored contiguously in `SlotScope::slots`.
 struct SlotEntry {
@@ -3085,6 +3105,173 @@ mod parallel_tests {
     }
 
     #[test]
+    fn qualified_generic_calls_and_declarations_encode_identically() {
+        use prepared_source::side_table::PreparedCallTarget;
+        use syntax_trees::item::{DomainDefinition, Item, TypeParameterKind};
+        use typed_trees::side_table::TypeKind;
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let scalar = make_named_type(&mut syntax, "u64");
+        let qualified = make_constrained_type(&mut syntax, scalar, "Count", 2);
+        let domain = syntax.push_root_item(Item::Domain(DomainDefinition {
+            name: make_identifier("Count", 1),
+            target_type: scalar,
+            ..Default::default()
+        }));
+        let generic = make_named_type(&mut syntax, "T");
+        let mut machine = total_machine(make_identifier("consume", 10));
+        machine.type_parameters =
+            push_type_parameters(&mut syntax, &[("T", 18, TypeParameterKind::Type)]);
+        let parameter = make_state_parameter(&mut syntax, "input", 20, generic);
+        let parameters = push_parameters(&mut syntax, &[parameter]);
+        let zero = integer(&mut syntax, 0);
+        let statements = expression_body(&mut syntax, zero);
+        let callee = push_machine(&mut syntax, machine, parameters, scalar, statements);
+        let mut calls = Vec::new();
+        for ordinal in 0..256 {
+            let offset = 64 * (ordinal + 1);
+            let argument_type = if ordinal < 128 { scalar } else { qualified };
+            let parameter = make_state_parameter(&mut syntax, "value", offset + 8, argument_type);
+            let parameters = push_parameters(&mut syntax, &[parameter]);
+            let name = make_name_expression(&mut syntax, &["consume"]);
+            let value = make_name_expression(&mut syntax, &["value"]);
+            let call = make_call_with_arguments(
+                &mut syntax,
+                name,
+                make_identifier("consume", offset + 16),
+                &[value],
+            );
+            let statements = expression_body(&mut syntax, call);
+            let caller = push_machine(
+                &mut syntax,
+                total_machine(make_identifier(&format!("caller{ordinal}"), offset)),
+                parameters,
+                scalar,
+                statements,
+            );
+            calls.push((caller, name, value, call));
+        }
+        let mut bundle = SideTableBundle::new(&syntax, 512);
+        let domain_symbol = SymbolId::new(1).unwrap();
+        let callee_symbol = SymbolId::new(2).unwrap();
+        bundle.bind_items(&[(domain, domain_symbol), (callee, callee_symbol)]);
+        assert!(bundle.resolved.bind_constraint_domain(
+            &bundle.dense_index,
+            qualified,
+            0,
+            domain_symbol
+        ));
+        let parameter = bundle
+            .typed
+            .type_pool
+            .intern(TypeKind::GenericParam, 400, 0, 0);
+        bundle.bind_types(&[
+            (scalar, TypeId::U64),
+            (qualified, TypeId::U64),
+            (generic, parameter),
+        ]);
+        bundle.bind_expression_type(zero, TypeId::U64);
+        let spec_id = bundle
+            .prepared
+            .register_specialization(2, 1, false, &[TypeId::U64.raw()], 0, 1)
+            .unwrap();
+        for (slot, (caller, name, value, call)) in calls.into_iter().enumerate() {
+            let symbol = SymbolId::new(slot as u32 + 3).unwrap();
+            bundle.bind_item(caller, symbol);
+            bundle.bind_expression_symbol(name, callee_symbol);
+            bundle.bind_expression_types(&[(value, TypeId::U64), (call, TypeId::U64)]);
+            let base = bundle.dense_index.expression_slot(name).unwrap();
+            let call_slot = bundle.dense_index.expression_slot(call).unwrap();
+            let caller_spec = bundle
+                .prepared
+                .register_monomorphic_specialization(
+                    symbol.raw(),
+                    slot as u32 + 2,
+                    false,
+                    base,
+                    call_slot - base + 1,
+                )
+                .unwrap();
+            assert!(bundle.prepared.record_closed_call(
+                caller_spec,
+                call_slot - base,
+                PreparedCallTarget::Machine { spec_id }
+            ));
+        }
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| bundle.lower_compilation(&syntax, None, Default::default()))
+                .unwrap()
+                .elaboration
+                .module
+        };
+        let serial = run(1);
+        // The two qualifications must have caused a second concrete callee.
+        assert_eq!(serial.machines.len(), 258);
+        let encoded = terminal_codec::encode_module(&serial).unwrap();
+        for workers in [4, 16] {
+            let module = run(workers);
+            assert_eq!(encoded, terminal_codec::encode_module(&module).unwrap());
+            assert_eq!(serial, module);
+        }
+    }
+
+    #[test]
+    fn qualified_argument_hits_keep_first_seen_order_across_chunks() {
+        use semantic_vocabulary::{IntegerSign, IntegerType};
+        let target = MachineId::new(1).unwrap();
+        let origin = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let types = [64, 8, 32].map(|width| {
+            ValueType::plain(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, width).unwrap(),
+            ))
+        });
+        let mut bodies = arena::IdTable::default();
+        for slot in 0..263 {
+            let actual = types[if slot < 80 {
+                0
+            } else if slot < 250 {
+                1
+            } else {
+                2
+            }];
+            let argument = Expression::new(ExpressionKind::Zero, Some(actual), origin);
+            let expression = Expression::new(
+                ExpressionKind::Call {
+                    callee: CallTarget::Machine(target),
+                    required_contract: None,
+                    static_reach_binding: None,
+                    static_reach_arguments: Arc::from([]),
+                    forwarded_binders: Arc::from([]),
+                    proof_arguments: Arc::from([]),
+                    arguments: Arc::from([argument]),
+                    designated: None,
+                },
+                None,
+                origin,
+            );
+            bodies.push(Body {
+                assembly_target_requirement: Default::default(),
+                assembly_verbatim: false,
+                slots: Arc::from([]),
+                has_selected_call: false,
+                statements: Arc::from([Statement::Evaluate {
+                    expression,
+                    discards_result: true,
+                }]),
+            });
+        }
+        for workers in [1, 4, 16] {
+            let mut targets = [(target, vec![0], Vec::new())];
+            let callers = worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| observe_qualified_arguments(&bodies, &mut targets, workers));
+            assert_eq!(targets[0].2, types);
+            assert!(callers.iter().eq(bodies.iter().map(|(id, _)| id)));
+        }
+    }
+
+    #[test]
     fn overlapping_specialized_body_types_keep_plan_order() {
         use syntax_trees::item::TypeParameterKind;
         use typed_trees::side_table::TypeKind;
@@ -3092,7 +3279,7 @@ mod parallel_tests {
         let generic = make_named_type(&mut syntax, "T");
         let lengths = [3, 1, 2];
         let mut inputs = Vec::new();
-        for ordinal in 0..40 {
+        for ordinal in 0..260 {
             let mut machine = total_machine(make_identifier(
                 &format!("identity{ordinal}"),
                 ordinal * 64 + 1,
@@ -3126,7 +3313,7 @@ mod parallel_tests {
             let item = push_machine(&mut syntax, machine, parameters, generic, statements);
             inputs.push((item, elements, literal, value));
         }
-        let mut bundle = SideTableBundle::new(&syntax, 128);
+        let mut bundle = SideTableBundle::new(&syntax, 512);
         let pool = &mut bundle.typed.type_pool;
         let parameter = pool.intern(TypeKind::GenericParam, 80, 0, 0);
         let arrays = lengths.map(|length| {
@@ -3179,7 +3366,7 @@ mod parallel_tests {
         assert!(serial.types.structural_types.len() >= 6);
         for workers in [4, 16] {
             let output = run(workers);
-            assert_eq!(output.scratch_stats.read_only_completed, 40);
+            assert_eq!(output.scratch_stats.read_only_completed, 260);
             let module = output.elaboration.module;
             assert_eq!(serial.types, module.types);
             assert_eq!(serial, module);

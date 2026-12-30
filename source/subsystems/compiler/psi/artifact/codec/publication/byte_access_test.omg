@@ -2897,3 +2897,167 @@ public machine test_nominal_cleanup_header_and_decompose_tag140_twins(
     require_ok(|encoding|::encode_struct_op_move_ref_view(@buffers.input, @mutable buffers.artifact[..], @mutable writer, dec_op) != |error|::CODEC_OK);
     require_ok(writer.offset == 0u64);
 }
+
+public machine test_reference_and_nominal_sequence_type_interning_twins(
+    buffers: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ByteAccessTests::run
+    crashes? Trap
+{
+    |test_storage|::require_test_input(@buffers.input);
+    |test_storage|::require_test_scratch(@buffers.scratch);
+    |canon|::reset_publish_input(@mutable buffers.input);
+
+    // Base storage types: u64 scalar cell (id 1), [u64; 4] fixed array (id 2), i32 scalar cell (id 3).
+    let u64_cell: u64 = |canon|::scalar_storage_type(@mutable buffers.input, |scalar|::unsigned_type(64u16), false, 0u64);
+    let arr_u64: u64 = |canon|::scalar_storage_type(@mutable buffers.input, |scalar|::unsigned_type(64u16), true, 4u64);
+    let i32_cell: u64 = |canon|::scalar_storage_type(@mutable buffers.input, |scalar|::signed_type(32u16), false, 0u64);
+    require_ok(u64_cell == 1u64 && arr_u64 == 2u64 && i32_cell == 3u64 && buffers.input.structural_type_count == 3u64);
+
+    // Positive twins: repeated reference_type reuses the exact same id without duplicating rows or names.
+    let ref_arr_shared_1: u64 = |canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_SHARED_BORROW);
+    let count_after_ref_shared: u64 = buffers.input.structural_type_count;
+    let names_after_ref_shared: u64 = buffers.input.name_len;
+    let ref_arr_shared_2: u64 = |canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_SHARED_BORROW);
+    require_ok(ref_arr_shared_1 == 4u64 && ref_arr_shared_2 == ref_arr_shared_1);
+    require_ok(buffers.input.structural_type_count == count_after_ref_shared && buffers.input.name_len == names_after_ref_shared);
+
+    let ref_arr_mut_1: u64 = |canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_MUTABLE_BORROW);
+    let ref_arr_mut_2: u64 = |canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_MUTABLE_BORROW);
+    require_ok(ref_arr_mut_1 == 5u64 && ref_arr_mut_2 == ref_arr_mut_1 && ref_arr_mut_1 != ref_arr_shared_1);
+
+    let ref_arr_wo_1: u64 = |canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_WRITE_ONLY_BORROW);
+    let ref_arr_wo_2: u64 = |canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_WRITE_ONLY_BORROW);
+    require_ok(ref_arr_wo_1 == 6u64 && ref_arr_wo_2 == ref_arr_wo_1);
+
+    // Positive twin: interoperability between shared_scalar_reference_type and reference_type in both orders.
+    let ref_u64_helper: u64 = |canon|::shared_scalar_reference_type(@mutable buffers.input, u64_cell);
+    let ref_u64_via_ref: u64 = |canon|::reference_type(@mutable buffers.input, u64_cell, |access|::ACCESS_SHARED_BORROW);
+    require_ok(ref_u64_helper == 7u64 && ref_u64_via_ref == ref_u64_helper);
+
+    let ref_i32_via_ref: u64 = |canon|::reference_type(@mutable buffers.input, i32_cell, |access|::ACCESS_SHARED_BORROW);
+    let ref_i32_helper: u64 = |canon|::shared_scalar_reference_type(@mutable buffers.input, i32_cell);
+    require_ok(ref_i32_via_ref == 8u64 && ref_i32_helper == ref_i32_via_ref);
+
+    // Positive twins: repeated nominal_sequence_type reuses the exact same id across all 4 NominalSequence shapes.
+    let seq_slice_1: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::Slice);
+    let count_after_slice: u64 = buffers.input.structural_type_count;
+    let names_after_slice: u64 = buffers.input.name_len;
+    let seq_slice_2: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::Slice);
+    require_ok(seq_slice_1 == 9u64 && seq_slice_2 == seq_slice_1);
+    require_ok(buffers.input.structural_type_count == count_after_slice && buffers.input.name_len == names_after_slice);
+
+    let seq_shared_1: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::SharedView);
+    let seq_shared_2: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::SharedView);
+    require_ok(seq_shared_1 == 10u64 && seq_shared_2 == seq_shared_1);
+
+    let seq_mut_1: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::MutableView);
+    let seq_mut_2: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::MutableView);
+    require_ok(seq_mut_1 == 11u64 && seq_mut_2 == seq_mut_1);
+
+    let seq_arr2_1: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::Array { length: 2u64 });
+    let seq_arr2_2: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::Array { length: 2u64 });
+    let seq_arr3_1: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::Array { length: 3u64 });
+    let seq_arr3_2: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::Array { length: 3u64 });
+    require_ok(seq_arr2_1 == 12u64 && seq_arr2_2 == seq_arr2_1);
+    require_ok(seq_arr3_1 == 13u64 && seq_arr3_2 == seq_arr3_1);
+
+    let seq_scalar_shared_1: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, u64_cell, |canon|::NominalSequence::SharedView);
+    let seq_scalar_shared_2: u64 = |canon|::nominal_sequence_type(@mutable buffers.input, u64_cell, |canon|::NominalSequence::SharedView);
+    require_ok(seq_scalar_shared_1 == 14u64 && seq_scalar_shared_2 == seq_scalar_shared_1);
+    require_ok(buffers.input.structural_type_count == 14u64 && !buffers.input.exhausted);
+
+    // End-to-end Wave 0 walk_structural_types admission check: all interned reference & sequence rows publish cleanly.
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let fn_name: u64 = |canon|::push_name_bytes(@mutable buffers.input, "root::intern");
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        kind: |scalar|::BOOLEAN_CONSTANT,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::boolean_type() },
+        constant: 1u64,
+        ..
+    };
+    buffers.input.op_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    buffers.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: wave2_pkg_key(),
+        promises: wave2_promises(true, 0u8),
+        id: 1u64,
+        name_start: fn_name,
+        name_len: 12u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::boolean_type() },
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    require_ok(published.ok && published.written > 35u64);
+
+    // Fail-closed negative twins: target validation runs before lookup, and conflicting existing rows return 0 without duplicating.
+    let expected_count: u64 = buffers.input.structural_type_count;
+    require_ok(buffers.input.structural_types.length >= 14u64);
+
+    // 1. Corrupted primitive scalar target must fail closed even when an interned reference already exists.
+    let saved_u64_sub: u8 = buffers.input.structural_types[0].primitive_scalar.sub_tag;
+    buffers.input.structural_types[0].primitive_scalar.sub_tag = 255u8;
+    require_ok(|canon|::reference_type(@mutable buffers.input, u64_cell, |access|::ACCESS_SHARED_BORROW) == 0u64);
+    buffers.input.structural_types[0].primitive_scalar.sub_tag = saved_u64_sub;
+    require_ok(buffers.input.structural_type_count == expected_count);
+
+    // 2. Corrupted target row.id must fail closed for both reference_type and nominal_sequence_type.
+    buffers.input.structural_types[1].id = 999u64;
+    require_ok(|canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_SHARED_BORROW) == 0u64);
+    require_ok(|canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::SharedView) == 0u64);
+    buffers.input.structural_types[1].id = arr_u64;
+    require_ok(buffers.input.structural_type_count == expected_count);
+
+    // 3. Corrupted existing TAG_REFERENCE metadata must fail closed (EXISTING_CONFLICT -> 0, no duplicate).
+    buffers.input.structural_types[3].owns_linear_claim = true;
+    require_ok(|canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_SHARED_BORROW) == 0u64);
+    buffers.input.structural_types[3].owns_linear_claim = false;
+
+    buffers.input.structural_types[3].multiplicity = |access|::MULTIPLICITY_UNRESTRICTED;
+    require_ok(|canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_SHARED_BORROW) == 0u64);
+    buffers.input.structural_types[3].multiplicity = |access|::MULTIPLICITY_AFFINE;
+
+    buffers.input.structural_types[3].has_type_coordinate = false;
+    require_ok(|canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_SHARED_BORROW) == 0u64);
+    buffers.input.structural_types[3].has_type_coordinate = true;
+
+    buffers.input.structural_types[3].descriptor_cleanup = false;
+    require_ok(|canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_SHARED_BORROW) == 0u64);
+    buffers.input.structural_types[3].descriptor_cleanup = true;
+    require_ok(buffers.input.structural_type_count == expected_count);
+
+    // 4. Corrupted existing nominal_sequence_type metadata must fail closed (EXISTING_CONFLICT -> 0, no duplicate).
+    buffers.input.structural_types[9].owns_linear_claim = true;
+    require_ok(|canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::SharedView) == 0u64);
+    buffers.input.structural_types[9].owns_linear_claim = false;
+
+    buffers.input.structural_types[9].multiplicity = |access|::MULTIPLICITY_AFFINE;
+    require_ok(|canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::SharedView) == 0u64);
+    buffers.input.structural_types[9].multiplicity = |access|::MULTIPLICITY_UNRESTRICTED;
+
+    buffers.input.structural_types[11].no_code_affine_cleanup = false;
+    require_ok(|canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::Array { length: 2u64 }) == 0u64);
+    buffers.input.structural_types[11].no_code_affine_cleanup = true;
+    require_ok(buffers.input.structural_type_count == expected_count);
+
+    // Confirm valid lookup still succeeds after restoring every field.
+    require_ok(|canon|::reference_type(@mutable buffers.input, arr_u64, |access|::ACCESS_SHARED_BORROW) == ref_arr_shared_1);
+    require_ok(|canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::SharedView) == seq_shared_1);
+    require_ok(|canon|::nominal_sequence_type(@mutable buffers.input, arr_u64, |canon|::NominalSequence::Array { length: 2u64 }) == seq_arr2_1);
+    require_ok(buffers.input.structural_type_count == expected_count);
+}

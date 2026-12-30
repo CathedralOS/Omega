@@ -303,7 +303,7 @@ impl<'source> Known<'source> {
         inactive_implications: &[bool],
     ) -> TransportInputs {
         if self.equations.is_empty() {
-            return TransportInputs::default();
+            return std::mem::take(&mut self.transport);
         }
         let conjuncts = &mut scratch.conjuncts;
         let queued = &mut scratch.queued;
@@ -330,7 +330,7 @@ impl<'source> Known<'source> {
             pending.push_back(index);
         }
         if pending.is_empty() {
-            return TransportInputs::default();
+            return std::mem::take(&mut self.transport);
         }
         const EMPTY_USER_NODE: u32 = u32::MAX;
         let mut user_heads = defined.like(EMPTY_USER_NODE);
@@ -376,7 +376,8 @@ impl<'source> Known<'source> {
         });
         let fast_eq_map = &scratch.fast_eq_map;
         let fast_child_equations = &mut scratch.fast_child_equations;
-        let mut transport = TransportInputs::new(self.equations.len());
+        let mut transport = std::mem::take(&mut self.transport);
+        transport.used.resize(self.equations.len(), false);
         let undefined_ids = &mut scratch.undefined_ids;
         undefined_ids.clear();
         while let Some(index) = pending.pop_front() {

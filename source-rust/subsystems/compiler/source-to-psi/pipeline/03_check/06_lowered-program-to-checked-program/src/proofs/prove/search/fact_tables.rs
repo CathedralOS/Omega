@@ -1567,7 +1567,11 @@ impl ImplicationConclusions {
 #[derive(Default)]
 pub(in crate::proofs::prove) struct ExactFacts<S = CandidateHash> {
     pub(in crate::proofs::prove) hash_builder: S,
-    pub(in crate::proofs::prove) positions: Vec<(ExactKey, usize)>, // Sorted by `(ExactKey, fact_ordinal)` so collisions preserve earliest ordinal.
+    pub(in crate::proofs::prove) positions: Vec<(u32, ExactKey, usize)>,
+    next: Vec<usize>,
+    epoch: u32,
+    #[cfg(test)]
+    pub(in crate::proofs::prove) broad_count: usize,
     tail: Vec<(ExactKey, usize)>, // Small unsorted branch-local suffix in increasing fact ordinal order (avoids cloning/merging `positions` on child splits).
     first_falsehood: Option<usize>, // Earliest `Proposition::Falsehood` fact ordinal, if any.
 }
@@ -1579,8 +1583,11 @@ impl ExactFacts {
     }
 
     pub(in crate::proofs::prove) fn clear(&mut self) {
-        self.positions.clear();
+        self.next.clear();
         self.tail.clear();
+        if self.tail.capacity() > 8192 {
+            self.tail = Vec::new();
+        }
         self.first_falsehood = None;
     }
 
@@ -1625,6 +1632,9 @@ impl<S: BuildHasher> ExactFacts<S> {
         let mut index = Self {
             hash_builder,
             positions: Vec::new(),
+            next: Vec::new(),
+            epoch: 0,
+            broad_count: 0,
             tail: Vec::new(),
             first_falsehood: None,
         };
@@ -1633,21 +1643,63 @@ impl<S: BuildHasher> ExactFacts<S> {
     }
 
     pub(in crate::proofs::prove) fn prepare(&mut self, facts: &[Fact]) {
-        debug_assert!(
-            self.positions.is_empty() && self.tail.is_empty() && self.first_falsehood.is_none()
-        );
-        self.positions.reserve(facts.len());
-        for (ordinal, fact) in facts.iter().enumerate() {
-            if matches!(fact.proposition(), Proposition::Falsehood)
-                && self.first_falsehood.is_none()
-            {
+        debug_assert!(self.tail.is_empty() && self.first_falsehood.is_none());
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.positions.clear();
+            self.epoch = 1;
+        }
+        #[cfg(test)]
+        {
+            self.broad_count = 0;
+        }
+        let size = (facts.len() * 2).next_power_of_two();
+        if self.positions.len() < size {
+            self.positions.resize(size, (0, ExactKey::Hashed(0), 0));
+        }
+        self.next.resize(facts.len(), usize::MAX);
+        // Prepend in reverse so equal keys retain ascending premise order.
+        for (ordinal, fact) in facts.iter().enumerate().rev() {
+            if matches!(fact.proposition(), Proposition::Falsehood) {
                 self.first_falsehood = Some(ordinal);
             }
-            self.positions.push((self.key(fact.proposition()), ordinal));
+            let key = self.key(fact.proposition());
+            #[cfg(test)]
+            {
+                self.broad_count += usize::from(key.is_fallback());
+            }
+            let slot = self.slot(key);
+            if self.positions[slot].0 == self.epoch {
+                self.next[ordinal] = self.positions[slot].2;
+            }
+            self.positions[slot] = (self.epoch, key, ordinal);
         }
-        if !self.positions.is_sorted() {
-            self.positions.sort_unstable();
+    }
+
+    fn slot(&self, key: ExactKey) -> usize {
+        let hash = match key {
+            ExactKey::Hashed(hash) => hash,
+            ExactKey::Fallback(tag, head) => head.wrapping_mul(0x9e3779b97f4a7c15) ^ u64::from(tag),
+        };
+        let mask = self.positions.len() - 1;
+        let mut slot = (hash ^ (hash >> 32)) as usize & mask;
+        while self.positions[slot].0 == self.epoch && self.positions[slot].1 != key {
+            slot = (slot + 1) & mask;
         }
+        slot
+    }
+
+    fn candidates(&self, key: ExactKey) -> impl Iterator<Item = usize> + '_ {
+        let first = if self.next.is_empty() {
+            None
+        } else {
+            let (epoch, _, ordinal) = self.positions[self.slot(key)];
+            (epoch == self.epoch).then_some(ordinal)
+        };
+        std::iter::successors(first, |&ordinal| {
+            let next = self.next[ordinal];
+            (next != usize::MAX).then_some(next)
+        })
     }
 
     pub(in crate::proofs::prove) const fn falsehood_fact(&self) -> Option<usize> {
@@ -1656,11 +1708,7 @@ impl<S: BuildHasher> ExactFacts<S> {
 
     pub(in crate::proofs::prove) fn has_disjunction_of_len(&self, arity: usize) -> bool {
         let key = ExactKey::Fallback(9, arity as u64);
-        let start = self.positions.partition_point(|&(stored, _)| stored < key);
-        self.positions
-            .get(start)
-            .is_some_and(|&(stored, _)| stored == key)
-            || self.tail.iter().any(|&(stored, _)| stored == key)
+        self.candidates(key).next().is_some() || self.tail.iter().any(|&(stored, _)| stored == key)
     }
 
     pub(in crate::proofs::prove) fn key(&self, proposition: &Proposition) -> ExactKey {
@@ -1714,18 +1762,16 @@ impl<S: BuildHasher> ExactFacts<S> {
         matches_goal: impl Fn(&Proposition) -> bool,
         activity: &mut ProofSearchActivity,
     ) -> Option<usize> {
-        let start = self.positions.partition_point(|(stored, _)| *stored < key);
         #[cfg(test)]
         let mut comparisons = 0usize;
-        let found = self.positions[start..]
-            .iter()
-            .take_while(|(stored, _)| *stored == key)
-            .find_map(|&(_, ordinal)| {
+        let found = self
+            .candidates(key)
+            .find(|&ordinal| {
                 #[cfg(test)]
                 {
                     comparisons = comparisons.saturating_add(1);
                 }
-                matches_goal(facts[ordinal].proposition()).then_some(ordinal)
+                matches_goal(facts[ordinal].proposition())
             })
             .or_else(|| {
                 self.tail.iter().find_map(|&(stored, ordinal)| {
@@ -1818,11 +1864,8 @@ impl<S: BuildHasher> ExactFacts<S> {
         target: &Proposition,
     ) -> bool {
         let key = self.key(target);
-        let start = self.positions.partition_point(|(stored, _)| *stored < key);
-        self.positions[start..]
-            .iter()
-            .take_while(|(stored, _)| *stored == key)
-            .any(|&(_, ordinal)| facts[ordinal].proposition() == target)
+        self.candidates(key)
+            .any(|ordinal| facts[ordinal].proposition() == target)
             || self
                 .tail
                 .iter()
@@ -1837,11 +1880,7 @@ impl<S: BuildHasher> ExactFacts<S> {
             10,
             ImplicationConclusions::predicate_key(&self.hash_builder, target),
         );
-        let start = self.positions.partition_point(|(stored, _)| *stored < key);
-        self.positions[start..]
-            .iter()
-            .take_while(move |(stored, _)| *stored == key)
-            .map(|&(_, ordinal)| ordinal)
+        self.candidates(key)
     }
 
     pub(in crate::proofs::prove) fn has_implication_premise(
@@ -1965,23 +2004,35 @@ impl ValueFactCsr {
         (overflow_keys, overflow_offsets, overflow_facts)
     }
 
+    #[cfg(test)]
     fn from_member_pairs(
         member_count: usize,
         pairs: &[(usize, usize)],
         overflow_pairs: Vec<(ValueId, usize)>,
     ) -> Self {
+        Self::default().pack(member_count, pairs, overflow_pairs)
+    }
+
+    fn pack(
+        self,
+        member_count: usize,
+        pairs: &[(usize, usize)],
+        overflow_pairs: Vec<(ValueId, usize)>,
+    ) -> Self {
+        let mut offsets = self.offsets;
+        let mut facts = self.facts;
         let (overflow_keys, overflow_offsets, overflow_facts) =
             Self::pack_overflow_pairs(overflow_pairs);
         if pairs.is_empty() {
             return Self {
-                offsets: Vec::new(),
-                facts: Vec::new(),
+                offsets,
+                facts,
                 overflow_keys,
                 overflow_offsets,
                 overflow_facts,
             };
         }
-        let mut offsets = vec![0u32; member_count + 1];
+        offsets.resize(member_count + 1, 0);
         for &(slot, _) in pairs {
             offsets[slot + 1] += 1;
         }
@@ -1989,7 +2040,7 @@ impl ValueFactCsr {
             offsets[slot + 1] += offsets[slot];
         }
         let total = offsets[member_count] as usize;
-        let mut facts = vec![0usize; total];
+        facts.resize(total, 0);
         for &(slot, fact_index) in pairs {
             let write_pos = offsets[slot] as usize;
             facts[write_pos] = fact_index;
@@ -2073,7 +2124,11 @@ pub(in crate::proofs::prove) fn is_integer_relation_proposition(proposition: &Pr
 /// Bound construction needs a fact naming the queried value. Keep its original
 /// ordinal so both passes retain their first proof when endpoints tie. Other
 /// searches, including contradiction, still read the complete fact context.
+#[derive(Default)]
 pub(in crate::proofs::prove) struct BoundFacts {
+    filed_values: Option<arena::EpochMarks>,
+    member_pairs: Vec<(usize, usize)>,
+    disjunction_pairs: Vec<(usize, usize)>,
     pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool, // Gates `premise_order` on bare value-to-value goals.
     has_scalar_order: bool, // True if any `LessOrEqual` or `LessThan` fact exists.
     has_integer_relation: bool, // True if any computational or mathematical integer relation exists.
@@ -2126,31 +2181,91 @@ pub(in crate::proofs::prove) struct BoundFactCursor {
 }
 
 impl BoundFacts {
+    #[cfg(test)]
     pub(in crate::proofs::prove) fn new(
         facts: &[Fact],
         declarations: &ValueRows<Option<usize>>,
     ) -> Self {
+        *Self::prepare(Box::default(), facts, declarations)
+    }
+
+    pub(in crate::proofs::prove) fn clear(&mut self) {
+        fn reset<T>(column: &mut Vec<T>) {
+            if column.capacity() > 8192 {
+                *column = Vec::new();
+            } else {
+                column.clear();
+            }
+        }
+        if self
+            .filed_values
+            .as_ref()
+            .is_some_and(|marks| marks.len() > 8192)
+        {
+            self.filed_values = None;
+        }
+        reset(&mut self.math_le_facts);
+        reset(&mut self.all_disjunctions);
+        reset(&mut self.exact_cast_definitions);
+        reset(&mut self.ieee_float_facts);
+        reset(&mut self.math_equalities);
+        reset(&mut self.non_axiom_facts);
+        reset(&mut self.fallback);
+        reset(&mut self.tail_by_value);
+        reset(&mut self.tail_disjunctions_by_value);
+        reset(&mut self.member_pairs);
+        reset(&mut self.disjunction_pairs);
+        reset(&mut self.by_value.facts);
+        reset(&mut self.by_value.offsets);
+        reset(&mut self.disjunctions_by_value.facts);
+        reset(&mut self.disjunctions_by_value.offsets);
+
+        for column in self
+            .math_composed_orders
+            .iter_mut()
+            .chain(&mut self.expression_orders)
+        {
+            reset(column);
+        }
+        for csr in [&mut self.by_value, &mut self.disjunctions_by_value] {
+            csr.overflow_keys = Vec::new();
+            csr.overflow_facts = Vec::new();
+            csr.overflow_offsets = Vec::new();
+        }
+        self.family = Default::default();
+        self.float_fact_masks = Default::default();
+    }
+
+    pub(in crate::proofs::prove) fn prepare(
+        mut storage: Box<Self>,
+        facts: &[Fact],
+        declarations: &ValueRows<Option<usize>>,
+    ) -> Box<Self> {
         let family = declarations.family().clone();
         let member_count = family.len();
         let mut has_mixed_or_shifted_order = false;
         let mut has_scalar_order = false;
         let mut has_integer_relation = false;
-        let mut math_le_facts: Vec<usize> = Vec::new();
-        let mut math_composed_orders: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
-        let mut by_value_pairs: Vec<(usize, usize)> = Vec::new();
+        let mut math_le_facts = std::mem::take(&mut storage.math_le_facts);
+        let mut math_composed_orders = std::mem::take(&mut storage.math_composed_orders);
+        let mut by_value_pairs = std::mem::take(&mut storage.member_pairs);
         let mut by_value_overflow: Vec<(ValueId, usize)> = Vec::new();
-        let mut disjunction_pairs: Vec<(usize, usize)> = Vec::new();
+        let mut disjunction_pairs = std::mem::take(&mut storage.disjunction_pairs);
         let mut disjunction_overflow: Vec<(ValueId, usize)> = Vec::new();
-        let mut all_disjunctions: Vec<usize> = Vec::new();
-        let mut expression_orders = [Vec::new(), Vec::new()];
-        let mut exact_cast_definitions: Vec<usize> = Vec::new();
-        let mut ieee_float_facts: Vec<usize> = Vec::new();
+        let mut all_disjunctions = std::mem::take(&mut storage.all_disjunctions);
+        let mut expression_orders = std::mem::take(&mut storage.expression_orders);
+        let mut exact_cast_definitions = std::mem::take(&mut storage.exact_cast_definitions);
+        let mut ieee_float_facts = std::mem::take(&mut storage.ieee_float_facts);
         let mut float_accumulators: Vec<terminal_semantics::FloatFactAccumulator> = Vec::new();
-        let mut math_equalities: Vec<usize> = Vec::new();
-        let mut non_axiom_facts: Vec<usize> = Vec::new();
-        let mut fallback = Vec::new();
+        let mut math_equalities = std::mem::take(&mut storage.math_equalities);
+        let mut non_axiom_facts = std::mem::take(&mut storage.non_axiom_facts);
+        let mut fallback = std::mem::take(&mut storage.fallback);
         // Values the current fact has already been filed under.
-        let mut filed_values = arena::EpochMarks::new(member_count);
+        let mut filed_values = storage
+            .filed_values
+            .take()
+            .unwrap_or_else(|| arena::EpochMarks::new(member_count));
+        filed_values.clear_and_resize(member_count);
 
         for (index, fact) in facts.iter().enumerate() {
             if fact.axiom.is_none() {
@@ -2385,25 +2500,25 @@ impl BoundFacts {
                     .collect::<Vec<_>>(),
             )
         };
-        Self {
+        *storage = Self {
             has_mixed_or_shifted_order,
             has_scalar_order,
             has_integer_relation,
             math_le_facts,
             math_composed_orders,
-            by_value: ValueFactCsr::from_member_pairs(
+            by_value: std::mem::take(&mut storage.by_value).pack(
                 member_count,
                 &by_value_pairs,
                 by_value_overflow,
             ),
-            tail_by_value: Vec::new(),
-            disjunctions_by_value: ValueFactCsr::from_member_pairs(
+            tail_by_value: std::mem::take(&mut storage.tail_by_value),
+            disjunctions_by_value: std::mem::take(&mut storage.disjunctions_by_value).pack(
                 member_count,
                 &disjunction_pairs,
                 disjunction_overflow,
             ),
 
-            tail_disjunctions_by_value: Vec::new(),
+            tail_disjunctions_by_value: std::mem::take(&mut storage.tail_disjunctions_by_value),
             all_disjunctions,
             expression_orders,
             exact_cast_definitions,
@@ -2413,7 +2528,11 @@ impl BoundFacts {
             non_axiom_facts,
             family,
             fallback,
-        }
+            filed_values: Some(filed_values),
+            member_pairs: by_value_pairs,
+            disjunction_pairs,
+        };
+        storage
     }
 
     /// Incrementally index newly appended `fast_branch` facts at `facts[start..]`
@@ -3120,6 +3239,7 @@ pub(crate) struct WorkerBuffers {
     pub(in crate::proofs::prove) spare_bounds: Option<Box<crate::prove::BoundTable>>,
     pub(crate) knowledge: Option<crate::KnowledgeIndex>,
     pub(crate) known: crate::known::KnownScratch,
+    pub(in crate::proofs::prove) spare_bound_facts: Option<Box<BoundFacts>>,
     pub(crate) prover_pool: Vec<crate::prove::ProverScratchPool>,
     pub(crate) batch_verify: crate::discharge::verification::BatchVerifyScratch,
 }

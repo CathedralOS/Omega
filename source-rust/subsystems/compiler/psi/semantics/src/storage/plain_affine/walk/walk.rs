@@ -88,13 +88,79 @@ pub(super) fn walk(
     reference_candidates: Option<&crate::reference_ends::Candidates>,
     claim_mode: Option<claims::Mode>,
 ) -> Result<Walked, Error> {
+    walk_with_publication(
+        machine,
+        types,
+        bound_output,
+        walks,
+        reference_candidates,
+        claim_mode,
+        false,
+    )
+}
+
+pub(super) fn walk_with_publication(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    bound_output: bool,
+    walks: Option<&MachineAffine<'_>>,
+    reference_candidates: Option<&crate::reference_ends::Candidates>,
+    claim_mode: Option<claims::Mode>,
+    warm_write_frame: bool,
+) -> Result<Walked, Error> {
     use semantic_vocabulary::StructuralPlaceKind;
     let module = walks.map(|walks| walks.module);
+    // Early exits can also reuse a closure prepared by a previous walk.
+    let finish =
+        |walked: Walked,
+         references: Option<&mut crate::descriptor_results::DescriptorAnalysis<'_>>| {
+            if warm_write_frame && let Some(walks) = walks {
+                let plan = &walked.plan;
+                let has_invoking_cleanup = plan.cleanup.iter().any(|(_, actions)| {
+                    actions
+                        .iter()
+                        .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)))
+                });
+                if let Some(summary) = walks.tile_summary()
+                    && !summary.has_boundary()
+                    && !summary.has_dynamic_call()
+                    && plan.unavailable.is_empty()
+                    && !has_invoking_cleanup
+                    && plan.borrowed_header_ends.is_empty()
+                    && let Some(Ok(rows)) = walks.graph.get()
+                    && let Some(analyses) = walks.analyses
+                    && rows.view().machine_ids().all(|id| {
+                        analyses
+                            .machine_slots()
+                            .slot(id)
+                            .and_then(|slot| analyses.tile_summary(slot))
+                            .is_some_and(|row| {
+                                !row.has_boundary()
+                                    && !row.has_dynamic_call()
+                                    && !row.unresolved_call
+                            })
+                    })
+                {
+                    // Only successfully published summaries can be reused. Failed
+                    // queries remain for write-frame publication to diagnose.
+                    let _ = match references {
+                        Some(references) => references.precise_write_frame(machine.id),
+                        None => walks
+                            .references(rows.view())
+                            .precise_write_frame(machine.id),
+                    };
+                }
+            }
+            Ok(walked)
+        };
     if machine.blocks.is_empty() && claim_mode.is_none() {
-        return Ok(Walked {
-            plan: Plan::default(),
-            stops_without_claims: true,
-        });
+        return finish(
+            Walked {
+                plan: Plan::default(),
+                stops_without_claims: true,
+            },
+            None,
+        );
     }
     let built_index;
     let type_index = match walks {
@@ -139,13 +205,16 @@ pub(super) fn walk(
                 flow.finish(machine)
             })
             .transpose()?;
-        return Ok(Walked {
-            plan: Plan {
-                claims,
-                ..Plan::default()
+        return finish(
+            Walked {
+                plan: Plan {
+                    claims,
+                    ..Plan::default()
+                },
+                stops_without_claims: true,
             },
-            stops_without_claims: true,
-        });
+            None,
+        );
     }
     match walks {
         Some(walks) => walks.type_permissions()?,
@@ -686,13 +755,16 @@ pub(super) fn walk(
     // Copyable types still enter the walk when destructive field moves exist.
     let stops_without_claims = roots.iter().all(Option::is_none) && !has_borrowed_windows;
     if stops_without_claims && claim_mode.is_none() {
-        return Ok(Walked {
-            plan: Plan {
-                copyable_owned_roots,
-                ..Plan::default()
+        return finish(
+            Walked {
+                plan: Plan {
+                    copyable_owned_roots,
+                    ..Plan::default()
+                },
+                stops_without_claims,
             },
-            stops_without_claims,
-        });
+            None,
+        );
     }
     let mut affine_roots = IdSet::new();
     let mut scheduled_roots = IdSet::new();
@@ -1285,10 +1357,13 @@ pub(super) fn walk(
         .claim_flow
         .map(|flow| flow.finish(machine))
         .transpose()?;
-    Ok(Walked {
-        plan: analysis.plan,
-        stops_without_claims,
-    })
+    finish(
+        Walked {
+            plan: analysis.plan,
+            stops_without_claims,
+        },
+        analysis.references.as_mut(),
+    )
 }
 
 /// Checks that a successor edge only narrows (never widens) source access and ownership.

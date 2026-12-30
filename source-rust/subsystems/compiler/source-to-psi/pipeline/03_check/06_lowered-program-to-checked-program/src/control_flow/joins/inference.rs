@@ -99,6 +99,272 @@ pub(super) fn prepare<'a, 'proof>(
     )
 }
 
+// Keep the operand match exhaustive alongside OperationKind::map_scalar_uses.
+fn visit_scalar_uses(kind: &terminal_psi::OperationKind, visit: &mut impl FnMut(ValueId)) {
+    use terminal_psi::{ElementViewRegion, OperationKind as Kind, StructuralStorageUse};
+    kind.visit_storage_uses_with_arguments(
+        |_| true,
+        |storage, _| {
+            let path = match storage {
+                StructuralStorageUse::Projection(projection) => projection.path,
+                StructuralStorageUse::Element { descriptor, .. } => descriptor.path,
+                StructuralStorageUse::Place(_)
+                | StructuralStorageUse::Canonical { .. }
+                | StructuralStorageUse::ObservedField { .. }
+                | StructuralStorageUse::Type(_) => return,
+            };
+            for segment in path {
+                if let Some((index, _)) = segment.runtime_index() {
+                    visit(index);
+                }
+            }
+        },
+    );
+    match kind {
+        Kind::EstablishNativeCodeLayout { .. }
+        | Kind::MachineAddress { .. }
+        | Kind::ReleaseActivationClaim { .. }
+        | Kind::MergeActivationClaim { .. }
+        | Kind::PackedIntegerUnary { .. }
+        | Kind::PackedIntegerBinary { .. }
+        | Kind::PackedIntegerTernary { .. }
+        | Kind::PackedFloatUnary { .. }
+        | Kind::PackedFloatBinary { .. }
+        | Kind::PackedFloatTernary { .. } => {}
+        Kind::EstablishActivationClaim { committed, .. }
+        | Kind::SplitActivationClaim {
+            committed_at: committed,
+            ..
+        } => visit(*committed),
+        Kind::BorrowAt {
+            address,
+            element_count,
+        } => {
+            visit(*address);
+            if let Some(count) = element_count {
+                visit(*count);
+            }
+        }
+        Kind::EstablishReference {
+            storage: Some(storage),
+            ..
+        } => {
+            visit(storage.byte_offset);
+            if let Some((end, _)) = &storage.window_end {
+                visit(*end);
+            }
+        }
+        Kind::EstablishReference { storage: None, .. }
+        | Kind::UpgradeMutability { .. }
+        | Kind::EstablishAccessReference { .. }
+        | Kind::StorageAddress { .. }
+        | Kind::StorageAlignment { .. }
+        | Kind::FixedArrayLength { .. }
+        | Kind::GlobalDescriptorTable { .. }
+        | Kind::FxState { .. } => {}
+        Kind::EstablishByteSequenceConcatenation { left, right, .. } => {
+            visit(left.length());
+            visit(right.length());
+        }
+        Kind::EstablishScalarArray { elements } => {
+            for element in elements {
+                visit(*element);
+            }
+        }
+        Kind::EstablishScalarCase { fields, .. } => {
+            for field in fields {
+                visit(field.value);
+            }
+        }
+        Kind::EstablishStructuralCase { fields, .. } | Kind::EstablishRecord { fields } => {
+            for field in fields {
+                if let terminal_psi::RecordFieldValue::Scalar { value, .. }
+                | terminal_psi::RecordFieldValue::PendingScalar { value } = &field.value
+                {
+                    visit(*value);
+                }
+            }
+        }
+        Kind::EstablishPrimitiveLocal { value, .. }
+        | Kind::WriteOnlyPrimitiveStore { value, .. }
+        | Kind::StructuralScalarFieldStore { value, .. }
+        | Kind::BooleanNot { operand: value }
+        | Kind::IntegerBitwiseNot { operand: value }
+        | Kind::IntegerBitOp { operand: value, .. }
+        | Kind::IntegerWiden { operand: value }
+        | Kind::IntegerExactCast { operand: value, .. }
+        | Kind::ScalarRepresentationView { operand: value, .. } => visit(*value),
+        Kind::StructuralByteSequenceFieldStore { length, .. }
+        | Kind::ByteSequenceStore { length, .. } => {
+            visit(*length);
+        }
+        Kind::StructuralByteSequenceFieldByteStore {
+            index,
+            value,
+            length,
+            ..
+        }
+        | Kind::ByteSequenceWrite {
+            index,
+            value,
+            length,
+            ..
+        } => {
+            visit(*index);
+            visit(*value);
+            visit(*length);
+        }
+        Kind::ByteSequenceRead { index, length, .. } => {
+            visit(*index);
+            visit(*length);
+        }
+        Kind::StructuralByteSequenceFieldRead { index, length, .. } => {
+            visit(*index);
+            visit(*length);
+        }
+        Kind::ByteSequencePredicate { operand, .. } => visit(operand.length()),
+        Kind::ByteSequenceEqual { left, right } => {
+            visit(left.length());
+            visit(right.length());
+        }
+        Kind::EstablishElementView { region, .. }
+        | Kind::EstablishMutableElementView { region, .. } => {
+            if let ElementViewRegion::RepresentationBytes { start, end, .. } = region {
+                visit(*start);
+                visit(*end);
+            } else if let ElementViewRegion::WholeRepresentation { source_length, .. } = region {
+                visit(*source_length);
+            }
+        }
+        Kind::ByteSequenceSubslice {
+            start, end, length, ..
+        }
+        | Kind::ElementViewSubslice {
+            start, end, length, ..
+        } => {
+            visit(*start);
+            visit(*end);
+            visit(*length);
+        }
+        Kind::ElementViewRead { index, length, .. } => {
+            visit(*index);
+            visit(*length);
+        }
+        Kind::ElementViewFixedArray { length, .. } => visit(*length),
+        Kind::ElementViewWrite {
+            index,
+            value,
+            length,
+            ..
+        } => {
+            visit(*index);
+            visit(*value);
+            visit(*length);
+        }
+        Kind::BooleanEqual { left, right }
+        | Kind::IeeeFloatCompare { left, right, .. }
+        | Kind::IntegerEqual { left, right }
+        | Kind::IntegerLessThan { left, right }
+        | Kind::IntegerLessOrEqual { left, right }
+        | Kind::IntegerBitwiseAnd { left, right }
+        | Kind::IntegerBitwiseOr { left, right }
+        | Kind::IntegerBitwiseXor { left, right }
+        | Kind::WrappingIntegerAdd { left, right }
+        | Kind::SaturatingIntegerAdd { left, right }
+        | Kind::WrappingIntegerSubtract { left, right }
+        | Kind::SaturatingIntegerSubtract { left, right }
+        | Kind::WrappingIntegerMultiply { left, right }
+        | Kind::SaturatingIntegerMultiply { left, right }
+        | Kind::ExactIntegerAdd { left, right, .. }
+        | Kind::ExactIntegerSubtract { left, right, .. }
+        | Kind::ExactIntegerMultiply { left, right, .. }
+        | Kind::ExactIntegerDivide { left, right, .. }
+        | Kind::ExactIntegerRemainder { left, right, .. }
+        | Kind::WrappingIntegerDivide { left, right, .. }
+        | Kind::WrappingIntegerRemainder { left, right, .. }
+        | Kind::SaturatingIntegerDivide { left, right, .. }
+        | Kind::SaturatingIntegerRemainder { left, right, .. } => {
+            visit(*left);
+            visit(*right);
+        }
+        Kind::WrappingIntegerShiftLeft { value, count }
+        | Kind::WrappingIntegerShiftRight { value, count }
+        | Kind::ExactIntegerShiftLeft { value, count, .. }
+        | Kind::ExactIntegerShiftRight { value, count, .. } => {
+            visit(*value);
+            visit(*count);
+        }
+        Kind::TrappingInteger { operation } => operation.operands().for_each(visit),
+        Kind::FloatResultPolicy { policy } => policy.operands().for_each(visit),
+        Kind::AtomicAccess { event, .. } => {
+            let mut event = *event;
+            event.map_operands(&mut |value| {
+                visit(value);
+                value
+            });
+        }
+        Kind::ActivateTaskRegister { selector, .. }
+        | Kind::ReloadSegmentDescriptors { selector, .. } => visit(*selector),
+        Kind::ReadTaskRegister { .. } | Kind::ReadSegmentSelector { .. } => {}
+        Kind::RegisterAccess { event, .. } => event.inputs().copied().for_each(visit),
+        Kind::NearestIeeeFloatFusedMultiplyAdd {
+            left,
+            right,
+            addend,
+        } => {
+            visit(*left);
+            visit(*right);
+            visit(*addend);
+        }
+        Kind::Call { arguments, .. }
+        | Kind::CallUnit { arguments, .. }
+        | Kind::CallStructuralScalar { arguments, .. }
+        | Kind::CallStructuralWithScalarArguments { arguments, .. }
+        | Kind::BoundaryCall { arguments, .. } => {
+            for argument in arguments {
+                visit(*argument);
+            }
+        }
+        Kind::CallMachine {
+            callee, arguments, ..
+        } => {
+            visit(*callee);
+            for argument in arguments {
+                visit(*argument);
+            }
+        }
+        Kind::SelectMachine { .. }
+        | Kind::ReleaseReference { .. }
+        | Kind::PrimitiveScalarRead { .. }
+        | Kind::MoveStructuralField { .. }
+        | Kind::MoveStructuralValue { .. }
+        | Kind::DecomposeStructuralValue { .. }
+        | Kind::TransformContent { .. }
+        | Kind::StoreStructuralField { .. }
+        | Kind::StructuralCaseMembership { .. }
+        | Kind::StructuralLeafCopy { .. }
+        | Kind::StructuralCaseLeafCopy { .. }
+        | Kind::EstablishByteSequenceLiteral { .. }
+        | Kind::ByteSequenceLength { .. }
+        | Kind::ElementViewLength { .. }
+        | Kind::StructuralByteSequenceFieldLength { .. }
+        | Kind::StructuralByteViewFieldStore { .. }
+        | Kind::EstablishTrivialAffineLocal { .. }
+        | Kind::CallStructural { .. }
+        | Kind::PortWrite { .. }
+        | Kind::AtomicFence { .. }
+        | Kind::IntegerConstant { .. }
+        | Kind::ReadScalarApplication { .. }
+        | Kind::BooleanConstant { .. }
+        | Kind::CpuSupports { .. }
+        | Kind::IeeeFloatConstant { .. }
+        | Kind::EstablishStructuralArray { .. }
+        | Kind::EstablishZeroedStructural { .. }
+        | Kind::EstablishStructuralLocal { .. }
+        | Kind::ScalarStructuralField { .. } => {}
+    }
+}
+
 // Mark even intermediate uses, including values forwarded to other joins.
 // Rank and erased obligations can consume values outside the runtime operand
 // list, so leave speculation enabled when their demand is not explicit.
@@ -139,10 +405,7 @@ fn bound_consumers(
             block.terminator.visit_scalar_uses(&mut mark);
         }
         for operation in &block.operations {
-            operation.kind.clone().map_scalar_uses(&mut |value| {
-                mark(value);
-                value
-            });
+            visit_scalar_uses(&operation.kind, &mut mark);
         }
     }
     for (_, row) in tables.knowledge.iter() {
@@ -363,8 +626,19 @@ pub(super) fn infer<'a>(
                 .filter(|_| need_knowledge)
                 .map_or_else(Vec::new, |knowledge| {
                     argument_bounds(
-                        lowered, id, tables, graph, knowledge, context, join, edge, at_edge,
-                        arguments, used, activity,
+                        lowered,
+                        id,
+                        tables,
+                        graph,
+                        knowledge,
+                        context,
+                        join,
+                        edge,
+                        at_edge,
+                        arguments,
+                        used,
+                        &dominating_rows,
+                        activity,
                     )
                 });
             let edge_intervals = extract_parameter_intervals(join, &bounds);
@@ -1603,5 +1877,34 @@ mod cascade_tests {
             &Proposition::Disjunction(vec![arm(true), arm(false)])
         ));
         assert!(!preserves_arm_order(&original, &arm(false)));
+    }
+}
+
+#[test]
+fn borrowed_scalar_uses_match_remapping() {
+    use terminal_psi::OperationKind;
+    let left = ValueId::new(1).unwrap();
+    let right = ValueId::new(2).unwrap();
+    for mut kind in [
+        OperationKind::IntegerEqual { left, right },
+        OperationKind::IntegerWiden { operand: right },
+        OperationKind::WrappingIntegerShiftLeft {
+            value: right,
+            count: left,
+        },
+        OperationKind::NearestIeeeFloatFusedMultiplyAdd {
+            left,
+            right,
+            addend: left,
+        },
+    ] {
+        let mut actual = Vec::new();
+        visit_scalar_uses(&kind, &mut |value| actual.push(value));
+        let mut expected = Vec::new();
+        kind.map_scalar_uses(&mut |value| {
+            expected.push(value);
+            value
+        });
+        assert_eq!(actual, expected);
     }
 }

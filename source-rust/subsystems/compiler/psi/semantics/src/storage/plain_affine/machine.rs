@@ -239,13 +239,24 @@ impl<'s> MachineAffine<'s> {
         reference_candidates: Option<&crate::reference_ends::Candidates>,
         claim_mode: Option<claims::Mode>,
     ) -> Result<Walked, Error> {
-        walk(
+        self.walk_with_publication(bound_output, reference_candidates, claim_mode, false)
+    }
+
+    fn walk_with_publication(
+        &self,
+        bound_output: bool,
+        reference_candidates: Option<&crate::reference_ends::Candidates>,
+        claim_mode: Option<claims::Mode>,
+        warm_write_frame: bool,
+    ) -> Result<Walked, Error> {
+        super::walk::walk_with_publication(
             self.machine,
             &self.module.types.structural_types,
             bound_output,
             Some(self),
             reference_candidates,
             claim_mode,
+            warm_write_frame,
         )
         .map_err(|error| {
             if matches!(error, Error::Unconsumed { .. })
@@ -278,56 +289,33 @@ impl<'s> MachineAffine<'s> {
     /// records without returning early), fall back to `plan` with `claims: None`
     /// so later claim publication reports the original refusal site and order.
     pub fn plan_with_claims(&self) -> Result<Plan, Error> {
-        match self.walk(false, None, Some(claims::Mode::Publish)) {
-            Ok(walked) => Ok(walked.plan),
-            Err(_) => self.plan(),
-        }
+        self.general_machine_plan(true, false)
     }
 
-    fn general_machine_plan(&self, with_claims: bool) -> Result<Plan, Error> {
-        if with_claims {
-            self.plan_with_claims()
-        } else {
-            self.plan()
+    fn general_machine_plan(
+        &self,
+        with_claims: bool,
+        warm_write_frame: bool,
+    ) -> Result<Plan, Error> {
+        if with_claims
+            && let Ok(walked) = self.walk_with_publication(
+                false,
+                None,
+                Some(claims::Mode::Publish),
+                warm_write_frame,
+            )
+        {
+            return Ok(walked.plan);
         }
+        self.walk_with_publication(false, None, None, warm_write_frame)
+            .map(|walked| walked.plan)
     }
 
     /// Stage 05 can prepare frame summaries while the exact ownership
     /// closure is warm. Publication still performs its own row admission,
     /// provider overrides and diagnostic ordering after convergence.
     pub fn plan_for_publication(&self, with_claims: bool) -> Result<Plan, Error> {
-        let Some(summary) = self.tile_summary() else {
-            return self.general_machine_plan(with_claims);
-        };
-        let plan = self.general_machine_plan(with_claims)?;
-        let has_invoking_cleanup = plan.cleanup.iter().any(|(_, actions)| {
-            actions
-                .iter()
-                .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)))
-        });
-        if !summary.has_boundary()
-            && !summary.has_dynamic_call()
-            && plan.unavailable.is_empty()
-            && !has_invoking_cleanup
-            && plan.borrowed_header_ends.is_empty()
-            && let Some(Ok(rows)) = self.graph.get()
-            && let Some(analyses) = self.analyses
-            && rows.view().machine_ids().all(|id| {
-                analyses
-                    .machine_slots()
-                    .slot(id)
-                    .and_then(|slot| analyses.tile_summary(slot))
-                    .is_some_and(|row| {
-                        !row.has_boundary() && !row.has_dynamic_call() && !row.unresolved_call
-                    })
-            })
-        {
-            // Only successfully published summaries can be reused. Failed
-            // queries remain for write-frame publication to diagnose.
-            let mut analysis = self.references(rows.view());
-            let _ = analysis.precise_write_frame(self.machine.id);
-        }
-        Ok(plan)
+        self.general_machine_plan(with_claims, true)
     }
 
     pub(super) fn tile_summary(&self) -> Option<&crate::module_analyses::MachineSummary> {
@@ -534,4 +522,26 @@ pub(super) fn verify_schedule(machine: &TerminalMachine, plan: Plan) -> Result<P
         }
     }
     Ok(plan)
+}
+
+#[test]
+fn only_publication_warms_an_existing_graph_on_an_early_exit() {
+    use crate::module_analyses::{ModuleAnalyses, tests::machine};
+    let root = machine(1, Vec::new());
+    let id = root.id;
+    let mut module = terminal_psi::TerminalModule::for_entry(id);
+    module.machines = vec![root];
+    let analyses = ModuleAnalyses::new_for_storage(&module, false).unwrap();
+    let walks = analyses.affine(id).unwrap();
+    walks.graph().unwrap();
+    let warmed = || {
+        analyses
+            .borrowed_storage_summaries()
+            .and_then(|rows| rows.precise_write_frame(id))
+            .is_some()
+    };
+    walks.plan().unwrap();
+    assert!(!warmed());
+    walks.plan_for_publication(false).unwrap();
+    assert!(warmed());
 }

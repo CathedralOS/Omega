@@ -92,6 +92,12 @@ pub(in crate::side_table_lowering) struct PreExtractedPostStorage {
     pub boundary_slot_specs: Vec<PreExtractedBoundarySlotSpec>,
 }
 
+fn callback_rows<Key: Ord, Value>(rows: &[(Key, Value)], key: Key) -> &[(Key, Value)] {
+    let start = rows.partition_point(|row| row.0 < key);
+    let tail = &rows[start..];
+    &tail[..tail.partition_point(|row| row.0 == key)]
+}
+
 fn resolve_callable_signature_handle(
     context: &context::SideTableContext<'_>,
     type_reference: syntax_trees::types::TypeReferenceHandle,
@@ -291,6 +297,35 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
             }
         }
     }
+    // The plan index breaks ties in original publication order.
+    let mut targets: Vec<(u32, usize)> = context
+        .machine_plans
+        .iter()
+        .enumerate()
+        .filter(|(_, plan)| plan.state_index == 0)
+        .filter_map(|(index, plan)| {
+            let entry = context.prepared.specialization(plan.spec_id?)?;
+            Some((entry.declaration_symbol_id, index))
+        })
+        .collect();
+    targets.sort_unstable();
+    let mut visitors: Vec<_> = context
+        .prepared
+        .record_visitors
+        .iter()
+        .filter_map(|&(visit, visitor)| {
+            let entry = context.prepared.specialization(visitor)?;
+            Some(((visit, entry.declaration_symbol_id), visitor))
+        })
+        .collect();
+    visitors.sort_unstable();
+    visitors.dedup();
+    // Mark only selected specializations, so testing each candidate is constant time.
+    let mut selected_specs = if visitors.is_empty() {
+        Vec::new()
+    } else {
+        vec![false; context.prepared.specialization_count()]
+    };
     for owner_plan in &context.machine_plans {
         if owner_plan.state_index != 0 {
             continue;
@@ -327,38 +362,21 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
             if !state_signature.contracts.is_empty() {
                 continue;
             }
-            let selected =
-                context
-                    .prepared
-                    .record_visitors
-                    .iter()
-                    .filter_map(|&(visit, visitor)| {
-                        (visit == spec_id
-                            && context
-                                .prepared
-                                .specialization(visitor)?
-                                .declaration_symbol_id
-                                == poly_sym)
-                            .then_some(visitor)
-                    });
-            let has_selection = selected.clone().next().is_some();
+            let selected = callback_rows(&visitors, (spec_id, poly_sym));
+            for &(_, visitor) in selected {
+                selected_specs[visitor.zero_based_index()] = true;
+            }
             let service_reach_closed = !state_signature
                 .service_reach_keyword_source_spans
                 .is_empty()
                 && state_signature.service_reaches.is_empty();
-            for target_plan in &context.machine_plans {
-                if target_plan.state_index != 0 {
-                    continue;
-                }
-                let matches_sym = target_plan
-                    .spec_id
-                    .and_then(|sid| context.prepared.specialization(sid))
-                    .is_some_and(|entry| entry.declaration_symbol_id == poly_sym);
-                if !matches_sym
-                    || (has_selection
-                        && !selected
-                            .clone()
-                            .any(|visitor| Some(visitor) == target_plan.spec_id))
+            for &(_, target_index) in callback_rows(&targets, poly_sym) {
+                let target_plan = &context.machine_plans[target_index];
+                if !selected.is_empty()
+                    && !selected_specs[target_plan
+                        .spec_id
+                        .expect("indexed specialization")
+                        .zero_based_index()]
                 {
                     continue;
                 }
@@ -375,6 +393,9 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
                     terminates_guarantee: state_signature.terminates_guarantee,
                     queue_conformance: true,
                 });
+            }
+            for &(_, visitor) in selected {
+                selected_specs[visitor.zero_based_index()] = false;
             }
         }
     }
@@ -1532,4 +1553,113 @@ fn apply_pre_extracted_boundary_slot_specs(
                 forwarded_boundary_calls: Vec::new(),
             });
     }
+}
+
+#[test]
+fn static_callback_bounds_follow_linear_binder_and_plan_order() {
+    use crate::side_table_lowering::test_inputs::*;
+    use prepared_source::side_table::encode_spec_symbol;
+    use syntax_trees::item::{StateSignature, TypeParameterKind};
+    use syntax_trees::types::TypeReferenceNode;
+    let mut syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(1));
+    let result = make_named_type(&mut syntax, "u64");
+    let signature = syntax.items.insert_state_signature(&StateSignature {
+        name: make_identifier("apply", 1),
+        return_type: result,
+        ..Default::default()
+    });
+    let type_reference = syntax
+        .type_references
+        .insert(TypeReferenceNode::Callable { signature });
+    let binder = TypeParameterKind::Const { type_reference };
+    let mut owner = total_machine(make_identifier("owner", 10));
+    owner.type_parameters = push_type_parameters(
+        &mut syntax,
+        &[("first", 20, binder.clone()), ("second", 30, binder)],
+    );
+    let owner_item = push_machine(
+        &mut syntax,
+        owner,
+        Default::default(),
+        result,
+        Default::default(),
+    );
+    let target_item = push_machine(
+        &mut syntax,
+        total_machine(make_identifier("target", 40)),
+        Default::default(),
+        result,
+        Default::default(),
+    );
+    let mut bundle = SideTableBundle::new(&syntax, 16);
+    let arguments = [9, 4].map(|symbol| encode_spec_symbol(symbol).unwrap());
+    let owner_spec = bundle
+        .prepared
+        .register_specialization(1, 0, false, &arguments, 0, 0)
+        .unwrap();
+    let symbols = [9, 4, 9, 4, 9];
+    let specs: Vec<_> = symbols
+        .iter()
+        .enumerate()
+        .map(|(index, &symbol)| {
+            bundle
+                .prepared
+                .register_specialization(symbol, 1, false, &[index as u32 + 1], 0, 0)
+                .unwrap()
+        })
+        .collect();
+    bundle.prepared.record_visitors.extend([
+        (owner_spec, specs[4]),
+        (owner_spec, specs[0]),
+        (owner_spec, specs[4]),
+    ]);
+    let mut context = bundle.context(&syntax);
+    for (slot, spec) in std::iter::once(owner_spec)
+        .chain(specs.iter().copied())
+        .enumerate()
+    {
+        context.push_machine_plan(context::LoweredMachinePlan {
+            machine_id: MachineId::new(slot as u64 + 1).unwrap(),
+            spec_id: Some(spec),
+            synthetic_spec: None,
+            source: context::MachineSource::Item(if slot == 0 { owner_item } else { target_item }),
+            state_index: 0,
+            next_slot_for_source: None,
+        });
+    }
+    let mut linear = Vec::new();
+    for (binder, symbol) in [9, 4].into_iter().enumerate() {
+        let selected = |spec| {
+            bundle
+                .prepared
+                .record_visitors
+                .contains(&(owner_spec, spec))
+        };
+        let restricted = specs
+            .iter()
+            .zip(symbols)
+            .any(|(&spec, candidate)| candidate == symbol && selected(spec));
+        for (slot, (&spec, candidate)) in specs.iter().zip(symbols).enumerate() {
+            if candidate == symbol && (!restricted || selected(spec)) {
+                linear.push((binder as u32, slot as u64 + 2));
+            }
+        }
+    }
+    let output = extract_post_storage(
+        &mut context,
+        VecDeque::new(),
+        Vec::new(),
+        &[],
+        &[],
+        None,
+        Vec::new(),
+        Vec::new(),
+    );
+    let indexed: Vec<_> = output
+        .static_callback_bounds
+        .iter()
+        .map(|bound| (bound.param_index, bound.callee.get()))
+        .collect();
+    assert_eq!(linear, [(0, 2), (0, 6), (1, 3), (1, 5)]);
+    assert_eq!(indexed, linear);
 }
