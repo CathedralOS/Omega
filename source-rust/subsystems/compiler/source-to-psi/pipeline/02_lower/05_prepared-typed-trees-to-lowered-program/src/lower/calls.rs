@@ -918,7 +918,7 @@ impl<'a> Lowering<'a> {
                         .push((root, Vec::new(), StructuralAccess::Owned));
                     evaluated.homes.push(root);
                 }
-                Some(ValueType::Scalar(..) | ValueType::Rigid(_)) | None => {
+                Some(ValueType::Scalar(..)) | None => {
                     let value = continuing!(self.scalar(argument));
                     evaluated.actuals.push(Actual::Value(value));
                     evaluated.scalars.push(value);
@@ -1475,17 +1475,6 @@ impl<'a> Lowering<'a> {
         }
         let signature = self.target_signature(callee, required_contract)?;
         let outcome = self.target_outcome(callee, required_contract, &signature)?;
-        match (result, signature.result) {
-            (Some(ValueType::Rigid(actual)), Some(ValueType::Rigid(declared)))
-                if actual == declared => {}
-            (Some(ValueType::Rigid(_)), _) | (_, Some(ValueType::Rigid(_))) => {
-                return Err(self.internal("a call changed its declared rigid result type"));
-            }
-            (
-                Some(ValueType::Scalar(..) | ValueType::Record(..)) | None,
-                Some(ValueType::Scalar(..) | ValueType::Record(..)) | None,
-            ) => {}
-        }
         if matches!(callee, CallTarget::Boundary { .. })
             && self.signature.termination != crate::Termination::Silent
             && signature.termination == crate::Termination::Silent
@@ -1700,9 +1689,7 @@ impl<'a> Lowering<'a> {
                 }
             }
             EvaluatedCallTarget::Machine(callee) => match result {
-                Some(ValueType::Scalar(..) | ValueType::Rigid(_))
-                    if structural_arguments.is_empty() =>
-                {
+                Some(ValueType::Scalar(..)) if structural_arguments.is_empty() => {
                     OperationKind::Call {
                         callee,
                         arguments: (scalars).into(),
@@ -1712,18 +1699,16 @@ impl<'a> Lowering<'a> {
                         crash_continuations: crash_continuations.into(),
                     }
                 }
-                Some(ValueType::Scalar(..) | ValueType::Rigid(_)) => {
-                    OperationKind::CallStructuralScalar {
-                        callee,
-                        arguments: (scalars).into(),
-                        erased_arguments: erased_arguments.into(),
-                        erased_proof_arguments: erased_proof_arguments.into(),
-                        structural_arguments: structural_arguments.into(),
-                        claim_transfers: terminal_psi::ThinList::new(),
-                        requirement_obligations: (requirements).into(),
-                        crash_continuations: crash_continuations.into(),
-                    }
-                }
+                Some(ValueType::Scalar(..)) => OperationKind::CallStructuralScalar {
+                    callee,
+                    arguments: (scalars).into(),
+                    erased_arguments: erased_arguments.into(),
+                    erased_proof_arguments: erased_proof_arguments.into(),
+                    structural_arguments: structural_arguments.into(),
+                    claim_transfers: terminal_psi::ThinList::new(),
+                    requirement_obligations: (requirements).into(),
+                    crash_continuations: crash_continuations.into(),
+                },
                 None => OperationKind::CallUnit {
                     callee,
                     arguments: (scalars).into(),
@@ -1779,21 +1764,6 @@ impl<'a> Lowering<'a> {
                 Value::Record(root)
             }
             None => self.emit(operation, None, kind)?,
-            Some(ValueType::Rigid(rigid)) => {
-                let value = self.rigid_value(
-                    rigid,
-                    terminal_check_tables::values::ValueOrigin::Operation(operation),
-                );
-                self.emit_operation(
-                    operation,
-                    terminal_psi::OperationResult::Scalar(super::declaration(
-                        value,
-                        terminal_check_tables::values::RigidType::DECLARED_AS,
-                    )),
-                    kind,
-                )?;
-                Value::Scalar(value)
-            }
         };
         let canonical_contract = self
             .signatures

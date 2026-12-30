@@ -339,7 +339,6 @@ pub(super) fn reference_observations(
                 .map(|field| Some((Some(field.id), field.value_type.scalar()?)))
                 .collect()
         }
-        _ => None,
     }
 }
 
@@ -690,9 +689,7 @@ fn lower_machine_signature_body(
                             context.intern_scalar_element_record(scalar, qualification);
                             Some(context.scalar_home_identity(scalar, qualification))
                         }
-                        crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => {
-                            None
-                        }
+                        crate::body::ValueType::Record(..) => None,
                     }
                 };
                 borrowed.push(Borrowed {

@@ -3,11 +3,12 @@
 //!
 //! Every case is differentially verified across all three live lexer front-ends:
 //! compact SIMD (`lex_unit_reusing`), scalar oracle (`lex_unit_scalar_oracle`),
-//! and bitmask index (`index_unit_bitmask_reusing`).
+//! and non-trivia bitmask index (`index_unit_non_trivia_bitmask_reusing` + `structural_tokens`).
 
 use diagnostics::LexRefusalKind;
 use source_lexer::{
-    BitmaskTokenScratch, index_unit_bitmask_reusing, lex_unit_reusing, lex_unit_scalar_oracle,
+    NonTriviaBitmaskScratch, index_unit_non_trivia_bitmask_reusing, lex_unit_reusing,
+    lex_unit_scalar_oracle, structural_tokens,
 };
 use source_text::{SourcePosition, Span};
 use tokens::{CommentKind, TokenKind, TokenScratch};
@@ -15,28 +16,52 @@ use tokens::{CommentKind, TokenKind, TokenScratch};
 fn assert_all_lexer_paths_agree(source: &str) {
     let mut simd_scratch = TokenScratch::default();
     let mut scalar_scratch = TokenScratch::default();
-    let mut bitmask_scratch = BitmaskTokenScratch::default();
+    let mut bitmask_scratch = NonTriviaBitmaskScratch::default();
+    let mut structural_scratch = TokenScratch::default();
 
     let simd_result = lex_unit_reusing(source, &mut simd_scratch);
     let scalar_result = lex_unit_scalar_oracle(source, &mut scalar_scratch);
-    let bitmask_result = index_unit_bitmask_reusing(source, &mut bitmask_scratch);
+    let mut bitmask_result = index_unit_non_trivia_bitmask_reusing(source, &mut bitmask_scratch);
 
     assert_eq!(
         simd_result, scalar_result,
         "SIMD compact vs scalar oracle mismatch for {source:?}"
     );
 
-    match (&scalar_result, &bitmask_result) {
+    match (&scalar_result, &mut bitmask_result) {
         (Ok(scalar_stream), Ok(bitmask_index)) => {
-            let scalar_tokens: Vec<(TokenKind, Span)> = scalar_stream
-                .iter()
-                .map(|token| (token.kind, token.span))
-                .collect();
-            let bitmask_tokens: Vec<(TokenKind, Span)> = bitmask_index.cursor().collect();
             assert_eq!(
-                bitmask_tokens, scalar_tokens,
-                "Bitmask index vs scalar oracle mismatch for {source:?}"
+                bitmask_index.len(),
+                scalar_stream.len(),
+                "Non-trivia bitmask total token count mismatch for {source:?}"
             );
+            let scalar_tokens: Vec<(TokenKind, Span, Option<&[u8]>)> = scalar_stream
+                .iter()
+                .enumerate()
+                .filter(|(_, token)| {
+                    !matches!(token.kind, TokenKind::Whitespace | TokenKind::Comment(_))
+                })
+                .map(|(index, token)| (token.kind, token.span, scalar_stream.literal_slice(index)))
+                .collect();
+            let compacted = structural_tokens(bitmask_index, &mut structural_scratch);
+            let ends = bitmask_index.structure().ends();
+            assert_eq!(
+                compacted.len(),
+                scalar_tokens.len(),
+                "Structural token count mismatch for {source:?}"
+            );
+            for (index, (expected_kind, expected_span, expected_bytes)) in
+                scalar_tokens.iter().enumerate()
+            {
+                let actual_kind = compacted.kind(index);
+                let actual_span =
+                    Span::new(compacted.starts()[index] as usize, ends[index] as usize);
+                assert_eq!(
+                    (actual_kind, actual_span, compacted.literal_slice(index)),
+                    (*expected_kind, *expected_span, *expected_bytes),
+                    "Structural token mismatch at index {index} for {source:?}"
+                );
+            }
         }
         (Err(scalar_error), Err(bitmask_error)) => {
             assert_eq!(

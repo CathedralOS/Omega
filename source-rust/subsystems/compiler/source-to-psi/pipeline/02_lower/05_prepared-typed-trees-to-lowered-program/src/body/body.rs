@@ -26,10 +26,9 @@ mod statements;
 pub use content_contracts::{ContentEquation, ProjectedContent};
 pub(crate) use expressions::CompletedValueCapture;
 pub use expressions::{
-    AppliedHead, AtomicAccess, AtomicOperation, BorrowWindow, CallTarget, CaseSelector,
-    CollectionContract, DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind,
-    MatchOperand, PackedIntegerOperation, ProofSupply, ResidentEstablishment, Selector,
-    ValueIndexExpectation,
+    AtomicAccess, AtomicOperation, BorrowWindow, CallTarget, CaseSelector, CollectionContract,
+    DesignatedOperands, Expression, ExpressionKind, MatchOperand, PackedIntegerOperation,
+    ProofSupply, ResidentEstablishment, Selector, ValueIndexExpectation,
 };
 pub use signatures::{
     Axis, Borrowed, BorrowedReferent, OperationalCeilings, RankRange, Ranking, RuntimeMembership,
@@ -41,12 +40,10 @@ pub use statements::{ArmGuard, AssemblyGraphBlock, AssemblyGraphExit, Body, Stat
 use semantic_vocabulary::{
     MachineId, Proposition, ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId,
 };
-use terminal_check_tables::values::RigidType;
-
 pub use terminal_check_tables::contracts::{Ceiling, CrashCeiling};
 
-/// Type of a formal, local, result, or expression: a base type (builtin scalar,
-/// record ID, or rigid type parameter) plus its domains.
+/// Type of a formal, local, result, or expression: a base type (builtin scalar
+/// or record ID) plus its domains.
 /// `wiki/spec/terminal-psi/calls_and_outcomes.md`: "Scalar values and
 /// structural places retain separate namespaces".
 ///
@@ -65,11 +62,6 @@ pub use terminal_check_tables::contracts::{Ceiling, CrashCeiling};
 pub enum ValueType {
     Scalar(ScalarType, Qualification),
     Record(StructuralTypeId, Qualification, Regions),
-    /// Value of a rigid type parameter in a generic check form: neither scalar
-    /// nor record, so operators, field access, and literals reject it; it can
-    /// only be named, passed, and returned.
-    #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
-    Rigid(RigidType),
 }
 
 /// The regions a record type is applied at, as one interned tuple: the
@@ -279,34 +271,30 @@ impl ValueType {
     pub const fn scalar(self) -> Option<ScalarType> {
         match self {
             Self::Scalar(scalar_type, _) => Some(scalar_type),
-            Self::Record(..) | Self::Rigid(_) => None,
+            Self::Record(..) => None,
         }
     }
 
-    /// Domains carried by this type (`Qualification::NONE` for rigid parameters).
+    /// Domains carried by this type.
     pub const fn qualification(self) -> Qualification {
         match self {
             Self::Scalar(_, qualification) | Self::Record(_, qualification, _) => qualification,
-            Self::Rigid(_) => Qualification::NONE,
         }
     }
 
-    /// Replaces this type's qualification (`None` for rigid type parameters).
+    /// Replaces this type's qualification.
     pub const fn qualified(self, qualification: Qualification) -> Option<Self> {
         match self {
             Self::Scalar(scalar_type, _) => Some(Self::Scalar(scalar_type, qualification)),
             Self::Record(record, _, regions) => Some(Self::Record(record, qualification, regions)),
-            Self::Rigid(_) => None,
         }
     }
 
     /// How a value of this type is declared on the lowered form, when it is
-    /// a value there and not a place: its declared type, and the rigid type
-    /// that declaration stands in for.
-    pub const fn declared(self) -> Option<(ScalarType, Option<RigidType>)> {
+    /// a scalar value there and not a structural place.
+    pub const fn declared(self) -> Option<ScalarType> {
         match self {
-            Self::Scalar(scalar_type, _) => Some((scalar_type, None)),
-            Self::Rigid(rigid) => Some((RigidType::DECLARED_AS, Some(rigid))),
+            Self::Scalar(scalar_type, _) => Some(scalar_type),
             Self::Record(..) => None,
         }
     }
@@ -414,14 +402,9 @@ pub struct RecordCleanup {
 pub enum StorageShape {
     /// Boundary-supplied contents have nominal identity but no authored fields.
     Opaque,
-    #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
     BorrowingOpaque {
         lifetime_count: std::num::NonZeroU32,
     },
-    /// Runtime storage of a rigid type parameter (not its logical type proof).
-    /// Whole-value transport preserves its unknown contents without a layout.
-    #[allow(dead_code)] // Lowered by `lower/`; awaiting `side_table_lowering` wiring.
-    TypeParameter(terminal_check_tables::values::RigidType),
     Record(std::sync::Arc<[RecordField]>),
     Sum(std::sync::Arc<[CaseType]>),
     ByteSequence(terminal_psi::ByteSequenceCarrier),

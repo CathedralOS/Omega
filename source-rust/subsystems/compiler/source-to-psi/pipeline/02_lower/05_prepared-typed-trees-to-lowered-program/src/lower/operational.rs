@@ -106,7 +106,6 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
                 }
             }
             Statement::AssemblyRegister { .. }
-            | Statement::AssemblyAdjacent { .. }
             | Statement::Declare { .. }
             | Statement::CaptureReference { .. } => {}
             Statement::AssemblyGraph { blocks, .. } => {
@@ -129,7 +128,7 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
             "a suspend-marked call must be a complete statement, simple let initializer, transition subject or terminal expression".to_owned()));
     }
     match &value.kind {
-        ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. } => {}
+        ExpressionKind::TheoremApplication { .. } => {}
         ExpressionKind::Atomic(operation) => {
             for operand in operation.inputs() {
                 expression(machine, operand)?;
@@ -140,15 +139,9 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
                 expression(machine, input)?;
             }
         }
-        ExpressionKind::DescriptorControl(operation) => {
-            for (input, _) in operation.inputs() {
-                expression(machine, input)?;
-            }
-        }
         ExpressionKind::Integer(_)
         | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
-        | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }
         | ExpressionKind::Zero
         | ExpressionKind::Boolean(_)

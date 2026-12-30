@@ -240,11 +240,10 @@ pub(in crate::side_table_lowering) fn collect_record_declaration_identities(
             .iter()
             .find(|layout| layout.record_id == record_id);
         if layout.is_none()
-            && (matches!(record.shape, crate::StorageShape::TypeParameter(_))
-                || matches!(
-                    record.declaration_identity,
-                    crate::body::RecordIdentity::Named(_)
-                ))
+            && matches!(
+                record.declaration_identity,
+                crate::body::RecordIdentity::Named(_)
+            )
         {
             continue;
         }

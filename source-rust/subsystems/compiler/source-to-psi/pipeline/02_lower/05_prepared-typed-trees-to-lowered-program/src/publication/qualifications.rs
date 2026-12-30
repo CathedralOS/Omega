@@ -1498,7 +1498,6 @@ impl Qualifications {
                         self.push_structural_issuer(body, id, ordinal);
                     }
                 }
-                _ => return Err(foreign("unresolved domain carrier")),
             }
             let source = self.domain_sources.push(DomainSource {
                 application: domain.instance,
@@ -2086,7 +2085,6 @@ impl Qualifications {
                 }
                 crate::StorageShape::Opaque
                 | crate::StorageShape::BorrowingOpaque { .. }
-                | crate::StorageShape::TypeParameter(_)
                 | crate::StorageShape::Record(_)
                 | crate::StorageShape::Sum(_)
                 | crate::StorageShape::ByteSequence(_)

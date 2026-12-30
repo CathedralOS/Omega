@@ -77,7 +77,6 @@ impl TypeContracts for SourceContracts<'_> {
             StorageShape::AtomicCell(..)
             | StorageShape::Opaque
             | StorageShape::BorrowingOpaque { .. }
-            | StorageShape::TypeParameter(_)
             | StorageShape::ByteSequence(_)
             | StorageShape::Reference { .. }
             | StorageShape::ElementView { .. }

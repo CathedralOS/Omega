@@ -268,10 +268,6 @@ pub(super) fn lower_open_callback_template_forms(
                         sig_ok = false;
                         break;
                     };
-                    if matches!(value_type, ValueType::Rigid(_)) {
-                        sig_ok = false;
-                        break;
-                    }
                     let position = parameters.len();
                     if param.relevance == language_core::BindingRelevance::Erased {
                         erased.push(position);
@@ -337,10 +333,6 @@ pub(super) fn lower_open_callback_template_forms(
                         binders_ok = false;
                         break;
                     };
-                    if matches!(lowered, Some(ValueType::Rigid(_))) {
-                        binders_ok = false;
-                        break;
-                    }
                     lowered
                 } else {
                     None
@@ -634,10 +626,6 @@ pub(super) fn lower_open_callback_template_forms(
                                     ),
                                 });
                             }
-                            ValueType::Rigid(_) => {
-                                ok = false;
-                                break;
-                            }
                         }
                     }
                 }
@@ -669,7 +657,6 @@ pub(super) fn lower_open_callback_template_forms(
                                 ),
                             });
                         }
-                        ValueType::Rigid(_) => continue,
                     }
                 }
                 let Ok(arg_count) = u32::try_from(values.len()) else {

@@ -415,7 +415,6 @@ impl<'a> Lowering<'a> {
         remaining_depth: Option<usize>,
     ) -> Checked<()> {
         match value_type {
-            ValueType::Rigid(_) => Ok(()),
             ValueType::Scalar(scalar_type, _) => {
                 self.initial_content_entry_only(place, scalar_type)
             }
@@ -451,7 +450,6 @@ impl<'a> Lowering<'a> {
                     .collect();
                 for (field_id, field_type) in fields {
                     match field_type {
-                        ValueType::Rigid(_) => {}
                         ValueType::Scalar(scalar_type, _) => {
                             let leaf = self.project(place, Segment::Field(field_id))?;
                             self.initial_content_entry_only(leaf, scalar_type)?;
@@ -481,7 +479,6 @@ impl<'a> Lowering<'a> {
         value_type: ValueType,
     ) -> Checked<()> {
         match value_type {
-            ValueType::Rigid(_) => Err(self.internal("a field of a rigid type")),
             ValueType::Scalar(scalar_type, _) => self.initial_content(place, scalar_type),
             ValueType::Record(record, _, _) => {
                 if let Some(ValueType::Scalar(scalar_type, _)) =

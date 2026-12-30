@@ -438,7 +438,6 @@ pub(super) fn lower_program(
                     _ => None,
                 },
                 ValueType::Scalar(scalar_type, qualifier) => Some((scalar_type, qualifier)),
-                ValueType::Rigid(_) => None,
             };
             if let Some((scalar_type, qualifier)) = resident {
                 let set = qualifications.scalar(diagnostic, scalar_type, qualifier)?;

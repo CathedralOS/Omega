@@ -472,7 +472,6 @@ impl BodyLowerer<'_, '_> {
                     Some(
                         StorageShape::Opaque
                         | StorageShape::BorrowingOpaque { .. }
-                        | StorageShape::TypeParameter(..)
                         | StorageShape::Record(..)
                         | StorageShape::Sum(..)
                         | StorageShape::ByteSequence(..)
@@ -486,7 +485,6 @@ impl BodyLowerer<'_, '_> {
                     Some(
                         StorageShape::Opaque
                         | StorageShape::BorrowingOpaque { .. }
-                        | StorageShape::TypeParameter(..)
                         | StorageShape::Record(..)
                         | StorageShape::Sum(..)
                         | StorageShape::ByteSequence(..)

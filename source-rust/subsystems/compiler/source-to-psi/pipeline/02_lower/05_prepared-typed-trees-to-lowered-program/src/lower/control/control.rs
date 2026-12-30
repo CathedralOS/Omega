@@ -392,7 +392,6 @@ impl Lowering<'_> {
             | Statement::GlobalDescriptorTable { source, .. }
             | Statement::FxState { source, .. }
             | Statement::PrivilegeExit { source, .. }
-            | Statement::AssemblyAdjacent { source, .. }
             | Statement::AssemblyGraph { source, .. }
             | Statement::Declare { source, .. }
             | Statement::Dispatch { source, .. }
@@ -785,77 +784,6 @@ impl Lowering<'_> {
                 })?;
                 Ok(Reached::Ended(*source))
             }
-            Statement::AssemblyAdjacent {
-                slots,
-                requires,
-                source,
-                label,
-            } => {
-                let next = self.block(*source);
-                let mut arguments = Vec::with_capacity(slots.len());
-                let mut parameters = Vec::with_capacity(slots.len());
-                for &(slot, _) in slots.iter() {
-                    let Some(Bound::Scalar(argument)) = *self.slot_mut(slot)? else {
-                        return Err(crate::reject(
-                            self.id,
-                            *source,
-                            "assembly edge carries an uninitialized register",
-                        ));
-                    };
-                    let value_type = self.slot_type(slot)?;
-                    let scalar = value_type
-                        .scalar()
-                        .ok_or_else(|| self.internal("non-scalar assembly register"))?;
-                    let position = self.position(parameters.len())?;
-                    let value = self.value(
-                        scalar,
-                        ValueOrigin::BlockParameter {
-                            block: next,
-                            position,
-                        },
-                    );
-                    self.parameter(next, value, scalar)?;
-                    self.qualify(value, value_type.qualification())?;
-                    arguments.push(argument);
-                    parameters.push(value);
-                    *self.slot_mut(slot)? = Some(Bound::Scalar(value));
-                }
-                if !requires.is_empty() {
-                    let predicates = requires
-                        .iter()
-                        .map(|predicate| {
-                            canonical::substitute(
-                                predicate,
-                                &parameters,
-                                &self.tables.values,
-                                self.id,
-                            )
-                        })
-                        .collect::<Checked<Vec<_>>>()?;
-                    self.outputs
-                        .invariants
-                        .push(terminal_psi::ScalarBlockInvariant {
-                            machine: self.id,
-                            header: next,
-                            predicate: canonical::conjunction(predicates, self.id)?,
-                            arrivals: Vec::new(),
-                        });
-                    self.sources.predicate_establishments.push((
-                        next,
-                        terminal_check_tables::program::EstablishedCondition::AssemblyBlockEntry(
-                            Box::from(label.as_ref()),
-                        ),
-                    ));
-                }
-                self.draft()?.assembly_exit =
-                    Some(terminal_psi::AssemblyExitConstraint::Adjacent {
-                        target: next,
-                        registers: slots.iter().map(|(_, view)| *view).collect(),
-                    });
-                self.jump(next, arguments, *source)?;
-                self.enter(next);
-                Ok(Reached::Value(()))
-            }
             Statement::AssemblyRegister { slot } => {
                 *self.slot_mut(*slot)? = Some(Bound::UninitializedRegister);
                 Ok(Reached::Value(()))
@@ -895,7 +823,7 @@ impl Lowering<'_> {
                     Some(ValueType::Record(_, _, _)) => {
                         Bound::Record(continuing!(self.bind_record(value)))
                     }
-                    Some(ValueType::Scalar(..) | ValueType::Rigid(_)) | None => {
+                    Some(ValueType::Scalar(..)) | None => {
                         let scalar = continuing!(self.scalar(value));
                         match self.slot_homes.get(*slot).copied().flatten() {
                             Some(home) => {
@@ -2005,10 +1933,7 @@ impl Lowering<'_> {
         let join = self.block(source);
         let result = match result_type {
             None => Value::Unit,
-            Some(value_type @ (ValueType::Scalar(..) | ValueType::Rigid(_))) => {
-                let (scalar_type, rigid) = value_type
-                    .declared()
-                    .ok_or_else(|| self.internal("a match join value has no declaration"))?;
+            Some(ValueType::Scalar(scalar_type, _)) => {
                 let result = self
                     .tables
                     .values
@@ -2018,7 +1943,7 @@ impl Lowering<'_> {
                             block: join,
                             position: 0,
                         },
-                        rigid,
+                        rigid: None,
                     });
                 self.parameter(join, result, scalar_type)?;
                 Value::Scalar(result)

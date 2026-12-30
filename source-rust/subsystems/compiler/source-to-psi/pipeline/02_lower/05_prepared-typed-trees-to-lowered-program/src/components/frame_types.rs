@@ -10,9 +10,8 @@ use semantic_vocabulary::{
 };
 
 use crate::body::{
-    AppliedHead, ArmGuard, AtomicOperation, Body, CallTarget, CaseSelector,
-    DescriptorControlOperation, Expression, ExpressionKind, Ranking, Selector, Signature,
-    Statement, Target, ValueIndexExpectation, ValueType,
+    ArmGuard, AtomicOperation, Body, CallTarget, CaseSelector, Expression, ExpressionKind, Ranking,
+    Selector, Signature, Statement, Target, ValueIndexExpectation, ValueType,
 };
 
 const INLINE_ID_MAP_LIMIT: usize = 16;
@@ -418,13 +417,6 @@ impl FrameTypeMap {
                     self.rebind_expression(regs_expr);
                 }
             }
-            Statement::AssemblyAdjacent { requires, .. } => {
-                mutate_arc_slice(requires, |requires| {
-                    for clause in requires {
-                        self.rebind_proposition(clause);
-                    }
-                });
-            }
             Statement::AssemblyGraph { blocks, .. } => {
                 mutate_arc_slice(blocks, |blocks| {
                     for block in blocks {
@@ -533,48 +525,6 @@ impl FrameTypeMap {
                     }
                 });
             }
-            ExpressionKind::DescriptorControl(operation) => match operation {
-                DescriptorControlOperation::ReadTaskRegister { .. }
-                | DescriptorControlOperation::ReadSegmentSelector { .. } => {}
-                DescriptorControlOperation::ReloadSegmentDescriptors {
-                    gdt,
-                    selector,
-                    scratch,
-                    ..
-                } => {
-                    self.rebind_arc_expression(gdt);
-                    self.rebind_arc_expression(selector);
-                    self.rebind_arc_expression(scratch);
-                }
-                DescriptorControlOperation::ActivateTaskRegister {
-                    gdt,
-                    task_state,
-                    selector,
-                    scratch,
-                    ..
-                } => {
-                    self.rebind_arc_expression(gdt);
-                    self.rebind_arc_expression(task_state);
-                    self.rebind_arc_expression(selector);
-                    self.rebind_arc_expression(scratch);
-                }
-            },
-            ExpressionKind::Applied {
-                head, arguments, ..
-            } => {
-                match head {
-                    AppliedHead::Type(ty) => *ty = self.value_type(*ty),
-                    AppliedHead::Project(ty) => *ty = self.structural_type(*ty),
-                    AppliedHead::Definition(_)
-                    | AppliedHead::Parameter(_)
-                    | AppliedHead::Machine(_) => {}
-                }
-                mutate_arc_slice(arguments, |arguments| {
-                    for argument in arguments {
-                        self.rebind_expression(argument);
-                    }
-                });
-            }
             ExpressionKind::TheoremApplication {
                 arguments,
                 fields,
@@ -608,7 +558,6 @@ impl FrameTypeMap {
             | ExpressionKind::NativeCodeLayout { .. }
             | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::ByteLiteral(_)
-            | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::Slot(_) => {}
             ExpressionKind::TestMembership {

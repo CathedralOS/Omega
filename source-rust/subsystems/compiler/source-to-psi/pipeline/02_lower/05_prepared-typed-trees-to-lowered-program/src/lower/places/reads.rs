@@ -246,7 +246,6 @@ impl<'a> Lowering<'a> {
                 ) => check(access)?,
                 StorageShape::Opaque
                 | StorageShape::BorrowingOpaque { .. }
-                | StorageShape::TypeParameter(_)
                 | StorageShape::Record(_)
                 | StorageShape::Sum(_)
                 | StorageShape::ByteSequence(_)

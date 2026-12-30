@@ -90,9 +90,6 @@ impl<'a> Lowering<'a> {
         source: SourceOrigin,
     ) -> Checked<()> {
         let bound = match self.slot_type(slot)? {
-            ValueType::Rigid(_) => {
-                return Err(self.internal("a local of a rigid type is declared"));
-            }
             value_type @ ValueType::Record(record, _, _)
                 if self.record_type(record)?.multiplicity
                     == terminal_psi::StructuralMultiplicity::Linear =>
@@ -181,7 +178,6 @@ impl<'a> Lowering<'a> {
                 && matches!(
                     value.kind,
                     ExpressionKind::Call { .. }
-                        | ExpressionKind::Applied { .. }
                         | ExpressionKind::Block { .. }
                         | ExpressionKind::Match { .. }
                 ))
@@ -223,7 +219,6 @@ impl<'a> Lowering<'a> {
             return Err(self.internal("a replacement has another type than its destination"));
         }
         match expected {
-            ValueType::Rigid(_) => Err(self.internal("a store into rigid storage")),
             ValueType::Scalar(..) => {
                 let stored = continuing!(self.scalar(value));
                 let operation = self.operation_identity(source);
