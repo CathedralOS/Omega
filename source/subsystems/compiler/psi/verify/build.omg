@@ -3,6 +3,41 @@ use {omega}/build/dependency.omg;
 use verify_test.omg;
 use semantic_and_debug_test.omg;
 
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        left.length != right.length -> false,
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> bytes_eq(left, right, index + 1u64)
+    }
+}
+
+machine has_build_arg(
+    arguments: @[@[u8]],
+    wanted: @[u8],
+    index: u64
+) -> bool8
+    requires index <= arguments.length
+    terminates by arguments.length - index
+{
+    let outcome: bool8 = match index == arguments.length {
+        true -> false,
+        false ->
+            match bytes_eq(arguments[index], wanted, 0u64) {
+                true -> true,
+                false -> has_build_arg(arguments, wanted, index + 1u64)
+            }
+    };
+    outcome
+}
+
 machine build(
     builder: @mutable BuildPlan
 ) {
@@ -67,4 +102,21 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/proofs/mathematical/arithmetic/integer_arithmetic" }));
     _ = builder.tests.group::<|verify_test|::PsiVerifyTests::run, |verify_test|::with_verify_test_buffers>();
     _ = builder.tests.group::<|semantic_and_debug_test|::SemanticAndDebugVerifyTests::run>();
+    // End-to-end 2,050-machine and 1,030-machine directory publication exceeds
+    // the Psi interpreter's default 100M work allowance (same as
+    // `tests/compiler/program_size/build.omg`). Opt in via `--build-args large-scale`
+    // to run those native-only whole-directory tests alongside the default suite.
+    match has_build_arg(builder.arguments, "large-scale", 0u64) {
+        false -> {},
+        true -> {
+            let large: TestGroup = builder.tests.group::<|verify_test|::PsiVerifyLargeScaleTests::run, |verify_test|::with_verify_test_buffers>();
+            TestGroup::tag(large, "large");
+            TestGroup::engine(large, linux_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);
+            TestGroup::engine(large, linux_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);
+            TestGroup::engine(large, macos_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);
+            TestGroup::engine(large, macos_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);
+            TestGroup::engine(large, windows_x86_64, TestEngine::Psi, TestEnginePolicy::Disabled);
+            TestGroup::engine(large, windows_arm64, TestEngine::Psi, TestEnginePolicy::Disabled);
+        }
+    };
 }

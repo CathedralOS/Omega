@@ -46,9 +46,15 @@ use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.om
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
 use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/proof_ledger.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
+use {psi_artifact_wire}/debug_map.omg;
+use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use refusals.omg;
 use aspects.omg;
+use debug_map_verify.omg;
+use verify_arena.omg;
 use verify.omg;
 
 public data VerifyTestBuffers<'storage>
@@ -137,6 +143,13 @@ public machine with_verify_test_buffers<const Test: VerifyTestFn>()
 }
 
 public trait PsiVerifyTests {
+    machine run(
+        buffers: @mutable VerifyTestBuffers
+    )
+        crashes? Trap;
+}
+
+public trait PsiVerifyLargeScaleTests {
     machine run(
         buffers: @mutable VerifyTestBuffers
     )
@@ -2040,4 +2053,897 @@ public machine test_catalog_slice_manifest_and_verify_twins(
         @mutable buffers.workspace
     );
     require_true(failed_verify in |refusals|::ArtifactVerifyOutcome::Refused);
+}
+
+// Positive and negative twins proving `psi_verify` scales beyond the retired
+// `STACK_LARGE_MACHINES = 2048` and `STACK_LARGE_BODY_MACHINES = 1024` ceilings
+// using page-backed `DynamicBuffer` arenas in `verify_arena.omg`.
+// Positive and negative twin proving `verify_arena` scales dynamically past
+// 2,048 rows/machines (`CatalogArena`, `ScalarBodyArena`, `DebugVerifyArena`,
+// `LedgerScratchArena`), O(log M) `PSIDBG\0\0` machine lookup on 2,100 machines,
+// and end-to-end 72-machine `PSIART` v4 verification (above the 64-machine
+// initial arena floor) on both Psi interpreter and native engines.
+public machine test_unbounded_verify_arenas_and_large_machine_growth(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap
+{
+    // 1. CatalogArena dynamic growth past 2,048 rows & 8,400 edges.
+    let cat_ok: bool8 = match |verify_arena|::create_catalog_arena() {
+        |verify_arena|::CatalogArenaAlloc::Failed -> false,
+        |verify_arena|::CatalogArenaAlloc::Ok { arena as created } -> {
+            mutable cat_arena: |verify_arena|::CatalogArena = move created;
+            let grew1: bool8 = |verify_arena|::reserve_catalog_arena(@mutable cat_arena, 64u64, 256u64);
+            let grew2: bool8 = grew1 && |verify_arena|::reserve_catalog_arena(@mutable cat_arena, 2100u64, 8400u64);
+            let checked: bool8 = match grew2 {
+                false -> false,
+                true -> check_catalog_arena_above_2048(@mutable cat_arena)
+            };
+            |verify_arena|::release_catalog_arena(move cat_arena);
+            checked
+        }
+    };
+    require_true(cat_ok);
+
+    // 2. ScalarBodyArena dynamic growth past 1,024 & 2,048 machines.
+    let body_arena_ok: bool8 = match |verify_arena|::create_scalar_body_arena() {
+        |verify_arena|::ScalarBodyArenaAlloc::Failed -> false,
+        |verify_arena|::ScalarBodyArenaAlloc::Ok { arena as created } -> {
+            mutable body_arena: |verify_arena|::ScalarBodyArena = move created;
+            let grew1: bool8 = |verify_arena|::reserve_scalar_body_arena(
+                @mutable body_arena,
+                32u64,
+                64u64,
+                256u64,
+                512u64,
+                64u64,
+                128u64,
+                1024u64,
+                64u64,
+                64u64,
+                256u64
+            );
+            let grew2: bool8 = grew1 && |verify_arena|::reserve_scalar_body_arena(
+                @mutable body_arena,
+                2100u64,
+                4200u64,
+                4200u64,
+                8400u64,
+                2100u64,
+                4200u64,
+                8400u64,
+                2100u64,
+                2100u64,
+                8400u64
+            );
+            let checked: bool8 = match grew2 {
+                false -> false,
+                true -> check_body_arena_above_2048(@mutable body_arena)
+            };
+            |verify_arena|::release_scalar_body_arena(move body_arena);
+            checked
+        }
+    };
+    require_true(body_arena_ok);
+
+    // 3. DebugVerifyArena + module-bound PSIDBG binary search over 2,100 sorted machines.
+    let dbg_sem: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
+        program_fingerprint: sample_package_key(55u8)
+    };
+    mutable dbg_ok_buf: [u8; 512];
+    let dbg_ok_len: u64 = encode_test_psidbg(dbg_sem, 2100u64, @mutable dbg_ok_buf[..]);
+    mutable dbg_bad_buf: [u8; 512];
+    let dbg_bad_len: u64 = encode_test_psidbg(dbg_sem, 2101u64, @mutable dbg_bad_buf[..]);
+    let dbg_2100_ok: bool8 = match |verify_arena|::create_debug_arena(4u64, 64u64, 4u64, 2100u64) {
+        |verify_arena|::DebugArenaAlloc::Failed -> false,
+        |verify_arena|::DebugArenaAlloc::Ok { arena as created } -> {
+            mutable dbg_arena: |verify_arena|::DebugVerifyArena = move created;
+            let res: bool8 = check_psidbg_2100_sorted(dbg_sem, @dbg_ok_buf[0u64..dbg_ok_len], @dbg_bad_buf[0u64..dbg_bad_len], @mutable dbg_arena);
+            |verify_arena|::release_debug_arena(move dbg_arena);
+            res
+        }
+    };
+    require_true(dbg_2100_ok);
+
+    // 4. LedgerScratchArena dynamic pool_spans growth.
+    let ledger_arena_ok: bool8 = match |verify_arena|::create_ledger_arena(1024u64, 64u64, 64u64, 256u64) {
+        |verify_arena|::LedgerArenaAlloc::Failed -> false,
+        |verify_arena|::LedgerArenaAlloc::Ok { arena as created } -> {
+            mutable ledger_arena: |verify_arena|::LedgerScratchArena = move created;
+            let grew: bool8 = |verify_arena|::grow_ledger_pool_spans(@mutable ledger_arena, 2100u64);
+            let checked: bool8 = match grew {
+                false -> false,
+                true -> check_ledger_arena_grown(@mutable ledger_arena)
+            };
+            |verify_arena|::release_ledger_arena(move ledger_arena);
+            checked
+        }
+    };
+    require_true(ledger_arena_ok);
+
+    // 5. End-to-end 72-machine PSIART v4 call chain (>64 initial arena floor).
+    let chain_count: u64 = 72u64;
+    let art_alloc: |verify_arena|::ByteArenaAlloc = |verify_arena|::create_byte_arena(524288u64);
+    let id_alloc: |verify_arena|::IdentityArenaAlloc = |verify_arena|::create_identity_arena(2048u64);
+    let decl_alloc: |verify_arena|::ByteArenaAlloc = |verify_arena|::create_byte_arena(131072u64);
+    match art_alloc {
+        |verify_arena|::ByteArenaAlloc::Failed -> {
+            match id_alloc {
+                |verify_arena|::IdentityArenaAlloc::Ok { arena } -> |verify_arena|::release_identity_arena(move arena),
+                |verify_arena|::IdentityArenaAlloc::Failed -> {}
+            };
+            match decl_alloc {
+                |verify_arena|::ByteArenaAlloc::Ok { arena } -> |verify_arena|::release_byte_arena(move arena),
+                |verify_arena|::ByteArenaAlloc::Failed -> {}
+            };
+            crash Trap;
+        },
+        |verify_arena|::ByteArenaAlloc::Ok { arena as art_created } ->
+            match id_alloc {
+                |verify_arena|::IdentityArenaAlloc::Failed -> {
+                    |verify_arena|::release_byte_arena(move art_created);
+                    match decl_alloc {
+                        |verify_arena|::ByteArenaAlloc::Ok { arena } -> |verify_arena|::release_byte_arena(move arena),
+                        |verify_arena|::ByteArenaAlloc::Failed -> {}
+                    };
+                    crash Trap;
+                },
+                |verify_arena|::IdentityArenaAlloc::Ok { arena as id_created } ->
+                    match decl_alloc {
+                        |verify_arena|::ByteArenaAlloc::Failed -> {
+                            |verify_arena|::release_identity_arena(move id_created);
+                            |verify_arena|::release_byte_arena(move art_created);
+                            crash Trap;
+                        },
+                        |verify_arena|::ByteArenaAlloc::Ok { arena as decl_created } -> {
+                            mutable art_arena: |verify_arena|::ByteScratchArena = move art_created;
+                            mutable id_arena: |verify_arena|::IdentityScratchArena = move id_created;
+                            mutable decl_arena: |verify_arena|::ByteScratchArena = move decl_created;
+                            let pub_res: |publish_test_storage|::TestDirectoryPublication = |publish_test_storage|::publish_test_directory(
+                                chain_count,
+                                |verify_arena|::byte_arena_mut_slice(@mutable art_arena)
+                            );
+                            let e2e_ok: bool8 = run_chain_72_checks(
+                                @mutable art_arena,
+                                pub_res.valid.ok,
+                                pub_res.valid.written,
+                                chain_count,
+                                @mutable id_arena,
+                                @mutable decl_arena,
+                                @mutable buffers.workspace
+                            );
+                            |verify_arena|::release_byte_arena(move decl_arena);
+                            |verify_arena|::release_identity_arena(move id_arena);
+                            |verify_arena|::release_byte_arena(move art_arena);
+                            require_true(e2e_ok);
+                        }
+                    }
+            }
+    };
+
+    machine check_catalog_arena_above_2048(
+        arena: @mutable |verify_arena|::CatalogArena
+    ) -> bool8 {
+        mutable view: |verify_arena|::CatalogView = |verify_arena|::bind_catalog(arena);
+        let outcome: bool8 = match view.catalog_machines.length >= 2100u64 && view.descriptor_edges.length >= 8400u64 && view.pub_known.length >= 2100u64 {
+            false -> false,
+            true -> {
+                view.catalog_machines[2099u64].body.machine_id = 2100u64;
+                view.descriptor_edges[8399u64] = 99u64;
+                view.pub_known[2099u64] = 2100u64;
+                view.catalog_machines[2099u64].body.machine_id == 2100u64 && view.descriptor_edges[8399u64] == 99u64 && view.pub_known[2099u64] == 2100u64
+            }
+        };
+        outcome
+    }
+
+    machine check_body_arena_above_2048(
+        arena: @mutable |verify_arena|::ScalarBodyArena
+    ) -> bool8 {
+        mutable view: |verify_arena|::ScalarBodyView = |verify_arena|::bind_scalar_body(arena);
+        let outcome: bool8 = match view.machines.length >= 2100u64 && view.block_rows.length >= 2100u64 && view.graph_rows.length >= 2100u64 {
+            false -> false,
+            true -> {
+                view.machines[2099u64].id = 2100u64;
+                view.block_rows[2099u64].id = 77u64;
+                view.machines[2099u64].id == 2100u64 && view.block_rows[2099u64].id == 77u64
+            }
+        };
+        outcome
+    }
+
+    machine check_ledger_arena_grown(
+        arena: @mutable |verify_arena|::LedgerScratchArena
+    ) -> bool8 {
+        mutable view: |verify_arena|::LedgerView = |verify_arena|::bind_ledger(arena);
+        view.pool_spans.length >= 2100u64
+    }
+
+    machine fill_sorted_ids(
+        out: @mutable [u64],
+        count: u64,
+        index: u64
+    )
+        requires index <= count && count <= out.length
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                out[index] = index + 1u64;
+                fill_sorted_ids(out, count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine check_psidbg_2100_sorted(
+        semantic: |loading|::TerminalPsiIdentity,
+        ok_dbg: @[u8],
+        bad_dbg: @[u8],
+        arena: @mutable |verify_arena|::DebugVerifyArena
+    ) -> bool8 {
+        mutable view: |verify_arena|::DebugView = |verify_arena|::bind_debug(arena);
+        let outcome: bool8 = match view.known_machines.length < 2100u64 {
+            true -> false,
+            false -> {
+                fill_sorted_ids(view.known_machines, 2100u64, 0u64);
+                let pos: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_psidbg_section(
+                    semantic,
+                    true,
+                    ok_dbg,
+                    @view.known_machines[0u64..2100u64],
+                    view.files,
+                    view.path_pool,
+                    view.sites
+                );
+                let neg: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_psidbg_section(
+                    semantic,
+                    true,
+                    bad_dbg,
+                    @view.known_machines[0u64..2100u64],
+                    view.files,
+                    view.path_pool,
+                    view.sites
+                );
+                let pos_ok: bool8 = pos in |refusals|::AspectVerifyOutcome::Admitted;
+                let neg_ok: bool8 = match neg {
+                    |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::refusal_code(reason) == |refusals|::REFUSAL_DEBUG_MAP_UNKNOWN_MACHINE,
+                    |refusals|::AspectVerifyOutcome::Admitted -> false
+                };
+                pos_ok && neg_ok
+            }
+        };
+        outcome
+    }
+
+    machine run_chain_72_checks(
+        art_arena: @mutable |verify_arena|::ByteScratchArena,
+        pub_ok: bool8,
+        pub_written: u64,
+        machine_count: u64,
+        id_arena: @mutable |verify_arena|::IdentityScratchArena,
+        decl_arena: @mutable |verify_arena|::ByteScratchArena,
+        workspace: @mutable |verify|::VerificationState
+    ) -> bool8 {
+        let art_mut: @mutable [u8] = |verify_arena|::byte_arena_mut_slice(art_arena);
+        let valid_ok: bool8 = pub_ok && pub_written > 64u64 && pub_written <= art_mut.length;
+        let art_len: u64 = match valid_ok {
+            true -> pub_written,
+            false -> 0u64
+        };
+        mutable goals: [|evidence|::GoalLink; 64];
+        let body_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+        let body_out: |refusals|::ArtifactVerifyOutcome = match valid_ok {
+            false -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
+            true ->
+                |verify|::verify_psiart_v4_module_with_slots(
+                    @art_mut[0u64..art_len],
+                    @body_policy,
+                    |verify_arena|::identity_arena_mut_slice(id_arena),
+                    |verify_arena|::byte_arena_mut_slice(decl_arena),
+                    @mutable goals[..],
+                    workspace
+                )
+        };
+        let body_ok: bool8 = match body_out {
+            |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
+                summary.machine_count == machine_count && summary.verified_block_count == machine_count && summary.verified_operation_count == machine_count,
+            |refusals|::ArtifactVerifyOutcome::Refused { .. } -> false
+        };
+        let neg_ok: bool8 = match valid_ok && body_ok {
+            false -> false,
+            true -> {
+                art_mut[0u64] = art_mut[0u64] ^ 255u8;
+                let neg_out: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
+                    @art_mut[0u64..art_len],
+                    @body_policy,
+                    |verify_arena|::identity_arena_mut_slice(id_arena),
+                    |verify_arena|::byte_arena_mut_slice(decl_arena),
+                    @mutable goals[..],
+                    workspace
+                );
+                outcome_refusal_code(neg_out) == |refusals|::REFUSAL_ENVELOPE_MALFORMED
+            }
+        };
+        valid_ok && body_ok && neg_ok
+    }
+}
+
+// Positive and negative twin proving `CatalogArena` scales past the retired
+// 2,048-machine `STACK_LARGE_MACHINES` ceiling (catalog admission on 2,050
+// machines + fail-closed refusal when the envelope header is tampered).
+public machine test_unbounded_large_machine_directory_above_2048(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyLargeScaleTests::run
+    crashes? Trap
+{
+    let machine_count: u64 = 2050u64;
+    let artifact_alloc: |verify_arena|::ByteArenaAlloc = |verify_arena|::create_byte_arena(8388608u64);
+    let id_alloc: |verify_arena|::IdentityArenaAlloc = |verify_arena|::create_identity_arena(32768u64);
+    let decl_alloc: |verify_arena|::ByteArenaAlloc = |verify_arena|::create_byte_arena(2097152u64);
+    match artifact_alloc {
+        |verify_arena|::ByteArenaAlloc::Failed -> {
+            match id_alloc {
+                |verify_arena|::IdentityArenaAlloc::Ok { arena } -> |verify_arena|::release_identity_arena(move arena),
+                |verify_arena|::IdentityArenaAlloc::Failed -> {}
+            };
+            match decl_alloc {
+                |verify_arena|::ByteArenaAlloc::Ok { arena } -> |verify_arena|::release_byte_arena(move arena),
+                |verify_arena|::ByteArenaAlloc::Failed -> {}
+            };
+            crash Trap;
+        },
+        |verify_arena|::ByteArenaAlloc::Ok { arena as art_created } ->
+            match id_alloc {
+                |verify_arena|::IdentityArenaAlloc::Failed -> {
+                    |verify_arena|::release_byte_arena(move art_created);
+                    match decl_alloc {
+                        |verify_arena|::ByteArenaAlloc::Ok { arena } -> |verify_arena|::release_byte_arena(move arena),
+                        |verify_arena|::ByteArenaAlloc::Failed -> {}
+                    };
+                    crash Trap;
+                },
+                |verify_arena|::IdentityArenaAlloc::Ok { arena as id_created } ->
+                    match decl_alloc {
+                        |verify_arena|::ByteArenaAlloc::Failed -> {
+                            |verify_arena|::release_identity_arena(move id_created);
+                            |verify_arena|::release_byte_arena(move art_created);
+                            crash Trap;
+                        },
+                        |verify_arena|::ByteArenaAlloc::Ok { arena as decl_created } -> {
+                            mutable art_arena: |verify_arena|::ByteScratchArena = move art_created;
+                            mutable id_arena: |verify_arena|::IdentityScratchArena = move id_created;
+                            mutable decl_arena: |verify_arena|::ByteScratchArena = move decl_created;
+                            let pub_res: |publish_test_storage|::TestDirectoryPublication = |publish_test_storage|::publish_test_directory(
+                                machine_count,
+                                |verify_arena|::byte_arena_mut_slice(@mutable art_arena)
+                            );
+                            let all_ok: bool8 = run_large_directory_checks(
+                                @mutable art_arena,
+                                pub_res.valid.ok,
+                                pub_res.valid.written,
+                                machine_count,
+                                @mutable id_arena,
+                                @mutable decl_arena,
+                                @mutable buffers.workspace
+                            );
+                            |verify_arena|::release_byte_arena(move decl_arena);
+                            |verify_arena|::release_identity_arena(move id_arena);
+                            |verify_arena|::release_byte_arena(move art_arena);
+                            require_true(all_ok);
+                        }
+                    }
+            }
+    };
+
+    machine run_large_directory_checks(
+        art_arena: @mutable |verify_arena|::ByteScratchArena,
+        pub_ok: bool8,
+        pub_written: u64,
+        machine_count: u64,
+        id_arena: @mutable |verify_arena|::IdentityScratchArena,
+        decl_arena: @mutable |verify_arena|::ByteScratchArena,
+        workspace: @mutable |verify|::VerificationState
+    ) -> bool8 {
+        let art_mut: @mutable [u8] = |verify_arena|::byte_arena_mut_slice(art_arena);
+        let valid_ok: bool8 = pub_ok && pub_written > 64u64 && pub_written <= art_mut.length;
+        let art_len: u64 = match valid_ok {
+            true -> pub_written,
+            false -> 0u64
+        };
+        mutable goals: [|evidence|::GoalLink; 64];
+        // Positive: Catalog verification succeeds for 2,050 machines (>2,048).
+        mutable cat_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+        cat_policy.bodies = |verify|::BodyInspection::Catalog;
+        let cat_out: |refusals|::ArtifactVerifyOutcome = match valid_ok {
+            false -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
+            true ->
+                |verify|::verify_psiart_v4_module_with_slots(
+                    @art_mut[0u64..art_len],
+                    @cat_policy,
+                    |verify_arena|::identity_arena_mut_slice(id_arena),
+                    |verify_arena|::byte_arena_mut_slice(decl_arena),
+                    @mutable goals[..],
+                    workspace
+                )
+        };
+        let cat_ok: bool8 = match cat_out {
+            |refusals|::ArtifactVerifyOutcome::Verified { summary } -> summary.machine_count == machine_count && summary.entry_machine_id == 1u64,
+            |refusals|::ArtifactVerifyOutcome::Refused { .. } -> false
+        };
+        // Negative twin: tampering the 2,050-machine artifact fails closed.
+        let neg_ok: bool8 = match valid_ok && cat_ok {
+            false -> false,
+            true -> {
+                art_mut[0u64] = art_mut[0u64] ^ 255u8;
+                let neg_out: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
+                    @art_mut[0u64..art_len],
+                    @cat_policy,
+                    |verify_arena|::identity_arena_mut_slice(id_arena),
+                    |verify_arena|::byte_arena_mut_slice(decl_arena),
+                    @mutable goals[..],
+                    workspace
+                );
+                outcome_refusal_code(neg_out) == |refusals|::REFUSAL_ENVELOPE_MALFORMED
+            }
+        };
+        valid_ok && cat_ok && neg_ok
+    }
+}
+
+// Positive and negative twin proving `ScalarBodyArena` scales past the retired
+// 1,024-machine `STACK_LARGE_BODY_MACHINES` ceiling with full `ScalarClosure`
+// body and control-flow verification on 1,030 machines.
+public machine test_unbounded_scalar_body_closure_above_1024(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyLargeScaleTests::run
+    crashes? Trap
+{
+    let machine_count: u64 = 1030u64;
+    let artifact_alloc: |verify_arena|::ByteArenaAlloc = |verify_arena|::create_byte_arena(4194304u64);
+    let id_alloc: |verify_arena|::IdentityArenaAlloc = |verify_arena|::create_identity_arena(16384u64);
+    let decl_alloc: |verify_arena|::ByteArenaAlloc = |verify_arena|::create_byte_arena(1048576u64);
+    match artifact_alloc {
+        |verify_arena|::ByteArenaAlloc::Failed -> {
+            match id_alloc {
+                |verify_arena|::IdentityArenaAlloc::Ok { arena } -> |verify_arena|::release_identity_arena(move arena),
+                |verify_arena|::IdentityArenaAlloc::Failed -> {}
+            };
+            match decl_alloc {
+                |verify_arena|::ByteArenaAlloc::Ok { arena } -> |verify_arena|::release_byte_arena(move arena),
+                |verify_arena|::ByteArenaAlloc::Failed -> {}
+            };
+            crash Trap;
+        },
+        |verify_arena|::ByteArenaAlloc::Ok { arena as art_created } ->
+            match id_alloc {
+                |verify_arena|::IdentityArenaAlloc::Failed -> {
+                    |verify_arena|::release_byte_arena(move art_created);
+                    match decl_alloc {
+                        |verify_arena|::ByteArenaAlloc::Ok { arena } -> |verify_arena|::release_byte_arena(move arena),
+                        |verify_arena|::ByteArenaAlloc::Failed -> {}
+                    };
+                    crash Trap;
+                },
+                |verify_arena|::IdentityArenaAlloc::Ok { arena as id_created } ->
+                    match decl_alloc {
+                        |verify_arena|::ByteArenaAlloc::Failed -> {
+                            |verify_arena|::release_identity_arena(move id_created);
+                            |verify_arena|::release_byte_arena(move art_created);
+                            crash Trap;
+                        },
+                        |verify_arena|::ByteArenaAlloc::Ok { arena as decl_created } -> {
+                            mutable art_arena: |verify_arena|::ByteScratchArena = move art_created;
+                            mutable id_arena: |verify_arena|::IdentityScratchArena = move id_created;
+                            mutable decl_arena: |verify_arena|::ByteScratchArena = move decl_created;
+                            let pub_res: |publish_test_storage|::TestDirectoryPublication = |publish_test_storage|::publish_test_directory(
+                                machine_count,
+                                |verify_arena|::byte_arena_mut_slice(@mutable art_arena)
+                            );
+                            let all_ok: bool8 = run_large_body_checks(
+                                @mutable art_arena,
+                                pub_res.valid.ok,
+                                pub_res.valid.written,
+                                machine_count,
+                                @mutable id_arena,
+                                @mutable decl_arena,
+                                @mutable buffers.workspace
+                            );
+                            |verify_arena|::release_byte_arena(move decl_arena);
+                            |verify_arena|::release_identity_arena(move id_arena);
+                            |verify_arena|::release_byte_arena(move art_arena);
+                            require_true(all_ok);
+                        }
+                    }
+            }
+    };
+
+    machine run_large_body_checks(
+        art_arena: @mutable |verify_arena|::ByteScratchArena,
+        pub_ok: bool8,
+        pub_written: u64,
+        machine_count: u64,
+        id_arena: @mutable |verify_arena|::IdentityScratchArena,
+        decl_arena: @mutable |verify_arena|::ByteScratchArena,
+        workspace: @mutable |verify|::VerificationState
+    ) -> bool8 {
+        let art_mut: @mutable [u8] = |verify_arena|::byte_arena_mut_slice(art_arena);
+        let valid_ok: bool8 = pub_ok && pub_written > 64u64 && pub_written <= art_mut.length;
+        let art_len: u64 = match valid_ok {
+            true -> pub_written,
+            false -> 0u64
+        };
+        mutable goals: [|evidence|::GoalLink; 64];
+        // Positive: Full ScalarClosure body verification succeeds for 1,030 machines (>1,024).
+        let body_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+        let body_out: |refusals|::ArtifactVerifyOutcome = match valid_ok {
+            false -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
+            true ->
+                |verify|::verify_psiart_v4_module_with_slots(
+                    @art_mut[0u64..art_len],
+                    @body_policy,
+                    |verify_arena|::identity_arena_mut_slice(id_arena),
+                    |verify_arena|::byte_arena_mut_slice(decl_arena),
+                    @mutable goals[..],
+                    workspace
+                )
+        };
+        let body_ok: bool8 = match body_out {
+            |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
+                summary.machine_count == machine_count && summary.verified_block_count == machine_count && summary.verified_operation_count == machine_count,
+            |refusals|::ArtifactVerifyOutcome::Refused { .. } -> false
+        };
+        // Negative twin: tampering the 1,030-machine artifact fails closed.
+        let neg_ok: bool8 = match valid_ok && body_ok {
+            false -> false,
+            true -> {
+                art_mut[0u64] = art_mut[0u64] ^ 255u8;
+                let neg_out: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
+                    @art_mut[0u64..art_len],
+                    @body_policy,
+                    |verify_arena|::identity_arena_mut_slice(id_arena),
+                    |verify_arena|::byte_arena_mut_slice(decl_arena),
+                    @mutable goals[..],
+                    workspace
+                );
+                outcome_refusal_code(neg_out) == |refusals|::REFUSAL_ENVELOPE_MALFORMED
+            }
+        };
+        valid_ok && body_ok && neg_ok
+    }
+}
+
+machine encode_test_psidbg(
+    semantic: |loading|::TerminalPsiIdentity,
+    machine_id: u64,
+    out_buf: @mutable [u8]
+) -> u64
+    ensures result <= out_buf.length
+    crashes? Trap
+{
+    let path_pool: [u8; 8] = "main.omg";
+    let files: [|debug_map|::DebugSourceFileRecord; 1] = [|debug_map|::DebugSourceFileRecord { id: 1u32, origin: |loading|::DEBUG_ORIGIN_USER, byte_len: 120u64, digest: sample_package_key(13u8), path_start: 0u64, path_len: 8u64 }];
+    let sites: [|debug_map|::DebugSiteRecord; 1] = [|debug_map|::DebugSiteRecord { subject: |debug_map|::DebugSubjectRecord { tag: |loading|::DEBUG_SUBJECT_MACHINE, primary_id: machine_id, claim_id: 0u64 }, span: |loading|::DebugSourceSpan { file: 1u32, start: 0u64, end: 24u64 } }];
+    let encoded: |debug_map|::DebugMapEncodeResult = |debug_map|::encode_debug_map(semantic, @files[..], @path_pool[..], @sites[..], out_buf);
+    let written: u64 = encoded.written_bytes;
+    require_true(encoded.status == |debug_map|::DEBUG_MAP_OK && written <= out_buf.length);
+    written
+}
+
+machine wrap_artifact_with_debug(
+    base_artifact: @[u8],
+    debug_bytes: @[u8],
+    out_buf: @mutable [u8]
+) -> u64
+    ensures result > 64u64 && result <= out_buf.length
+    crashes? Trap
+{
+    let decoded: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(base_artifact, |closed_module|::default_load_limits());
+    require_true(decoded.status == |artifact_envelope|::ENV_OK);
+    let s: |artifact_envelope|::EnvelopeSlices = decoded.slices;
+    require_true(s.semantic_start <= base_artifact.length && s.semantic_len <= base_artifact.length - s.semantic_start && s.optimization_start <= base_artifact.length
+        && s.optimization_len <= base_artifact.length - s.optimization_start && s.has_publication && s.publication_start <= base_artifact.length
+        && s.publication_len <= base_artifact.length - s.publication_start);
+    let enc: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+        @base_artifact[s.semantic_start..s.semantic_start + s.semantic_len],
+        @base_artifact[s.optimization_start..s.optimization_start + s.optimization_len],
+        true,
+        debug_bytes,
+        true,
+        @base_artifact[s.publication_start..s.publication_start + s.publication_len],
+        out_buf
+    );
+    let written: u64 = enc.written;
+    require_true(enc.status == |artifact_envelope|::ENV_OK && written > 64u64 && written <= out_buf.length);
+    written
+}
+
+// Positive and negative twins proving module-bound `PSIDBG\0\0` admission and
+// fail-closed refusal on semantic mismatch, unknown machine subject, and corruption.
+public machine test_psidbg_module_bound_admission_and_refusals(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap
+{
+    let base_len: u64 = require_published_length(publish_arithmetic_module(buffers, 17u64, 25u64, true), 16384u64);
+    mutable ids: [|semantic_prefix|::IdentitySlot; 1024];
+    mutable decl_scratch: [u8; 4096];
+    mutable goals: [|evidence|::GoalLink; 64];
+    let no_dbg_manifest: |loading|::TerminalArtifactManifest = require_inspected_manifest(|verify|::inspect_artifact_manifest_with_slots(
+        @buffers.artifact_bytes[0u64..base_len],
+        |closed_module|::default_load_limits(),
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    let base_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    let base_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.artifact_bytes[0u64..base_len],
+        @base_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    let semantic_id: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: base_summary.vocabulary_marker,
+        program_fingerprint: base_summary.program_fingerprint
+    };
+
+    // Positive: valid module-bound PSIDBG is admitted and alters the committed manifest digest.
+    mutable dbg_buf: [u8; 512];
+    let dbg_len: u64 = encode_test_psidbg(semantic_id, base_summary.entry_machine_id, @mutable dbg_buf[..]);
+    let with_dbg_len: u64 = wrap_artifact_with_debug(@buffers.artifact_bytes[0u64..base_len], @dbg_buf[0u64..dbg_len], @mutable buffers.tampered_bytes[..]);
+    let dbg_manifest: |loading|::TerminalArtifactManifest = require_inspected_manifest(|verify|::inspect_artifact_manifest_with_slots(
+        @buffers.tampered_bytes[0u64..with_dbg_len],
+        |closed_module|::default_load_limits(),
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    require_true(!|loading|::bytes32_eq(dbg_manifest.identity, no_dbg_manifest.identity));
+
+    mutable exact_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    exact_policy.manifest = |verify|::ManifestRequirement::Exact { expected: dbg_manifest };
+    let verified_dbg: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.tampered_bytes[0u64..with_dbg_len],
+        @exact_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    require_true(verified_dbg.machine_count == 1u64 && verified_dbg.entry_machine_id == base_summary.entry_machine_id);
+    require_true(|loading|::bytes32_eq(verified_dbg.artifact_identity, dbg_manifest.identity));
+
+    // Negative twin 1: PSIDBG semantic fingerprint mismatch fails closed.
+    let wrong_semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: base_summary.vocabulary_marker,
+        program_fingerprint: sample_package_key(99u8)
+    };
+    let wrong_sem_len: u64 = encode_test_psidbg(wrong_semantic, base_summary.entry_machine_id, @mutable dbg_buf[..]);
+    let bad_sem_art_len: u64 = wrap_artifact_with_debug(
+        @buffers.artifact_bytes[0u64..base_len],
+        @dbg_buf[0u64..wrong_sem_len],
+        @mutable buffers.tampered_bytes[..]
+    );
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..bad_sem_art_len], @base_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_DEBUG_MAP_INVALID);
+
+    // Negative twin 2: PSIDBG referencing unknown machine ID fails closed with REFUSAL_DEBUG_MAP_UNKNOWN_MACHINE.
+    let bad_mach_len: u64 = encode_test_psidbg(semantic_id, 999u64, @mutable dbg_buf[..]);
+    let bad_mach_art_len: u64 = wrap_artifact_with_debug(
+        @buffers.artifact_bytes[0u64..base_len],
+        @dbg_buf[0u64..bad_mach_len],
+        @mutable buffers.tampered_bytes[..]
+    );
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..bad_mach_art_len], @base_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_DEBUG_MAP_UNKNOWN_MACHINE);
+
+    // Negative twin 3: structurally corrupted PSIDBG magic fails closed with REFUSAL_DEBUG_MAP_INVALID.
+    dbg_buf[0u64] = 88u8;
+    let bad_magic_art_len: u64 = wrap_artifact_with_debug(
+        @buffers.artifact_bytes[0u64..base_len],
+        @dbg_buf[0u64..bad_mach_len],
+        @mutable buffers.tampered_bytes[..]
+    );
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..bad_magic_art_len], @base_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_DEBUG_MAP_INVALID);
+}
+
+// Positive and negative twins proving Section 6 `PSIALN\0\0` proof-ledger
+// verification (Mode A modular columnar, Mode B aligned stdlib mapped, and
+// combined `PSIDBG\0\0` + Section 6 ledger) via `proof_ledger::verify_in_slices`.
+public machine test_section6_proof_ledger_admission_and_refusals(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap
+{
+    let base_len: u64 = require_published_length(publish_arithmetic_module(buffers, 11u64, 31u64, true), 16384u64);
+    mutable ids: [|semantic_prefix|::IdentitySlot; 1024];
+    mutable decl_scratch: [u8; 4096];
+    mutable goals: [|evidence|::GoalLink; 64];
+    let base_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    let base_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.artifact_bytes[0u64..base_len],
+        @base_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    let semantic_id: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: base_summary.vocabulary_marker,
+        program_fingerprint: base_summary.program_fingerprint
+    };
+    let machines: [|proof_ledger|::MachineKey; 1] = [|proof_ledger|::MachineKey { abi_hash: sample_package_key(1u8), content_sha256: sample_package_key(2u8), identity_hash: sample_package_key(3u8) }];
+    let offsets: [u32; 2] = [0u32, 0u32];
+    let empty_callers: [u32; 0] = [];
+    let empty_bytes: [u8; 0] = [];
+    let empty_seals: [|evidence|::RawSealRecord; 0] = [];
+
+    mutable scratch_rows: [u8; 4096];
+    mutable dict_buf: [u32; 16384];
+    mutable model_buf: [u32; 256];
+    mutable stream_buf: [u8; 4096];
+    mutable enc_core: |prop_pool|::EvidenceEncodeCore;
+    mutable summaries: [|prop_pool|::ParsedSealSummary; 8];
+    mutable hyp_indices: [u32; 16];
+    mutable pool_header: |prop_pool|::PropositionPoolHeader;
+    mutable pool_starts: [u32; 16];
+    mutable pool_lens: [u32; 16];
+    mutable pool_buckets: [|prop_pool|::PropPoolBucket; 32];
+
+    mutable cert_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    cert_policy.require_proof_certificates = true;
+
+    // 1. Mode A modular columnar Section 6 ledger: positive + tampered negative twin.
+    require_true(base_len <= 12000u64);
+    copy_bytes_slice(@buffers.artifact_bytes[0u64..base_len], @mutable buffers.tampered_bytes[0u64..base_len], 0u64, base_len);
+    let enc_mod: |proof_ledger|::ModularEncodeOutcome = |proof_ledger|::encode_modular_columnar_in_slices(
+        @buffers.artifact_bytes[0u64..base_len],
+        semantic_id,
+        sample_package_key(10u8),
+        sample_package_key(11u8),
+        @machines[..],
+        @offsets[..],
+        @empty_callers[..],
+        @offsets[..],
+        @empty_callers[..],
+        @empty_bytes[..],
+        @empty_seals[..],
+        @empty_bytes[..],
+        @mutable buffers.tampered_bytes[base_len..],
+        @mutable scratch_rows[..],
+        @mutable dict_buf[..],
+        @mutable model_buf[..],
+        @mutable stream_buf[..],
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
+    );
+    let mod_written: u64 = enc_mod.written;
+    require_true(enc_mod.status == |proof_ledger|::MODULAR_ENCODE_OK && mod_written >= 178u64 && mod_written <= buffers.tampered_bytes.length - base_len);
+    let mod_total: u64 = base_len + mod_written;
+    let mod_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.tampered_bytes[0u64..mod_total],
+        @cert_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    require_true(mod_summary.proof_ledger_len == mod_written && mod_summary.machine_count == 1u64);
+
+    // Tamper inside Mode A Section 6 ledger -> REFUSAL_PROOF_LEDGER_INVALID.
+    buffers.tampered_bytes[base_len + 20u64] = buffers.tampered_bytes[base_len + 20u64] ^ 255u8;
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..mod_total], @cert_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_PROOF_LEDGER_INVALID);
+
+    // 2. Mode B aligned stdlib mapped Section 6 ledger: positive + tampered negative twin.
+    copy_bytes_slice(@buffers.artifact_bytes[0u64..base_len], @mutable buffers.tampered_bytes[0u64..base_len], 0u64, base_len);
+    let zero32: [u8; 32] = |loading|::bytes32_zero();
+    let enc_stdlib: |proof_ledger|::LedgerEncodeResult = |proof_ledger|::encode_stdlib_mapped_in_slices(
+        @buffers.artifact_bytes[0u64..base_len],
+        semantic_id,
+        zero32,
+        zero32,
+        sample_package_key(20u8),
+        @machines[..],
+        @offsets[..],
+        @empty_callers[..],
+        @offsets[..],
+        @empty_callers[..],
+        @empty_bytes[..],
+        @empty_seals[..],
+        @empty_bytes[..],
+        @mutable buffers.tampered_bytes[base_len..],
+        @mutable scratch_rows[..],
+        @mutable dict_buf[..],
+        @mutable model_buf[..],
+        @mutable stream_buf[..],
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
+    );
+    let stdlib_written: u64 = enc_stdlib.written;
+    require_true(enc_stdlib.ok && stdlib_written >= 178u64 && stdlib_written <= buffers.tampered_bytes.length - base_len);
+    let stdlib_total: u64 = base_len + stdlib_written;
+    let stdlib_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.tampered_bytes[0u64..stdlib_total],
+        @cert_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    require_true(stdlib_summary.proof_ledger_len == stdlib_written && stdlib_summary.machine_count == 1u64);
+
+    // Tamper Mode B Section 6 MAC byte -> REFUSAL_PROOF_LEDGER_INVALID.
+    buffers.tampered_bytes[stdlib_total - 1u64] = buffers.tampered_bytes[stdlib_total - 1u64] ^ 1u8;
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..stdlib_total], @cert_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_PROOF_LEDGER_INVALID);
+
+    // 3. Truncated PSIALN\0\0 header (16 bytes) -> REFUSAL_PROOF_LEDGER_INVALID.
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..base_len + 16u64], @cert_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_PROOF_LEDGER_INVALID);
+
+    // 4. Combined PSIDBG\0\0 + Mode A Section 6 ledger: admitted when intact, refused when debug tampered.
+    mutable dbg_buf: [u8; 512];
+    let dbg_len: u64 = encode_test_psidbg(semantic_id, base_summary.entry_machine_id, @mutable dbg_buf[..]);
+    mutable combo_prefix: [u8; 16384];
+    let dbg_art_len: u64 = wrap_artifact_with_debug(@buffers.artifact_bytes[0u64..base_len], @dbg_buf[0u64..dbg_len], @mutable combo_prefix[..]);
+    require_true(dbg_art_len <= 12000u64);
+    copy_bytes_slice(@combo_prefix[0u64..dbg_art_len], @mutable buffers.tampered_bytes[0u64..dbg_art_len], 0u64, dbg_art_len);
+    let enc_combo: |proof_ledger|::ModularEncodeOutcome = |proof_ledger|::encode_modular_columnar_in_slices(
+        @combo_prefix[0u64..dbg_art_len],
+        semantic_id,
+        sample_package_key(30u8),
+        sample_package_key(31u8),
+        @machines[..],
+        @offsets[..],
+        @empty_callers[..],
+        @offsets[..],
+        @empty_callers[..],
+        @empty_bytes[..],
+        @empty_seals[..],
+        @empty_bytes[..],
+        @mutable buffers.tampered_bytes[dbg_art_len..],
+        @mutable scratch_rows[..],
+        @mutable dict_buf[..],
+        @mutable model_buf[..],
+        @mutable stream_buf[..],
+        @mutable enc_core,
+        @mutable summaries[..],
+        @mutable hyp_indices[..],
+        @mutable pool_header,
+        @mutable pool_starts[..],
+        @mutable pool_lens[..],
+        @mutable pool_buckets[..]
+    );
+    let combo_written: u64 = enc_combo.written;
+    require_true(enc_combo.status == |proof_ledger|::MODULAR_ENCODE_OK && combo_written <= buffers.tampered_bytes.length - dbg_art_len);
+    let combo_total: u64 = dbg_art_len + combo_written;
+    let combo_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.tampered_bytes[0u64..combo_total],
+        @cert_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    require_true(combo_summary.proof_ledger_len == combo_written && combo_summary.machine_count == 1u64);
+    // Flip a byte inside the debug section: breaks ledger MAC over the entire prefix.
+    buffers.tampered_bytes[dbg_art_len - 1u64] = buffers.tampered_bytes[dbg_art_len - 1u64] ^ 1u8;
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..combo_total], @cert_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_PROOF_LEDGER_INVALID);
 }

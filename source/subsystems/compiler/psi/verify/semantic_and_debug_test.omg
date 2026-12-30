@@ -244,7 +244,8 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
         @mutable sites_out[..]
     );
     require_true(outcome_is_admitted(art_ok));
-    require_true(verify_debug_envelope_via_psiart(@env_buf[0u64..env_ok.written]) == |refusals|::REFUSAL_UNSUPPORTED_DEBUG);
+    // Valid PSIDBG is now admitted past structural pre-check; empty semantic bytes fail closed at record inspection.
+    require_true(verify_debug_envelope_via_psiart(@env_buf[0u64..env_ok.written]) == |refusals|::REFUSAL_RECORD_INSPECTION);
 
     // Positive: artifact without a debug section is admitted by verify_artifact_debug_section.
     let env_no_dbg: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(

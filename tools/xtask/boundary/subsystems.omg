@@ -299,7 +299,7 @@ public machine metadata_memory(
             let relative: @[u8] = @file[root.length..];
             let manifest: bool8 = |support|::pipe_contains("|artifact/publication/build.omg|artifact/codec/build.omg|verify/build.omg|", relative);
             let storage: bool8 = |support|::pipe_contains(
-                "|artifact/publication/metadata_arena.omg|artifact/publication/metadata_fixture_test.omg|artifact/publication/publication_test.omg|artifact/codec/publication/test_publish_storage.omg|",
+                "|artifact/publication/metadata_arena.omg|artifact/publication/metadata_fixture_test.omg|artifact/publication/publication_test.omg|artifact/codec/publication/test_publish_storage.omg|verify/verify_arena.omg|",
                 relative
             );
             let harness: bool8 = |support|::pipe_contains(
