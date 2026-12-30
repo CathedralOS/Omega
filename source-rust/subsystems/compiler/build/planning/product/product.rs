@@ -336,8 +336,16 @@ impl PlannedProduct {
                     package_compilation::build_declarations::DependencyPurpose::Build,
                 )
             }),
-            scope: packages
-                .map(|inputs| Arc::new(inputs.dependency_closure().declaration_permissions())),
+            scope: packages.map(|inputs| {
+                let closure = inputs.dependency_closure();
+                Arc::new(closure.declaration_permissions().with_package_names(
+                    closure.packages().iter().filter_map(|&package| {
+                        inputs
+                            .package_name(package)
+                            .map(|name| (package, name.to_owned()))
+                    }),
+                ))
+            }),
             defaults,
             native,
             proof_index_expansion_terms: self
@@ -1167,6 +1175,7 @@ impl<'a> ProductStage<'a> {
                     subsystem: settings.subsystem,
                     elf_interpreter: settings.elf_interpreters.effective(profile),
                     foreign_shared_library,
+                    wasm_provider_exports: Vec::new(),
                 },
                 optimizations: &self.optimizations,
                 x86_features,

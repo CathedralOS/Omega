@@ -216,6 +216,12 @@ impl PackageDeclarationScope {
         self.owners_of(requester)
             .is_some_and(|owners| find_sorted_package(owners, owner).is_some())
     }
+
+    pub fn package_name(&self, identity: PackageKeyIdentity) -> Option<&str> {
+        let names = self.names.as_ref()?;
+        let index = find_sorted_name(names, identity)?;
+        Some(names[index].1.as_ref())
+    }
 }
 
 impl DeclarationSelectionAuthority for PackageDeclarationScope {

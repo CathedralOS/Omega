@@ -71,8 +71,14 @@ fn prepare_published_application<Publisher>(
     if let Some(shared) = inputs.application.foreign_shared_library.as_mut() {
         let provenance = publication.machine_provenance();
         let target_name = profile.target_name();
-        let mut export_machines = Vec::with_capacity(shared.exports.len());
-        let mut roots = Vec::with_capacity(shared.exports.len());
+        let wasm_provider_exports = if profile.is_wasm() {
+            collect_wasm_provider_exports(module, inputs.package_permissions, &refuse)?
+        } else {
+            Vec::new()
+        };
+        let mut export_machines =
+            Vec::with_capacity(shared.exports.len() + wasm_provider_exports.len());
+        let mut roots = Vec::with_capacity(shared.exports.len() + wasm_provider_exports.len());
         let mut seen_machines = arena::IdSet::new();
         let mut register_machine = |export_machines: &mut Vec<semantic_vocabulary::MachineId>,
                                     roots: &mut Vec<terminal_psi::ProofDeclarationId>,
@@ -151,6 +157,21 @@ fn prepare_published_application<Publisher>(
                 }
             }
         }
+        for provider_export in &wasm_provider_exports {
+            let machine_id = semantic_vocabulary::MachineId::new(provider_export.machine_id)
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "provider export `{}` has an invalid machine identity",
+                        provider_export.export_name
+                    ))
+                })?;
+            register_machine(
+                &mut export_machines,
+                &mut roots,
+                machine_id,
+                &provider_export.export_name,
+            )?;
+        }
         // `NativeRootNomination::SharedLibrary` requires at least one root
         // machine to anchor the artifact; for data-only libraries we pick the
         // explicit anchor, or fall back to a zero-param Unit machine / first machine.
@@ -197,6 +218,7 @@ fn prepare_published_application<Publisher>(
             }
             roots.dedup();
         }
+        inputs.application.wasm_provider_exports = wasm_provider_exports;
         return project_root(
             execution,
             artifact,
@@ -398,6 +420,33 @@ fn prepare_published_application<Publisher>(
                 })?,
         );
     }
+    if profile.is_wasm() && !module.interfaces.provider_exports.is_empty() {
+        let wasm_provider_exports =
+            collect_wasm_provider_exports(module, inputs.package_permissions, &refuse)?;
+        for provider_export in &wasm_provider_exports {
+            let machine_id = semantic_vocabulary::MachineId::new(provider_export.machine_id)
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "provider export `{}` has an invalid machine identity",
+                        provider_export.export_name
+                    ))
+                })?;
+            roots.push(
+                module
+                    .scalars
+                    .scalar_applications
+                    .proof_scope
+                    .callable_declaration(terminal_psi::TargetMachineCallable::Machine(machine_id))
+                    .ok_or_else(|| {
+                        refuse(format!(
+                            "provider export `{}` lacks its checked declaration",
+                            provider_export.export_name
+                        ))
+                    })?,
+            );
+        }
+        inputs.application.wasm_provider_exports = wasm_provider_exports;
+    }
     if roots.len() > 1 {
         if !roots.is_sorted() {
             roots.sort_unstable();
@@ -433,6 +482,108 @@ fn prepare_published_application<Publisher>(
         inputs.behavior_exclusions,
         inputs.cohort_extra_roots.to_vec(),
     )
+}
+
+fn collect_wasm_provider_exports(
+    module: &terminal_psi::TerminalModule,
+    package_permissions: Option<&declaration_scope::ProductDeclarationScope>,
+    refuse: &impl Fn(String) -> Vec<Diagnostic>,
+) -> Result<Vec<target::WasmProviderExport>, Vec<Diagnostic>> {
+    let mut resolved = Vec::new();
+    let mut seen_export_names = std::collections::BTreeSet::new();
+    for export in &module.interfaces.provider_exports {
+        let schema = module
+            .service_schema(export.schema_declaration, export.schema_application)
+            .map_err(|reason| refuse(format!("invalid provider export schema: {reason}")))?;
+        let raw_schema_application = module
+            .identities
+            .text(export.schema_application)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                refuse("exported provider schema lacks its closed requirement application".into())
+            })?;
+        let schema_application: std::borrow::Cow<'_, str> =
+            if raw_schema_application.starts_with("side_table::service#") {
+                let trait_name = schema.surface.identity_text(schema.surface.trait_name);
+                if trait_name.is_empty() {
+                    return Err(refuse(
+                        "exported provider schema lacks its public requirement name".into(),
+                    ));
+                }
+                let args = schema
+                    .surface
+                    .receiver_applications
+                    .first()
+                    .map(|root| {
+                        root.argument_identities
+                            .iter()
+                            .map(|&arg| schema.surface.identity_text(arg))
+                            .filter(|arg| !arg.is_empty())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                if args.is_empty() {
+                    std::borrow::Cow::Borrowed(trait_name)
+                } else {
+                    std::borrow::Cow::Owned(format!("{trait_name}<{}>", args.join(", ")))
+                }
+            } else {
+                std::borrow::Cow::Borrowed(raw_schema_application)
+            };
+        let mut machine_by_requirement = std::collections::BTreeMap::new();
+        export
+            .check_member_contracts(module, |boundary, method| {
+                let member = export
+                    .members
+                    .iter()
+                    .find(|entry| entry.boundary == boundary)
+                    .ok_or("exported provider member lost its boundary binding")?;
+                if machine_by_requirement
+                    .insert(method.requirement_identity, member.machine)
+                    .is_some()
+                {
+                    return Err("duplicate exported provider requirement");
+                }
+                Ok(())
+            })
+            .map_err(|reason| refuse(format!("invalid provider export: {reason}")))?;
+        for method in &schema.surface.methods {
+            let Some(&machine_id) = machine_by_requirement.get(&method.requirement_identity) else {
+                return Err(refuse(format!(
+                    "exported provider `{schema_application}` is missing lowered member `{}`",
+                    method.name
+                )));
+            };
+            if module.machine(machine_id).is_none() {
+                return Err(refuse(format!(
+                    "exported provider `{schema_application}::{}` references an unknown machine",
+                    method.name
+                )));
+            }
+            let package_name = method
+                .requirement_owner_package_identity
+                .or(schema.surface.trait_package_identity)
+                .and_then(|package| {
+                    package_permissions.and_then(|scope| scope.package_name(package))
+                });
+            let export_name = target::wasm_provider_export_name(
+                package_name,
+                schema_application.as_ref(),
+                &method.name,
+            )
+            .map_err(|reason| refuse(reason.to_owned()))?;
+            if !seen_export_names.insert(export_name.clone()) {
+                return Err(refuse(format!(
+                    "duplicate WebAssembly export name `{export_name}`"
+                )));
+            }
+            resolved.push(target::WasmProviderExport {
+                export_name,
+                machine_id: machine_id.get(),
+            });
+        }
+    }
+    Ok(resolved)
 }
 
 fn add_component_calling(

@@ -42,5 +42,6 @@ use post_lowering::{arithmetic, reductions, rotate};
 pub use function::CompiledFunctionMeta;
 pub(crate) use function::lower_plan_functions;
 pub use imports_exports::{
-    AdmittedWasmImport, WasmExportSpec, WasmImportPlan, collect_foreign_exports, intern_type_vec,
+    AdmittedWasmImport, WasmExportSpec, WasmImportPlan, collect_foreign_exports,
+    collect_provider_exports, intern_type_vec,
 };

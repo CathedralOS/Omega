@@ -45,6 +45,7 @@ pub(super) fn produce(
         native_target,
         entry_machine,
         image_request,
+        provider_exports: &proposal.application().wasm_provider_exports,
         emit_name_section: true,
         product_name: product_name_owned,
         selections: proposal

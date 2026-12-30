@@ -73,6 +73,7 @@ pub struct NativeScopeSource {
     artifact: TerminalArtifactIdentity, // Canonical artifact identity every binding and scope must match.
     root: NativeRoot, // Top-level external nomination (program, component export, or shared library).
     cohort_extra_roots: Vec<MachineId>, // Extra free `Unit` roots admitted for cohort program builds.
+    extra_program_roots: Vec<MachineId>, // Combined admitted extra program roots (cohort tests + provider exports).
     selection: Arc<SelectedProviderPlanFacts>, // Proposal-time provider selection shared across all entries in this scope.
     adapters: SelectedProviderAdapters, // Local provider adapters verified against `selection`.
     callbacks: Arc<[provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal]>, // Settled callback occurrence proposals.
@@ -158,6 +159,7 @@ impl NativeScopeSource {
             artifact: authorization.identity(),
             root,
             cohort_extra_roots: Vec::new(),
+            extra_program_roots: Vec::new(),
             selection,
             adapters,
             callbacks,
@@ -233,15 +235,68 @@ impl NativeScopeSource {
                 return Err(refuse("cohort extra entry must be a free Unit machine"));
             }
         }
-        self.cohort_extra_roots = extra_roots;
+        self.cohort_extra_roots = extra_roots.clone();
+        for machine_id in extra_roots {
+            if !self.extra_program_roots.contains(&machine_id) {
+                self.extra_program_roots.push(machine_id);
+            }
+        }
+        Ok(self)
+    }
+
+    pub fn with_provider_export_roots(
+        mut self,
+        authorization: &psi_authorization::AdmittedTerminalArtifact,
+        provider_export_roots: Vec<MachineId>,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        if provider_export_roots.is_empty() {
+            return Ok(self);
+        }
+        let refuse = |message: &str| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+            ]
+        };
+        if self.artifact != authorization.identity() || !matches!(self.root, NativeRoot::Program(_))
+        {
+            return Err(refuse(
+                "provider export extra roots require an owned Program root belonging to this artifact",
+            ));
+        }
+        let module = authorization.artifact().semantic_module();
+        for export in &module.interfaces.provider_exports {
+            export.check_members(module).map_err(refuse)?;
+        }
+        for machine_id in provider_export_roots {
+            if module.machine(machine_id).is_none() {
+                return Err(refuse(
+                    "provider export extra root is absent from its Terminal module",
+                ));
+            }
+            let declared = module.interfaces.provider_exports.iter().any(|export| {
+                export
+                    .members
+                    .iter()
+                    .any(|member| member.machine == machine_id)
+            });
+            if !declared {
+                return Err(refuse(
+                    "provider export extra root is not declared in module provider exports",
+                ));
+            }
+            if !self.extra_program_roots.contains(&machine_id) {
+                self.extra_program_roots.push(machine_id);
+            }
+        }
         Ok(self)
     }
 
     fn extra_roots(&self) -> &[MachineId] {
-        if self.cohort_extra_roots.is_empty() {
+        if self.extra_program_roots.is_empty() {
             self.root.extra_roots()
         } else {
-            &self.cohort_extra_roots
+            &self.extra_program_roots
         }
     }
 

@@ -382,18 +382,15 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                 root_app.application = surface.identities.intern(receiver_app);
             }
             if let Some(index) = existing_by_application {
-                if elaboration.module.interfaces.service_schemas[index]
+                let existing_package = elaboration.module.interfaces.service_schemas[index]
                     .surface
-                    .trait_package_identity
-                    .is_none()
-                {
-                    surface.trait_package_identity = None;
-                    for method in &mut surface.methods {
-                        method.requirement_owner_package_identity = None;
-                    }
-                    for row in &mut surface.receiver_applications {
-                        row.trait_package_identity = None;
-                    }
+                    .trait_package_identity;
+                surface.trait_package_identity = existing_package;
+                for method in &mut surface.methods {
+                    method.requirement_owner_package_identity = existing_package;
+                }
+                for row in &mut surface.receiver_applications {
+                    row.trait_package_identity = existing_package;
                 }
                 elaboration.module.interfaces.service_schemas[index].surface =
                     std::sync::Arc::new(surface);

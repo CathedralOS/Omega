@@ -40,6 +40,48 @@ pub struct ForeignSharedLibraryRequest {
     pub exports: Vec<ForeignSharedLibraryExportRequest>,
 }
 
+/// Checked `Build::export_provider` operation lowered for WebAssembly export emission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasmProviderExport {
+    pub export_name: String,
+    pub machine_id: u64,
+}
+
+/// Derives the canonical WebAssembly export name for a `Build::export_provider`
+/// operation from its public owning package name (when present), closed
+/// requirement application, and member name:
+/// `<package>::<requirement_application>::<member>` or
+/// `<requirement_application>::<member>`.
+pub fn wasm_provider_export_name(
+    package_name: Option<&str>,
+    schema_application: &str,
+    member_name: &str,
+) -> Result<String, &'static str> {
+    if schema_application.is_empty() || schema_application.contains('\0') {
+        return Err(
+            "WebAssembly provider export requirement application must be nonempty and NUL-free",
+        );
+    }
+    if member_name.is_empty() || member_name.contains('\0') {
+        return Err("WebAssembly provider export member name must be nonempty and NUL-free");
+    }
+    if let Some(package) = package_name {
+        if package.is_empty() || package.contains('\0') {
+            return Err("WebAssembly provider export package name must be nonempty and NUL-free");
+        }
+        let already_prefixed = schema_application
+            .strip_prefix(package)
+            .is_some_and(|rest| rest.starts_with("::"));
+        if already_prefixed {
+            Ok(format!("{schema_application}::{member_name}"))
+        } else {
+            Ok(format!("{package}::{schema_application}::{member_name}"))
+        }
+    } else {
+        Ok(format!("{schema_application}::{member_name}"))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum ExecutableImageEmissionRequest {
     Direct {
@@ -218,5 +260,30 @@ mod tests {
             )
             .unwrap();
         assert_eq!(macos_console.code_signature_identifier(), None);
+    }
+
+    #[test]
+    fn wasm_provider_export_name_formats_and_validates_canonical_coordinates() {
+        assert_eq!(
+            wasm_provider_export_name(Some("output_api"), "Output", "value").unwrap(),
+            "output_api::Output::value"
+        );
+        assert_eq!(
+            wasm_provider_export_name(Some("output_api"), "Output<u32>", "value").unwrap(),
+            "output_api::Output<u32>::value"
+        );
+        assert_eq!(
+            wasm_provider_export_name(Some("output_api"), "output_api::Output", "value").unwrap(),
+            "output_api::Output::value"
+        );
+        assert_eq!(
+            wasm_provider_export_name(None, "Output", "value").unwrap(),
+            "Output::value"
+        );
+        assert!(wasm_provider_export_name(Some(""), "Output", "value").is_err());
+        assert!(wasm_provider_export_name(Some("bad\0pkg"), "Output", "value").is_err());
+        assert!(wasm_provider_export_name(Some("output_api"), "", "value").is_err());
+        assert!(wasm_provider_export_name(Some("output_api"), "Output", "").is_err());
+        assert!(wasm_provider_export_name(Some("output_api"), "Output", "val\0ue").is_err());
     }
 }

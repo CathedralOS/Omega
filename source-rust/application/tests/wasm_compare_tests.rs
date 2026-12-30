@@ -2295,3 +2295,236 @@ machine fields() satisfies Checks::run crashes? Trap {
         );
     }
 }
+
+#[test]
+fn wasm32_freestanding_provider_export_roots_naming_and_collisions() {
+    let wasmtime = require_wasmtime();
+    let scratch = TemporaryDirectory::create("wasm-provider-export", false).unwrap();
+    let root = scratch.path();
+
+    let output_interface_build = r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "output_api" };
+}
+"#;
+    let output_interface_main = r#"public boundary trait Output {
+    machine value() -> u8 reaches none;
+}
+"#;
+    let other_interface_build = r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "other_api" };
+}
+"#;
+    let other_interface_main = r#"public boundary trait Output {
+    machine value() -> u8 reaches none;
+}
+"#;
+    let reaction_interface_build = r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "reaction_api" };
+}
+"#;
+    let reaction_interface_main = r#"public data Observation {
+    kind: u32;
+    amount: u32;
+}
+
+public data Command {
+    code: u32;
+    total: u32;
+}
+
+public boundary trait Reaction {
+    machine react(observation: Observation) -> Command reaches none;
+}
+"#;
+
+    std::fs::create_dir_all(root.join("interface")).unwrap();
+    std::fs::create_dir_all(root.join("other_interface")).unwrap();
+    std::fs::create_dir_all(root.join("reaction_interface")).unwrap();
+    std::fs::write(root.join("interface/build.omg"), output_interface_build).unwrap();
+    std::fs::write(root.join("interface/main.omg"), output_interface_main).unwrap();
+    std::fs::write(
+        root.join("other_interface/build.omg"),
+        other_interface_build,
+    )
+    .unwrap();
+    std::fs::write(root.join("other_interface/main.omg"), other_interface_main).unwrap();
+    std::fs::write(
+        root.join("reaction_interface/build.omg"),
+        reaction_interface_build,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("reaction_interface/main.omg"),
+        reaction_interface_main,
+    )
+    .unwrap();
+
+    let run_build = |output_dir: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(["build", "--target", "wasm32_freestanding", "--build-dir"])
+            .arg(output_dir)
+            .arg("build.omg")
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+
+    let invoke_export = |wasm_path: &std::path::Path, export_name: &str| {
+        let output = Command::new(&wasmtime)
+            .args(["run", "--invoke", export_name])
+            .arg(wasm_path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "wasmtime --invoke `{export_name}` failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+
+    // 1. Provider-only SharedLibrary exports `output_api::Output::value` returning 1.
+    let provider_only_build = r#"use {omega}/build/dependency.omg;
+use {output_api}/main.omg as api;
+use main.omg as supplier;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "provider_only" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "interface" }));
+    Build::export_provider::<|api|::Output, |supplier|::Writer>(builder);
+}
+"#;
+    let provider_only_main = r#"use {output_api}/main.omg as api;
+
+Writer satisfies |api|::Output {
+    machine value() -> u8 reaches none {
+        1u8
+    }
+}
+"#;
+    std::fs::write(root.join("build.omg"), provider_only_build).unwrap();
+    std::fs::write(root.join("main.omg"), provider_only_main).unwrap();
+    let out_provider_only = root.join("out_provider_only");
+    let built = run_build(&out_provider_only);
+    assert!(
+        built.status.success(),
+        "provider-only wasm32_freestanding build failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let provider_only_wasm = out_provider_only.join("provider_only.wasm");
+    assert!(provider_only_wasm.is_file());
+    assert_eq!(
+        invoke_export(&provider_only_wasm, "output_api::Output::value"),
+        "1"
+    );
+
+    // 2. Renaming private implementation `Writer` -> `FastWriter` keeps the exact same coordinate.
+    std::fs::write(
+        root.join("build.omg"),
+        provider_only_build.replace("Writer", "FastWriter"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.omg"),
+        provider_only_main.replace("Writer", "FastWriter"),
+    )
+    .unwrap();
+    let out_renamed = root.join("out_renamed");
+    let built = run_build(&out_renamed);
+    assert!(
+        built.status.success(),
+        "renamed provider wasm32_freestanding build failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert_eq!(
+        invoke_export(
+            &out_renamed.join("provider_only.wasm"),
+            "output_api::Output::value"
+        ),
+        "1"
+    );
+
+    // 3. Mixed `Build::export_provider` (two same-named traits across packages + structured reaction)
+    //    alongside `Build::export_native` (`WasmExport { name: "ping" }`).
+    let mixed_build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+use {output_api}/main.omg as api;
+use {other_api}/main.omg as other_api;
+use {reaction_api}/main.omg as reaction_api;
+use main.omg as supplier;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "mixed_plugin" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "interface" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "other_interface" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "reaction_interface" }));
+    Build::export_provider::<|api|::Output, |supplier|::Writer>(builder);
+    Build::export_provider::<|other_api|::Output, |supplier|::OtherWriter>(builder);
+    Build::export_provider::<|reaction_api|::Reaction, |supplier|::Reactor>(builder);
+    Build::export_native::<|supplier|::ping>(
+        builder,
+        wasm32_freestanding,
+        |native|::ForeignExport::WasmExport { name: "ping" }
+    );
+}
+"#;
+    let mixed_main = r#"use {omega}/language/core/numeric/numeric_policy.omg;
+use {output_api}/main.omg as api;
+use {other_api}/main.omg as other_api;
+use {reaction_api}/main.omg as reaction_api;
+
+Writer satisfies |api|::Output {
+    machine value() -> u8 reaches none {
+        1u8
+    }
+}
+
+OtherWriter satisfies |other_api|::Output {
+    machine value() -> u8 reaches none {
+        2u8
+    }
+}
+
+Reactor satisfies |reaction_api|::Reaction {
+    machine react(observation: |reaction_api|::Observation) -> |reaction_api|::Command reaches none {
+        |reaction_api|::Command {
+            code: observation.kind,
+            total: observation.amount +% 10u32,
+        }
+    }
+}
+
+public machine ping() -> u32 {
+    17u32
+}
+"#;
+    std::fs::write(root.join("build.omg"), mixed_build).unwrap();
+    std::fs::write(root.join("main.omg"), mixed_main).unwrap();
+    let out_mixed = root.join("out_mixed");
+    let built = run_build(&out_mixed);
+    assert!(
+        built.status.success(),
+        "mixed provider + WasmExport build failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mixed_wasm = out_mixed.join("mixed_plugin.wasm");
+    assert_eq!(invoke_export(&mixed_wasm, "ping"), "17");
+    assert_eq!(invoke_export(&mixed_wasm, "output_api::Output::value"), "1");
+    assert_eq!(invoke_export(&mixed_wasm, "other_api::Output::value"), "2");
+
+    // 4. Negative twin: explicit `WasmExport` colliding with a provider export coordinate rejects.
+    let colliding_build = mixed_build.replace(
+        r#"ForeignExport::WasmExport { name: "ping" }"#,
+        r#"ForeignExport::WasmExport { name: "output_api::Output::value" }"#,
+    );
+    std::fs::write(root.join("build.omg"), colliding_build).unwrap();
+    let out_colliding = root.join("out_colliding");
+    let built = run_build(&out_colliding);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        !built.status.success() && stderr.contains("duplicate WebAssembly export name"),
+        "expected duplicate WebAssembly export name refusal, got status {:?}:\n{stderr}",
+        built.status
+    );
+}
