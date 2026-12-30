@@ -2971,7 +2971,7 @@ public machine resolve_named_path(
 ) -> u32 {
     let direct: u32 = match role in PathRole::ProofCall {
         true -> |resolved_syntax_side_table|::SYMBOL_NONE,
-        false -> |resolved_syntax_side_table|::lookup_lexical(resolved, scope, name, path_namespace(role))
+        false -> lexical_static(resolved, scope, name, path_namespace(role))
     };
     let outcome: u32 = match {
         direct != |resolved_syntax_side_table|::SYMBOL_NONE || name == 0 || name > resolved.names.count || (name as u64) > |resolved_syntax_side_table|::MAX_U32_AS_U64 ->

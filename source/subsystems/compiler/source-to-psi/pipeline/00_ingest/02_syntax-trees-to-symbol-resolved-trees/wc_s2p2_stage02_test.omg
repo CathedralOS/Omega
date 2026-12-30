@@ -1,3 +1,5 @@
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use lookup/declaration_lookup.omg as declarations;
 use resolve/resolve_syntax_declarations.omg as resolve_decls;
 use resolve/resolve_syntax_table_primitives.omg as work_primitives;
@@ -1182,6 +1184,42 @@ public machine test_machine_type_parameter_roles_twins()
                     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                 }
             };
+        }
+    };
+}
+
+// A static proof argument such as Identity::<Nat> uses the same type
+// declaration as an ordinary type reference. A file's spelling alone
+// never grants access to the installed proof vocabulary.
+public machine test_implicit_core_natural_argument_twins()
+    satisfies WcS2p2Stage02Tests::run
+    crashes? Trap
+{
+    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as initial } -> {
+            mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = move initial;
+            init_test_resolved(@mutable resolved);
+            resolved.has_file_selection = true;
+            let root: u32 = |resolver|::ROOT_SYMBOL;
+            let module: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_MODULE, root, "numbers", |resolver|::NS_TYPE, true, 0);
+            let natural: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_DATA, module, "Nat", |resolver|::NS_TYPE, true, 0);
+            let name: u32 = |resolver|::lookup_name_id(@resolved.names, "Nat");
+            require_ok(module != 0 && name != 0 && natural != 0 && (natural as u64) <= resolved.core_vocabulary.length);
+            require_ok(|declarations|::resolve_named_path(@resolved, root, name, 0, |declarations|::PathRole::StaticType) == 0);
+            |resolved_syntax_side_table|::core_vocabulary_set(
+                @mutable resolved,
+                (natural - 1) as u64,
+                |vocabulary|::core_vocabulary_classify_bundled(|core_files|::BF_CORE_NAT, "Nat")
+            );
+            require_ok(|declarations|::resolve_named_path(@resolved, root, name, 0, |declarations|::PathRole::StaticType) == natural);
+            require_ok(|declarations|::resolve_named_path(@resolved, root, name, 0, |declarations|::PathRole::StaticValue) == 0);
+            let local: u32 = add_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_DATA, root, "Nat", |resolver|::NS_TYPE, true, 1);
+            require_ok(local != 0 && local != natural && |resolver|::is_ok(@resolved));
+            require_ok(|declarations|::resolve_named_path(@resolved, root, name, 0, |declarations|::PathRole::StaticType) == local);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
         }
     };
 }
