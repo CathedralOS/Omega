@@ -188,8 +188,6 @@ mod counterexample;
 pub(crate) mod dominator_trail;
 mod flat;
 mod floats;
-#[allow(unsafe_code)]
-mod simd_kernels;
 pub(crate) use flat::FlatFacts;
 use terminal_check_tables::PropId;
 mod ordering;
@@ -2791,13 +2789,9 @@ impl<'a> Prover<'a> {
                 }
             }
         }
-        // Branch warnings already tried the shared call model on these hypotheses.
-        let previous = std::mem::replace(&mut self.skip_call_counterexample, true);
-        let result = self.with_search_stack(|prover| {
+        self.with_search_stack(|prover| {
             prover.prove_advisory_falsehood_entered(Arc::from(seed_direct))
-        });
-        self.skip_call_counterexample = previous;
-        result
+        })
     }
 
     fn prove_advisory_falsehood_entered(
@@ -3089,6 +3083,11 @@ impl<'a> Prover<'a> {
 
     pub(crate) fn prove_direct_only(&mut self, goal: &Proposition) -> bool {
         self.prove_direct_subgoal(goal).is_ok()
+    }
+
+    pub(crate) fn with_skip_call_counterexample(mut self) -> Self {
+        self.skip_call_counterexample = true;
+        self
     }
 
     pub(crate) fn has_reachable_scalar_model(&self) -> bool {
