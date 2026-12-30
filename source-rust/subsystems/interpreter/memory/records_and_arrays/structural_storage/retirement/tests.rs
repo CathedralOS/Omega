@@ -1,5 +1,34 @@
 use super::*;
 
+#[test]
+fn overlapping_windows_and_duplicate_loans_retire_by_exact_region() {
+    let mut life = StorageLifetimes::default();
+    let window = |start, end| Region::Elements {
+        collection: place(7, &[2]),
+        start,
+        end,
+        path: Vec::new(),
+    };
+    life.acquire_region(&window(1, 4));
+    life.acquire_region(&window(1, 4));
+    life.acquire_region(&window(1, 3));
+    life.acquire_region(&window(2, 4));
+    life.release_region(window(1, 4));
+    life.release_region(window(1, 3));
+    assert!(
+        life.allocations
+            .get(&7)
+            .unwrap()
+            .covers(&place(7, &[2, 1]), false)
+    );
+    life.release_region(window(1, 4));
+    let allocation = life.allocations.get(&7).unwrap();
+    assert!(!allocation.covers(&place(7, &[2, 1]), false));
+    assert!(allocation.covers(&place(7, &[2, 2]), false));
+    life.release_region(window(2, 4));
+    assert!(life.allocations.get(&7).unwrap().ended());
+}
+
 fn place(opaque_identity: u64, indices: &[u64]) -> StructuralRuntimePlace {
     StructuralRuntimePlace {
         opaque_identity,

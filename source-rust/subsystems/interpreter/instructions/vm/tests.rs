@@ -1098,6 +1098,85 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
     }]
     .into();
 
+    // The direct-array route needs the same admission checks as a record field.
+    for (access, multiplicity, can_read, can_store) in [
+        (
+            StructuralAccess::MutableBorrow,
+            StructuralMultiplicity::Unrestricted,
+            true,
+            true,
+        ),
+        (
+            StructuralAccess::SharedBorrow,
+            StructuralMultiplicity::Unrestricted,
+            true,
+            false,
+        ),
+        (
+            StructuralAccess::WriteOnlyBorrow,
+            StructuralMultiplicity::Linear,
+            false,
+            false,
+        ),
+    ] {
+        let mut direct = module.clone();
+        let machine = &mut direct.machines[0];
+        let parameter = &mut machine.contract.structural_parameters[0];
+        parameter.structural_type = array_type_id;
+        parameter.access = access;
+        parameter.multiplicity = multiplicity;
+        let block = &mut machine.blocks[0];
+        let mut operations = block.operations[1..].to_vec();
+        for operation in &mut operations {
+            let (OperationKind::PrimitiveScalarRead { path, .. }
+            | OperationKind::WriteOnlyPrimitiveStore { path, .. }) = &mut operation.kind
+            else {
+                panic!("expected an array access");
+            };
+            path.remove(0);
+        }
+        block.operations = operations.into();
+        block.terminator = Terminator::Return {
+            edge: EdgeId::new(1).unwrap(),
+            value: read_elem.id,
+            cleanup_actions: Vec::new().into(),
+        };
+        machine.contract.result = TerminalMachineResult::Scalar(read_elem);
+        let direct_program = AdmittedTerminalProgram::new(
+            terminal_codec::TerminalExecutionIdentity::portable(
+                terminal_codec::terminal_psi_identity(&direct).unwrap(),
+            ),
+            Arc::new(crate::embedding::program::ProgramStorage::Fixture(direct)),
+            None,
+            None,
+        );
+        let compiled = CompiledProgram::compile(&direct_program);
+        let compiled_machine = compiled.machine(&direct_program, 0).unwrap();
+        let operations = compiled_machine.blocks[0]
+            .ops
+            .slice(&compiled_machine.pools.ops);
+        assert_eq!(
+            matches!(
+                operations[0],
+                CompiledOp::FastFixedArrayRead {
+                    field_identity: None,
+                    ..
+                }
+            ),
+            can_read
+        );
+        assert_eq!(
+            matches!(
+                operations[1],
+                CompiledOp::FastFixedArrayStore {
+                    field_identity: None,
+                    ..
+                }
+            ),
+            can_store
+        );
+    }
+
     let program = Arc::new(AdmittedTerminalProgram::new(
         terminal_codec::TerminalExecutionIdentity::portable(
             terminal_codec::terminal_psi_identity(&module).unwrap(),

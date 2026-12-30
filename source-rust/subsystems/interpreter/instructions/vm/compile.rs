@@ -2152,6 +2152,7 @@ pub(super) fn compile_op(
                 )
                 && param.qualifications.is_empty()
                 && param.projected_qualifications.is_empty()
+                && param.additional_input_qualifications.is_empty()
                 && machine.content_entry_claims.is_empty()
                 && let Some(decl) = types.get(&param.structural_type)
                 && let Some(array_type) = array_type(decl, field_identity)

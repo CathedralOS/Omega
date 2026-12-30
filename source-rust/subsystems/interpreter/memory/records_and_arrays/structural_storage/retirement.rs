@@ -22,7 +22,7 @@ pub(crate) struct StorageLoans {
     arrays: VecDeque<ArraySlot>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Region {
     Whole(u64),
     Subtree(StructuralRuntimePlace),
@@ -32,7 +32,8 @@ enum Region {
     },
     Elements {
         collection: StructuralRuntimePlace,
-        window: Range<usize>,
+        start: usize,
+        end: usize,
         path: Vec<ReferenceOriginProjection>,
     },
 }
@@ -70,12 +71,14 @@ impl Region {
         let path = match self {
             Self::Whole(_) | Self::Subtree(_) => return Some(&[]),
             Self::Projection { path, .. } => path,
-            Self::Elements { window, path, .. } => {
+            Self::Elements {
+                start, end, path, ..
+            } => {
                 let (StructuralPathSegment::FixedIndex(index), suffix) = storage.split_first()?
                 else {
                     return None;
                 };
-                if !usize::try_from(*index).is_ok_and(|index| window.contains(&index)) {
+                if !usize::try_from(*index).is_ok_and(|index| (*start..*end).contains(&index)) {
                     return None;
                 }
                 storage = suffix;
@@ -204,7 +207,8 @@ impl StorageLoans {
     ) {
         self.regions.push_back(Region::Elements {
             collection: StructuralRuntimePlace::from(collection),
-            window,
+            start: window.start,
+            end: window.end,
             path: path.to_vec(),
         });
     }
@@ -264,7 +268,9 @@ impl StorageLoans {
 #[derive(Default)]
 struct Allocation {
     owners: usize,
-    borrowed: VecDeque<Region>,
+    // Multiple bindings can retain the same projection. Coverage depends on the
+    // distinct regions, but each binding must release its own claim.
+    borrowed: FlatOrderedMap<Region, usize>,
     fields: StorageLoans,
 }
 
@@ -275,7 +281,7 @@ impl Allocation {
 
     fn covers(&self, home: &StructuralRuntimePlace, view: bool) -> bool {
         self.owners != 0
-            || self.borrowed.iter().any(|region| {
+            || self.borrowed.keys().any(|region| {
                 region.selected_suffix(home).is_some_and(|suffix| {
                     suffix.is_empty()
                         || view
@@ -362,8 +368,10 @@ impl StorageLifetimes {
         let allocation = self.allocation(region.opaque_identity());
         if matches!(region, Region::Whole(_)) {
             allocation.owners += 1;
+        } else if let Some(count) = allocation.borrowed.get_mut(region) {
+            *count += 1;
         } else {
-            allocation.borrowed.push_back(region.clone());
+            allocation.borrowed.insert(region.clone(), 1);
         }
     }
 
@@ -389,12 +397,14 @@ impl StorageLifetimes {
         if matches!(region, Region::Whole(_)) {
             allocation.owners -= 1;
         } else {
-            let region_index = allocation
+            let count = allocation
                 .borrowed
-                .iter()
-                .position(|existing| *existing == region)
+                .get_mut(&region)
                 .expect("unmatched storage loan");
-            allocation.borrowed.swap_remove_back(region_index);
+            *count -= 1;
+            if *count == 0 {
+                allocation.borrowed.remove(&region);
+            }
         }
         if allocation.owners == 0 {
             self.ended.push_back(identity);
@@ -782,7 +792,7 @@ impl TerminalExecution<'_> {
             });
         self.structural_byte_sequence_fields
             .remove_matching_in_range(super::identity_bounds(id), |field, _| {
-                !allocation.borrowed.iter().any(|region| {
+                !allocation.borrowed.keys().any(|region| {
                     // A byte field may be the backing of a deeper projection.
                     region.root().path.starts_with(&field.parent.path)
                         || region.selected_suffix(&field.parent).is_some()
