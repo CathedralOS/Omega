@@ -1514,7 +1514,9 @@ public machine test_provenance_claude_steers_and_subagents()
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
     let scratch_slice: @[u8] = view_bytes(@scratch);
-    let main_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "claude_repo", is_win);
+    // The project directory embeds the full checkout path below the fake
+    // home. Keep both short so the nested transcript fits on Windows.
+    let main_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "repo", is_win);
     let main_dir: @[u8] = view_bytes(@main_buf);
     blocks? init_scratch_git_repo(main_dir, true, is_win);
 
@@ -1535,7 +1537,7 @@ public machine test_provenance_claude_steers_and_subagents()
     };
     let canon_slot: @[u8] = view_bytes(@canon_slot_buf);
 
-    let home_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "claude_home", is_win);
+    let home_buf: |byte_buffer|::ByteBuffer = join_rel(scratch_slice, "home", is_win);
     let home_dir: @[u8] = view_bytes(@home_buf);
     let settings_buf: |byte_buffer|::ByteBuffer = join_rel(home_dir, ".claude/settings.json", is_win);
     blocks? write_text_file(view_bytes(@settings_buf), "{\"effortLevel\":\"medium\"}\n");
@@ -1546,21 +1548,13 @@ public machine test_provenance_claude_steers_and_subagents()
     let proj_dir: @[u8] = view_bytes(@proj_dir_buf);
 
     // 1. Coordinator transcript with 1 initial prompt + tool_result + isMeta + 1 real follow-up steer.
-    let coord_path_buf: |byte_buffer|::ByteBuffer = join_rel(proj_dir, "coord-sess.jsonl", is_win);
+    let coord_path_buf: |byte_buffer|::ByteBuffer = join_rel(proj_dir, "coord.jsonl", is_win);
     let coord_content: @[u8] = "{\"type\":\"user\",\"parentUuid\":null,\"timestamp\":\"2099-01-01T00:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"start task\"}}\n{\"type\":\"assistant\",\"parentUuid\":\"p\",\"timestamp\":\"2099-01-01T00:00:10Z\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-4-6\",\"usage\":{\"input_tokens\":1000,\"cache_read_input_tokens\":400,\"output_tokens\":200},\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Read\",\"input\":{\"file_path\":\"a\"}}]}}\n{\"type\":\"user\",\"parentUuid\":\"p\",\"timestamp\":\"2099-01-01T00:00:15Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_1\",\"content\":\"ok\"}]}}\n{\"type\":\"user\",\"parentUuid\":\"p\",\"isMeta\":true,\"timestamp\":\"2099-01-01T00:00:20Z\",\"message\":{\"role\":\"user\",\"content\":\"system meta\"}}\n{\"type\":\"user\",\"parentUuid\":\"p\",\"timestamp\":\"2099-01-01T00:00:30Z\",\"message\":{\"role\":\"user\",\"content\":\"please adjust\"}}\n{\"type\":\"assistant\",\"parentUuid\":\"p\",\"timestamp\":\"2099-01-01T00:00:45Z\",\"message\":{\"id\":\"msg_2\",\"model\":\"claude-opus-4-6\",\"usage\":{\"input_tokens\":500,\"cache_read_input_tokens\":100,\"output_tokens\":100},\"content\":[{\"type\":\"text\",\"text\":\"done\"}]}}\n";
     blocks? write_text_file(view_bytes(@coord_path_buf), coord_content);
 
     let steer_items: [@[u8]; 3] = ["--full-session", "--transcript", view_bytes(@coord_path_buf)];
     let steer_args: |text_list|::TextList = make_args(@steer_items[..]);
-    let res_steers: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(
-        slot_dir,
-        true,
-        home_dir,
-        3u64,
-        "coord-sess",
-        @steer_args,
-        0u64
-    );
+    let res_steers: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(slot_dir, true, home_dir, 3u64, "coord", @steer_args, 0u64);
     assert_true(res_steers.exit_code == 0i32);
     assert_contains(view_bytes(@res_steers.output_line), "Agent: Claude Code | Model: claude-opus-4-6 | Effort: medium");
     assert_contains(view_bytes(@res_steers.output_line), "Steps: 2 | Time: 45s | Steers: 1");
@@ -1568,7 +1562,7 @@ public machine test_provenance_claude_steers_and_subagents()
     |text_list|::text_list_release(move steer_args);
 
     // 2. Pending subagent transcript vs coordinator inside the same worktree slot interval.
-    let sub_path_buf: |byte_buffer|::ByteBuffer = join_rel(proj_dir, "coord-sess/subagents/agent-sub1.jsonl", is_win);
+    let sub_path_buf: |byte_buffer|::ByteBuffer = join_rel(proj_dir, "coord/subagents/agent-sub1.jsonl", is_win);
     let empty_subagent_transcript: |byte_buffer|::ByteBuffer = allocate_bytes(1024u64);
     let before_user_directory: |byte_buffer|::ByteBuffer = append_json_string_part(
         move empty_subagent_transcript,
@@ -1588,15 +1582,7 @@ public machine test_provenance_claude_steers_and_subagents()
     |byte_buffer|::buffer_release(move subagent_transcript);
 
     let interval_args: |text_list|::TextList = allocate_list();
-    let res_sub: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(
-        slot_dir,
-        true,
-        home_dir,
-        3u64,
-        "coord-sess",
-        @interval_args,
-        0u64
-    );
+    let res_sub: |provenance|::ProvenanceCaptureResult = blocks? |provenance|::run_cli_isolated(slot_dir, true, home_dir, 3u64, "coord", @interval_args, 0u64);
     assert_true(res_sub.exit_code == 0i32);
     assert_contains(view_bytes(@res_sub.output_line), "Agent: Claude Code | Model: claude-sonnet-4-6 | Effort: medium");
     assert_contains(view_bytes(@res_sub.output_line), "Tokens: 3.0k in (1.0k cached), 300 out | Steps: 1 | Time: 25s | Steers: 0");
