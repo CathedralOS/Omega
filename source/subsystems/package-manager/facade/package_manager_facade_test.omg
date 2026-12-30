@@ -9,6 +9,7 @@ use graph_subject_facade.omg as graph_subject;
 use git_recorded_and_workspace.omg as workspace;
 use source_acquisition_facade.omg as acquisition;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public trait PackageManagerFacadeTests {
     machine run()
         crashes? Trap;
@@ -34,30 +35,7 @@ machine bytes_equal(
 ) -> bool8
     reaches none
 {
-    transition left_bytes.length != right_bytes.length {
-        true -> false,
-        false -> scan_loop(left_bytes, right_bytes, 0u64)
-    }
-
-    machine scan_loop(
-        left_slice: @[u8],
-        right_slice: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires left_slice.length == right_slice.length && byte_index <= left_slice.length
-        terminates by left_slice.length - byte_index
-        reaches none
-    {
-        let outcome: bool8 = match byte_index == left_slice.length {
-            true -> true,
-            false ->
-                match left_slice[byte_index] == right_slice[byte_index] {
-                    false -> false,
-                    true -> scan_loop(left_slice, right_slice, byte_index + 1u64)
-                }
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left_bytes, right_bytes)
 }
 
 machine make_source_request(

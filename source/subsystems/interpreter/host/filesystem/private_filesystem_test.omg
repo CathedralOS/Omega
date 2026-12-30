@@ -5,6 +5,7 @@
 use private_filesystem.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public trait PrivateFilesystemTests {
     machine run()
         reaches |virtual_memory|::OsPageMemory
@@ -31,30 +32,7 @@ machine bytes_equal(
 ) -> bool8
     reaches none
 {
-    transition left.length != right.length {
-        true -> false,
-        false -> scan(left, right, 0u64)
-    }
-
-    machine scan(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool8
-        requires left.length == right.length && index <= left.length
-        reaches none
-        terminates by left.length - index
-    {
-        let outcome: bool8 = match index < left.length {
-            false -> true,
-            true ->
-                match left[index] == right[index] {
-                    true -> scan(left, right, index + 1u64),
-                    false -> false
-                }
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left, right)
 }
 
 machine expect_fd(

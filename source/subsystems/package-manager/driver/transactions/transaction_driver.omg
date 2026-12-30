@@ -33,6 +33,7 @@ use {pm_transaction_planning_and_proposal}/command_lifecycle.omg;
 use {wire}/hashes/blake3.omg;
 use {wire}/record_views.omg as views;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 const LAST_LOCK_TARGET_ID: u64 = 15u64;
 const NEWLINE_BYTE: u8 = 10u8;
 const CR_BYTE: u8 = 13u8;
@@ -498,10 +499,7 @@ machine starts_with(
     text: @[u8],
     prefix: @[u8]
 ) -> bool8 {
-    transition text.length >= prefix.length {
-        false -> false,
-        true -> |review_render|::bytes_eq(@text[0u64..prefix.length], prefix)
-    }
+    |slice_operations|::bytes_starts_with(text, prefix)
 }
 
 machine extract_proposal_targets_scan(

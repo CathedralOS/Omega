@@ -25,6 +25,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {system}/calling/calling.omg;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public trait CallingPolicyExecutionTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
@@ -113,30 +114,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    let outcome: bool8 = match left.length != right.length {
-        true -> false,
-        false -> compare(left, right, 0u64)
-    };
-    outcome
-
-    machine compare(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool8
-        requires left.length == right.length && index <= left.length
-        terminates by left.length - index
-    {
-        let outcome: bool8 = match index == left.length {
-            true -> true,
-            false ->
-                match left[index] != right[index] {
-                    true -> false,
-                    false -> compare(left, right, index + 1u64)
-                }
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left, right)
 }
 
 machine u64_result_signature(

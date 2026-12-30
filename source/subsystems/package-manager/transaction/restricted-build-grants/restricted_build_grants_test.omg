@@ -3,6 +3,7 @@
 use {wire}/hashes/digest_encoder.omg as encoder;
 use restricted_build_grants.omg as grants;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public data GrantTestBufs {
     enc: |encoder|::DomainDigestEncoder;
     rows: [|grants|::RequestRow; 16];
@@ -112,29 +113,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> compare_bytes(left, right, 0u64)
-    }
-
-    machine compare_bytes(
-        left_slice: @[u8],
-        right_slice: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires left_slice.length == right_slice.length, byte_index <= left_slice.length
-        terminates by left_slice.length - byte_index
-    {
-        let outcome: bool8 = match byte_index < left_slice.length {
-            false -> true,
-            true ->
-                match left_slice[byte_index] == right_slice[byte_index] {
-                    true -> compare_bytes(left_slice, right_slice, byte_index + 1u64),
-                    false -> false
-                }
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left, right)
 }
 
 // Test 1: Sorted upsert (ascending fast path, middle insert, update in place) & BLAKE3 phase key / dependency subject digests.

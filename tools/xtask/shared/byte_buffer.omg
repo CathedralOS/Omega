@@ -601,30 +601,7 @@ public machine rfind_byte(
     ensures result <= bytes.length
     reaches none
 {
-    scan_backward(bytes, target_byte, bytes.length)
-
-    machine scan_backward(
-        source: @[u8],
-        needle: u8,
-        remaining: u64
-    ) -> u64
-        requires remaining <= source.length
-        ensures result <= source.length
-        terminates by remaining
-        reaches none
-    {
-        let found: u64 = match remaining == 0u64 {
-            true -> source.length,
-            false -> {
-                let candidate_index: u64 = remaining - 1u64;
-                match source[candidate_index] == needle {
-                    true -> candidate_index,
-                    false -> scan_backward(source, needle, candidate_index)
-                }
-            }
-        };
-        found
-    }
+    |slice_operations|::find_last_byte(bytes, target_byte)
 }
 
 public machine find_bytes_from(

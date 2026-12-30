@@ -1,6 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/psi-to-code/representations/function-identity/src/lib.rs`.
 // 42-byte callback identity encoding: u16 LE vocabulary marker + 32-byte program fingerprint + u64 LE placement index.
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public const FUNCTION_IDENTITY_BYTES: u64 = 42u64;
 public const VOCABULARY_MARKER_CURRENT: u16 = 1u16;
 
@@ -239,29 +240,5 @@ public machine bytes_equal(
 ) -> bool8
     reaches none
 {
-    transition left_slice.length == bytes.length {
-        false -> false,
-        true -> cmp(left_slice, bytes, 0u64)
-    }
-
-    machine cmp(
-        left_slice: @[u8],
-        bytes: @[u8],
-        index: u64
-    ) -> bool8
-        requires index <= left_slice.length, left_slice.length == bytes.length
-        reaches none
-        terminates by left_slice.length - index
-    {
-        let outcome: bool8 = match index < left_slice.length {
-            false -> true,
-            true -> {
-                match left_slice[index] == bytes[index] {
-                    false -> false,
-                    true -> cmp(left_slice, bytes, index + 1u64)
-                }
-            }
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left_slice, bytes)
 }

@@ -2,6 +2,7 @@
 // subcommand dispatch, option-kind compatibility, token-level CLI flag/grant parsers,
 // hosted package grant admission, and bundled-library host profile resolution.
 use {backend_target}/target_profile.omg as targets;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 
 public data PackageCommandKind [copy] {
     case Install;
@@ -83,34 +84,11 @@ public data ProgramModifierStatus [copy] {
     case DuplicateTimeout;
 }
 
-machine bytes_equal_loop(
-    left: @[u8],
-    right: @[u8],
-    index: u64
-) -> bool8
-    requires left.length == right.length
-    requires index <= left.length
-    terminates by left.length - index
-{
-    let outcome: bool8 = match index < left.length {
-        false -> true,
-        true ->
-            match left[index] == right[index] {
-                false -> false,
-                true -> bytes_equal_loop(left, right, index + 1u64)
-            }
-    };
-    outcome
-}
-
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> bytes_equal_loop(left, right, 0u64)
-    }
+    |slice_operations|::bytes_equal(left, right)
 }
 
 machine ascii_lower(

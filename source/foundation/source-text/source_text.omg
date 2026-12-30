@@ -4,6 +4,7 @@
 // Omega subset with zero heap allocations.
 
 use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 
 public data Span [copy] {
     start: u64;
@@ -793,63 +794,8 @@ public machine append_bytes(
         true -> source.length,
         false -> remaining
     };
-    copy_words(@mutable output[cursor..cursor + copy_length], @source[..copy_length], 0u64);
+    _ = |slice_operations|::copy_bytes_range(source, output, 0u64, cursor, copy_length);
     cursor + copy_length
-
-    machine copy_words(
-        destination: @mutable [u8],
-        source_bytes: @[u8],
-        read_index: u64
-    )
-        requires destination.length == source_bytes.length && read_index <= source_bytes.length
-        terminates by source_bytes.length - read_index
-    {
-        transition {
-            source_bytes.length - read_index >= 8u64 -> copy_words_advance(destination, source_bytes, read_index),
-            source_bytes.length - read_index >= 4u64 -> copy_words_advance_2(destination, source_bytes, read_index),
-            read_index < source_bytes.length -> copy_words_advance_3(destination, source_bytes, read_index),
-            _ -> {}
-        }
-
-        machine copy_words_advance(
-            destination: @mutable [u8],
-            source_bytes: @[u8],
-            read_index: u64
-        )
-            requires destination.length == source_bytes.length && read_index <= source_bytes.length
-            terminates by source_bytes.length - read_index
-            requires source_bytes.length - read_index >= 8u64
-        {
-            |byte_observation|::store_u64_le(destination, read_index, |byte_observation|::load_u64_le(source_bytes, read_index));
-            copy_words(destination, source_bytes, read_index + 8u64)
-        }
-
-        machine copy_words_advance_2(
-            destination: @mutable [u8],
-            source_bytes: @[u8],
-            read_index: u64
-        )
-            requires destination.length == source_bytes.length && read_index <= source_bytes.length
-            terminates by source_bytes.length - read_index
-            requires source_bytes.length - read_index >= 4u64
-        {
-            |byte_observation|::store_u32_le(destination, read_index, |byte_observation|::load_u32_le(source_bytes, read_index));
-            copy_words(destination, source_bytes, read_index + 4u64)
-        }
-
-        machine copy_words_advance_3(
-            destination: @mutable [u8],
-            source_bytes: @[u8],
-            read_index: u64
-        )
-            requires destination.length == source_bytes.length && read_index <= source_bytes.length
-            terminates by source_bytes.length - read_index
-            requires read_index < source_bytes.length
-        {
-            destination[read_index] = source_bytes[read_index];
-            copy_words(destination, source_bytes, read_index + 1u64)
-        }
-    }
 }
 
 public machine append_u64_decimal(

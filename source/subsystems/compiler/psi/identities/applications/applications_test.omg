@@ -12,6 +12,7 @@ use applications.omg;
 use system_boundary.omg;
 use {psi_application_identity_display_and_package_apps}/callable_display.omg as cdisp;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public data AppIdTestBufs {
     dde: |digest_encoder|::DomainDigestEncoder;
 }
@@ -438,29 +439,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length == right.length {
-        false -> false,
-        true -> check_bytes(left, right, 0u64)
-    }
-
-    machine check_bytes(
-        left: @[u8],
-        right: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires left.length == right.length && byte_index <= left.length
-        terminates by left.length - byte_index
-    {
-        let outcome: bool8 = match byte_index < left.length {
-            false -> true,
-            true ->
-                match left[byte_index] == right[byte_index] {
-                    true -> check_bytes(left, right, byte_index + 1u64),
-                    false -> false
-                }
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left, right)
 }
 
 public machine test_callable_display_unwraps_side_table_nominal_owners(

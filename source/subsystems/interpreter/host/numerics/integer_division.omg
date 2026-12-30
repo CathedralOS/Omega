@@ -2,6 +2,7 @@
 // remainder fields over the shared two-word C record admission.
 // Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/integer_division.rs` 1:1.
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public const LLDIV_LOCATOR_ELF_LIBC: u8 = 1u8;
 public const LLDIV_LOCATOR_MACHO_DYLIB: u8 = 2u8;
 public const LLDIV_LOCATOR_PE_BY_NAME: u8 = 3u8;
@@ -77,30 +78,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    transition left_bytes.length != right_bytes.length {
-        true -> false,
-        false -> compare_loop(left_bytes, right_bytes, 0u64)
-    }
-
-    machine compare_loop(
-        first_slice: @[u8],
-        second_slice: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires first_slice.length == second_slice.length
-        requires byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index
-    {
-        let outcome: bool8 = match byte_index < first_slice.length {
-            true ->
-                match first_slice[byte_index] != second_slice[byte_index] {
-                    true -> false,
-                    false -> compare_loop(first_slice, second_slice, byte_index + 1u64)
-                },
-            false -> true
-        };
-        outcome
-    }
+    |slice_operations|::bytes_equal(left_bytes, right_bytes)
 }
 
 machine fold_ascii_lower(

@@ -1,4 +1,5 @@
 use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 // Interpret exact C `strlen` (`CStringLengthImport`) and `strtol` (`IntegerParsingImport`)
 // bindings over captured typed storage and original byte-loan allocations.
 // Mirrors:
@@ -214,79 +215,13 @@ public data IntegerParsingEffectOutcome [copy] {
     output_access: u8;
 }
 
-machine bytes_equal_loop(
-    left: @[u8],
-    right: @[u8],
-    index: u64
-) -> bool8
-    requires left.length == right.length
-    requires index <= left.length
-    terminates by left.length - index
-    reaches none
-{
-    let outcome: bool8 = match left.length >= 32u64 && index <= left.length - 32u64 {
-        true -> {
-            let diff0: u64 = |byte_observation|::load_u64_le(left, index) ^ |byte_observation|::load_u64_le(right, index);
-            let diff1: u64 = |byte_observation|::load_u64_le(left, index + 8u64) ^ |byte_observation|::load_u64_le(right, index + 8u64);
-            let diff2: u64 = |byte_observation|::load_u64_le(left, index + 16u64) ^ |byte_observation|::load_u64_le(right, index + 16u64);
-            let diff3: u64 = |byte_observation|::load_u64_le(left, index + 24u64) ^ |byte_observation|::load_u64_le(right, index + 24u64);
-            match ((diff0 | diff1) | (diff2 | diff3)) != 0u64 {
-                true -> false,
-                false -> bytes_equal_loop(left, right, index + 32u64)
-            }
-        },
-        false -> equal_tail(left, right, index)
-    };
-    outcome
-
-    machine equal_tail(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool8
-        requires left.length == right.length
-        requires index <= left.length
-        terminates by left.length - index
-        reaches none
-    {
-        let outcome: bool8 = match left.length >= 8u64 && index <= left.length - 8u64 {
-            true ->
-                match |byte_observation|::load_u64_le(left, index) != |byte_observation|::load_u64_le(right, index) {
-                    true -> false,
-                    false -> equal_tail(left, right, index + 8u64)
-                },
-            false ->
-                match left.length >= 4u64 && index <= left.length - 4u64 {
-                    true ->
-                        match |byte_observation|::load_u32_le(left, index) != |byte_observation|::load_u32_le(right, index) {
-                            true -> false,
-                            false -> equal_tail(left, right, index + 4u64)
-                        },
-                    false ->
-                        match index < left.length {
-                            false -> true,
-                            true ->
-                                match left[index] == right[index] {
-                                    false -> false,
-                                    true -> equal_tail(left, right, index + 1u64)
-                                }
-                        }
-                }
-        };
-        outcome
-    }
-}
-
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8
     reaches none
 {
-    transition left.length == right.length {
-        false -> false,
-        true -> bytes_equal_loop(left, right, 0u64)
-    }
+    |slice_operations|::bytes_equal(left, right)
 }
 
 // Mirrors `c_string_length.rs::matches_locator` -> `matches_c_library_symbol(b"strlen", ...)`.

@@ -1,6 +1,7 @@
 use diagnostics/diagnostic_output.omg;
 use summary.omg;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 public trait DiagnosticOutputGroupingTests {
     machine run()
         crashes? Trap;
@@ -58,20 +59,14 @@ machine starts_with(
     haystack: @[u8],
     prefix: @[u8]
 ) -> bool8 {
-    transition prefix.length <= haystack.length {
-        false -> false,
-        true -> bytes_equal_loop(@haystack[0u64..prefix.length], prefix, 0u64)
-    }
+    |slice_operations|::bytes_starts_with(haystack, prefix)
 }
 
 machine ends_with(
     haystack: @[u8],
     suffix: @[u8]
 ) -> bool8 {
-    transition suffix.length <= haystack.length {
-        false -> false,
-        true -> bytes_equal_loop(@haystack[haystack.length - suffix.length..haystack.length], suffix, 0u64)
-    }
+    |slice_operations|::bytes_ends_with(haystack, suffix)
 }
 
 machine count_byte_loop(

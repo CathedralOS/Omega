@@ -19,6 +19,7 @@ use packed/packed_register_ops.omg as packed_registers;
 use packed/packed_simd.omg;
 use system/system_registers.omg;
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 data PatternSearchResult [copy] {
     found: bool8;
     position: u64;
@@ -44,33 +45,11 @@ public machine assert_true(
     }
 }
 
-machine bytes_equal_loop(
-    left_slice: @[u8],
-    right_slice: @[u8],
-    index: u64
-) -> bool8
-    requires left_slice.length == right_slice.length && index <= left_slice.length
-    terminates by left_slice.length - index
-{
-    let outcome: bool8 = match index < left_slice.length {
-        false -> true,
-        true ->
-            match left_slice[index] == right_slice[index] {
-                true -> bytes_equal_loop(left_slice, right_slice, index + 1u64),
-                false -> false
-            }
-    };
-    outcome
-}
-
 machine bytes_equal(
     left_slice: @[u8],
     right_slice: @[u8]
 ) -> bool8 {
-    transition left_slice.length == right_slice.length {
-        true -> bytes_equal_loop(left_slice, right_slice, 0u64),
-        false -> false
-    }
+    |slice_operations|::bytes_equal(left_slice, right_slice)
 }
 
 public machine assert_length(
