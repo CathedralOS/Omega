@@ -191,6 +191,8 @@ impl BuildStageSource {
         let source = self.entry.source_id;
         let files = &parsed.files;
         let syntax = &parsed.syntax;
+        // Stage 02 indexes ToolchainLibrary as a Build module during append.
+        // Moving it into the prefix would index its scope twice.
         let installed = |id| {
             files
                 .get(id)
@@ -229,6 +231,22 @@ impl BuildStageSource {
             }
         }
         if !has_entry_unit {
+            return None;
+        }
+        // Append indexes ordinary file aliases against the suffix's module
+        // set. A helper importing a frozen module can need that alias in an
+        // executable expression (e.g. a native locator constructor). Resolve
+        // such helpers with the complete source set from the outset.
+        if parsed.imports.iter().any(|binding| {
+            let importer = binding.reference_source();
+            importer != source
+                && files
+                    .get(importer)
+                    .is_some_and(|file| file.origin == SourceOrigin::User)
+                && binding
+                    .file_import_alias()
+                    .is_some_and(|(_, target)| installed(target))
+        }) {
             return None;
         }
         let imports = parsed
@@ -279,51 +297,6 @@ impl BuildStageSource {
             .is_some()
     }
 
-    /// Pre-compiles and registers this stage's shared `BuildPrelude` into
-    /// `frontends` when missing so sibling wave members reuse it without a
-    /// concurrent compile herd.
-    pub fn warm_build_prelude(
-        &self,
-        frontends: &crate::SourceFrontends,
-        fingerprint: [u8; 32],
-        timings: &mut CompileTimings,
-    ) -> bool {
-        let parsed = &self.parsed;
-        let files = &parsed.files;
-        let syntax = &parsed.syntax;
-        let installed = |id| {
-            files
-                .get(id)
-                .is_some_and(|file| file.origin == SourceOrigin::Toolchain)
-        };
-        let imports = parsed
-            .imports
-            .iter()
-            .filter(|binding| installed(binding.reference_source()));
-        let matches_prelude = |prefix: &BuildPrelude| {
-            prefix.fingerprint == fingerprint
-                && imports.clone().eq(&prefix.imports)
-                && syntax
-                    .deferred
-                    .iter()
-                    .filter(|unit| installed(unit.id))
-                    .map(|unit| files.get(unit.id))
-                    .eq(prefix.files.iter().map(Some))
-        };
-        if frontends.find_build_prelude(matches_prelude).is_some() {
-            return true;
-        }
-        let Some(compiled) = BuildPrelude::compile(
-            parsed,
-            fingerprint,
-            imports.clone().cloned().collect(),
-            timings,
-        ) else {
-            return false;
-        };
-        let _ = frontends.insert_build_prelude(matches_prelude, Arc::new(compiled));
-        true
-    }
     pub fn prepare_in_project(
         mut self,
         frontends: &crate::SourceFrontends,
@@ -370,52 +343,15 @@ impl BuildStageSource {
                 .get(id)
                 .is_some_and(|file| file.origin == SourceOrigin::Toolchain)
         };
-        let entry_file = files.get(source)?;
-        if !files.source_is_selected(source)
-            || !parsed.roots.iter().all(|id| files.source_is_selected(*id))
-            || entry_file.origin != SourceOrigin::User
-            || syntax.trees.syntax_node_count() != 0
-            || files.selected_files().any(|file| {
-                file.dependency_scope != source_provenance::DependencyScope::Build
-                    || (file.source_id != source
-                        && !(matches!(
-                            file.origin,
-                            SourceOrigin::Toolchain | SourceOrigin::ToolchainLibrary
-                        ) && file.package_identity.is_none())
-                        && !(file.origin == SourceOrigin::User
-                            && file.package_identity == entry_file.package_identity))
-            })
-            || syntax.deferred.iter().any(|unit| {
-                !files.source_is_selected(unit.id)
-                    || files.bundled_core_file(unit.id)
-                        == Some(language_core::bundled_files::BundledFile::CoreFloatOperations)
-            })
-        {
-            return None;
-        }
+        let fingerprint = self.build_prelude_key()?;
         let mut appended = crate::SourceSyntax::new(source);
         for unit in syntax.deferred.iter().filter(|unit| !installed(unit.id)) {
-            if !unit.unit.simple_build_entry() {
-                return None;
-            }
             appended.deferred.push(unit.clone());
-        }
-        if !appended.deferred.iter().any(|unit| unit.id == source) {
-            return None;
         }
         let imports = parsed
             .imports
             .iter()
             .filter(|binding| installed(binding.reference_source()));
-        if imports.clone().any(|binding| {
-            binding
-                .file_alias_target()
-                .or_else(|| binding.prelude_module_alias())
-                .is_some_and(|(_, target)| !installed(target))
-        }) {
-            return None;
-        }
-        let fingerprint = prelude_fingerprint(files, syntax, imports.clone())?;
         let matches_prelude = |prefix: &BuildPrelude| {
             prefix.fingerprint == fingerprint
                 && imports.clone().eq(&prefix.imports)

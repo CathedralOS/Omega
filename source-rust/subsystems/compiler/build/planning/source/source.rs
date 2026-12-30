@@ -768,76 +768,161 @@ pub fn finish_assembled_in_project(
     prepare_judged_stage(judged)
 }
 
-/// Pre-warms every distinct missing `BuildPrelude` across `jobs` in parallel
-/// (eliminating concurrent prelude compilation herds across sibling dependency
-/// Builds), then compiles and admits all wave members in parallel in input order.
-pub fn finish_assembled_wave<Tag, Error>(
-    mut jobs: Vec<(Tag, Result<AssembledPlanningStage, Error>)>,
-) -> Vec<(Tag, Result<PreparedPlanningStage, Error>)>
+type WaveStage = std::ops::ControlFlow<crate::ReturnedPlanningStage, PreparedPlanningStage>;
+
+fn cold_prelude_key(stage: &AssembledPlanningStage) -> Option<[u8; 32]> {
+    let compilation = &stage.0;
+    if compilation.pre_proved_judgment.is_some()
+        || !compilation.execution.interpreter_providers.is_empty()
+    {
+        return None;
+    }
+    let mut source = compilation.assembled.build_stage_source().ok()?;
+    if let Some(checked) = compilation.preparation.build_catalog.get() {
+        source.reuse_build_catalog(checked);
+    }
+    let key = source.build_prelude_key()?;
+    (!source.has_warm_build_prelude(&compilation.build_frontend, key)).then_some(key)
+}
+
+/// Judge one member of each cold prefix through publication before dispatching
+/// its siblings. Unrelated prefixes and isolated Builds need not wait for it.
+pub fn finish_assembled_wave<Tag, Error, Queries: PlanningServices + Send>(
+    jobs: Vec<(Tag, Option<Queries>, Result<AssembledPlanningStage, Error>)>,
+) -> Vec<(Tag, Result<WaveStage, Error>)>
 where
     Tag: Send,
     Error: Send + From<CompileFailure>,
 {
-    if jobs.len() > 1 {
-        let mut seen_keys: Vec<[u8; 32]> = Vec::new();
-        let mut warmup_jobs: Vec<(
-            usize,
-            source_compiler::SourceFrontends,
-            source_compiler::BuildStageSource,
-            [u8; 32],
-            CompileTimings,
-        )> = Vec::new();
-        for (job_index, (_, assembled)) in jobs.iter_mut().enumerate() {
-            let Ok(stage) = assembled.as_mut() else {
-                continue;
-            };
-            let compilation = stage.0.as_mut();
-            if compilation.pre_proved_judgment.is_some()
-                || !compilation.execution.interpreter_providers.is_empty()
-            {
-                continue;
-            }
-            let Ok(build_stage) = compilation.assembled.build_stage_source() else {
-                continue;
-            };
-            let Some(key) = build_stage.build_prelude_key() else {
-                continue;
-            };
-            if seen_keys.contains(&key)
-                || build_stage.has_warm_build_prelude(&compilation.build_frontend, key)
-            {
-                continue;
-            }
-            seen_keys.push(key);
-            let timings = std::mem::take(&mut compilation.timings);
-            warmup_jobs.push((
-                job_index,
-                compilation.build_frontend.clone(),
-                build_stage,
-                key,
-                timings,
-            ));
-        }
-        if !warmup_jobs.is_empty() {
-            let warmed = terminal_semantics::ordered_work::map_batches(
-                warmup_jobs,
-                |(job_index, frontends, build_stage, key, mut timings)| {
-                    let _ = build_stage.warm_build_prelude(&frontends, key, &mut timings);
-                    (job_index, timings)
-                },
-            );
-            for (job_index, timings) in warmed {
-                if let Ok(stage) = jobs[job_index].1.as_mut() {
-                    stage.0.timings = timings;
-                }
-            }
-        }
+    use terminal_semantics::ordered_work::map_batches;
+    let mut groups = Vec::new();
+    for (index, (tag, queries, assembled)) in jobs.into_iter().enumerate() {
+        let key = assembled.as_ref().ok().and_then(cold_prelude_key);
+        let group = key.and_then(|key| groups.iter().position(|(prior, _)| *prior == Some(key)));
+        let slot = group.unwrap_or_else(|| {
+            groups.push((key, Vec::new()));
+            groups.len() - 1
+        });
+        groups[slot].1.push((index, tag, queries, assembled));
     }
-    terminal_semantics::ordered_work::map_batches(jobs, |(tag, assembled)| {
-        let stage =
-            assembled.and_then(|stage| finish_assembled_in_project(stage).map_err(Into::into));
-        (tag, stage)
-    })
+    let batches = map_batches(groups, |(_, mut group)| {
+        let siblings = |jobs| {
+            map_batches(
+                jobs,
+                |(index, tag, queries, stage): (_, _, _, Result<AssembledPlanningStage, Error>)| {
+                    let result = stage.and_then(|stage| {
+                        judge_stage(*stage.0)
+                            .and_then(|stage| finish_dependency(stage, queries))
+                            .map_err(Error::from)
+                    });
+                    (index, (tag, result))
+                },
+            )
+        };
+        if group.len() == 1 {
+            return siblings(group);
+        }
+        let (index, tag, queries, assembled) = group.swap_remove(0);
+        let judged = assembled.and_then(|stage| judge_stage(*stage.0).map_err(Error::from));
+        let (mut results, first) = SourcePreparation::join_build_work(
+            || siblings(group),
+            || judged.and_then(|stage| finish_dependency(stage, queries).map_err(Error::from)),
+        );
+        results.push((index, (tag, first)));
+        results
+    });
+    let mut results: Vec<_> = batches.into_iter().flatten().collect();
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
+// A live VM owns thread-local bindings. Keep potentially suspending entries
+// unopened until their turn on the requesting host. Only a returned value
+// (or its diagnostic) may cross the worker boundary.
+fn can_finish_on_worker(stage: &JudgedStage, isolated_queries: bool) -> bool {
+    use source_compiler::publication::TerminalBuildRequestOperation as Action;
+    use source_compiler::representations::declaration_selection::BuildSelectionRequest;
+    let invocation = &stage.judgment.invocation;
+    let program = &invocation.produced;
+    let view = program.view();
+    stage.compilation.execution.dependency_activation
+        && stage.compilation.execution.interpreter_providers.is_empty()
+        && invocation.resolved_provider_backings.is_empty()
+        && program
+            .build_filesystem()
+            .calls_for(view)
+            .is_some_and(|calls| calls.is_empty())
+        && program
+            .build_bindings()
+            .queries_for(view)
+            .is_some_and(|queries| {
+                // An isolated capture with no request operations can describe
+                // its own declarations without opening another dependency.
+                queries.is_empty()
+                    || (isolated_queries
+                        && program
+                            .build_requests()
+                            .calls_for(view)
+                            .is_some_and(|requests| requests.is_empty()))
+            })
+        && program
+            .build_bindings()
+            .calls_for(view)
+            .is_some_and(|calls| {
+                calls.iter().all(|call| match &call.request {
+                    BuildSelectionRequest::ProviderReadiness(_) => false,
+                    BuildSelectionRequest::Entry(_)
+                    | BuildSelectionRequest::Service { .. }
+                    | BuildSelectionRequest::Declaration(_)
+                    | BuildSelectionRequest::Exclusion(_) => true,
+                })
+            })
+        && program
+            .build_requests()
+            .calls_for(view)
+            .is_some_and(|calls| {
+                calls.iter().all(|call| match call.action {
+                    Action::SendDatagram
+                    | Action::ReceiveDatagram
+                    | Action::LaunchProgram
+                    | Action::PrepareDependency
+                    | Action::ValidateDependency
+                    | Action::ValidateBinding
+                    | Action::SandboxWrite => false,
+                    Action::ArtifactOnly
+                    | Action::InheritNetwork
+                    | Action::DelegateProgram
+                    | Action::RemapDirectory
+                    | Action::PathDependency
+                    | Action::BundledDependency
+                    | Action::GitDependency
+                    | Action::InputBinding
+                    | Action::AddBinding
+                    | Action::ExtendReach
+                    | Action::ExtendWorkspace
+                    | Action::CopyBytes
+                    | Action::LogLine
+                    | Action::ConfigureTestFixture
+                    | Action::ConfigureTestEngine
+                    | Action::ConfigureTestTag => true,
+                })
+            })
+}
+
+fn finish_dependency(
+    stage: JudgedStage,
+    queries: Option<impl PlanningServices>,
+) -> Result<WaveStage, CompileFailure> {
+    let closed = can_finish_on_worker(&stage, queries.is_some());
+    let prepared = prepare_judged_stage(stage)?;
+    if !closed {
+        return Ok(WaveStage::Continue(prepared));
+    }
+    match queries {
+        Some(mut local) => crate::interpret(prepared, &mut local),
+        None => crate::interpret(prepared, &mut ()),
+    }
+    .map(WaveStage::Break)
 }
 
 struct JudgedStage {
@@ -1416,6 +1501,164 @@ data BuildPlan<'storage> {
             &mut package_compilation::source_assembly::ProjectCore::default(),
             CompileTimings::default(),
         )
+    }
+
+    fn assemble_dependency(
+        path: &Path,
+        captured: &CapturedLocalSource,
+        preparation: &SourcePreparation,
+        core: &mut package_compilation::source_assembly::ProjectCore,
+    ) -> AssembledPlanningStage {
+        assemble_in_project(
+            PlanningRequest {
+                root: path,
+                sources: PlanningSources::Captured(captured),
+                execution: BuildExecutionInputs {
+                    dependency_activation: true,
+                    profile: Some(TargetProfile::LinuxX64),
+                    ..Default::default()
+                },
+                artifact_only: false,
+            },
+            preparation.clone(),
+            core,
+            CompileTimings::enabled(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn dependency_wave_reuses_checked_catalog_and_returns_serial_declarations() {
+        let (_first_dir, first, first_source) = write_and_capture_temp_build(
+            "wave-first",
+            "build.omg",
+            r#"machine local_value() -> u64 { 1 }
+machine build(builder: @mutable BuildPlan) {
+    _ = local_value();
+    builder.product = BuildProduct::Package { name: "first" };
+}"#,
+        );
+        let (_second_dir, second, second_source) = write_and_capture_temp_build(
+            "wave-second",
+            "build.omg",
+            r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "second" }; }"#,
+        );
+        let preparation = SourcePreparation::default();
+        let mut core = Default::default();
+        let assemble = |path: &Path, source: &CapturedLocalSource, core: &mut _| {
+            assemble_dependency(path, source, &preparation, core)
+        };
+        let initial = assemble(&first, &first_source, &mut core);
+        assert!(cold_prelude_key(&initial).is_none());
+        let serial =
+            crate::interpret(finish_assembled_in_project(initial).unwrap(), &mut ()).unwrap();
+        assert!(preparation.build_catalog.get().is_some());
+        let left = assemble(&first, &first_source, &mut core);
+        let right = assemble(&second, &second_source, &mut core);
+        let key = cold_prelude_key(&left).expect("reuse removes private float operations");
+        assert_eq!(cold_prelude_key(&right), Some(key));
+        let jobs = vec![
+            (0, None::<()>, Ok::<_, CompileFailure>(left)),
+            (1, None, Ok(right)),
+        ];
+        let mut counts = Vec::new();
+        for (index, result) in finish_assembled_wave(jobs) {
+            let WaveStage::Break(returned) = result.unwrap() else {
+                panic!("pure package did not finish on worker")
+            };
+            assert_eq!(index, counts.len());
+            if index == 0 {
+                assert_eq!(
+                    returned.returned().declaration(),
+                    serial.returned().declaration()
+                );
+            } else {
+                assert!(
+                    matches!(returned.returned().declaration(), Some(package_compilation::build_declarations::BuildDeclaration::Package(package)) if package.name.as_str() == "second")
+                );
+            }
+            counts.push(
+                returned
+                    .source
+                    .timings
+                    .phases()
+                    .iter()
+                    .find(|row| row.phase.starts_with("Psi 02:"))
+                    .unwrap()
+                    .measurements,
+            );
+        }
+        assert_eq!(counts, [2, 1]);
+        let mut probe = assemble(&second, &second_source, &mut core)
+            .0
+            .assembled
+            .build_stage_source()
+            .unwrap();
+        probe.reuse_build_catalog(preparation.build_catalog.get().unwrap());
+        assert!(probe.has_warm_build_prelude(&core.build_frontend, key));
+        // A sibling cannot see a helper introduced by the representative.
+        let (_dir, path, source) = write_and_capture_temp_build(
+            "wave-invalid",
+            "build.omg",
+            r#"machine build(builder: @mutable BuildPlan) {
+    _ = local_value();
+    builder.product = BuildProduct::Package { name: "invalid" };
+}"#,
+        );
+        let isolated = assemble_dependency(
+            &path,
+            &source,
+            &preparation.fork_catalogue().unwrap(),
+            &mut Default::default(),
+        );
+        let expected = finish_assembled_in_project(isolated)
+            .err()
+            .expect("undeclared helper")
+            .into_diagnostics();
+        let invalid = assemble(&path, &source, &mut core);
+        let jobs = vec![((), None::<()>, Ok::<_, CompileFailure>(invalid))];
+        let error = finish_assembled_wave(jobs)
+            .pop()
+            .unwrap()
+            .1
+            .err()
+            .expect("sibling helper leaked");
+        assert_eq!(error.into_diagnostics(), expected);
+    }
+
+    #[test]
+    fn dependency_wave_leaves_preparation_to_host_and_preserves_refusal() {
+        let (_dir, path, source) = write_and_capture_temp_build(
+            "wave-host",
+            "build.omg",
+            r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) suspends? {
+    builder.product = BuildProduct::Package { name: "waiting" };
+    let request: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lib" }));
+    suspends? Build::prepare_dependency(builder, request);
+}"#,
+        );
+        let assemble =
+            || assemble_dependency(&path, &source, &Default::default(), &mut Default::default());
+        let serial = finish_assembled_in_project(assemble()).unwrap();
+        let jobs = vec![((), None::<()>, Ok::<_, CompileFailure>(assemble()))];
+        let WaveStage::Continue(parked) = finish_assembled_wave(jobs).pop().unwrap().1.unwrap()
+        else {
+            panic!("host preparation ran speculatively")
+        };
+        let refusal = |stage| {
+            crate::interpret(stage, &mut ())
+                .err()
+                .expect("no service granted")
+                .into_diagnostics()
+        };
+        let expected = refusal(serial);
+        assert!(
+            expected[0]
+                .message
+                .contains("without a granted dependency service")
+        );
+        assert_eq!(refusal(parked), expected);
     }
 
     #[test]

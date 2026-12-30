@@ -2044,6 +2044,16 @@ impl BuildStageSource {
 
 impl crate::StageSource<'_> {}
 
+impl crate::SourcePreparation {
+    /// Join independent Build tasks on the shared compiler budget.
+    pub fn join_build_work<Local: Send, Isolated: Send>(
+        local: impl FnOnce() -> Local + Send,
+        isolated: impl FnOnce() -> Isolated + Send,
+    ) -> (Local, Isolated) {
+        worker_budget::join(local, isolated)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
