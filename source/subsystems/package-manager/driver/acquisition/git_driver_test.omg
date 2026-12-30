@@ -1,0 +1,1274 @@
+// Positive and fail-closed negative twin tests for `driver/acquisition/git_driver.omg`
+// exercising all 15 `source-acquisition/git/**` packages, SHA-1DC / SHA-256 object
+// authentication, bottom-up Merkle tree reconstruction, `cat-file --batch` framing,
+// quarantine/snapshot verification, workspace member projection, and Git report rendering.
+
+use driver/acquisition/git_driver.omg as gd;
+use {package_manager_git_batch_protocol}/git_batch_protocol.omg as git_batch;
+use {package_manager_git_cache_lifecycle_and_custody}/git_cache_lifecycle_and_custody.omg as git_cache;
+use {package_manager_git_commit_and_tree_auth}/git_commit_and_tree_auth.omg as git_commit_auth;
+use {package_manager_git_executable_and_budget}/git_executable_and_budget.omg as git_exec;
+use {package_manager_git_execution_and_exact_revision}/git_execution_and_exact_revision.omg as git_exact;
+use {package_manager_git_object_and_cache_identity}/git_object_and_cache_identity.omg as git_obj_id;
+use {package_manager_git_objects_auth_and_tree}/git_objects_auth_and_tree.omg as git_obj_tree;
+use {package_manager_git_objects_projection_and_rows}/git_objects_projection_and_rows.omg as git_obj_proj;
+use {package_manager_git_request_and_command_policy}/git_request_and_command_policy.omg as git_policy;
+use {package_manager_git_resolution_acquisition}/git_resolution_acquisition.omg as git_res_acq;
+use {package_manager_git_snapshot_and_member_materialization}/git_snapshot_and_member_materialization.omg as git_snap;
+use {package_manager_git_tree_objects}/git_tree_parser_and_paths.omg as git_tree_parse;
+use {package_manager_git_workspace_session_and_declarations}/git_workspace_session_and_declarations.omg as git_ws;
+
+public trait GitAcquisitionDriverTests {
+    machine run()
+        crashes? Trap
+        reaches none;
+}
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_bytes(
+    dst: @mutable [u8],
+    pos: @mutable u64,
+    src: @[u8]
+) -> bool8
+    ensures !result || $pos <= dst.length
+    reaches none
+{
+    let cur: u64 = $pos;
+    let outcome: bool8 = match cur <= dst.length && src.length <= dst.length - cur {
+        false -> false,
+        true -> {
+            copy_loop(dst, cur, src, 0u64);
+            $pos = cur + src.length;
+            true
+        }
+    };
+    outcome
+
+    machine copy_loop(
+        out: @mutable [u8],
+        base: u64,
+        data: @[u8],
+        idx: u64
+    )
+        requires base <= out.length && data.length <= out.length - base && idx <= data.length
+        reaches none
+        terminates by data.length - idx
+    {
+        match idx < data.length {
+            false -> {},
+            true -> {
+                out[base + idx] = data[idx];
+                copy_loop(out, base, data, idx + 1u64)
+            }
+        };
+    }
+}
+
+machine push_byte(
+    dst: @mutable [u8],
+    pos: @mutable u64,
+    value: u8
+) -> bool8
+    ensures !result || $pos <= dst.length
+    reaches none
+{
+    let cur: u64 = $pos;
+    let ok: bool8 = match cur < dst.length {
+        false -> false,
+        true -> {
+            dst[cur] = value;
+            $pos = cur + 1u64;
+            true
+        }
+    };
+    ok
+}
+
+machine contains_subslice(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool8
+    reaches none
+{
+    transition needle.length <= haystack.length {
+        false -> false,
+        true -> scan(haystack, needle, 0u64, haystack.length - needle.length)
+    }
+
+    machine eq_at(
+        hay: @[u8],
+        start: u64,
+        pat: @[u8],
+        idx: u64
+    ) -> bool8
+        requires start <= hay.length && pat.length <= hay.length - start && idx <= pat.length
+        reaches none
+        terminates by pat.length - idx
+    {
+        let ok: bool8 = match idx == pat.length {
+            true -> true,
+            false ->
+                match hay[start + idx] == pat[idx] {
+                    false -> false,
+                    true -> eq_at(hay, start, pat, idx + 1u64)
+                }
+        };
+        ok
+    }
+
+    machine scan(
+        hay: @[u8],
+        pat: @[u8],
+        pos: u64,
+        limit: u64
+    ) -> bool8
+        requires limit <= hay.length && pat.length <= hay.length - limit && pos <= limit
+        reaches none
+        terminates by limit - pos
+    {
+        let found: bool8 = match eq_at(hay, pos, pat, 0u64) {
+            true -> true,
+            false ->
+                match pos < limit {
+                    true -> scan(hay, pat, pos + 1u64, limit),
+                    false -> false
+                }
+        };
+        found
+    }
+}
+
+machine valid_unix_exec_check(
+) -> |gd|::GitExecutableCheck
+    reaches none
+{
+    |gd|::GitExecutableCheck {
+        is_absolute: true,
+        raw_canonical: true,
+        raw_in_excluded: false,
+        canonical_in_excluded: false,
+        root_canonical_equals_raw: true,
+        target_canonical: true,
+        is_regular_file: true,
+        is_windows: false,
+        unix_mode: 493u64
+    }
+}
+
+// 1. Request admission, transport/executable/frozen-PATH/budget policies + negative twins.
+public machine test_git_driver_request_admission_and_refusals()
+    satisfies GitAcquisitionDriverTests::run
+    crashes? Trap
+    reaches none
+{
+    let exec_ok: |gd|::GitExecutableCheck = valid_unix_exec_check();
+    // Positive: valid https locator + closed rev + canonical /usr/bin/git + valid frozen PATH.
+    let admitted: |gd|::GitRequestAdmission = |gd|::git_driver_admit_request(
+        "https://example.org/acme/demo.git",
+        true,
+        "main",
+        false,
+        "/usr/bin/git",
+        "git",
+        exec_ok,
+        "/usr/bin:/bin",
+        58u8,
+        |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+    );
+    require_true(admitted.ok && admitted.status == |gd|::GIT_DRIVER_OK && admitted.transport == |git_policy|::TRANSPORT_HTTPS && !admitted.rev_is_exact_oid
+        && admitted.output_ceiling >= |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT && admitted.fetch_blob_limit > |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT && admitted.cache_meta_bytes > 0u64);
+
+    // Negative twin 1: file:// refused when allow_test_file=false, admitted only when true.
+    let file_refused: |gd|::GitRequestAdmission = |gd|::git_driver_admit_request(
+        "file:///tmp/repo.git",
+        false,
+        "",
+        false,
+        "/usr/bin/git",
+        "git",
+        exec_ok,
+        "/usr/bin:/bin",
+        58u8,
+        |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+    );
+    let file_test_ok: |gd|::GitRequestAdmission = |gd|::git_driver_admit_request(
+        "file:///tmp/repo.git",
+        false,
+        "",
+        true,
+        "/usr/bin/git",
+        "git",
+        exec_ok,
+        "/usr/bin:/bin",
+        58u8,
+        |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+    );
+    require_true(!file_refused.ok && file_test_ok.ok && file_test_ok.transport == |git_policy|::TRANSPORT_FILE);
+
+    // Negative twin 2: refspec injection in revision refused.
+    let bad_rev: |gd|::GitRequestAdmission = |gd|::git_driver_admit_request(
+        "https://example.org/acme/demo.git",
+        true,
+        "main:refs/heads/pwn",
+        false,
+        "/usr/bin/git",
+        "git",
+        exec_ok,
+        "/usr/bin:/bin",
+        58u8,
+        |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+    );
+    require_true(!bad_rev.ok && bad_rev.status == |gd|::GIT_DRIVER_ERR_REVISION);
+
+    // Negative twin 3: relative PATH entry in frozen PATH refused.
+    let bad_path: |gd|::GitRequestAdmission = |gd|::git_driver_admit_request(
+        "https://example.org/acme/demo.git",
+        true,
+        "main",
+        false,
+        "/usr/bin/git",
+        "git",
+        exec_ok,
+        "./evil:/usr/bin",
+        58u8,
+        |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+    );
+    require_true(!bad_path.ok && bad_path.status == |gd|::GIT_DRIVER_ERR_FROZEN_PATH);
+
+    // Negative twin 4: non-canonical executable inside excluded root refused.
+    mutable bad_exec: |gd|::GitExecutableCheck = exec_ok;
+    bad_exec.raw_in_excluded = true;
+    let exec_refused: |gd|::GitRequestAdmission = |gd|::git_driver_admit_request(
+        "https://example.org/acme/demo.git",
+        true,
+        "main",
+        false,
+        "/usr/bin/git",
+        "git",
+        bad_exec,
+        "/usr/bin:/bin",
+        58u8,
+        |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+    );
+    require_true(!exec_refused.ok && exec_refused.status == |gd|::GIT_DRIVER_ERR_EXECUTABLE);
+
+    // Budget launch + command reconciliation check.
+    mutable budget: |git_exec|::GitExecutorBudget = |gd|::git_driver_init_budget(60000u64, 2u64);
+    let l1: |git_exec|::LaunchOutcome = |gd|::git_driver_begin_launch(@mutable budget, 100u64, |git_exact|::PHASE_TRANSPORT_DISCOVERY);
+    let l2: |git_exec|::LaunchOutcome = |gd|::git_driver_begin_launch(@mutable budget, 200u64, |git_exact|::PHASE_FETCH);
+    let l3: |git_exec|::LaunchOutcome = |gd|::git_driver_begin_launch(@mutable budget, 300u64, |git_exact|::PHASE_REPO_INSPECTION);
+    let rec_ok: u64 = |gd|::git_driver_reconcile_command_result(|git_policy|::OUTCOME_OK, l1.err, l1.deadline, 0u64);
+    let rec_lim: u64 = |gd|::git_driver_reconcile_command_result(|git_policy|::OUTCOME_OK, l3.err, l3.deadline, 0u64);
+    require_true(l1.err == |git_exec|::ERR_OK && l2.err == |git_exec|::ERR_OK && l3.err == |git_exec|::ERR_GIT_COMMAND_LIMIT && rec_ok == |git_policy|::OUTCOME_OK
+        && rec_lim == |git_policy|::OUTCOME_BUDGET_EXPIRED);
+}
+
+// 2. `ls-remote` format discovery, repo tree custody, forbidden indirections, rev-parse & availability.
+public machine test_git_driver_remote_discovery_custody_and_availability()
+    satisfies GitAcquisitionDriverTests::run
+    crashes? Trap
+    reaches none
+{
+    let ls_remote_sha1: @[u8] = "ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n0123456789abcdef0123456789abcdef01234567\trefs/heads/main\n";
+    mutable rows: [|git_cache|::LsRemoteRow; 8] = [
+        |git_cache|::LsRemoteRow { .. },
+        |git_cache|::LsRemoteRow { .. },
+        |git_cache|::LsRemoteRow { .. },
+        |git_cache|::LsRemoteRow { .. },
+        |git_cache|::LsRemoteRow { .. },
+        |git_cache|::LsRemoteRow { .. },
+        |git_cache|::LsRemoteRow { .. },
+        |git_cache|::LsRemoteRow { .. }
+    ];
+    let disc_ok: |gd|::GitRemoteDiscovery = |gd|::git_driver_parse_ls_remote_and_select(
+        ls_remote_sha1,
+        true,
+        "main",
+        |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT,
+        @mutable rows[..]
+    );
+    require_true(disc_ok.ok && disc_ok.algorithm == |git_cache|::ALGO_SHA1 && disc_ok.has_selected_commit && disc_ok.selected_commit_len == 40u64
+        && disc_ok.init_arg_count > 0u64);
+
+    // Negative twin: mixed SHA-1 + SHA-256 remote rows MUST fail closed!
+    let ls_remote_mixed: @[u8] = "0123456789abcdef0123456789abcdef01234567\tHEAD\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\trefs/heads/main\n";
+    let disc_bad: |gd|::GitRemoteDiscovery = |gd|::git_driver_parse_ls_remote_and_select(
+        ls_remote_mixed,
+        false,
+        "",
+        |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT,
+        @mutable rows[..]
+    );
+    require_true(!disc_bad.ok && disc_bad.status == |gd|::GIT_DRIVER_ERR_REMOTE_FORMAT);
+
+    // Repo custody positive + forbidden indirection (alternates present) negative twin!
+    let good_tree: [|git_cache|::RepoTreeEntry; 2] = [
+        |git_cache|::RepoTreeEntry { kind: |git_cache|::NODE_DIR, nlink: 1u64, depth: 1u64 },
+        |git_cache|::RepoTreeEntry { kind: |git_cache|::NODE_FILE, nlink: 1u64, depth: 2u64 }
+    ];
+    let custody_ok: |gd|::GitRepoCustodyResult = |gd|::git_driver_verify_repo_custody(
+        @good_tree[..],
+        1024u64,
+        16u64,
+        true,
+        |git_cache|::NODE_DIR,
+        |git_cache|::NODE_ABSENT,
+        true,
+        |git_cache|::NODE_DIR,
+        |git_cache|::NODE_ABSENT,
+        false,
+        |git_cache|::NODE_DIR,
+        |git_cache|::NODE_ABSENT,
+        true,
+        |git_cache|::NODE_DIR,
+        |git_cache|::NODE_ABSENT
+    );
+    let custody_alt_bad: |gd|::GitRepoCustodyResult = |gd|::git_driver_verify_repo_custody(
+        @good_tree[..],
+        1024u64,
+        16u64,
+        true,
+        |git_cache|::NODE_DIR,
+        |git_cache|::NODE_FILE,
+        true,
+        |git_cache|::NODE_DIR,
+        |git_cache|::NODE_ABSENT,
+        false,
+        |git_cache|::NODE_DIR,
+        |git_cache|::NODE_ABSENT,
+        true,
+        |git_cache|::NODE_DIR,
+        |git_cache|::NODE_ABSENT
+    );
+    let bad_symlink_tree: [|git_cache|::RepoTreeEntry; 1] = [|git_cache|::RepoTreeEntry { kind: |git_cache|::NODE_SYMLINK, nlink: 1u64, depth: 1u64 }];
+    let custody_sym_bad: |gd|::GitRepoCustodyResult = |gd|::git_driver_verify_repo_custody(
+        @bad_symlink_tree[..],
+        1024u64,
+        16u64,
+        false,
+        |git_cache|::NODE_ABSENT,
+        |git_cache|::NODE_ABSENT,
+        false,
+        |git_cache|::NODE_ABSENT,
+        |git_cache|::NODE_ABSENT,
+        false,
+        |git_cache|::NODE_ABSENT,
+        |git_cache|::NODE_ABSENT,
+        false,
+        |git_cache|::NODE_ABSENT,
+        |git_cache|::NODE_ABSENT
+    );
+    require_true(custody_ok.ok && !custody_alt_bad.ok && custody_alt_bad.status == |gd|::GIT_DRIVER_ERR_FORBIDDEN_INDIRECTION && !custody_sym_bad.ok
+        && custody_sym_bad.status == |gd|::GIT_DRIVER_ERR_REPO_CUSTODY);
+
+    // rev-parse trimming + cat-file --batch-check availability + cache error preservation.
+    let commit_hex: @[u8] = "0123456789abcdef0123456789abcdef01234567";
+    let probe_out: @[u8] = "0123456789abcdef0123456789abcdef01234567 commit 128\n";
+    let probe_ok: |gd|::GitExactProbeResult = |gd|::git_driver_verify_rev_parse_and_availability(
+        "0123456789abcdef0123456789abcdef01234567\n",
+        true,
+        commit_hex,
+        true,
+        |git_obj_id|::ALG_SHA1,
+        true,
+        probe_out,
+        0u64,
+        true
+    );
+    let probe_mismatch: |gd|::GitExactProbeResult = |gd|::git_driver_verify_rev_parse_and_availability(
+        "ffffffffffffffffffffffffffffffffffffffff\n",
+        true,
+        commit_hex,
+        true,
+        |git_obj_id|::ALG_SHA1,
+        true,
+        "ffffffffffffffffffffffffffffffffffffffff commit 128\n",
+        0u64,
+        true
+    );
+    let pres_plan: |git_res_acq|::PreservationPlan = |gd|::git_driver_decide_error_preservation(
+        |git_res_acq|::SEL_EXACT_ALLOW_FETCH,
+        true,
+        false,
+        |git_cache|::RESOLVE_ERR_OBJECT_INVALID,
+        false
+    );
+    require_true(probe_ok.ok && probe_ok.needs_fetch && probe_ok.object_size == 128u64 && !probe_mismatch.ok && probe_mismatch.status == |gd|::GIT_DRIVER_ERR_EXACT_REVISION
+        && pres_plan.action == |git_res_acq|::INVALIDATE_CACHE_ENTRY);
+}
+
+// 3. Full end-to-end cryptographic SHA-1DC + Merkle tree + cat-file --batch + TreeIdentity + Report
+//    plus negative twins (tampered blob OID, SHA-1 collision, tampered Merkle tree, .gitmodules, symlink escape).
+public machine test_git_driver_cryptographic_merkle_batch_and_fail_closed_twins()
+    satisfies GitAcquisitionDriverTests::run
+    crashes? Trap
+    reaches none
+{
+    let alg: u64 = |git_obj_id|::ALG_SHA1;
+    let build_blob: @[u8] = "machine build() {}\n";
+    let main_blob: @[u8] = "public machine hello() -> u64 { 42u64 }\n";
+
+    // Compute real SHA-1 Git blob OIDs.
+    let h_build: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_BLOB, build_blob, alg);
+    let h_main: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_BLOB, main_blob, alg);
+    require_true(h_build.ok && h_main.ok && h_build.computed_hex_len == 40u64 && h_main.computed_hex_len == 40u64);
+
+    // Negative twin: SHA-1 collision detection flag MUST refuse with GIT_DRIVER_ERR_SHA1_COLLISION!
+    let coll_refused: |gd|::GitObjectHashResult = |gd|::git_driver_verify_object_payload(
+        |gd|::GIT_OBJ_BLOB,
+        @h_build.computed_hex[0u64..40u64],
+        build_blob,
+        alg,
+        true
+    );
+    require_true(!coll_refused.ok && coll_refused.status == |gd|::GIT_DRIVER_ERR_SHA1_COLLISION);
+
+    // Lock real Git 2.43 SHA-1 blob/tree digests and error message dispatch.
+    require_true(contains_subslice(|gd|::git_driver_error_message(|gd|::GIT_DRIVER_ERR_LOCATOR), "invalid Git source locator"));
+    require_true(contains_subslice(@h_build.computed_hex[0u64..40u64], "6ff4ddb03ddb57f0fdcebbd69427604f06ad1e91"));
+    require_true(contains_subslice(@h_main.computed_hex[0u64..40u64], "f23905198d36b1a81726c2e4b66ca1275a3bbbb6"));
+    // Build real Git subtree `src` wire bytes: "100644 main.omg\0<20B raw oid>"
+    let d_build: |git_obj_id|::DecodeOidResult = |git_obj_id|::decode_git_object_id_slice(@h_build.computed_hex[0u64..40u64], alg);
+    let d_main: |git_obj_id|::DecodeOidResult = |git_obj_id|::decode_git_object_id_slice(@h_main.computed_hex[0u64..40u64], alg);
+    require_true(d_build.err == |git_obj_id|::OID_OK && d_main.err == |git_obj_id|::OID_OK);
+
+    mutable src_wire: [u8; 128];
+    mutable src_wire_len: u64 = 0u64;
+    require_true(push_bytes(@mutable src_wire[..], @mutable src_wire_len, "100644 main.omg"));
+    require_true(push_byte(@mutable src_wire[..], @mutable src_wire_len, 0u8));
+    require_true(push_bytes(@mutable src_wire[..], @mutable src_wire_len, @d_main.bytes[0u64..20u64]));
+    let h_src_tree: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_TREE, @src_wire[0u64..src_wire_len], alg);
+    require_true(h_src_tree.ok && h_src_tree.computed_hex_len == 40u64 && contains_subslice(
+        @h_src_tree.computed_hex[0u64..40u64],
+        "c6f972ffc4fb70761442fd8d632455c0a6b53472"
+    ));
+    let d_src_tree: |git_obj_id|::DecodeOidResult = |git_obj_id|::decode_git_object_id_slice(@h_src_tree.computed_hex[0u64..40u64], alg);
+    require_true(d_src_tree.err == |git_obj_id|::OID_OK);
+
+    // Build real Git root tree wire bytes ("build.omg" < "src/" in Git tree order).
+    mutable root_wire: [u8; 256];
+    mutable root_wire_len: u64 = 0u64;
+    require_true(push_bytes(@mutable root_wire[..], @mutable root_wire_len, "100644 build.omg"));
+    require_true(push_byte(@mutable root_wire[..], @mutable root_wire_len, 0u8));
+    require_true(push_bytes(@mutable root_wire[..], @mutable root_wire_len, @d_build.bytes[0u64..20u64]));
+    require_true(push_bytes(@mutable root_wire[..], @mutable root_wire_len, "40000 src"));
+    require_true(push_byte(@mutable root_wire[..], @mutable root_wire_len, 0u8));
+    require_true(push_bytes(@mutable root_wire[..], @mutable root_wire_len, @d_src_tree.bytes[0u64..20u64]));
+    let h_root_tree: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_TREE, @root_wire[0u64..root_wire_len], alg);
+    require_true(h_root_tree.ok && h_root_tree.computed_hex_len == 40u64 && contains_subslice(
+        @h_root_tree.computed_hex[0u64..40u64],
+        "f5135f8aa5b44ee364693caa43af99f8968f26a0"
+    ));
+
+    // Build real commit payload referencing `h_root_tree` and authenticate it!
+    mutable commit_payload: [u8; 256];
+    mutable commit_len: u64 = 0u64;
+    require_true(push_bytes(@mutable commit_payload[..], @mutable commit_len, "tree "));
+    require_true(push_bytes(@mutable commit_payload[..], @mutable commit_len, @h_root_tree.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable commit_payload[..], @mutable commit_len, "\nauthor A <a@b> 0 +0000\ncommitter A <a@b> 0 +0000\n\ninit\n"));
+    let h_commit: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_COMMIT, @commit_payload[0u64..commit_len], alg);
+    require_true(h_commit.ok && h_commit.computed_hex_len == 40u64);
+    let auth_commit: |gd|::GitCommitAuthResult = |gd|::git_driver_authenticate_commit_payload(
+        @h_commit.computed_hex[0u64..40u64],
+        true,
+        @h_root_tree.computed_hex[0u64..40u64],
+        @commit_payload[0u64..commit_len],
+        alg
+    );
+    require_true(auth_commit.ok && auth_commit.tree_oid_len == 40u64);
+
+    // Build NUL-delimited `git ls-tree -r -t -l -z` output for our 3 entries: build.omg, src, src/main.omg.
+    mutable listing: [u8; 512];
+    mutable list_len: u64 = 0u64;
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, "100644 blob "));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, @h_build.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, " 19\tbuild.omg"));
+    require_true(push_byte(@mutable listing[..], @mutable list_len, 0u8));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, "040000 tree "));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, @h_src_tree.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, " -\tsrc"));
+    require_true(push_byte(@mutable listing[..], @mutable list_len, 0u8));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, "100644 blob "));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, @h_main.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, " 40\tsrc/main.omg"));
+    require_true(push_byte(@mutable listing[..], @mutable list_len, 0u8));
+
+    mutable path_pool: [u8; 256];
+    mutable entries: [|gd|::ParsedGitTreeEntry; 8] = [
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. }
+    ];
+    mutable span_rows: [|git_tree_parse|::GitEntrySpanRow; 8] = [
+        |git_tree_parse|::GitEntrySpanRow { .. },
+        |git_tree_parse|::GitEntrySpanRow { .. },
+        |git_tree_parse|::GitEntrySpanRow { .. },
+        |git_tree_parse|::GitEntrySpanRow { .. },
+        |git_tree_parse|::GitEntrySpanRow { .. },
+        |git_tree_parse|::GitEntrySpanRow { .. },
+        |git_tree_parse|::GitEntrySpanRow { .. },
+        |git_tree_parse|::GitEntrySpanRow { .. }
+    ];
+    mutable uniq_entries: [|git_tree_parse|::UniquePathSpanEntry; 8] = [
+        |git_tree_parse|::UniquePathSpanEntry { .. },
+        |git_tree_parse|::UniquePathSpanEntry { .. },
+        |git_tree_parse|::UniquePathSpanEntry { .. },
+        |git_tree_parse|::UniquePathSpanEntry { .. },
+        |git_tree_parse|::UniquePathSpanEntry { .. },
+        |git_tree_parse|::UniquePathSpanEntry { .. },
+        |git_tree_parse|::UniquePathSpanEntry { .. },
+        |git_tree_parse|::UniquePathSpanEntry { .. }
+    ];
+    mutable uniq_slots: [u64; 16];
+
+    let parsed: |gd|::GitLsTreeParseResult = |gd|::git_driver_parse_ls_tree_z(
+        @listing[0u64..list_len],
+        true,
+        1024u64,
+        1048576u64,
+        16u64,
+        alg,
+        @mutable path_pool[..],
+        @mutable entries[..],
+        @mutable span_rows[..],
+        @mutable uniq_entries[..],
+        @mutable uniq_slots[..]
+    );
+    require_true(parsed.ok && parsed.entry_count == 3u64 && parsed.directory_count == 1u64 && parsed.file_count == 2u64);
+
+    // Bottom-up cryptographic Merkle tree authentication!
+    mutable dir_records: [|gd|::MerkleDirRecord; 8] = [
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. }
+    ];
+    mutable dir_slots: [|git_commit_auth|::DirectorySlot; 16] = [
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. },
+        |git_commit_auth|::DirectorySlot { .. }
+    ];
+    mutable children: [|gd|::MerkleChildRef; 8] = [
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. }
+    ];
+    mutable span_entries: [|git_obj_tree|::GitDirectorySpanEntry; 8] = [
+        |git_obj_tree|::GitDirectorySpanEntry { .. },
+        |git_obj_tree|::GitDirectorySpanEntry { .. },
+        |git_obj_tree|::GitDirectorySpanEntry { .. },
+        |git_obj_tree|::GitDirectorySpanEntry { .. },
+        |git_obj_tree|::GitDirectorySpanEntry { .. },
+        |git_obj_tree|::GitDirectorySpanEntry { .. },
+        |git_obj_tree|::GitDirectorySpanEntry { .. },
+        |git_obj_tree|::GitDirectorySpanEntry { .. }
+    ];
+    mutable name_hashes: [u64; 8];
+    mutable name_buckets: [u64; 16];
+    mutable wire_scratch: [u8; 512];
+
+    let merkle_ok: |gd|::GitMerkleAuthResult = |gd|::git_driver_authenticate_merkle_tree(
+        @h_root_tree.computed_hex[0u64..40u64],
+        alg,
+        @path_pool[0u64..parsed.path_pool_used],
+        @entries[..],
+        parsed.entry_count,
+        @mutable dir_records[..],
+        @mutable dir_slots[..],
+        @mutable children[..],
+        @mutable span_entries[..],
+        @mutable name_hashes[..],
+        @mutable name_buckets[..],
+        @mutable wire_scratch[..]
+    );
+    require_true(merkle_ok.ok && merkle_ok.directories_verified == 2u64 && merkle_ok.root_wire_bytes == root_wire_len);
+
+    // Negative twin: tamper root tree OID -> Merkle authentication MUST fail closed!
+    let merkle_bad: |gd|::GitMerkleAuthResult = |gd|::git_driver_authenticate_merkle_tree(
+        "0000000000000000000000000000000000000000",
+        alg,
+        @path_pool[0u64..parsed.path_pool_used],
+        @entries[..],
+        parsed.entry_count,
+        @mutable dir_records[..],
+        @mutable dir_slots[..],
+        @mutable children[..],
+        @mutable span_entries[..],
+        @mutable name_hashes[..],
+        @mutable name_buckets[..],
+        @mutable wire_scratch[..]
+    );
+    require_true(!merkle_bad.ok && merkle_bad.status == |gd|::GIT_DRIVER_ERR_MERKLE_AUTH);
+
+    // Prepare `git cat-file --batch` requests + simulate real batch stdout + finalize TreeIdentity & Report!
+    mutable batch_entries: [|git_batch|::BatchEntry; 8] = [
+        |git_batch|::BatchEntry { .. },
+        |git_batch|::BatchEntry { .. },
+        |git_batch|::BatchEntry { .. },
+        |git_batch|::BatchEntry { .. },
+        |git_batch|::BatchEntry { .. },
+        |git_batch|::BatchEntry { .. },
+        |git_batch|::BatchEntry { .. },
+        |git_batch|::BatchEntry { .. }
+    ];
+    mutable req_buf: [u8; 256];
+    let prep: |gd|::GitBatchPrepareResult = |gd|::git_driver_prepare_batch_blob_requests(
+        @entries[..],
+        parsed.entry_count,
+        1048576u64,
+        @mutable batch_entries[..],
+        @mutable req_buf[..]
+    );
+    require_true(prep.ok && prep.batch_entry_count == 3u64 && prep.request_len == 82u64);
+
+    mutable batch_out: [u8; 512];
+    mutable batch_out_len: u64 = 0u64;
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, @h_build.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, " blob 19\n"));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, build_blob));
+    require_true(push_byte(@mutable batch_out[..], @mutable batch_out_len, 10u8));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, @h_main.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, " blob 40\n"));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, main_blob));
+    require_true(push_byte(@mutable batch_out[..], @mutable batch_out_len, 10u8));
+
+    mutable sorted_indices: [u64; 8];
+    mutable symlink_steps: [u64; 16];
+    mutable expected_dirs: [u64; 8];
+    mutable expected_leaves: [|git_snap|::ExpectedLeaf; 8] = [
+        |git_snap|::ExpectedLeaf { .. },
+        |git_snap|::ExpectedLeaf { .. },
+        |git_snap|::ExpectedLeaf { .. },
+        |git_snap|::ExpectedLeaf { .. },
+        |git_snap|::ExpectedLeaf { .. },
+        |git_snap|::ExpectedLeaf { .. },
+        |git_snap|::ExpectedLeaf { .. },
+        |git_snap|::ExpectedLeaf { .. }
+    ];
+    mutable captured_nodes: [|git_snap|::CapturedNode; 8] = [
+        |git_snap|::CapturedNode { .. },
+        |git_snap|::CapturedNode { .. },
+        |git_snap|::CapturedNode { .. },
+        |git_snap|::CapturedNode { .. },
+        |git_snap|::CapturedNode { .. },
+        |git_snap|::CapturedNode { .. },
+        |git_snap|::CapturedNode { .. },
+        |git_snap|::CapturedNode { .. }
+    ];
+    mutable seen_dirs: [bool8; 8];
+    mutable seen_leaves: [bool8; 8];
+    mutable report_pool: [u8; 512];
+    mutable report_out: [u8; 1024];
+
+    let finalized: |gd|::GitAuditFinalizeResult = |gd|::git_driver_finalize_authenticated_snapshot(
+        @path_pool[0u64..parsed.path_pool_used],
+        @entries[..],
+        parsed.entry_count,
+        @mutable batch_entries[..],
+        @batch_out[0u64..batch_out_len],
+        alg,
+        "https://example.org/acme/demo.git",
+        |git_policy|::TRANSPORT_HTTPS,
+        true,
+        "main",
+        @h_commit.computed_hex[0u64..40u64],
+        @h_root_tree.computed_hex[0u64..40u64],
+        true,
+        false,
+        1024u64,
+        1048576u64,
+        @mutable sorted_indices[..],
+        @mutable symlink_steps[..],
+        @mutable expected_dirs[..],
+        @mutable expected_leaves[..],
+        @mutable captured_nodes[..],
+        @mutable seen_dirs[..],
+        @mutable seen_leaves[..],
+        @mutable report_pool[..],
+        @mutable report_out[..]
+    );
+    require_true(finalized.ok && finalized.file_count == 2u64 && finalized.byte_count == 59u64 && finalized.report_len > 0u64);
+    let report_slice: @[u8] = @report_out[0u64..finalized.report_len];
+    require_true(contains_subslice(report_slice, "source kind: git\n"));
+    require_true(contains_subslice(report_slice, "transport profile: https\n"));
+    require_true(contains_subslice(report_slice, "resolved commit: "));
+    require_true(contains_subslice(report_slice, "resolved tree: "));
+    require_true(contains_subslice(report_slice, "content identity: "));
+    require_true(contains_subslice(report_slice, "files: 2\nbytes: 59\n"));
+
+    // Negative twin: flip 1 byte of blob payload -> MUST fail closed with GIT_DRIVER_ERR_OBJECT_DIGEST!
+    batch_out[55u64] = 88u8;
+    let tampered_blob: |gd|::GitAuditFinalizeResult = |gd|::git_driver_finalize_authenticated_snapshot(
+        @path_pool[0u64..parsed.path_pool_used],
+        @entries[..],
+        parsed.entry_count,
+        @mutable batch_entries[..],
+        @batch_out[0u64..batch_out_len],
+        alg,
+        "https://example.org/acme/demo.git",
+        |git_policy|::TRANSPORT_HTTPS,
+        true,
+        "main",
+        @h_commit.computed_hex[0u64..40u64],
+        @h_root_tree.computed_hex[0u64..40u64],
+        true,
+        false,
+        1024u64,
+        1048576u64,
+        @mutable sorted_indices[..],
+        @mutable symlink_steps[..],
+        @mutable expected_dirs[..],
+        @mutable expected_leaves[..],
+        @mutable captured_nodes[..],
+        @mutable seen_dirs[..],
+        @mutable seen_leaves[..],
+        @mutable report_pool[..],
+        @mutable report_out[..]
+    );
+    require_true(!tampered_blob.ok && tampered_blob.status == |gd|::GIT_DRIVER_ERR_OBJECT_DIGEST);
+
+    // Negative twin: `.gitmodules` in `ls-tree` MUST fail closed with GIT_DRIVER_ERR_TREE_POLICY!
+    mutable gm_listing: [u8; 128];
+    mutable gm_len: u64 = 0u64;
+    require_true(push_bytes(@mutable gm_listing[..], @mutable gm_len, "100644 blob "));
+    require_true(push_bytes(@mutable gm_listing[..], @mutable gm_len, @h_build.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable gm_listing[..], @mutable gm_len, " 19\t.gitmodules"));
+    require_true(push_byte(@mutable gm_listing[..], @mutable gm_len, 0u8));
+    let gm_bad: |gd|::GitLsTreeParseResult = |gd|::git_driver_parse_ls_tree_z(
+        @gm_listing[0u64..gm_len],
+        true,
+        1024u64,
+        1048576u64,
+        16u64,
+        alg,
+        @mutable path_pool[..],
+        @mutable entries[..],
+        @mutable span_rows[..],
+        @mutable uniq_entries[..],
+        @mutable uniq_slots[..]
+    );
+    require_true(!gm_bad.ok && gm_bad.status == |gd|::GIT_DRIVER_ERR_TREE_POLICY);
+
+    // Negative twin: gitlink (160000 commit) in whole-tree mode MUST fail closed!
+    mutable gl_listing: [u8; 128];
+    mutable gl_len: u64 = 0u64;
+    require_true(push_bytes(@mutable gl_listing[..], @mutable gl_len, "160000 commit "));
+    require_true(push_bytes(@mutable gl_listing[..], @mutable gl_len, @h_commit.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable gl_listing[..], @mutable gl_len, " -\tsubmod"));
+    require_true(push_byte(@mutable gl_listing[..], @mutable gl_len, 0u8));
+    let gl_bad: |gd|::GitLsTreeParseResult = |gd|::git_driver_parse_ls_tree_z(
+        @gl_listing[0u64..gl_len],
+        true,
+        1024u64,
+        1048576u64,
+        16u64,
+        alg,
+        @mutable path_pool[..],
+        @mutable entries[..],
+        @mutable span_rows[..],
+        @mutable uniq_entries[..],
+        @mutable uniq_slots[..]
+    );
+    require_true(!gl_bad.ok && gl_bad.status == |gd|::GIT_DRIVER_ERR_TREE_POLICY);
+
+    // Negative twin: escaping symlink target (`../secret`) in batch MUST fail closed with GIT_DRIVER_ERR_SYMLINK!
+    let esc_target: @[u8] = "../secret";
+    let h_esc: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_BLOB, esc_target, alg);
+    require_true(h_esc.ok);
+    mutable sym_listing: [u8; 128];
+    mutable sym_len: u64 = 0u64;
+    require_true(push_bytes(@mutable sym_listing[..], @mutable sym_len, "120000 blob "));
+    require_true(push_bytes(@mutable sym_listing[..], @mutable sym_len, @h_esc.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable sym_listing[..], @mutable sym_len, " 9\tlink.omg"));
+    require_true(push_byte(@mutable sym_listing[..], @mutable sym_len, 0u8));
+    let sym_parsed: |gd|::GitLsTreeParseResult = |gd|::git_driver_parse_ls_tree_z(
+        @sym_listing[0u64..sym_len],
+        true,
+        1024u64,
+        1048576u64,
+        16u64,
+        alg,
+        @mutable path_pool[..],
+        @mutable entries[..],
+        @mutable span_rows[..],
+        @mutable uniq_entries[..],
+        @mutable uniq_slots[..]
+    );
+    require_true(sym_parsed.ok && sym_parsed.symlink_count == 1u64);
+    let sym_prep: |gd|::GitBatchPrepareResult = |gd|::git_driver_prepare_batch_blob_requests(
+        @entries[..],
+        sym_parsed.entry_count,
+        1048576u64,
+        @mutable batch_entries[..],
+        @mutable req_buf[..]
+    );
+    require_true(sym_prep.ok);
+    mutable sym_batch: [u8; 128];
+    mutable sym_batch_len: u64 = 0u64;
+    require_true(push_bytes(@mutable sym_batch[..], @mutable sym_batch_len, @h_esc.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable sym_batch[..], @mutable sym_batch_len, " blob 9\n"));
+    require_true(push_bytes(@mutable sym_batch[..], @mutable sym_batch_len, esc_target));
+    require_true(push_byte(@mutable sym_batch[..], @mutable sym_batch_len, 10u8));
+    let sym_refused: |gd|::GitAuditFinalizeResult = |gd|::git_driver_finalize_authenticated_snapshot(
+        @path_pool[0u64..sym_parsed.path_pool_used],
+        @entries[..],
+        sym_parsed.entry_count,
+        @mutable batch_entries[..],
+        @sym_batch[0u64..sym_batch_len],
+        alg,
+        "https://example.org/acme/demo.git",
+        |git_policy|::TRANSPORT_HTTPS,
+        false,
+        "",
+        @h_commit.computed_hex[0u64..40u64],
+        @h_root_tree.computed_hex[0u64..40u64],
+        true,
+        false,
+        1024u64,
+        1048576u64,
+        @mutable sorted_indices[..],
+        @mutable symlink_steps[..],
+        @mutable expected_dirs[..],
+        @mutable expected_leaves[..],
+        @mutable captured_nodes[..],
+        @mutable seen_dirs[..],
+        @mutable seen_leaves[..],
+        @mutable report_pool[..],
+        @mutable report_out[..]
+    );
+    require_true(!sym_refused.ok && sym_refused.status == |gd|::GIT_DRIVER_ERR_SYMLINK);
+}
+
+// 4. Workspace member subtree projection, declaration budgets, roster & hydration (+ negative twin).
+public machine test_git_driver_workspace_member_projection_and_refusal()
+    satisfies GitAcquisitionDriverTests::run
+    crashes? Trap
+    reaches none
+{
+    let pool: @[u8] = "pkgs/alpha/build.omgpkgs/alpha/main.omg";
+    let span_rows: [|git_tree_parse|::GitEntrySpanRow; 2] = [
+        |git_tree_parse|::GitEntrySpanRow {
+            path_offset: 0u64,
+            path_len: 20u64,
+            kind: |git_tree_parse|::KIND_FILE,
+            size: 120u64,
+            oid_tag: 1u64
+        },
+        |git_tree_parse|::GitEntrySpanRow {
+            path_offset: 20u64,
+            path_len: 19u64,
+            kind: |git_tree_parse|::KIND_FILE,
+            size: 240u64,
+            oid_tag: 1u64
+        }
+    ];
+    let graph_rows: [|git_obj_proj|::GraphRow; 2] = [
+        |git_obj_proj|::GraphRow {
+            prefix_id: 7u64,
+            kind: |git_obj_proj|::KIND_FILE,
+            path_len: 9u64,
+            has_gitmodules: false,
+            projected_depth: 1u64
+        },
+        |git_obj_proj|::GraphRow {
+            prefix_id: 7u64,
+            kind: |git_obj_proj|::KIND_FILE,
+            path_len: 8u64,
+            has_gitmodules: false,
+            projected_depth: 1u64
+        }
+    ];
+    let src_limits: |git_ws|::LocalSourceLimits = |git_ws|::LocalSourceLimits { max_entries: 64u64, max_bytes: 65536u64, max_depth: 16u64 };
+    let decl_limits: |git_ws|::GitWorkspaceDeclarationLimits = |git_ws|::GitWorkspaceDeclarationLimits {
+        maximum_members: 16u64,
+        maximum_declaration_bytes: 4096u64,
+        maximum_total_declaration_bytes: 16384u64
+    };
+    let decls: [|git_ws|::DeclarationEntry; 1] = [|git_ws|::DeclarationEntry { member_id: 7u64, kind: |git_ws|::ENTRY_KIND_FILE, size: 120u64 }];
+    mutable scratch_ids: [u64; 4];
+    let roster: [u64; 2] = [7u64, 9u64];
+    let inv: [|git_ws|::InventoryEntry; 2] = [
+        |git_ws|::InventoryEntry {
+            kind: |git_ws|::ENTRY_KIND_FILE,
+            root_seg: |git_ws|::SEG_ORDINARY,
+            child_seg: |git_ws|::SEG_ORDINARY,
+            leaf_seg: |git_ws|::SEG_ORDINARY,
+            byte_len: 120u64
+        },
+        |git_ws|::InventoryEntry {
+            kind: |git_ws|::ENTRY_KIND_FILE,
+            root_seg: |git_ws|::SEG_ORDINARY,
+            child_seg: |git_ws|::SEG_ORDINARY,
+            leaf_seg: |git_ws|::SEG_ORDINARY,
+            byte_len: 240u64
+        }
+    ];
+    let decl_ids: [u64; 1] = [1u64];
+    let blob_ids: [u64; 2] = [1u64, 2u64];
+    let kinds: [u64; 2] = [|git_obj_proj|::KIND_FILE, |git_obj_proj|::KIND_FILE];
+    let opened: [u64; 2] = [1u64, 2u64];
+
+    let ok_res: |gd|::GitMemberWorkspaceResult = |gd|::git_driver_project_workspace_member(
+        pool,
+        @span_rows[..],
+        "pkgs/alpha",
+        @graph_rows[..],
+        7u64,
+        true,
+        true,
+        src_limits,
+        decl_limits,
+        200u64,
+        @decls[..],
+        @mutable scratch_ids[..],
+        @roster[..],
+        7u64,
+        @inv[..],
+        @decl_ids[..],
+        @blob_ids[..],
+        @kinds[..],
+        @opened[..],
+        1u64,
+        10u64,
+        20u64
+    );
+    require_true(ok_res.ok && ok_res.projected_count == 2u64 && ok_res.projected_blobs == 2u64 && ok_res.accepted_declarations == 1u64 && ok_res.hydrated_blobs == 2u64);
+
+    // Negative twin: absent member ID 99 not in roster MUST fail closed!
+    let bad_roster: |gd|::GitMemberWorkspaceResult = |gd|::git_driver_project_workspace_member(
+        pool,
+        @span_rows[..],
+        "pkgs/alpha",
+        @graph_rows[..],
+        7u64,
+        true,
+        true,
+        src_limits,
+        decl_limits,
+        200u64,
+        @decls[..],
+        @mutable scratch_ids[..],
+        @roster[..],
+        99u64,
+        @inv[..],
+        @decl_ids[..],
+        @blob_ids[..],
+        @kinds[..],
+        @opened[..],
+        1u64,
+        10u64,
+        20u64
+    );
+    require_true(!bad_roster.ok && bad_roster.status == |gd|::GIT_DRIVER_ERR_DECLARATIONS);
+}
+
+// 5. Host-facing adapter roundtrip: proves `git_driver_host_*` (zero transitive types) matches
+//    exact SHA-1DC / Merkle / batch / BLAKE3 TreeIdentity / report output and fail-closed twins!
+public machine test_git_driver_host_adapter_roundtrip()
+    satisfies GitAcquisitionDriverTests::run
+    crashes? Trap
+    reaches none
+{
+    let alg: u64 = |gd|::GIT_ALGO_SHA1;
+    let build_blob: @[u8] = "machine build() {}\n";
+    let main_blob: @[u8] = "public machine hello() -> u64 { 42u64 }\n";
+    let h_build: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_BLOB, build_blob, alg);
+    let h_main: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_BLOB, main_blob, alg);
+    require_true(h_build.ok && h_main.ok && h_build.computed_hex_len == 40u64 && h_main.computed_hex_len == 40u64);
+
+    let d_build: |git_obj_id|::DecodeOidResult = |git_obj_id|::decode_git_object_id_slice(@h_build.computed_hex[0u64..40u64], alg);
+    let d_main: |git_obj_id|::DecodeOidResult = |git_obj_id|::decode_git_object_id_slice(@h_main.computed_hex[0u64..40u64], alg);
+    require_true(d_build.err == |git_obj_id|::OID_OK && d_main.err == |git_obj_id|::OID_OK);
+
+    mutable src_wire: [u8; 128];
+    mutable src_wire_len: u64 = 0u64;
+    require_true(push_bytes(@mutable src_wire[..], @mutable src_wire_len, "100644 main.omg"));
+    require_true(push_byte(@mutable src_wire[..], @mutable src_wire_len, 0u8));
+    require_true(push_bytes(@mutable src_wire[..], @mutable src_wire_len, @d_main.bytes[0u64..20u64]));
+    let h_src_tree: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_TREE, @src_wire[0u64..src_wire_len], alg);
+    require_true(h_src_tree.ok && h_src_tree.computed_hex_len == 40u64 && contains_subslice(
+        @h_src_tree.computed_hex[0u64..40u64],
+        "c6f972ffc4fb70761442fd8d632455c0a6b53472"
+    ));
+    let d_src_tree: |git_obj_id|::DecodeOidResult = |git_obj_id|::decode_git_object_id_slice(@h_src_tree.computed_hex[0u64..40u64], alg);
+    require_true(d_src_tree.err == |git_obj_id|::OID_OK);
+
+    mutable root_wire: [u8; 256];
+    mutable root_wire_len: u64 = 0u64;
+    require_true(push_bytes(@mutable root_wire[..], @mutable root_wire_len, "100644 build.omg"));
+    require_true(push_byte(@mutable root_wire[..], @mutable root_wire_len, 0u8));
+    require_true(push_bytes(@mutable root_wire[..], @mutable root_wire_len, @d_build.bytes[0u64..20u64]));
+    require_true(push_bytes(@mutable root_wire[..], @mutable root_wire_len, "40000 src"));
+    require_true(push_byte(@mutable root_wire[..], @mutable root_wire_len, 0u8));
+    require_true(push_bytes(@mutable root_wire[..], @mutable root_wire_len, @d_src_tree.bytes[0u64..20u64]));
+    let h_root_tree: |gd|::GitObjectHashResult = |gd|::git_driver_hash_object_hex(|gd|::GIT_OBJ_TREE, @root_wire[0u64..root_wire_len], alg);
+    require_true(h_root_tree.ok && h_root_tree.computed_hex_len == 40u64 && contains_subslice(
+        @h_root_tree.computed_hex[0u64..40u64],
+        "f5135f8aa5b44ee364693caa43af99f8968f26a0"
+    ));
+
+    // Budget + streaming ls-remote + host repo custody.
+    mutable hbudget: |gd|::GitHostBudget = |gd|::git_driver_host_init_budget(60000u64, 4u64);
+    let hlaunch: |gd|::GitHostLaunch = |gd|::git_driver_host_begin_launch(@mutable hbudget, 100u64, |gd|::GIT_PHASE_DISCOVERY);
+    require_true(hlaunch.ok && hbudget.commands_used == 1u64);
+
+    let ls_remote: @[u8] = "ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n0123456789abcdef0123456789abcdef01234567\trefs/heads/main\n";
+    let disc: |gd|::GitRemoteDiscovery = |gd|::git_driver_host_parse_ls_remote(ls_remote, false, "", |gd|::GIT_DEFAULT_SOURCE_BYTE_LIMIT);
+    require_true(disc.ok && disc.algorithm == alg && disc.selected_commit_len == 40u64);
+
+    let nodes: [|gd|::GitHostRepoNode; 2] = [
+        |gd|::GitHostRepoNode { kind: |gd|::GIT_NODE_DIR, nlink: 1u64, depth: 1u64 },
+        |gd|::GitHostRepoNode { kind: |gd|::GIT_NODE_FILE, nlink: 1u64, depth: 2u64 }
+    ];
+    let cust_ok: |gd|::GitRepoCustodyResult = |gd|::git_driver_host_verify_repo_custody(
+        @nodes[..],
+        1024u64,
+        16u64,
+        true,
+        |gd|::GIT_NODE_DIR,
+        |gd|::GIT_NODE_ABSENT,
+        true,
+        |gd|::GIT_NODE_DIR,
+        |gd|::GIT_NODE_ABSENT,
+        false,
+        |gd|::GIT_NODE_ABSENT,
+        |gd|::GIT_NODE_ABSENT,
+        true,
+        |gd|::GIT_NODE_DIR,
+        |gd|::GIT_NODE_ABSENT
+    );
+    let cust_common_bad: |gd|::GitRepoCustodyResult = |gd|::git_driver_host_verify_repo_custody(
+        @nodes[..],
+        1024u64,
+        16u64,
+        true,
+        |gd|::GIT_NODE_DIR,
+        |gd|::GIT_NODE_ABSENT,
+        true,
+        |gd|::GIT_NODE_DIR,
+        |gd|::GIT_NODE_ABSENT,
+        false,
+        |gd|::GIT_NODE_ABSENT,
+        |gd|::GIT_NODE_FILE,
+        true,
+        |gd|::GIT_NODE_DIR,
+        |gd|::GIT_NODE_ABSENT
+    );
+    require_true(cust_ok.ok && !cust_common_bad.ok && cust_common_bad.status == |gd|::GIT_DRIVER_ERR_FORBIDDEN_INDIRECTION);
+
+    // Host ls-tree + host Merkle + host batch prepare + host finalize.
+    mutable listing: [u8; 512];
+    mutable list_len: u64 = 0u64;
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, "100644 blob "));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, @h_build.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, "      19\tbuild.omg"));
+    require_true(push_byte(@mutable listing[..], @mutable list_len, 0u8));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, "040000 tree "));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, @h_src_tree.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, "       -\tsrc"));
+    require_true(push_byte(@mutable listing[..], @mutable list_len, 0u8));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, "100644 blob "));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, @h_main.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable listing[..], @mutable list_len, "      40\tsrc/main.omg"));
+    require_true(push_byte(@mutable listing[..], @mutable list_len, 0u8));
+
+    mutable path_pool: [u8; 256];
+    mutable entries: [|gd|::ParsedGitTreeEntry; 8] = [
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. },
+        |gd|::ParsedGitTreeEntry { .. }
+    ];
+    mutable uniq_slots: [u64; 16];
+    let parsed: |gd|::GitLsTreeParseResult = |gd|::git_driver_host_parse_ls_tree_z(
+        @listing[0u64..list_len],
+        true,
+        1024u64,
+        1048576u64,
+        16u64,
+        alg,
+        @mutable path_pool[..],
+        @mutable entries[..],
+        @mutable uniq_slots[..]
+    );
+    require_true(parsed.ok && parsed.entry_count == 3u64 && parsed.file_count == 2u64);
+
+    mutable dir_records: [|gd|::MerkleDirRecord; 8] = [
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. },
+        |gd|::MerkleDirRecord { .. }
+    ];
+    mutable dir_keys: [u64; 8];
+    mutable dir_flags: [bool8; 8];
+    mutable children: [|gd|::MerkleChildRef; 8] = [
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. },
+        |gd|::MerkleChildRef { .. }
+    ];
+    mutable wire_scratch: [u8; 512];
+    let merkle_ok: |gd|::GitMerkleAuthResult = |gd|::git_driver_host_authenticate_merkle_tree(
+        @h_root_tree.computed_hex[0u64..40u64],
+        alg,
+        @path_pool[0u64..parsed.path_pool_used],
+        @entries[..],
+        parsed.entry_count,
+        @mutable dir_records[..],
+        @mutable dir_keys[..],
+        @mutable dir_flags[..],
+        @mutable children[..],
+        @mutable wire_scratch[..]
+    );
+    let merkle_bad: |gd|::GitMerkleAuthResult = |gd|::git_driver_host_authenticate_merkle_tree(
+        "0000000000000000000000000000000000000000",
+        alg,
+        @path_pool[0u64..parsed.path_pool_used],
+        @entries[..],
+        parsed.entry_count,
+        @mutable dir_records[..],
+        @mutable dir_keys[..],
+        @mutable dir_flags[..],
+        @mutable children[..],
+        @mutable wire_scratch[..]
+    );
+    require_true(merkle_ok.ok && merkle_ok.directories_verified == 2u64 && !merkle_bad.ok && merkle_bad.status == |gd|::GIT_DRIVER_ERR_MERKLE_AUTH);
+
+    mutable batch_rows: [|gd|::GitHostBatchRow; 8] = [
+        |gd|::GitHostBatchRow { .. },
+        |gd|::GitHostBatchRow { .. },
+        |gd|::GitHostBatchRow { .. },
+        |gd|::GitHostBatchRow { .. },
+        |gd|::GitHostBatchRow { .. },
+        |gd|::GitHostBatchRow { .. },
+        |gd|::GitHostBatchRow { .. },
+        |gd|::GitHostBatchRow { .. }
+    ];
+    mutable req_buf: [u8; 256];
+    let prep: |gd|::GitBatchPrepareResult = |gd|::git_driver_host_prepare_batch_blob_requests(
+        @entries[..],
+        parsed.entry_count,
+        1048576u64,
+        @mutable batch_rows[..],
+        @mutable req_buf[..]
+    );
+    require_true(prep.ok && prep.request_len == 82u64);
+
+    mutable batch_out: [u8; 512];
+    mutable batch_out_len: u64 = 0u64;
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, @h_build.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, " blob 19\n"));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, build_blob));
+    require_true(push_byte(@mutable batch_out[..], @mutable batch_out_len, 10u8));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, @h_main.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, " blob 40\n"));
+    require_true(push_bytes(@mutable batch_out[..], @mutable batch_out_len, main_blob));
+    require_true(push_byte(@mutable batch_out[..], @mutable batch_out_len, 10u8));
+
+    mutable sorted_indices: [u64; 8];
+    mutable sym_steps: [u64; 16];
+    mutable report_pool: [u8; 512];
+    mutable report_out: [u8; 1024];
+    let fin: |gd|::GitAuditFinalizeResult = |gd|::git_driver_host_finalize_authenticated_snapshot(
+        @path_pool[0u64..parsed.path_pool_used],
+        @entries[..],
+        parsed.entry_count,
+        @mutable batch_rows[..],
+        @batch_out[0u64..batch_out_len],
+        alg,
+        "https://example.org/acme/demo.git",
+        |git_policy|::TRANSPORT_HTTPS,
+        true,
+        "main",
+        "0123456789abcdef0123456789abcdef01234567",
+        @h_root_tree.computed_hex[0u64..40u64],
+        true,
+        false,
+        1024u64,
+        1048576u64,
+        @mutable sorted_indices[..],
+        @mutable sym_steps[..],
+        @mutable report_pool[..],
+        @mutable report_out[..]
+    );
+    require_true(fin.ok && fin.file_count == 2u64 && fin.byte_count == 59u64 && fin.report_len > 0u64);
+    let rep: @[u8] = @report_out[0u64..fin.report_len];
+    require_true(contains_subslice(rep, "source kind: git\n") && contains_subslice(rep, "files: 2\nbytes: 59\n"));
+
+    // Negative twin: duplicate path in host ls-tree MUST fail closed!
+    mutable dup_listing: [u8; 256];
+    mutable dup_len: u64 = 0u64;
+    require_true(push_bytes(@mutable dup_listing[..], @mutable dup_len, "100644 blob "));
+    require_true(push_bytes(@mutable dup_listing[..], @mutable dup_len, @h_build.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable dup_listing[..], @mutable dup_len, " 19\tbuild.omg"));
+    require_true(push_byte(@mutable dup_listing[..], @mutable dup_len, 0u8));
+    require_true(push_bytes(@mutable dup_listing[..], @mutable dup_len, "100644 blob "));
+    require_true(push_bytes(@mutable dup_listing[..], @mutable dup_len, @h_build.computed_hex[0u64..40u64]));
+    require_true(push_bytes(@mutable dup_listing[..], @mutable dup_len, " 19\tbuild.omg"));
+    require_true(push_byte(@mutable dup_listing[..], @mutable dup_len, 0u8));
+    let dup_bad: |gd|::GitLsTreeParseResult = |gd|::git_driver_host_parse_ls_tree_z(
+        @dup_listing[0u64..dup_len],
+        true,
+        1024u64,
+        1048576u64,
+        16u64,
+        alg,
+        @mutable path_pool[..],
+        @mutable entries[..],
+        @mutable uniq_slots[..]
+    );
+    require_true(!dup_bad.ok && dup_bad.status == |gd|::GIT_DRIVER_ERR_TREE_POLICY);
+}

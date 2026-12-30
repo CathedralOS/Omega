@@ -10,6 +10,7 @@
 // - `source-acquisition/`          — git/local source acquisition and snapshots
 // - `transaction/`                 — transaction planning, proposal, grants, and review state
 
+use driver/acquisition/git_driver.omg as git_drv;
 use driver/driver.omg;
 use driver/planning/cache_policy.omg as cpol;
 use driver/planning/command_plan.omg as cplan;
@@ -675,5 +676,287 @@ public machine pm_publish_verified_lock_v4_with_scratch(
         comp_native_out,
         dec_rows_out,
         output
+    )
+}
+
+public machine pm_git_error_message(
+    status: u8
+) -> @[u8]
+    reaches none
+{
+    |git_drv|::git_driver_error_message(status)
+}
+
+public machine pm_git_classify_transport(
+    locator: @[u8],
+    allow_test_file: bool8
+) -> u64
+    reaches none
+{
+    |git_drv|::git_driver_classify_transport(locator, allow_test_file)
+}
+
+public machine pm_git_admit_request(
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8,
+    executable_path: @[u8],
+    executable_name: @[u8],
+    exec_check: |git_drv|::GitExecutableCheck,
+    frozen_path_env: @[u8],
+    path_separator: u8,
+    max_source_bytes: u64
+) -> |git_drv|::GitRequestAdmission
+    reaches none
+{
+    |git_drv|::git_driver_admit_request(
+        locator,
+        has_rev,
+        rev,
+        allow_test_file,
+        executable_path,
+        executable_name,
+        exec_check,
+        frozen_path_env,
+        path_separator,
+        max_source_bytes
+    )
+}
+
+public machine pm_git_host_init_budget(
+    total_timeout_ms: u64,
+    command_limit: u64
+) -> |git_drv|::GitHostBudget
+    reaches none
+{
+    |git_drv|::git_driver_host_init_budget(total_timeout_ms, command_limit)
+}
+
+public machine pm_git_host_begin_launch(
+    budget: @mutable |git_drv|::GitHostBudget,
+    now_ms: u64,
+    phase: u64
+) -> |git_drv|::GitHostLaunch
+    reaches none
+{
+    |git_drv|::git_driver_host_begin_launch(budget, now_ms, phase)
+}
+
+public machine pm_git_host_parse_ls_remote(
+    stdout: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    max_source_bytes: u64
+) -> |git_drv|::GitRemoteDiscovery
+    ensures result.selected_commit_len <= 64u64
+    reaches none
+{
+    |git_drv|::git_driver_host_parse_ls_remote(stdout, has_rev, rev, max_source_bytes)
+}
+
+public machine pm_git_host_verify_repo_custody(
+    entries: @[|git_drv|::GitHostRepoNode],
+    entry_limit: u64,
+    depth_limit: u64,
+    has_alternates_parent: bool8,
+    alternates_parent_kind: u64,
+    alternates_leaf_kind: u64,
+    has_http_alternates_parent: bool8,
+    http_alternates_parent_kind: u64,
+    http_alternates_leaf_kind: u64,
+    has_commondir_parent: bool8,
+    commondir_parent_kind: u64,
+    commondir_leaf_kind: u64,
+    has_grafts_parent: bool8,
+    grafts_parent_kind: u64,
+    grafts_leaf_kind: u64
+) -> |git_drv|::GitRepoCustodyResult
+    reaches none
+{
+    |git_drv|::git_driver_host_verify_repo_custody(
+        entries,
+        entry_limit,
+        depth_limit,
+        has_alternates_parent,
+        alternates_parent_kind,
+        alternates_leaf_kind,
+        has_http_alternates_parent,
+        http_alternates_parent_kind,
+        http_alternates_leaf_kind,
+        has_commondir_parent,
+        commondir_parent_kind,
+        commondir_leaf_kind,
+        has_grafts_parent,
+        grafts_parent_kind,
+        grafts_leaf_kind
+    )
+}
+
+public machine pm_git_verify_rev_parse_and_availability(
+    rev_parse_stdout: @[u8],
+    has_expected_commit: bool8,
+    expected_commit: @[u8],
+    fetched_remote: bool8,
+    repo_format_algo: u64,
+    probe_success: bool8,
+    probe_stdout: @[u8],
+    probe_stderr_len: u64,
+    allow_fetch: bool8
+) -> |git_drv|::GitExactProbeResult
+    ensures result.trimmed_oid_len <= 64u64
+    reaches none
+{
+    |git_drv|::git_driver_verify_rev_parse_and_availability(
+        rev_parse_stdout,
+        has_expected_commit,
+        expected_commit,
+        fetched_remote,
+        repo_format_algo,
+        probe_success,
+        probe_stdout,
+        probe_stderr_len,
+        allow_fetch
+    )
+}
+
+public machine pm_git_host_parse_single_batch_object(
+    expected_oid: @[u8],
+    expected_kind_tag: @[u8],
+    stdout: @[u8]
+) -> |git_drv|::GitSingleBatchObject
+    ensures result.payload_start <= result.payload_end && result.payload_end <= stdout.length
+    reaches none
+{
+    |git_drv|::git_driver_host_parse_single_batch_object(expected_oid, expected_kind_tag, stdout)
+}
+
+public machine pm_git_authenticate_commit_payload(
+    commit_oid: @[u8],
+    has_reported_tree: bool8,
+    reported_tree: @[u8],
+    payload: @[u8],
+    algorithm: u64
+) -> |git_drv|::GitCommitAuthResult
+    ensures result.tree_oid_len <= 64u64
+    reaches none
+{
+    |git_drv|::git_driver_authenticate_commit_payload(commit_oid, has_reported_tree, reported_tree, payload, algorithm)
+}
+
+public machine pm_git_host_parse_ls_tree_z(
+    listing: @[u8],
+    whole_tree: bool8,
+    max_entries: u64,
+    max_bytes: u64,
+    max_depth: u64,
+    expected_algorithm: u64,
+    path_pool_out: @mutable [u8],
+    entries_out: @mutable [|git_drv|::ParsedGitTreeEntry],
+    uniq_slots_scratch: @mutable [u64]
+) -> |git_drv|::GitLsTreeParseResult
+    ensures result.entry_count <= entries_out.length && result.path_pool_used <= path_pool_out.length
+    reaches none
+{
+    |git_drv|::git_driver_host_parse_ls_tree_z(
+        listing,
+        whole_tree,
+        max_entries,
+        max_bytes,
+        max_depth,
+        expected_algorithm,
+        path_pool_out,
+        entries_out,
+        uniq_slots_scratch
+    )
+}
+
+public machine pm_git_host_authenticate_merkle_tree(
+    expected_root_tree_oid: @[u8],
+    algorithm: u64,
+    path_pool: @[u8],
+    entries: @[|git_drv|::ParsedGitTreeEntry],
+    entry_count: u64,
+    dir_records_scratch: @mutable [|git_drv|::MerkleDirRecord],
+    dir_keys_scratch: @mutable [u64],
+    dir_is_tree_scratch: @mutable [bool8],
+    children_scratch: @mutable [|git_drv|::MerkleChildRef],
+    wire_scratch: @mutable [u8]
+) -> |git_drv|::GitMerkleAuthResult
+    reaches none
+{
+    |git_drv|::git_driver_host_authenticate_merkle_tree(
+        expected_root_tree_oid,
+        algorithm,
+        path_pool,
+        entries,
+        entry_count,
+        dir_records_scratch,
+        dir_keys_scratch,
+        dir_is_tree_scratch,
+        children_scratch,
+        wire_scratch
+    )
+}
+
+public machine pm_git_host_prepare_batch_blob_requests(
+    entries: @[|git_drv|::ParsedGitTreeEntry],
+    entry_count: u64,
+    max_batch_output_bytes: u64,
+    batch_rows_out: @mutable [|git_drv|::GitHostBatchRow],
+    request_bytes_out: @mutable [u8]
+) -> |git_drv|::GitBatchPrepareResult
+    ensures result.batch_entry_count <= batch_rows_out.length && result.request_len <= request_bytes_out.length
+    reaches none
+{
+    |git_drv|::git_driver_host_prepare_batch_blob_requests(entries, entry_count, max_batch_output_bytes, batch_rows_out, request_bytes_out)
+}
+
+public machine pm_git_host_finalize_authenticated_snapshot(
+    path_pool: @[u8],
+    entries: @[|git_drv|::ParsedGitTreeEntry],
+    entry_count: u64,
+    batch_rows: @mutable [|git_drv|::GitHostBatchRow],
+    batch_stdout: @[u8],
+    algorithm: u64,
+    locator: @[u8],
+    transport: u64,
+    has_rev: bool8,
+    requested_rev: @[u8],
+    commit_oid: @[u8],
+    tree_oid: @[u8],
+    in_quarantine_dir: bool8,
+    has_forbidden_indirection: bool8,
+    max_entries: u64,
+    max_bytes: u64,
+    sorted_indices_scratch: @mutable [u64],
+    symlink_steps_scratch: @mutable [u64],
+    report_pool_scratch: @mutable [u8],
+    report_out: @mutable [u8]
+) -> |git_drv|::GitAuditFinalizeResult
+    ensures result.report_len <= report_out.length
+    reaches none
+{
+    |git_drv|::git_driver_host_finalize_authenticated_snapshot(
+        path_pool,
+        entries,
+        entry_count,
+        batch_rows,
+        batch_stdout,
+        algorithm,
+        locator,
+        transport,
+        has_rev,
+        requested_rev,
+        commit_oid,
+        tree_oid,
+        in_quarantine_dir,
+        has_forbidden_indirection,
+        max_entries,
+        max_bytes,
+        sorted_indices_scratch,
+        symlink_steps_scratch,
+        report_pool_scratch,
+        report_out
     )
 }

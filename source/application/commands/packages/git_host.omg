@@ -1,0 +1,2482 @@
+// Hosted Git source acquisition, quarantine custody, cryptographic verification,
+// and inspection report adapter for `omega packages audit --git`.
+//
+// Executes hardened `git` subprocesses (`ls-remote`, `init --bare`, bounded
+// `fetch`, `rev-parse`, `cat-file --batch-check`, `cat-file --batch`, and
+// `ls-tree -r -t -l -z`) inside an isolated per-invocation quarantine directory
+// under `/tmp/`, routing every policy, custody, cryptographic SHA-1DC/SHA-256,
+// Merkle tree, batch framing, BLAKE3 `TreeIdentity`, and canonical report step
+// through `{omega_package_manager}/package_manager.omg` and
+// `{omega_package_manager}/driver/acquisition/git_driver.omg`.
+//
+// All dynamic buffers live off-stack in OS virtual memory (`DynamicBuffer<T>`),
+// sized from actual remote responses with zero hardcoded entry/byte caps and
+// zero `Unsafe`.
+
+use project_build/native/native_capture.omg;
+use {cli_command_policies}/policy.omg as command_policies;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/process/program_launch.omg;
+use {omega_package_manager}/driver/acquisition/git_driver.omg as git_drv;
+use {omega_package_manager}/package_manager.omg as pm;
+use {platform_custody}/directories/temporary_directory.omg as temp_dir;
+use {platform_custody}/files/record_file.omg;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/console_process/console_process.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as fshost;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+const INITIAL_CAPTURE_BYTES: u64 = 262144u64;
+const INITIAL_ERROR_BYTES: u64 = 65536u64;
+const INITIAL_STDIN_BYTES: u64 = 4096u64;
+const INITIAL_PATH_BYTES: u64 = 4096u64;
+const WRITE_CHUNK_BYTES: u64 = 16384u64;
+const GIT_TOTAL_TIMEOUT_MS: u64 = 600000u64;
+const GIT_COMMAND_BUDGET_LIMIT: u64 = 16u64;
+const REPO_CUSTODY_ENTRY_LIMIT: u64 = 65536u64;
+const REPO_CUSTODY_DEPTH_LIMIT: u64 = 32u64;
+const TEMP_DIR_ATTEMPT_LIMIT: u64 = 16u64;
+const SYMLINK_STEP_BUFFER_LEN: u64 = 256u64;
+
+data GitIoBuffers [linear] {
+    stdout_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    stderr_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    stdin_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    ls_tree_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    work_path: |dynamic_buffer|::DynamicBuffer<u8>;
+    probe_path: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+data GitIoBuffersOutcome {
+    case Failed;
+    case Ok(buffers: GitIoBuffers);
+}
+
+data GitTreeBuffers [linear] {
+    path_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    entries: |dynamic_buffer|::DynamicBuffer<|git_drv|::ParsedGitTreeEntry>;
+    uniq_slots: |dynamic_buffer|::DynamicBuffer<u64>;
+    dir_records: |dynamic_buffer|::DynamicBuffer<|git_drv|::MerkleDirRecord>;
+    dir_keys: |dynamic_buffer|::DynamicBuffer<u64>;
+    dir_flags: |dynamic_buffer|::DynamicBuffer<bool8>;
+    children: |dynamic_buffer|::DynamicBuffer<|git_drv|::MerkleChildRef>;
+}
+
+data GitTreeBuffersOutcome {
+    case Failed;
+    case Ok(buffers: GitTreeBuffers);
+}
+
+data GitAuditBuffers [linear] {
+    wire_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    batch_rows: |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostBatchRow>;
+    sorted_indices: |dynamic_buffer|::DynamicBuffer<u64>;
+    sym_steps: |dynamic_buffer|::DynamicBuffer<u64>;
+    report_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    report_out: |dynamic_buffer|::DynamicBuffer<u8>;
+    repo_nodes: |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>;
+}
+
+data GitAuditBuffersOutcome {
+    case Failed;
+    case Ok(buffers: GitAuditBuffers);
+}
+
+data GitHostWorkspace [linear] {
+    start_ms: u64;
+    io: GitIoBuffers;
+    tree: GitTreeBuffers;
+    audit: GitAuditBuffers;
+}
+
+data GitHostWorkspaceOutcome {
+    case Failed;
+    case Ok(workspace: GitHostWorkspace);
+}
+
+data ResolvedGitExec [copy] {
+    found: bool8;
+    candidate_index: u64;
+    check: |git_drv|::GitExecutableCheck;
+}
+
+data GitCmdOutcome [copy] {
+    ok: bool8;
+    timed_out_or_incomplete: bool8;
+    spawn_failed: bool8;
+    exit_code: u32;
+    stdout_len: u64;
+    stderr_len: u64;
+}
+
+data QuarantineCreateOutcome [copy] {
+    ok: bool8;
+    path_len: u64;
+}
+
+data IndirectionProbe [copy] {
+    parent_kind: u64;
+    leaf_kind: u64;
+}
+
+machine release_io_buffers(
+    io: GitIoBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        stdout_buf,
+        stderr_buf,
+        stdin_buf,
+        ls_tree_buf,
+        work_path,
+        probe_path
+    } = move io;
+    |dynamic_buffer|::release::<u8>(move probe_path);
+    |dynamic_buffer|::release::<u8>(move work_path);
+    |dynamic_buffer|::release::<u8>(move ls_tree_buf);
+    |dynamic_buffer|::release::<u8>(move stdin_buf);
+    |dynamic_buffer|::release::<u8>(move stderr_buf);
+    |dynamic_buffer|::release::<u8>(move stdout_buf);
+}
+
+machine release_tree_buffers(
+    tree: GitTreeBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        path_pool,
+        entries,
+        uniq_slots,
+        dir_records,
+        dir_keys,
+        dir_flags,
+        children
+    } = move tree;
+    |dynamic_buffer|::release::<|git_drv|::MerkleChildRef>(move children);
+    |dynamic_buffer|::release::<bool8>(move dir_flags);
+    |dynamic_buffer|::release::<u64>(move dir_keys);
+    |dynamic_buffer|::release::<|git_drv|::MerkleDirRecord>(move dir_records);
+    |dynamic_buffer|::release::<u64>(move uniq_slots);
+    |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move entries);
+    |dynamic_buffer|::release::<u8>(move path_pool);
+}
+
+machine release_audit_buffers(
+    audit: GitAuditBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        wire_buf,
+        batch_rows,
+        sorted_indices,
+        sym_steps,
+        report_pool,
+        report_out,
+        repo_nodes
+    } = move audit;
+    |dynamic_buffer|::release::<|git_drv|::GitHostRepoNode>(move repo_nodes);
+    |dynamic_buffer|::release::<u8>(move report_out);
+    |dynamic_buffer|::release::<u8>(move report_pool);
+    |dynamic_buffer|::release::<u64>(move sym_steps);
+    |dynamic_buffer|::release::<u64>(move sorted_indices);
+    |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move batch_rows);
+    |dynamic_buffer|::release::<u8>(move wire_buf);
+}
+
+machine release_workspace(
+    ws: GitHostWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { start_ms as _, io, tree, audit } = move ws;
+    release_audit_buffers(move audit);
+    release_tree_buffers(move tree);
+    release_io_buffers(move io);
+}
+
+machine allocate_io_buffers(
+) -> GitIoBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let out: GitIoBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_CAPTURE_BYTES) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> GitIoBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_stdout } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_ERROR_BYTES) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move b_stdout);
+                    GitIoBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_stderr } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_STDIN_BYTES) {
+                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move b_stderr);
+                            |dynamic_buffer|::release::<u8>(move b_stdout);
+                            GitIoBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_stdin } ->
+                            match |dynamic_buffer|::allocate::<u8>(INITIAL_PATH_BYTES) {
+                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move b_stdin);
+                                    |dynamic_buffer|::release::<u8>(move b_stderr);
+                                    |dynamic_buffer|::release::<u8>(move b_stdout);
+                                    GitIoBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_ls_tree } ->
+                                    match |dynamic_buffer|::allocate::<u8>(INITIAL_PATH_BYTES) {
+                                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move b_ls_tree);
+                                            |dynamic_buffer|::release::<u8>(move b_stdin);
+                                            |dynamic_buffer|::release::<u8>(move b_stderr);
+                                            |dynamic_buffer|::release::<u8>(move b_stdout);
+                                            GitIoBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_work } ->
+                                            match |dynamic_buffer|::allocate::<u8>(INITIAL_PATH_BYTES) {
+                                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move b_work);
+                                                    |dynamic_buffer|::release::<u8>(move b_ls_tree);
+                                                    |dynamic_buffer|::release::<u8>(move b_stdin);
+                                                    |dynamic_buffer|::release::<u8>(move b_stderr);
+                                                    |dynamic_buffer|::release::<u8>(move b_stdout);
+                                                    GitIoBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_probe } ->
+                                                    GitIoBuffersOutcome::Ok {
+                                                        buffers: GitIoBuffers {
+                                                            stdout_buf: move b_stdout,
+                                                            stderr_buf: move b_stderr,
+                                                            stdin_buf: move b_stdin,
+                                                            ls_tree_buf: move b_ls_tree,
+                                                            work_path: move b_work,
+                                                            probe_path: move b_probe
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    out
+}
+
+machine allocate_tree_buffers(
+) -> GitTreeBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let out: GitTreeBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_PATH_BYTES) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> GitTreeBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_pool } ->
+            match |dynamic_buffer|::allocate_zeroed::<|git_drv|::ParsedGitTreeEntry>(64u64) {
+                |dynamic_buffer|::CreateOutcome::<|git_drv|::ParsedGitTreeEntry>::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move b_pool);
+                    GitTreeBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|git_drv|::ParsedGitTreeEntry>::Ok { buffer as b_entries } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(128u64) {
+                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                            |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move b_entries);
+                            |dynamic_buffer|::release::<u8>(move b_pool);
+                            GitTreeBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as b_uniq } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|git_drv|::MerkleDirRecord>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::<|git_drv|::MerkleDirRecord>::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move b_uniq);
+                                    |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move b_entries);
+                                    |dynamic_buffer|::release::<u8>(move b_pool);
+                                    GitTreeBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<|git_drv|::MerkleDirRecord>::Ok { buffer as b_dirs } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(64u64) {
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                            |dynamic_buffer|::release::<|git_drv|::MerkleDirRecord>(move b_dirs);
+                                            |dynamic_buffer|::release::<u64>(move b_uniq);
+                                            |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move b_entries);
+                                            |dynamic_buffer|::release::<u8>(move b_pool);
+                                            GitTreeBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as b_keys } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<bool8>(64u64) {
+                                                |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move b_keys);
+                                                    |dynamic_buffer|::release::<|git_drv|::MerkleDirRecord>(move b_dirs);
+                                                    |dynamic_buffer|::release::<u64>(move b_uniq);
+                                                    |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move b_entries);
+                                                    |dynamic_buffer|::release::<u8>(move b_pool);
+                                                    GitTreeBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as b_flags } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|git_drv|::MerkleChildRef>(64u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<|git_drv|::MerkleChildRef>::Failed -> {
+                                                            |dynamic_buffer|::release::<bool8>(move b_flags);
+                                                            |dynamic_buffer|::release::<u64>(move b_keys);
+                                                            |dynamic_buffer|::release::<|git_drv|::MerkleDirRecord>(move b_dirs);
+                                                            |dynamic_buffer|::release::<u64>(move b_uniq);
+                                                            |dynamic_buffer|::release::<|git_drv|::ParsedGitTreeEntry>(move b_entries);
+                                                            |dynamic_buffer|::release::<u8>(move b_pool);
+                                                            GitTreeBuffersOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<|git_drv|::MerkleChildRef>::Ok { buffer as b_kids } ->
+                                                            GitTreeBuffersOutcome::Ok {
+                                                                buffers: GitTreeBuffers {
+                                                                    path_pool: move b_pool,
+                                                                    entries: move b_entries,
+                                                                    uniq_slots: move b_uniq,
+                                                                    dir_records: move b_dirs,
+                                                                    dir_keys: move b_keys,
+                                                                    dir_flags: move b_flags,
+                                                                    children: move b_kids
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    out
+}
+
+machine allocate_audit_buffers(
+) -> GitAuditBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let out: GitAuditBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_PATH_BYTES) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> GitAuditBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_wire } ->
+            match |dynamic_buffer|::allocate_zeroed::<|git_drv|::GitHostBatchRow>(64u64) {
+                |dynamic_buffer|::CreateOutcome::<|git_drv|::GitHostBatchRow>::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move b_wire);
+                    GitAuditBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<|git_drv|::GitHostBatchRow>::Ok { buffer as b_batch } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(64u64) {
+                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                            |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move b_batch);
+                            |dynamic_buffer|::release::<u8>(move b_wire);
+                            GitAuditBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as b_sorted } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(SYMLINK_STEP_BUFFER_LEN) {
+                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move b_sorted);
+                                    |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move b_batch);
+                                    |dynamic_buffer|::release::<u8>(move b_wire);
+                                    GitAuditBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as b_sym } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_PATH_BYTES) {
+                                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move b_sym);
+                                            |dynamic_buffer|::release::<u64>(move b_sorted);
+                                            |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move b_batch);
+                                            |dynamic_buffer|::release::<u8>(move b_wire);
+                                            GitAuditBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_rpool } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_PATH_BYTES) {
+                                                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move b_rpool);
+                                                    |dynamic_buffer|::release::<u64>(move b_sym);
+                                                    |dynamic_buffer|::release::<u64>(move b_sorted);
+                                                    |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move b_batch);
+                                                    |dynamic_buffer|::release::<u8>(move b_wire);
+                                                    GitAuditBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as b_rout } ->
+                                                    match |dynamic_buffer|::allocate::<|git_drv|::GitHostRepoNode>(64u64) {
+                                                        |dynamic_buffer|::CreateOutcome::<|git_drv|::GitHostRepoNode>::Failed -> {
+                                                            |dynamic_buffer|::release::<u8>(move b_rout);
+                                                            |dynamic_buffer|::release::<u8>(move b_rpool);
+                                                            |dynamic_buffer|::release::<u64>(move b_sym);
+                                                            |dynamic_buffer|::release::<u64>(move b_sorted);
+                                                            |dynamic_buffer|::release::<|git_drv|::GitHostBatchRow>(move b_batch);
+                                                            |dynamic_buffer|::release::<u8>(move b_wire);
+                                                            GitAuditBuffersOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<|git_drv|::GitHostRepoNode>::Ok { buffer as b_nodes } ->
+                                                            GitAuditBuffersOutcome::Ok {
+                                                                buffers: GitAuditBuffers {
+                                                                    wire_buf: move b_wire,
+                                                                    batch_rows: move b_batch,
+                                                                    sorted_indices: move b_sorted,
+                                                                    sym_steps: move b_sym,
+                                                                    report_pool: move b_rpool,
+                                                                    report_out: move b_rout,
+                                                                    repo_nodes: move b_nodes
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    out
+}
+
+machine allocate_workspace(
+) -> GitHostWorkspaceOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let out: GitHostWorkspaceOutcome = match allocate_io_buffers() {
+        GitIoBuffersOutcome::Failed -> GitHostWorkspaceOutcome::Failed,
+        GitIoBuffersOutcome::Ok { buffers as io } ->
+            match allocate_tree_buffers() {
+                GitTreeBuffersOutcome::Failed -> {
+                    release_io_buffers(move io);
+                    GitHostWorkspaceOutcome::Failed
+                },
+                GitTreeBuffersOutcome::Ok { buffers as tree } ->
+                    match allocate_audit_buffers() {
+                        GitAuditBuffersOutcome::Failed -> {
+                            release_tree_buffers(move tree);
+                            release_io_buffers(move io);
+                            GitHostWorkspaceOutcome::Failed
+                        },
+                        GitAuditBuffersOutcome::Ok { buffers as audit } ->
+                            GitHostWorkspaceOutcome::Ok {
+                                workspace: GitHostWorkspace {
+                                    start_ms: 0u64,
+                                    io: move io,
+                                    tree: move tree,
+                                    audit: move audit
+                                }
+                            }
+                    }
+            }
+    };
+    out
+}
+
+machine write_stdout_chunks(
+    bytes: @[u8],
+    offset: u64
+)
+    requires offset <= bytes.length
+    reaches |process|::StandardOutput
+    terminates by bytes.length - offset
+{
+    match offset < bytes.length {
+        false -> {},
+        true -> {
+            let remaining: u64 = bytes.length - offset;
+            let chunk: u64 = match remaining > WRITE_CHUNK_BYTES {
+                true -> WRITE_CHUNK_BYTES,
+                false -> remaining
+            };
+            |console|::Console::write(@bytes[offset..offset + chunk]);
+            write_stdout_chunks(bytes, offset + chunk)
+        }
+    };
+}
+
+machine write_stderr_chunks(
+    bytes: @[u8],
+    offset: u64
+)
+    requires offset <= bytes.length
+    reaches |process|::StandardError
+    terminates by bytes.length - offset
+{
+    match offset < bytes.length {
+        false -> {},
+        true -> {
+            let remaining: u64 = bytes.length - offset;
+            let chunk: u64 = match remaining > WRITE_CHUNK_BYTES {
+                true -> WRITE_CHUNK_BYTES,
+                false -> remaining
+            };
+            |stderr|::ErrorConsole::write(@bytes[offset..offset + chunk]);
+            write_stderr_chunks(bytes, offset + chunk)
+        }
+    };
+}
+
+machine emit_stderr_error_with_git_detail(
+    reason: @[u8],
+    stderr_bytes: @[u8]
+)
+    reaches |process|::StandardError
+{
+    |stderr|::ErrorConsole::write("cannot inspect package source: ");
+    |stderr|::ErrorConsole::write_line(reason);
+    match stderr_bytes.length > 0u64 {
+        true -> {
+            write_stderr_chunks(stderr_bytes, 0u64);
+            match |command_policies|::package_command_report_needs_newline(stderr_bytes) {
+                true -> |stderr|::ErrorConsole::write_line(""),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+machine monotonic_now_ms(
+) -> u64
+    reaches |time_host|::TimeHost
+{
+    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+    let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+    let ms: u64 = match freq == 0u64 {
+        true -> 0u64,
+        false -> (ticks / freq) *| 1000u64
+    };
+    ms
+}
+
+machine stat_path_no_follow(
+    path: @[u8]
+) -> |filesystem|::MetadataResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
+    let out: |filesystem|::MetadataResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? query(path)
+    };
+    out
+
+    machine query(
+        checked: @[u8]
+    ) -> |filesystem|::MetadataResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataQuery
+    {
+        blocks? |filesystem|::Filesystem::symlink_metadata(checked as + |fshost|::Path)
+    }
+}
+
+machine create_dir_checked(
+    path: @[u8]
+) -> |filesystem|::UnitResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let out: |filesystem|::UnitResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? run_create(path)
+    };
+    out
+
+    machine run_create(
+        checked: @[u8]
+    ) -> |filesystem|::UnitResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        blocks? |filesystem|::Filesystem::create_dir(checked as + |fshost|::Path)
+    }
+}
+
+machine open_dir_checked(
+    path: @[u8]
+) -> |filesystem|::OpenDirResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+{
+    let out: |filesystem|::OpenDirResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::OpenDirResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? run_open(path)
+    };
+    out
+
+    machine run_open(
+        checked: @[u8]
+    ) -> |filesystem|::OpenDirResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery
+    {
+        blocks? |filesystem|::Filesystem::open_dir(checked as + |fshost|::Path)
+    }
+}
+
+machine remove_file_checked(
+    path: @[u8]
+) -> |filesystem|::UnitResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let out: |filesystem|::UnitResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? run_remove(path)
+    };
+    out
+
+    machine run_remove(
+        checked: @[u8]
+    ) -> |filesystem|::UnitResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        blocks? |filesystem|::Filesystem::remove(checked as + |fshost|::Path)
+    }
+}
+
+machine remove_dir_checked(
+    path: @[u8]
+) -> |filesystem|::UnitResult
+    blocks?
+    reaches |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let out: |filesystem|::UnitResult = match |byte_obs|::no_nul(path) {
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? run_rmdir(path)
+    };
+    out
+
+    machine run_rmdir(
+        checked: @[u8]
+    ) -> |filesystem|::UnitResult
+        requires |byte_obs|::no_nul(checked)
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        blocks? |filesystem|::Filesystem::remove_dir(checked as + |fshost|::Path)
+    }
+}
+
+machine metadata_to_node_kind(
+    result: |filesystem|::MetadataResult
+) -> u64
+    reaches none
+{
+    let kind: u64 = match result {
+        |filesystem|::MetadataResult::Error { kind as err_kind } ->
+            match err_kind {
+                |filesystem|::ErrorKind::NotFound -> |git_drv|::GIT_NODE_ABSENT,
+                _ -> |git_drv|::GIT_NODE_SPECIAL
+            },
+        |filesystem|::MetadataResult::Ok { meta } ->
+            match {
+                |filesystem|::metadata_is_symlink(@meta) -> |git_drv|::GIT_NODE_SYMLINK,
+                |filesystem|::metadata_is_file(@meta) -> |git_drv|::GIT_NODE_FILE,
+                |filesystem|::metadata_is_dir(@meta) -> |git_drv|::GIT_NODE_DIR,
+                _ -> |git_drv|::GIT_NODE_SPECIAL
+            }
+    };
+    kind
+}
+
+machine git_exec_candidate_path(
+    index: u64
+) -> @[u8]
+    reaches none
+{
+    transition index {
+        0u64 -> "/usr/bin/git",
+        1u64 -> "/usr/local/bin/git",
+        2u64 -> "/opt/homebrew/bin/git",
+        _ -> ""
+    }
+}
+
+machine probe_git_executable(
+    index: u64
+) -> ResolvedGitExec
+    requires index <= 3u64
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+    terminates by 3u64 - index
+{
+    let out: ResolvedGitExec = match index == 3u64 {
+        true ->
+            ResolvedGitExec {
+                found: false,
+                candidate_index: 3u64,
+                check: |git_drv|::GitExecutableCheck {
+                    is_absolute: false,
+                    raw_canonical: false,
+                    raw_in_excluded: false,
+                    canonical_in_excluded: false,
+                    root_canonical_equals_raw: false,
+                    target_canonical: false,
+                    is_regular_file: false,
+                    is_windows: false,
+                    unix_mode: 0u64
+                }
+            },
+        false -> {
+            let candidate: @[u8] = git_exec_candidate_path(index);
+            let meta_res: |filesystem|::MetadataResult = blocks? stat_path_no_follow(candidate);
+            match meta_res {
+                |filesystem|::MetadataResult::Ok { meta } ->
+                    match |filesystem|::metadata_is_file(@meta) {
+                        true -> {
+                            let posix_mode: u64 = match |filesystem|::metadata_posix(@meta) {
+                                |filesystem|::PosixMetadataResult::Ok { details } -> details.mode as u64,
+                                |filesystem|::PosixMetadataResult::Error { .. } -> 493u64
+                            };
+                            ResolvedGitExec {
+                                found: true,
+                                candidate_index: index,
+                                check: |git_drv|::GitExecutableCheck {
+                                    is_absolute: true,
+                                    raw_canonical: true,
+                                    raw_in_excluded: false,
+                                    canonical_in_excluded: false,
+                                    root_canonical_equals_raw: true,
+                                    target_canonical: true,
+                                    is_regular_file: true,
+                                    is_windows: false,
+                                    unix_mode: posix_mode
+                                }
+                            }
+                        },
+                        false -> blocks? probe_git_executable(index + 1u64)
+                    },
+                |filesystem|::MetadataResult::Error { .. } -> blocks? probe_git_executable(index + 1u64)
+            }
+        }
+    };
+    out
+}
+
+machine create_quarantine_dir(
+    work_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    ticks_seed: u64,
+    attempt: u64
+) -> QuarantineCreateOutcome
+    requires attempt <= TEMP_DIR_ATTEMPT_LIMIT
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    terminates by TEMP_DIR_ATTEMPT_LIMIT - attempt
+{
+    let out: QuarantineCreateOutcome = match attempt == TEMP_DIR_ATTEMPT_LIMIT {
+        true -> QuarantineCreateOutcome { ok: false, path_len: 0u64 },
+        false -> {
+            mutable name_buf: [u8; 64];
+            let fmt: |record_file|::FormatNameResult = |temp_dir|::format_temporary_directory_name("gitaudit", ticks_seed, attempt, @mutable name_buf[..]);
+            match fmt.status != |temp_dir|::TEMP_DIR_OK || fmt.len == 0u64 || fmt.len > 64u64 {
+                true -> QuarantineCreateOutcome { ok: false, path_len: 0u64 },
+                false -> {
+                    |dynamic_buffer|::clear::<u8>(work_path);
+                    let p1: bool8 = |dynamic_buffer|::extend_bytes_in_place(work_path, "/tmp/");
+                    let p2: bool8 = |dynamic_buffer|::extend_bytes_in_place(work_path, @name_buf[0u64..fmt.len]);
+                    match !(p1 && p2) {
+                        true -> QuarantineCreateOutcome { ok: false, path_len: 0u64 },
+                        false -> {
+                            let created: |filesystem|::UnitResult = blocks? create_dir_checked(|dynamic_buffer|::as_slice::<u8>(work_path));
+                            match created {
+                                |filesystem|::UnitResult::Ok -> QuarantineCreateOutcome { ok: true, path_len: |dynamic_buffer|::len::<u8>(work_path) },
+                                |filesystem|::UnitResult::Error { kind } ->
+                                    match kind {
+                                        |filesystem|::ErrorKind::AlreadyExists -> blocks? create_quarantine_dir(work_path, ticks_seed, attempt + 1u64),
+                                        _ -> QuarantineCreateOutcome { ok: false, path_len: 0u64 }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    out
+}
+
+machine is_dot_or_dotdot(
+    name: @[u8]
+) -> bool8
+    reaches none
+{
+    (name.length == 1u64 && name[0u64] == 46u8) || (name.length == 2u64 && name[0u64] == 46u8 && name[1u64] == 46u8)
+}
+
+data DirWorkSpan [copy] {
+    offset: u64;
+    len: u64;
+    depth: u64;
+}
+
+machine push_dir_work_item(
+    bytes_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<DirWorkSpan>,
+    path: @[u8],
+    depth: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(bytes_buf);
+    let ok1: bool8 = |dynamic_buffer|::extend_bytes_in_place(bytes_buf, path);
+    let ok2: bool8 = match ok1 {
+        false -> false,
+        true -> |dynamic_buffer|::push_in_place::<DirWorkSpan>(spans_buf, DirWorkSpan { offset: start, len: path.length, depth: depth })
+    };
+    ok2
+}
+
+machine walk_repo_dir_recursive(
+    path_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    nodes: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>,
+    depth: u64
+) -> bool8
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u8>(INITIAL_PATH_BYTES) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as bytes_owned } ->
+            match |dynamic_buffer|::allocate::<DirWorkSpan>(64u64) {
+                |dynamic_buffer|::CreateOutcome::<DirWorkSpan>::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move bytes_owned);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::<DirWorkSpan>::Ok { buffer as spans_owned } -> {
+                    mutable q_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move bytes_owned;
+                    mutable q_spans: |dynamic_buffer|::DynamicBuffer<DirWorkSpan> = move spans_owned;
+                    let seeded: bool8 = push_dir_work_item(@mutable q_bytes, @mutable q_spans, |dynamic_buffer|::as_slice::<u8>(path_buf), depth);
+                    let ok: bool8 = match seeded {
+                        false -> false,
+                        true -> blocks? bfs_walk(0u64, @mutable q_bytes, @mutable q_spans, path_buf, nodes)
+                    };
+                    |dynamic_buffer|::release::<DirWorkSpan>(move q_spans);
+                    |dynamic_buffer|::release::<u8>(move q_bytes);
+                    ok
+                }
+            }
+    };
+    outcome
+
+    machine scan_open_dir(
+        handle: @mutable |filesystem|::ReadDir,
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_spans: @mutable |dynamic_buffer|::DynamicBuffer<DirWorkSpan>,
+        out_nodes: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>,
+        cur_depth: u64
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let res: bool8 = match blocks? |filesystem|::Filesystem::read_dir_next(handle) {
+            |filesystem|::DirEntryResult::End -> true,
+            |filesystem|::DirEntryResult::Error { .. } -> false,
+            |filesystem|::DirEntryResult::Ok { entry } ->
+                match entry.name_len > 765u64 {
+                    true -> false,
+                    false -> {
+                        let name: @[u8] = @entry.name[0u64..entry.name_len];
+                        match is_dot_or_dotdot(name) {
+                            true -> blocks? scan_open_dir(handle, cur_path, q_bytes, q_spans, out_nodes, cur_depth),
+                            false -> {
+                                let saved: u64 = |dynamic_buffer|::len::<u8>(cur_path);
+                                let p1: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, "/");
+                                let p2: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, name);
+                                match !(p1 && p2) {
+                                    true -> {
+                                        |dynamic_buffer|::truncate::<u8>(cur_path, saved);
+                                        false
+                                    },
+                                    false -> {
+                                        let child_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(cur_path);
+                                        let meta_res: |filesystem|::MetadataResult = blocks? stat_path_no_follow(child_slice);
+                                        let child_depth: u64 = cur_depth +| 1u64;
+                                        let node_rec: |git_drv|::GitHostRepoNode = match meta_res {
+                                            |filesystem|::MetadataResult::Error { kind as err_kind } ->
+                                                |git_drv|::GitHostRepoNode {
+                                                    kind: match err_kind {
+                                                        |filesystem|::ErrorKind::NotFound -> |git_drv|::GIT_NODE_ABSENT,
+                                                        _ -> |git_drv|::GIT_NODE_SPECIAL
+                                                    },
+                                                    nlink: 0u64,
+                                                    depth: child_depth
+                                                },
+                                            |filesystem|::MetadataResult::Ok { meta } ->
+                                                |git_drv|::GitHostRepoNode {
+                                                    kind: match {
+                                                        |filesystem|::metadata_is_symlink(@meta) -> |git_drv|::GIT_NODE_SYMLINK,
+                                                        |filesystem|::metadata_is_file(@meta) -> |git_drv|::GIT_NODE_FILE,
+                                                        |filesystem|::metadata_is_dir(@meta) -> |git_drv|::GIT_NODE_DIR,
+                                                        _ -> |git_drv|::GIT_NODE_SPECIAL
+                                                    },
+                                                    nlink: |filesystem|::metadata_nlink(@meta),
+                                                    depth: child_depth
+                                                }
+                                        };
+                                        let node_kind: u64 = node_rec.kind;
+                                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<|git_drv|::GitHostRepoNode>(out_nodes, node_rec);
+                                        let queued: bool8 = match !pushed {
+                                            true -> false,
+                                            false ->
+                                                match node_kind == |git_drv|::GIT_NODE_DIR {
+                                                    true -> push_dir_work_item(q_bytes, q_spans, child_slice, child_depth),
+                                                    false -> true
+                                                }
+                                        };
+                                        |dynamic_buffer|::truncate::<u8>(cur_path, saved);
+                                        match queued {
+                                            true -> blocks? scan_open_dir(handle, cur_path, q_bytes, q_spans, out_nodes, cur_depth),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        res
+    }
+
+    machine bfs_walk(
+        q_idx: u64,
+        q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_spans: @mutable |dynamic_buffer|::DynamicBuffer<DirWorkSpan>,
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        out_nodes: @mutable |dynamic_buffer|::DynamicBuffer<|git_drv|::GitHostRepoNode>
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let spans_slice: @[DirWorkSpan] = |dynamic_buffer|::as_slice::<DirWorkSpan>(q_spans);
+        let out: bool8 = match q_idx >= spans_slice.length {
+            true -> true,
+            false -> {
+                let span: DirWorkSpan = spans_slice[q_idx];
+                match span.depth > REPO_CUSTODY_DEPTH_LIMIT {
+                    true -> blocks? bfs_walk(q_idx +| 1u64, q_bytes, q_spans, cur_path, out_nodes),
+                    false -> {
+                        let bytes_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(q_bytes);
+                        match span.offset > bytes_slice.length || span.len > bytes_slice.length - span.offset {
+                            true -> false,
+                            false -> {
+                                |dynamic_buffer|::clear::<u8>(cur_path);
+                                let copied: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, @bytes_slice[span.offset..span.offset + span.len]);
+                                match !copied {
+                                    true -> false,
+                                    false ->
+                                        match blocks? open_dir_checked(|dynamic_buffer|::as_slice::<u8>(cur_path)) {
+                                            |filesystem|::OpenDirResult::Error { .. } -> false,
+                                            |filesystem|::OpenDirResult::Ok { directory } -> {
+                                                mutable dir_handle: |filesystem|::ReadDir = move directory;
+                                                let ok_dir: bool8 = blocks? scan_open_dir(
+                                                    @mutable dir_handle,
+                                                    cur_path,
+                                                    q_bytes,
+                                                    q_spans,
+                                                    out_nodes,
+                                                    span.depth
+                                                );
+                                                _ = blocks? |filesystem|::Filesystem::close_dir(move dir_handle);
+                                                match ok_dir {
+                                                    true -> blocks? bfs_walk(q_idx +| 1u64, q_bytes, q_spans, cur_path, out_nodes),
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        out
+    }
+}
+
+machine remove_dir_recursive(
+    path_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    depth: u64
+)
+    blocks?
+    terminates?
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    match |dynamic_buffer|::allocate::<u8>(INITIAL_PATH_BYTES) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {},
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as bytes_owned } ->
+            match |dynamic_buffer|::allocate::<DirWorkSpan>(64u64) {
+                |dynamic_buffer|::CreateOutcome::<DirWorkSpan>::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move bytes_owned);
+                },
+                |dynamic_buffer|::CreateOutcome::<DirWorkSpan>::Ok { buffer as spans_owned } -> {
+                    mutable q_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move bytes_owned;
+                    mutable q_spans: |dynamic_buffer|::DynamicBuffer<DirWorkSpan> = move spans_owned;
+                    let seeded: bool8 = push_dir_work_item(@mutable q_bytes, @mutable q_spans, |dynamic_buffer|::as_slice::<u8>(path_buf), depth);
+                    match seeded {
+                        true -> {
+                            blocks? bfs_unlink(0u64, @mutable q_bytes, @mutable q_spans, path_buf);
+                            let total_dirs: u64 = |dynamic_buffer|::len::<DirWorkSpan>(@q_spans);
+                            blocks? rmdir_reverse(total_dirs, |dynamic_buffer|::as_slice::<u8>(@q_bytes), |dynamic_buffer|::as_slice::<DirWorkSpan>(@q_spans));
+                        },
+                        false -> {}
+                    };
+                    |dynamic_buffer|::release::<DirWorkSpan>(move q_spans);
+                    |dynamic_buffer|::release::<u8>(move q_bytes);
+                }
+            }
+    };
+
+    machine unlink_open_dir(
+        handle: @mutable |filesystem|::ReadDir,
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_spans: @mutable |dynamic_buffer|::DynamicBuffer<DirWorkSpan>,
+        cur_depth: u64
+    )
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        match blocks? |filesystem|::Filesystem::read_dir_next(handle) {
+            |filesystem|::DirEntryResult::End -> {},
+            |filesystem|::DirEntryResult::Error { .. } -> {},
+            |filesystem|::DirEntryResult::Ok { entry } -> {
+                match entry.name_len <= 765u64 {
+                    true -> {
+                        let name: @[u8] = @entry.name[0u64..entry.name_len];
+                        match is_dot_or_dotdot(name) {
+                            true -> {},
+                            false -> {
+                                let saved: u64 = |dynamic_buffer|::len::<u8>(cur_path);
+                                let p1: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, "/");
+                                let p2: bool8 = |dynamic_buffer|::extend_bytes_in_place(cur_path, name);
+                                match p1 && p2 {
+                                    true -> {
+                                        let child_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(cur_path);
+                                        let meta_res: |filesystem|::MetadataResult = blocks? stat_path_no_follow(child_slice);
+                                        let kind: u64 = metadata_to_node_kind(meta_res);
+                                        match kind == |git_drv|::GIT_NODE_DIR {
+                                            true -> {
+                                                _ = push_dir_work_item(q_bytes, q_spans, child_slice, cur_depth +| 1u64);
+                                            },
+                                            false -> {
+                                                _ = blocks? remove_file_checked(child_slice);
+                                            }
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                |dynamic_buffer|::truncate::<u8>(cur_path, saved);
+                            }
+                        };
+                    },
+                    false -> {}
+                };
+                blocks? unlink_open_dir(handle, cur_path, q_bytes, q_spans, cur_depth)
+            }
+        };
+    }
+
+    machine bfs_unlink(
+        q_idx: u64,
+        q_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        q_spans: @mutable |dynamic_buffer|::DynamicBuffer<DirWorkSpan>,
+        cur_path: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    )
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let spans_slice: @[DirWorkSpan] = |dynamic_buffer|::as_slice::<DirWorkSpan>(q_spans);
+        match q_idx >= spans_slice.length {
+            true -> {},
+            false -> {
+                let span: DirWorkSpan = spans_slice[q_idx];
+                match span.depth <= REPO_CUSTODY_DEPTH_LIMIT +| 16u64 {
+                    true -> {
+                        let bytes_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(q_bytes);
+                        match span.offset <= bytes_slice.length && span.len <= bytes_slice.length - span.offset {
+                            true -> {
+                                |dynamic_buffer|::clear::<u8>(cur_path);
+                                match |dynamic_buffer|::extend_bytes_in_place(cur_path, @bytes_slice[span.offset..span.offset + span.len]) {
+                                    true ->
+                                        match blocks? open_dir_checked(|dynamic_buffer|::as_slice::<u8>(cur_path)) {
+                                            |filesystem|::OpenDirResult::Error { .. } -> {},
+                                            |filesystem|::OpenDirResult::Ok { directory } -> {
+                                                mutable dir_handle: |filesystem|::ReadDir = move directory;
+                                                blocks? unlink_open_dir(@mutable dir_handle, cur_path, q_bytes, q_spans, span.depth);
+                                                _ = blocks? |filesystem|::Filesystem::close_dir(move dir_handle);
+                                            }
+                                        },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                blocks? bfs_unlink(q_idx +| 1u64, q_bytes, q_spans, cur_path)
+            }
+        };
+    }
+
+    machine rmdir_reverse(
+        remaining: u64,
+        bytes_slice: @[u8],
+        spans_slice: @[DirWorkSpan]
+    )
+        requires remaining <= spans_slice.length
+        blocks?
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                let span: DirWorkSpan = spans_slice[remaining - 1u64];
+                match span.offset <= bytes_slice.length && span.len <= bytes_slice.length - span.offset {
+                    true -> {
+                        _ = blocks? remove_dir_checked(@bytes_slice[span.offset..span.offset + span.len]);
+                    },
+                    false -> {}
+                };
+                blocks? rmdir_reverse(remaining - 1u64, bytes_slice, spans_slice)
+            }
+        };
+    }
+}
+
+machine probe_indirection_pair(
+    root: @[u8],
+    parent_rel: @[u8],
+    leaf_rel: @[u8],
+    probe_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> IndirectionProbe
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let parent_kind: u64 = match parent_rel.length == 0u64 {
+        true -> |git_drv|::GIT_NODE_ABSENT,
+        false -> {
+            |dynamic_buffer|::clear::<u8>(probe_buf);
+            let a1: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, root);
+            let a2: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, "/");
+            let a3: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, parent_rel);
+            match a1 && a2 && a3 {
+                true -> metadata_to_node_kind(blocks? stat_path_no_follow(|dynamic_buffer|::as_slice::<u8>(probe_buf))),
+                false -> |git_drv|::GIT_NODE_SPECIAL
+            }
+        }
+    };
+    |dynamic_buffer|::clear::<u8>(probe_buf);
+    let b1: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, root);
+    let b2: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, "/");
+    let b3: bool8 = |dynamic_buffer|::extend_bytes_in_place(probe_buf, leaf_rel);
+    let leaf_kind: u64 = match b1 && b2 && b3 {
+        true -> metadata_to_node_kind(blocks? stat_path_no_follow(|dynamic_buffer|::as_slice::<u8>(probe_buf))),
+        false -> |git_drv|::GIT_NODE_SPECIAL
+    };
+    IndirectionProbe { parent_kind: parent_kind, leaf_kind: leaf_kind }
+}
+
+machine run_git_checked(
+    git_exe: @[u8],
+    args: @[@[u8]],
+    working_dir: @[u8],
+    allow_test_file: bool8,
+    stdin_bytes: @[u8],
+    start_ms: u64,
+    budget: @mutable |git_drv|::GitHostBudget,
+    phase: u64,
+    output_ceiling: u64,
+    stdout_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    stderr_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> GitCmdOutcome
+    blocks?
+    terminates?
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let env_prod: [@[u8]; 6] = [
+        "GIT_TERMINAL_PROMPT=0",
+        "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_NO_REPLACE_OBJECTS=1",
+        "GIT_ALLOW_PROTOCOL=https:ssh",
+        "PATH=/usr/bin:/bin"
+    ];
+    let env_test: [@[u8]; 6] = [
+        "GIT_TERMINAL_PROMPT=0",
+        "GIT_CONFIG_NOSYSTEM=1",
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_NO_REPLACE_OBJECTS=1",
+        "GIT_ALLOW_PROTOCOL=https:ssh:file",
+        "PATH=/usr/bin:/bin"
+    ];
+    let git_env: @[@[u8]] = match allow_test_file {
+        true -> @env_test[..],
+        false -> @env_prod[..]
+    };
+    blocks? run_with_retry(git_exe, args, working_dir, git_env, stdin_bytes, start_ms, budget, phase, output_ceiling, stdout_buf, stderr_buf, 0u64)
+
+    machine run_with_retry(
+        exe: @[u8],
+        argv: @[@[u8]],
+        cwd: @[u8],
+        envp: @[@[u8]],
+        in_bytes: @[u8],
+        origin_ms: u64,
+        bgt: @mutable |git_drv|::GitHostBudget,
+        ph: u64,
+        ceiling: u64,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        err_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        attempt: u64
+    ) -> GitCmdOutcome
+        requires attempt <= 6u64
+        blocks?
+        terminates?
+        reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let now_ms: u64 = monotonic_now_ms();
+        let elapsed_ms: u64 = match now_ms >= origin_ms {
+            true -> now_ms - origin_ms,
+            false -> 0u64
+        };
+        let launch: |git_drv|::GitHostLaunch = |pm|::pm_git_host_begin_launch(bgt, elapsed_ms, ph);
+        let res: GitCmdOutcome = match !launch.ok {
+            true -> GitCmdOutcome {
+                    ok: false,
+                    timed_out_or_incomplete: true,
+                    spawn_failed: false,
+                    exit_code: 1u32,
+                    stdout_len: 0u64,
+                    stderr_len: 0u64
+                },
+            false -> {
+                let raw: |native_capture|::Result = blocks? |native_capture|::run_command_with_stdin(
+                    exe,
+                    argv,
+                    cwd,
+                    envp,
+                    in_bytes,
+                    |dynamic_buffer|::as_mut_slice::<u8>(out_buf),
+                    |dynamic_buffer|::as_mut_slice::<u8>(err_buf)
+                );
+                match raw {
+                    |native_capture|::Result::SpawnFailed ->
+                        GitCmdOutcome {
+                            ok: false,
+                            timed_out_or_incomplete: false,
+                            spawn_failed: true,
+                            exit_code: 1u32,
+                            stdout_len: 0u64,
+                            stderr_len: 0u64
+                        },
+                    |native_capture|::Result::Incomplete -> {
+                        let cur_len: u64 = |dynamic_buffer|::len::<u8>(out_buf);
+                        let next_len: u64 = match cur_len < ceiling / 2u64 {
+                            true -> cur_len *| 2u64,
+                            false -> ceiling
+                        };
+                        match attempt < 6u64 && next_len > cur_len && |dynamic_buffer|::resize_zeroed_in_place::<u8>(out_buf, next_len) {
+                            true -> blocks? run_with_retry(exe, argv, cwd, envp, in_bytes, origin_ms, bgt, ph, ceiling, out_buf, err_buf, attempt + 1u64),
+                            false ->
+                                GitCmdOutcome {
+                                    ok: false,
+                                    timed_out_or_incomplete: true,
+                                    spawn_failed: false,
+                                    exit_code: 1u32,
+                                    stdout_len: 0u64,
+                                    stderr_len: 0u64
+                                }
+                        }
+                    },
+                    |native_capture|::Result::Observed { status, stdout_length, stderr_length } ->
+                        match status {
+                            |console_process|::ExitStatus::Exited { code } ->
+                                GitCmdOutcome {
+                                    ok: code == 0u32,
+                                    timed_out_or_incomplete: false,
+                                    spawn_failed: false,
+                                    exit_code: code,
+                                    stdout_len: stdout_length,
+                                    stderr_len: stderr_length
+                                },
+                            _ ->
+                                GitCmdOutcome {
+                                    ok: false,
+                                    timed_out_or_incomplete: false,
+                                    spawn_failed: false,
+                                    exit_code: 1u32,
+                                    stdout_len: stdout_length,
+                                    stderr_len: stderr_length
+                                }
+                        }
+                }
+            }
+        };
+        res
+    }
+}
+
+machine format_u64_decimal_into(
+    value: u64,
+    dst: @mutable [u8],
+    offset: u64
+) -> u64
+    requires offset <= dst.length
+    ensures result <= dst.length
+    reaches none
+{
+    mutable digits: [u8; 20];
+    let len: u64 = write_rev(value, @mutable digits, 20u64);
+    let out: u64 = match len <= 20u64 && 20u64 - len <= dst.length - offset {
+        false -> offset,
+        true -> {
+            let count: u64 = 20u64 - len;
+            _ = |slice_ops|::copy_bytes_range(@digits[..], dst, len, offset, count);
+            offset + count
+        }
+    };
+    out
+
+    machine write_rev(
+        rem: u64,
+        buf: @mutable [u8; 20],
+        pos: u64
+    ) -> u64
+        requires pos <= 20u64
+        ensures result <= 20u64
+        reaches none
+        terminates by pos
+    {
+        let out_pos: u64 = match pos == 0u64 {
+            true -> 0u64,
+            false -> {
+                let next_p: u64 = pos - 1u64;
+                let digit: u8 = ((rem % 10u64) as u8) + 48u8;
+                buf[next_p] = digit;
+                let q: u64 = rem / 10u64;
+                match q == 0u64 {
+                    true -> next_p,
+                    false -> write_rev(q, buf, next_p)
+                }
+            }
+        };
+        out_pos
+    }
+}
+
+machine count_byte_occurrences(
+    bytes: @[u8],
+    target: u8,
+    index: u64,
+    acc: u64
+) -> u64
+    requires index <= bytes.length
+    reaches none
+    terminates by bytes.length - index
+{
+    let total: u64 = match index == bytes.length {
+        true -> acc,
+        false ->
+            match bytes[index] == target {
+                true -> count_byte_occurrences(bytes, target, index + 1u64, acc +| 1u64),
+                false -> count_byte_occurrences(bytes, target, index + 1u64, acc)
+            }
+    };
+    total
+}
+
+machine is_exact_hex_oid(
+    slice: @[u8]
+) -> bool8
+    reaches none
+{
+    let ok: bool8 = match slice.length == 40u64 || slice.length == 64u64 {
+        false -> false,
+        true -> scan_hex(slice, 0u64)
+    };
+    ok
+
+    machine scan_hex(
+        bytes: @[u8],
+        idx: u64
+    ) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+    {
+        let valid: bool8 = match idx == bytes.length {
+            true -> true,
+            false -> {
+                let b: u8 = bytes[idx];
+                let is_hex: bool8 = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8);
+                match is_hex {
+                    false -> false,
+                    true -> scan_hex(bytes, idx + 1u64)
+                }
+            }
+        };
+        valid
+    }
+}
+
+machine copy_oid_with_lf(
+    oid: @[u8],
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u8>(dst);
+    let p1: bool8 = |dynamic_buffer|::extend_bytes_in_place(dst, oid);
+    let p2: bool8 = |dynamic_buffer|::extend_bytes_in_place(dst, "\n");
+    p1 && p2
+}
+
+machine size_tree_and_audit_buffers(
+    ws: @mutable GitHostWorkspace,
+    ls_tree_len: u64,
+    entry_est: u64,
+    locator_len: u64,
+    rev_len: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let entry_cap: u64 = entry_est +| 8u64;
+    let uniq_cap: u64 = entry_cap *| 2u64 +| 16u64;
+    let path_cap: u64 = ls_tree_len +| 256u64;
+    let wire_cap: u64 = ls_tree_len +| entry_cap *| 48u64 +| 1024u64;
+    let req_cap: u64 = entry_cap *| 66u64 +| 128u64;
+    let rep_pool_cap: u64 = locator_len +| rev_len +| 1024u64;
+    let rep_out_cap: u64 = locator_len +| rev_len +| 4096u64;
+
+    let ok1: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.tree.path_pool, path_cap);
+    let ok2: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|git_drv|::ParsedGitTreeEntry>(@mutable ws.tree.entries, entry_cap);
+    let ok3: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable ws.tree.uniq_slots, uniq_cap);
+    let ok4: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|git_drv|::MerkleDirRecord>(@mutable ws.tree.dir_records, entry_cap);
+    let ok5: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable ws.tree.dir_keys, entry_cap);
+    let ok6: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable ws.tree.dir_flags, entry_cap);
+    let ok7: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|git_drv|::MerkleChildRef>(@mutable ws.tree.children, entry_cap);
+    let ok8: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.audit.wire_buf, wire_cap);
+    let ok9: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|git_drv|::GitHostBatchRow>(@mutable ws.audit.batch_rows, entry_cap);
+    let ok10: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable ws.audit.sorted_indices, entry_cap);
+    let ok11: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable ws.audit.sym_steps, SYMLINK_STEP_BUFFER_LEN);
+    let ok12: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.io.stdin_buf, req_cap);
+    let ok13: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.audit.report_pool, rep_pool_cap);
+    let ok14: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.audit.report_out, rep_out_cap);
+    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && ok11 && ok12 && ok13 && ok14
+}
+
+machine run_quarantined_audit(
+    ws: @mutable GitHostWorkspace,
+    git_exe: @[u8],
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8,
+    admission: |git_drv|::GitRequestAdmission,
+    disc: |git_drv|::GitRemoteDiscovery,
+    budget: @mutable |git_drv|::GitHostBudget,
+    quarantine_dir: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let file_proto_cfg: @[u8] = match allow_test_file {
+        true -> "protocol.file.allow=always",
+        false -> "protocol.file.allow=never"
+    };
+    let obj_format_flag: @[u8] = match disc.algorithm == |git_drv|::GIT_ALGO_SHA256 {
+        true -> "--object-format=sha256",
+        false -> "--object-format=sha1"
+    };
+    let init_args: [@[u8]; 28] = [
+        "-c",
+        file_proto_cfg,
+        "-c",
+        "protocol.http.allow=never",
+        "-c",
+        "protocol.git.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "http.followRedirects=false",
+        "-c",
+        "core.hooksPath=",
+        "-c",
+        "core.symlinks=false",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "transfer.fsckObjects=true",
+        "-c",
+        "fetch.fsckObjects=true",
+        "init",
+        "--bare",
+        "--quiet",
+        obj_format_flag,
+        "--",
+        quarantine_dir
+    ];
+    let init_res: GitCmdOutcome = blocks? run_git_checked(
+        git_exe,
+        @init_args[..],
+        "/tmp",
+        allow_test_file,
+        "",
+        ws.start_ms,
+        budget,
+        |git_drv|::GIT_PHASE_INIT,
+        admission.output_ceiling,
+        @mutable ws.io.stdout_buf,
+        @mutable ws.io.stderr_buf
+    );
+    let outcome: i32 = match !init_res.ok {
+        true -> {
+            let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
+            let err_len: u64 = match init_res.stderr_len <= err_slice.length {
+                true -> init_res.stderr_len,
+                false -> err_slice.length
+            };
+            emit_stderr_error_with_git_detail("failed to initialize quarantine Git repository", @err_slice[0u64..err_len]);
+            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+        },
+        false -> {
+            // Bounded depth-1 fetch with `--filter=blob:limit=<max_bytes + 1>`.
+            mutable filter_buf: [u8; 48];
+            let prefix: @[u8] = "--filter=blob:limit=";
+            _ = |slice_ops|::copy_bytes_range(prefix, @mutable filter_buf[..], 0u64, 0u64, prefix.length);
+            let filter_len: u64 = format_u64_decimal_into(disc.fetch_blob_limit, @mutable filter_buf[..], prefix.length);
+            let fetch_target: @[u8] = match has_rev {
+                true -> rev,
+                false -> "HEAD"
+            };
+            let fetch_args: [@[u8]; 33] = [
+                "-C",
+                quarantine_dir,
+                "-c",
+                file_proto_cfg,
+                "-c",
+                "protocol.http.allow=never",
+                "-c",
+                "protocol.git.allow=never",
+                "-c",
+                "protocol.ext.allow=never",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "core.hooksPath=",
+                "-c",
+                "core.symlinks=false",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "transfer.fsckObjects=true",
+                "-c",
+                "fetch.fsckObjects=true",
+                "fetch",
+                "--quiet",
+                "--depth=1",
+                "--no-tags",
+                "--no-recurse-submodules",
+                @filter_buf[0u64..filter_len],
+                "--",
+                locator,
+                fetch_target
+            ];
+            let fetch_res: GitCmdOutcome = blocks? run_git_checked(
+                git_exe,
+                @fetch_args[..],
+                quarantine_dir,
+                allow_test_file,
+                "",
+                ws.start_ms,
+                budget,
+                |git_drv|::GIT_PHASE_FETCH,
+                admission.output_ceiling,
+                @mutable ws.io.stdout_buf,
+                @mutable ws.io.stderr_buf
+            );
+            match !fetch_res.ok {
+                true -> {
+                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
+                    let err_len: u64 = match fetch_res.stderr_len <= err_slice.length {
+                        true -> fetch_res.stderr_len,
+                        false -> err_slice.length
+                    };
+                    emit_stderr_error_with_git_detail("hardened git fetch failed", @err_slice[0u64..err_len]);
+                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                },
+                false ->
+                    blocks? verify_and_inspect_quarantine(
+                        ws,
+                        git_exe,
+                        locator,
+                        has_rev,
+                        rev,
+                        allow_test_file,
+                        file_proto_cfg,
+                        admission,
+                        disc,
+                        budget,
+                        quarantine_dir
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_and_inspect_quarantine(
+    ws: @mutable GitHostWorkspace,
+    git_exe: @[u8],
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8,
+    file_proto_cfg: @[u8],
+    admission: |git_drv|::GitRequestAdmission,
+    disc: |git_drv|::GitRemoteDiscovery,
+    budget: @mutable |git_drv|::GitHostBudget,
+    quarantine_dir: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    // Stage 3: Verify quarantine repository tree custody & forbidden indirections.
+    |dynamic_buffer|::clear::<|git_drv|::GitHostRepoNode>(@mutable ws.audit.repo_nodes);
+    |dynamic_buffer|::clear::<u8>(@mutable ws.io.probe_path);
+    let copied_root: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable ws.io.probe_path, quarantine_dir);
+    let walked_ok: bool8 = match copied_root {
+        true -> blocks? walk_repo_dir_recursive(@mutable ws.io.probe_path, @mutable ws.audit.repo_nodes, 0u64),
+        false -> false
+    };
+    let alt_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "objects/info", "objects/info/alternates", @mutable ws.io.probe_path);
+    let http_alt_probe: IndirectionProbe = blocks? probe_indirection_pair(
+        quarantine_dir,
+        "objects/info",
+        "objects/info/http-alternates",
+        @mutable ws.io.probe_path
+    );
+    let common_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "", "commondir", @mutable ws.io.probe_path);
+    let grafts_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "info", "info/grafts", @mutable ws.io.probe_path);
+    let replace_probe: IndirectionProbe = blocks? probe_indirection_pair(quarantine_dir, "refs", "refs/replace", @mutable ws.io.probe_path);
+    let has_replace_refs: bool8 = replace_probe.leaf_kind != |git_drv|::GIT_NODE_ABSENT;
+
+    let custody: |git_drv|::GitRepoCustodyResult = |pm|::pm_git_host_verify_repo_custody(
+        |dynamic_buffer|::as_slice::<|git_drv|::GitHostRepoNode>(@ws.audit.repo_nodes),
+        REPO_CUSTODY_ENTRY_LIMIT,
+        REPO_CUSTODY_DEPTH_LIMIT,
+        true,
+        alt_probe.parent_kind,
+        alt_probe.leaf_kind,
+        true,
+        http_alt_probe.parent_kind,
+        http_alt_probe.leaf_kind,
+        false,
+        common_probe.parent_kind,
+        common_probe.leaf_kind,
+        true,
+        grafts_probe.parent_kind,
+        grafts_probe.leaf_kind
+    );
+    let outcome: i32 = match !walked_ok || !custody.ok || has_replace_refs {
+        true -> {
+            let reason: @[u8] = match has_replace_refs {
+                true -> |pm|::pm_git_error_message(|git_drv|::GIT_DRIVER_ERR_FORBIDDEN_INDIRECTION),
+                false -> |pm|::pm_git_error_message(custody.status)
+            };
+            emit_stderr_error_with_git_detail(reason, "");
+            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+        },
+        false -> {
+            // Stage 4: Resolve `FETCH_HEAD^{commit}` via `rev-parse` and verify availability via `cat-file --batch-check`.
+            let rev_parse_args: [@[u8]; 28] = [
+                "-C",
+                quarantine_dir,
+                "-c",
+                file_proto_cfg,
+                "-c",
+                "protocol.http.allow=never",
+                "-c",
+                "protocol.git.allow=never",
+                "-c",
+                "protocol.ext.allow=never",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "core.hooksPath=",
+                "-c",
+                "core.symlinks=false",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "transfer.fsckObjects=true",
+                "-c",
+                "fetch.fsckObjects=true",
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                "FETCH_HEAD^{commit}"
+            ];
+            let rp_res: GitCmdOutcome = blocks? run_git_checked(
+                git_exe,
+                @rev_parse_args[..],
+                quarantine_dir,
+                allow_test_file,
+                "",
+                ws.start_ms,
+                budget,
+                |git_drv|::GIT_PHASE_INSPECTION,
+                admission.output_ceiling,
+                @mutable ws.io.stdout_buf,
+                @mutable ws.io.stderr_buf
+            );
+            match !rp_res.ok {
+                true -> {
+                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
+                    let err_len: u64 = match rp_res.stderr_len <= err_slice.length {
+                        true -> rp_res.stderr_len,
+                        false -> err_slice.length
+                    };
+                    emit_stderr_error_with_git_detail("failed to resolve fetched Git commit", @err_slice[0u64..err_len]);
+                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                },
+                false -> {
+                    // Copy rev-parse stdout into a fixed 128-byte scratch so `stdout_buf` is free for `cat-file --batch-check`.
+                    mutable rp_copy: [u8; 128];
+                    let out_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                    let rp_len: u64 = match rp_res.stdout_len <= out_slice.length && rp_res.stdout_len <= 128u64 {
+                        true -> rp_res.stdout_len,
+                        false -> 0u64
+                    };
+                    match rp_len == 0u64 {
+                        true -> {
+                            emit_stderr_error_with_git_detail("invalid Git rev-parse output", "");
+                            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                        },
+                        false -> {
+                            _ = |slice_ops|::copy_bytes_range(out_slice, @mutable rp_copy[..], 0u64, 0u64, rp_len);
+                            let oid_len: u64 = trim_trailing_ws(@rp_copy[0u64..rp_len], rp_len);
+                            match oid_len == 0u64 || oid_len > 64u64 || !copy_oid_with_lf(@rp_copy[0u64..oid_len], @mutable ws.io.stdin_buf) {
+                                true -> {
+                                    emit_stderr_error_with_git_detail("invalid resolved Git commit OID", "");
+                                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                                },
+                                false -> {
+                                    let batch_check_args: [@[u8]; 26] = [
+                                        "-C",
+                                        quarantine_dir,
+                                        "-c",
+                                        file_proto_cfg,
+                                        "-c",
+                                        "protocol.http.allow=never",
+                                        "-c",
+                                        "protocol.git.allow=never",
+                                        "-c",
+                                        "protocol.ext.allow=never",
+                                        "-c",
+                                        "http.followRedirects=false",
+                                        "-c",
+                                        "core.hooksPath=",
+                                        "-c",
+                                        "core.symlinks=false",
+                                        "-c",
+                                        "core.fsmonitor=false",
+                                        "-c",
+                                        "submodule.recurse=false",
+                                        "-c",
+                                        "transfer.fsckObjects=true",
+                                        "-c",
+                                        "fetch.fsckObjects=true",
+                                        "cat-file",
+                                        "--batch-check"
+                                    ];
+                                    let bc_res: GitCmdOutcome = blocks? run_git_checked(
+                                        git_exe,
+                                        @batch_check_args[..],
+                                        quarantine_dir,
+                                        allow_test_file,
+                                        |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf),
+                                        ws.start_ms,
+                                        budget,
+                                        |git_drv|::GIT_PHASE_INSPECTION,
+                                        admission.output_ceiling,
+                                        @mutable ws.io.stdout_buf,
+                                        @mutable ws.io.stderr_buf
+                                    );
+                                    let bc_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                                    let bc_len: u64 = match bc_res.stdout_len <= bc_slice.length {
+                                        true -> bc_res.stdout_len,
+                                        false -> bc_slice.length
+                                    };
+                                    let probe: |git_drv|::GitExactProbeResult = |pm|::pm_git_verify_rev_parse_and_availability(
+                                        @rp_copy[0u64..rp_len],
+                                        has_rev && is_exact_hex_oid(rev),
+                                        rev,
+                                        true,
+                                        disc.algorithm,
+                                        bc_res.ok,
+                                        @bc_slice[0u64..bc_len],
+                                        bc_res.stderr_len,
+                                        true
+                                    );
+                                    match !probe.ok || probe.trimmed_oid_len == 0u64 {
+                                        true -> {
+                                            emit_stderr_error_with_git_detail(|pm|::pm_git_error_message(probe.status), "");
+                                            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                                        },
+                                        false ->
+                                            blocks? authenticate_commit_tree_and_blobs(
+                                                ws,
+                                                git_exe,
+                                                locator,
+                                                has_rev,
+                                                rev,
+                                                allow_test_file,
+                                                file_proto_cfg,
+                                                admission,
+                                                disc,
+                                                budget,
+                                                quarantine_dir,
+                                                @probe.trimmed_oid[0u64..probe.trimmed_oid_len]
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine trim_trailing_ws(
+        buf: @[u8],
+        end: u64
+    ) -> u64
+        requires end <= buf.length
+        ensures result <= buf.length
+        reaches none
+        terminates by end
+    {
+        let out_end: u64 = match end == 0u64 {
+            true -> 0u64,
+            false -> {
+                let b: u8 = buf[end - 1u64];
+                match b == 10u8 || b == 13u8 || b == 32u8 || b == 9u8 {
+                    true -> trim_trailing_ws(buf, end - 1u64),
+                    false -> end
+                }
+            }
+        };
+        out_end
+    }
+}
+
+machine authenticate_commit_tree_and_blobs(
+    ws: @mutable GitHostWorkspace,
+    git_exe: @[u8],
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8,
+    file_proto_cfg: @[u8],
+    admission: |git_drv|::GitRequestAdmission,
+    disc: |git_drv|::GitRemoteDiscovery,
+    budget: @mutable |git_drv|::GitHostBudget,
+    quarantine_dir: @[u8],
+    commit_oid: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    reaches |process|::StandardOutput + |process|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    // Stage 5: Fetch raw commit payload via `cat-file --batch` and authenticate with SHA-1DC / SHA-256.
+    let batch_args: [@[u8]; 26] = [
+        "-C",
+        quarantine_dir,
+        "-c",
+        file_proto_cfg,
+        "-c",
+        "protocol.http.allow=never",
+        "-c",
+        "protocol.git.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "http.followRedirects=false",
+        "-c",
+        "core.hooksPath=",
+        "-c",
+        "core.symlinks=false",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "transfer.fsckObjects=true",
+        "-c",
+        "fetch.fsckObjects=true",
+        "cat-file",
+        "--batch"
+    ];
+    let outcome: i32 = match !copy_oid_with_lf(commit_oid, @mutable ws.io.stdin_buf) {
+        true -> {
+            emit_stderr_error_with_git_detail("virtual memory allocation failed", "");
+            |command_policies|::package_source_audit_exit_status(true, true, false, false)
+        },
+        false -> {
+            let commit_cmd: GitCmdOutcome = blocks? run_git_checked(
+                git_exe,
+                @batch_args[..],
+                quarantine_dir,
+                allow_test_file,
+                |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf),
+                ws.start_ms,
+                budget,
+                |git_drv|::GIT_PHASE_INSPECTION,
+                admission.output_ceiling,
+                @mutable ws.io.stdout_buf,
+                @mutable ws.io.stderr_buf
+            );
+            match !commit_cmd.ok {
+                true -> {
+                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
+                    let err_len: u64 = match commit_cmd.stderr_len <= err_slice.length {
+                        true -> commit_cmd.stderr_len,
+                        false -> err_slice.length
+                    };
+                    emit_stderr_error_with_git_detail("failed to read Git commit object", @err_slice[0u64..err_len]);
+                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                },
+                false -> {
+                    let commit_out: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                    let commit_out_len: u64 = match commit_cmd.stdout_len <= commit_out.length {
+                        true -> commit_cmd.stdout_len,
+                        false -> commit_out.length
+                    };
+                    let single_commit: |git_drv|::GitSingleBatchObject = |pm|::pm_git_host_parse_single_batch_object(
+                        commit_oid,
+                        "commit",
+                        @commit_out[0u64..commit_out_len]
+                    );
+                    let commit_auth: |git_drv|::GitCommitAuthResult = match !single_commit.ok {
+                        true ->
+                            |git_drv|::GitCommitAuthResult {
+                                ok: false,
+                                status: |git_drv|::GIT_DRIVER_ERR_BATCH_PROTOCOL,
+                                detail_code: 1u64,
+                                algorithm: disc.algorithm,
+                                tree_oid: [
+                                    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+                                    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+                                    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+                                ],
+                                tree_oid_len: 0u64
+                            },
+                        false ->
+                            |pm|::pm_git_authenticate_commit_payload(
+                                commit_oid,
+                                false,
+                                "",
+                                @commit_out[single_commit.payload_start..single_commit.payload_end],
+                                disc.algorithm
+                            )
+                    };
+                    match !commit_auth.ok || commit_auth.tree_oid_len == 0u64 {
+                        true -> {
+                            emit_stderr_error_with_git_detail(|pm|::pm_git_error_message(commit_auth.status), "");
+                            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                        },
+                        false -> {
+                            // Stage 6: `git ls-tree -r -t -l -z <tree_oid>` + parse + bottom-up Merkle tree auth.
+                            let tree_oid: @[u8] = @commit_auth.tree_oid[0u64..commit_auth.tree_oid_len];
+                            let ls_tree_args: [@[u8]; 30] = [
+                                "-C",
+                                quarantine_dir,
+                                "-c",
+                                file_proto_cfg,
+                                "-c",
+                                "protocol.http.allow=never",
+                                "-c",
+                                "protocol.git.allow=never",
+                                "-c",
+                                "protocol.ext.allow=never",
+                                "-c",
+                                "http.followRedirects=false",
+                                "-c",
+                                "core.hooksPath=",
+                                "-c",
+                                "core.symlinks=false",
+                                "-c",
+                                "core.fsmonitor=false",
+                                "-c",
+                                "submodule.recurse=false",
+                                "-c",
+                                "transfer.fsckObjects=true",
+                                "-c",
+                                "fetch.fsckObjects=true",
+                                "ls-tree",
+                                "-r",
+                                "-t",
+                                "-l",
+                                "-z",
+                                tree_oid
+                            ];
+                            let lt_res: GitCmdOutcome = blocks? run_git_checked(
+                                git_exe,
+                                @ls_tree_args[..],
+                                quarantine_dir,
+                                allow_test_file,
+                                "",
+                                ws.start_ms,
+                                budget,
+                                |git_drv|::GIT_PHASE_INSPECTION,
+                                admission.output_ceiling,
+                                @mutable ws.io.stdout_buf,
+                                @mutable ws.io.stderr_buf
+                            );
+                            match !lt_res.ok {
+                                true -> {
+                                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
+                                    let err_len: u64 = match lt_res.stderr_len <= err_slice.length {
+                                        true -> lt_res.stderr_len,
+                                        false -> err_slice.length
+                                    };
+                                    emit_stderr_error_with_git_detail("failed to list Git source tree", @err_slice[0u64..err_len]);
+                                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                                },
+                                false -> {
+                                    |dynamic_buffer|::clear::<u8>(@mutable ws.io.ls_tree_buf);
+                                    let lt_out_raw: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                                    let lt_len: u64 = match lt_res.stdout_len <= lt_out_raw.length {
+                                        true -> lt_res.stdout_len,
+                                        false -> lt_out_raw.length
+                                    };
+                                    let saved_lt: bool8 = |dynamic_buffer|::extend_bytes_in_place(@mutable ws.io.ls_tree_buf, @lt_out_raw[0u64..lt_len]);
+                                    let entry_est: u64 = count_byte_occurrences(|dynamic_buffer|::as_slice::<u8>(@ws.io.ls_tree_buf), 0u8, 0u64, 0u64);
+                                    match !saved_lt || !size_tree_and_audit_buffers(ws, lt_len, entry_est, locator.length, rev.length) {
+                                        true -> {
+                                            emit_stderr_error_with_git_detail("virtual memory allocation failed", "");
+                                            |command_policies|::package_source_audit_exit_status(true, true, false, false)
+                                        },
+                                        false -> {
+                                            let parsed_tree: |git_drv|::GitLsTreeParseResult = |pm|::pm_git_host_parse_ls_tree_z(
+                                                |dynamic_buffer|::as_slice::<u8>(@ws.io.ls_tree_buf),
+                                                true,
+                                                |git_drv|::GIT_DEFAULT_SOURCE_ENTRY_LIMIT,
+                                                |git_drv|::GIT_DEFAULT_SOURCE_BYTE_LIMIT,
+                                                |git_drv|::GIT_DEFAULT_SOURCE_DEPTH_LIMIT,
+                                                disc.algorithm,
+                                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.tree.path_pool),
+                                                |dynamic_buffer|::as_mut_slice::<|git_drv|::ParsedGitTreeEntry>(@mutable ws.tree.entries),
+                                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.tree.uniq_slots)
+                                            );
+                                            match !parsed_tree.ok {
+                                                true -> {
+                                                    emit_stderr_error_with_git_detail(|pm|::pm_git_error_message(parsed_tree.status), "");
+                                                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                                                },
+                                                false -> {
+                                                    let pool_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.tree.path_pool);
+                                                    let pool_used: u64 = parsed_tree.path_pool_used;
+                                                    let merkle: |git_drv|::GitMerkleAuthResult = |pm|::pm_git_host_authenticate_merkle_tree(
+                                                        tree_oid,
+                                                        disc.algorithm,
+                                                        @pool_slice[0u64..pool_used],
+                                                        |dynamic_buffer|::as_slice::<|git_drv|::ParsedGitTreeEntry>(@ws.tree.entries),
+                                                        parsed_tree.entry_count,
+                                                        |dynamic_buffer|::as_mut_slice::<|git_drv|::MerkleDirRecord>(@mutable ws.tree.dir_records),
+                                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.tree.dir_keys),
+                                                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ws.tree.dir_flags),
+                                                        |dynamic_buffer|::as_mut_slice::<|git_drv|::MerkleChildRef>(@mutable ws.tree.children),
+                                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.audit.wire_buf)
+                                                    );
+                                                    match !merkle.ok {
+                                                        true -> {
+                                                            emit_stderr_error_with_git_detail(|pm|::pm_git_error_message(merkle.status), "");
+                                                            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                                                        },
+                                                        false ->
+                                                            blocks? hydrate_and_finalize_blobs(
+                                                                ws,
+                                                                git_exe,
+                                                                @batch_args[..],
+                                                                quarantine_dir,
+                                                                allow_test_file,
+                                                                locator,
+                                                                has_rev,
+                                                                rev,
+                                                                admission,
+                                                                disc,
+                                                                budget,
+                                                                commit_oid,
+                                                                tree_oid,
+                                                                parsed_tree.entry_count,
+                                                                pool_used
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine hydrate_and_finalize_blobs(
+    ws: @mutable GitHostWorkspace,
+    git_exe: @[u8],
+    batch_args: @[@[u8]],
+    quarantine_dir: @[u8],
+    allow_test_file: bool8,
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    admission: |git_drv|::GitRequestAdmission,
+    disc: |git_drv|::GitRemoteDiscovery,
+    budget: @mutable |git_drv|::GitHostBudget,
+    commit_oid: @[u8],
+    tree_oid: @[u8],
+    entry_count: u64,
+    path_pool_used: u64
+) -> i32
+    blocks?
+    terminates?
+    reaches |process|::StandardOutput + |process|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let prep: |git_drv|::GitBatchPrepareResult = |pm|::pm_git_host_prepare_batch_blob_requests(
+        |dynamic_buffer|::as_slice::<|git_drv|::ParsedGitTreeEntry>(@ws.tree.entries),
+        entry_count,
+        admission.output_ceiling,
+        |dynamic_buffer|::as_mut_slice::<|git_drv|::GitHostBatchRow>(@mutable ws.audit.batch_rows),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.io.stdin_buf)
+    );
+    let outcome: i32 = match !prep.ok {
+        true -> {
+            emit_stderr_error_with_git_detail(|pm|::pm_git_error_message(prep.status), "");
+            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+        },
+        false -> {
+            let needed_stdout: u64 = prep.expected_output_bytes +| 4096u64;
+            match !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable ws.io.stdout_buf, needed_stdout) {
+                true -> {
+                    emit_stderr_error_with_git_detail("virtual memory allocation failed", "");
+                    |command_policies|::package_source_audit_exit_status(true, true, false, false)
+                },
+                false -> {
+                    let batch_cmd: GitCmdOutcome = match prep.request_len == 0u64 {
+                        true ->
+                            GitCmdOutcome {
+                                ok: true,
+                                timed_out_or_incomplete: false,
+                                spawn_failed: false,
+                                exit_code: 0u32,
+                                stdout_len: 0u64,
+                                stderr_len: 0u64
+                            },
+                        false -> {
+                            let req_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf);
+                            blocks? run_git_checked(
+                                git_exe,
+                                batch_args,
+                                quarantine_dir,
+                                allow_test_file,
+                                @req_slice[0u64..prep.request_len],
+                                ws.start_ms,
+                                budget,
+                                |git_drv|::GIT_PHASE_INSPECTION,
+                                admission.output_ceiling,
+                                @mutable ws.io.stdout_buf,
+                                @mutable ws.io.stderr_buf
+                            )
+                        }
+                    };
+                    match !batch_cmd.ok {
+                        true -> {
+                            let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
+                            let err_len: u64 = match batch_cmd.stderr_len <= err_slice.length {
+                                true -> batch_cmd.stderr_len,
+                                false -> err_slice.length
+                            };
+                            emit_stderr_error_with_git_detail("failed to read Git tree blobs", @err_slice[0u64..err_len]);
+                            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                        },
+                        false -> {
+                            let pool_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.tree.path_pool);
+                            let safe_pool: u64 = match path_pool_used <= pool_slice.length {
+                                true -> path_pool_used,
+                                false -> pool_slice.length
+                            };
+                            let batch_out_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                            let safe_batch_len: u64 = match batch_cmd.stdout_len <= batch_out_slice.length {
+                                true -> batch_cmd.stdout_len,
+                                false -> batch_out_slice.length
+                            };
+                            let finalized: |git_drv|::GitAuditFinalizeResult = |pm|::pm_git_host_finalize_authenticated_snapshot(
+                                @pool_slice[0u64..safe_pool],
+                                |dynamic_buffer|::as_slice::<|git_drv|::ParsedGitTreeEntry>(@ws.tree.entries),
+                                entry_count,
+                                |dynamic_buffer|::as_mut_slice::<|git_drv|::GitHostBatchRow>(@mutable ws.audit.batch_rows),
+                                @batch_out_slice[0u64..safe_batch_len],
+                                disc.algorithm,
+                                locator,
+                                admission.transport,
+                                has_rev,
+                                rev,
+                                commit_oid,
+                                tree_oid,
+                                true,
+                                false,
+                                |git_drv|::GIT_DEFAULT_SOURCE_ENTRY_LIMIT,
+                                |git_drv|::GIT_DEFAULT_SOURCE_BYTE_LIMIT,
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.audit.sorted_indices),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.audit.sym_steps),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.audit.report_pool),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable ws.audit.report_out)
+                            );
+                            match !finalized.ok || finalized.report_len == 0u64 {
+                                true -> {
+                                    emit_stderr_error_with_git_detail(|pm|::pm_git_error_message(finalized.status), "");
+                                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                                },
+                                false -> {
+                                    let rep_buf: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.audit.report_out);
+                                    let report_slice: @[u8] = @rep_buf[0u64..finalized.report_len];
+                                    write_stdout_chunks(report_slice, 0u64);
+                                    match |command_policies|::package_command_report_needs_newline(report_slice) {
+                                        true -> |console|::Console::write_line(""),
+                                        false -> {}
+                                    };
+                                    |command_policies|::package_source_audit_exit_status(true, true, true, true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine run_git_audit_in_workspace(
+    ws: @mutable GitHostWorkspace,
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8
+) -> i32
+    blocks?
+    terminates?
+    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let resolved_exec: ResolvedGitExec = blocks? probe_git_executable(0u64);
+    let git_exe: @[u8] = match resolved_exec.found {
+        true -> git_exec_candidate_path(resolved_exec.candidate_index),
+        false -> ""
+    };
+    let admission: |git_drv|::GitRequestAdmission = |pm|::pm_git_admit_request(
+        locator,
+        has_rev,
+        rev,
+        allow_test_file,
+        git_exe,
+        "git",
+        resolved_exec.check,
+        "/usr/bin:/bin",
+        58u8,
+        |git_drv|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+    );
+    let outcome: i32 = match !resolved_exec.found || !admission.ok {
+        true -> {
+            let reason: @[u8] = match !resolved_exec.found {
+                true -> "canonical git executable not found in trusted system path",
+                false -> |pm|::pm_git_error_message(admission.status)
+            };
+            emit_stderr_error_with_git_detail(reason, "");
+            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+        },
+        false -> {
+            ws.start_ms = monotonic_now_ms();
+            mutable budget: |git_drv|::GitHostBudget = |pm|::pm_git_host_init_budget(GIT_TOTAL_TIMEOUT_MS, GIT_COMMAND_BUDGET_LIMIT);
+            let file_proto_cfg: @[u8] = match allow_test_file {
+                true -> "protocol.file.allow=always",
+                false -> "protocol.file.allow=never"
+            };
+            let ls_remote_args: [@[u8]; 26] = [
+                "-c",
+                file_proto_cfg,
+                "-c",
+                "protocol.http.allow=never",
+                "-c",
+                "protocol.git.allow=never",
+                "-c",
+                "protocol.ext.allow=never",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "core.hooksPath=",
+                "-c",
+                "core.symlinks=false",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "transfer.fsckObjects=true",
+                "-c",
+                "fetch.fsckObjects=true",
+                "ls-remote",
+                "--symref",
+                "--",
+                locator
+            ];
+            let ls_res: GitCmdOutcome = blocks? run_git_checked(
+                git_exe,
+                @ls_remote_args[..],
+                "/tmp",
+                allow_test_file,
+                "",
+                ws.start_ms,
+                @mutable budget,
+                |git_drv|::GIT_PHASE_DISCOVERY,
+                admission.output_ceiling,
+                @mutable ws.io.stdout_buf,
+                @mutable ws.io.stderr_buf
+            );
+            match !ls_res.ok {
+                true -> {
+                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
+                    let err_len: u64 = match ls_res.stderr_len <= err_slice.length {
+                        true -> ls_res.stderr_len,
+                        false -> err_slice.length
+                    };
+                    emit_stderr_error_with_git_detail("hardened git ls-remote failed", @err_slice[0u64..err_len]);
+                    |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                },
+                false -> {
+                    let ls_out: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stdout_buf);
+                    let ls_len: u64 = match ls_res.stdout_len <= ls_out.length {
+                        true -> ls_res.stdout_len,
+                        false -> ls_out.length
+                    };
+                    let disc: |git_drv|::GitRemoteDiscovery = |pm|::pm_git_host_parse_ls_remote(
+                        @ls_out[0u64..ls_len],
+                        has_rev,
+                        rev,
+                        |git_drv|::GIT_DEFAULT_SOURCE_BYTE_LIMIT
+                    );
+                    match !disc.ok {
+                        true -> {
+                            emit_stderr_error_with_git_detail(|pm|::pm_git_error_message(disc.status), "");
+                            |command_policies|::package_source_audit_exit_status(true, true, true, false)
+                        },
+                        false -> {
+                            let ticks_seed: u64 = |time_host|::TimeHost::monotonic_ticks();
+                            let created: QuarantineCreateOutcome = blocks? create_quarantine_dir(@mutable ws.io.work_path, ticks_seed, 0u64);
+                            match !created.ok || created.path_len == 0u64 {
+                                true -> {
+                                    emit_stderr_error_with_git_detail("failed to create quarantine directory", "");
+                                    |command_policies|::package_source_audit_exit_status(true, true, false, false)
+                                },
+                                false -> {
+                                    // Copy quarantine path into a small fixed buffer so `ws.io.work_path` stays intact for cleanup.
+                                    mutable qpath_copy: [u8; 128];
+                                    let q_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.work_path);
+                                    let q_len: u64 = match created.path_len <= q_slice.length && created.path_len <= 128u64 {
+                                        true -> created.path_len,
+                                        false -> 0u64
+                                    };
+                                    let exit_code: i32 = match q_len == 0u64 {
+                                        true -> {
+                                            emit_stderr_error_with_git_detail("quarantine path exceeded buffer", "");
+                                            |command_policies|::package_source_audit_exit_status(true, true, false, false)
+                                        },
+                                        false -> {
+                                            _ = |slice_ops|::copy_bytes_range(q_slice, @mutable qpath_copy[..], 0u64, 0u64, q_len);
+                                            blocks? run_quarantined_audit(
+                                                ws,
+                                                git_exe,
+                                                locator,
+                                                has_rev,
+                                                rev,
+                                                allow_test_file,
+                                                admission,
+                                                disc,
+                                                @mutable budget,
+                                                @qpath_copy[0u64..q_len]
+                                            )
+                                        }
+                                    };
+                                    blocks? remove_dir_recursive(@mutable ws.io.work_path, 0u64);
+                                    exit_code
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine run_hardened_git_source_audit_with_policy(
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8],
+    allow_test_file: bool8
+) -> i32
+    blocks?
+    terminates?
+    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let exit_code: i32 = match allocate_workspace() {
+        GitHostWorkspaceOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
+            |command_policies|::package_source_audit_exit_status(true, true, false, false)
+        },
+        GitHostWorkspaceOutcome::Ok { workspace as owned_ws } -> {
+            mutable ws: GitHostWorkspace = move owned_ws;
+            let code: i32 = blocks? run_git_audit_in_workspace(@mutable ws, locator, has_rev, rev, allow_test_file);
+            release_workspace(move ws);
+            code
+        }
+    };
+    exit_code
+}
+
+public machine run_hardened_git_source_audit(
+    locator: @[u8],
+    has_rev: bool8,
+    rev: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    blocks? run_hardened_git_source_audit_with_policy(locator, has_rev, rev, false)
+}
