@@ -3570,13 +3570,13 @@ machine ensure_metadata(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<|at|::MachineNameEntry>(@mutable group.machines, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<|at|::CallerEdge>(
+    ensure_scratch_len_zeroed::<|at|::MachineNameEntry>(@mutable group.machines, sz.machines) && ensure_scratch_len_zeroed::<|at|::CallerEdge>(
         @mutable group.callers,
         sz.behavior_edges
-    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.strings, sz.identity_text) && |dyn|::ensure_len_zeroed_in_place::<|at|::DeclarationOwnerRow>(
+    ) && ensure_scratch_len_zeroed::<u8>(@mutable group.strings, sz.identity_text) && ensure_scratch_len_zeroed::<|at|::DeclarationOwnerRow>(
         @mutable group.entry_custody,
         max_u64(sz.schemas, sz.calling_items)
-    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::DeclarationOwnerRow>(@mutable group.calling_custody, max_u64(sz.schemas, sz.calling_items))
+    ) && ensure_scratch_len_zeroed::<|at|::DeclarationOwnerRow>(@mutable group.calling_custody, max_u64(sz.schemas, sz.calling_items))
 }
 
 public data RootTraversalGroup [linear] {
@@ -3673,11 +3673,11 @@ machine ensure_prov_bfs(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.queue, sz.behavior_edges) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ensure_scratch_len_zeroed::<u64>(@mutable group.queue, sz.behavior_edges) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.visited_marks,
         sz.machines_plus1
-    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::DirectProbeSlotU64U32>(@mutable group.ext_visited_slots, next_pow2_min(sz.behavior_edges *| 2u64, 2u64))
-        && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.first_edge, sz.machines_plus1) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && ensure_scratch_len_zeroed::<|at|::DirectProbeSlotU64U32>(@mutable group.ext_visited_slots, next_pow2_min(sz.behavior_edges *| 2u64, 2u64))
+        && ensure_scratch_len_zeroed::<u64>(@mutable group.first_edge, sz.machines_plus1) && ensure_scratch_len_zeroed::<u64>(
         @mutable group.edge_end,
         sz.machines_plus1
     )
@@ -4413,6 +4413,43 @@ machine replace_page<T>(
     previous
 }
 
+// Ephemeral scratch buffers carry no live state across arena resize points.
+// Clearing before growing avoids byte-copying stale scratch contents into the
+// new mapping so fresh OS pages remain untouched and demand-zeroed.
+machine ensure_scratch_len_zeroed<T [copy]>(
+    slot: @mutable |dyn|::DynamicBuffer<T>,
+    min_length: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    match min_length > slot.run.count {
+        true -> {
+            |dyn|::clear::<T>(slot);
+        },
+        false -> {}
+    };
+    |dyn|::ensure_len_zeroed_in_place::<T>(slot, min_length)
+}
+
+// Cross-wave retained scratch buffers only hold live data in `[0..live_count)`.
+// When growing past backing capacity, shrink the logical length to `live_count`
+// first so dead tail zeroes are not copied byte-by-byte into the new mapping.
+machine ensure_retained_prefix_zeroed<T [copy]>(
+    slot: @mutable |dyn|::DynamicBuffer<T>,
+    live_count: u64,
+    min_length: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    match min_length > slot.run.count && live_count < slot.length {
+        true -> {
+            _ = |dyn|::resize_zeroed_in_place::<T>(slot, live_count);
+        },
+        false -> {}
+    };
+    |dyn|::ensure_len_zeroed_in_place::<T>(slot, min_length)
+}
+
 public data InputSizing [copy] {
     machines: u64;
     blocks: u64;
@@ -4492,15 +4529,19 @@ public machine sizing_for_program(
     let wave_fields: u64 = max_u64(program.field_count, 128u64);
     let wave_name_bytes: u64 = max_u64(program.types.publication.names.byte_len as u64, 8192u64);
     let wave_boundaries: u64 = max_u64(program.types.boundary_applications.length, 32u64);
-    let machines: u64 = clamp_shift(max_u64(state.machine_count +| wave_machines +| 64u64, 256u64), scale_shift);
+    let base_machines: u64 = max_u64(state.machine_count +| wave_machines +| 64u64, 256u64);
+    let base_stypes: u64 = max_u64(state.structural_type_count +| (wave_types *| 2u64) +| 128u64, 512u64);
+    let base_boundaries: u64 = max_u64(state.boundary_machine_count +| (wave_boundaries *| 2u64) +| 64u64, 256u64);
+    let base_services: u64 = max_u64(state.service_count +| wave_boundaries +| 64u64, 256u64);
+    let machines: u64 = clamp_shift(base_machines, scale_shift);
     let blocks: u64 = clamp_shift(max_u64(state.blocks_count +| (wave_blocks *| 2u64) +| 128u64, 512u64), scale_shift);
     let ops: u64 = clamp_shift(max_u64(state.op_count +| (wave_insts *| 8u64) +| 1024u64, 4096u64), scale_shift);
     let params: u64 = clamp_shift(max_u64(state.param_count +| (wave_locals *| 2u64) +| 256u64, 512u64), scale_shift);
-    let stypes: u64 = clamp_shift(max_u64(state.structural_type_count +| (wave_types *| 2u64) +| 128u64, 512u64), scale_shift);
+    let stypes: u64 = clamp_shift(base_stypes, scale_shift);
     let sfields: u64 = clamp_shift(max_u64(state.structural_field_count +| (wave_fields *| 2u64) +| 256u64, 1024u64), scale_shift);
     let names: u64 = clamp_shift(max_u64(state.name_len +| (wave_name_bytes *| 4u64) +| (program.literal_count *| 2u64) +| 65536u64, 131072u64), scale_shift);
-    let boundaries: u64 = clamp_shift(max_u64(state.boundary_machine_count +| (wave_boundaries *| 2u64) +| 64u64, 256u64), scale_shift);
-    let services: u64 = clamp_shift(max_u64(state.service_count +| wave_boundaries +| 64u64, 256u64), scale_shift);
+    let boundaries: u64 = clamp_shift(base_boundaries, scale_shift);
+    let services: u64 = clamp_shift(base_services, scale_shift);
     let struct_ops: u64 = clamp_shift(max_u64(state.struct_op_count +| (wave_insts *| 2u64) +| 512u64, 2048u64), scale_shift);
     let splaces: u64 = clamp_shift(max_u64(state.structural_place_count +| (wave_insts *| 2u64) +| 512u64, 2048u64), scale_shift);
     let seals: u64 = clamp_shift(max_u64(state.evidence_seal_count +| wave_insts +| 256u64, 1024u64), scale_shift);
@@ -4514,8 +4555,8 @@ public machine sizing_for_program(
         args: clamp_shift(max_u64(state.arg_count +| (wave_insts *| 4u64) +| 512u64, 2048u64), scale_shift),
         names: names,
         stypes: stypes,
-        cleanup_consumers: clamp_shift(max_u64(state.structural_cleanup_consumer_count +| (stypes *| 2u64) +| 128u64, 256u64), scale_shift),
-        req_bytes: clamp_shift(max_u64(stypes *| 16u64, 8192u64), scale_shift),
+        cleanup_consumers: clamp_shift(max_u64(state.structural_cleanup_consumer_count +| (base_stypes *| 2u64) +| 128u64, 256u64), scale_shift),
+        req_bytes: clamp_shift(max_u64(base_stypes *| 16u64, 8192u64), scale_shift),
         sfields: sfields,
         scases: clamp_shift(max_u64(state.structural_case_count +| wave_types +| 128u64, 512u64), scale_shift),
         srefs: clamp_shift(max_u64(state.structural_referent_count +| 128u64, 256u64), scale_shift),
@@ -4523,16 +4564,16 @@ public machine sizing_for_program(
         domain_prereqs: clamp_shift(max_u64(state.domain_prereq_count +| 128u64, 256u64), scale_shift),
         domain_routes: clamp_shift(max_u64(state.domain_route_count +| 128u64, 256u64), scale_shift),
         services: services,
-        service_parents: clamp_shift(max_u64(state.service_parent_count +| (services *| 2u64), 512u64), scale_shift),
+        service_parents: clamp_shift(max_u64(state.service_parent_count +| (base_services *| 2u64), 512u64), scale_shift),
         root_deps: clamp_shift(max_u64(state.root_reach_dep_count +| 64u64, 128u64), scale_shift),
         root_dep_bounds: clamp_shift(max_u64(state.root_reach_dep_bound_count +| 128u64, 256u64), scale_shift),
         boundaries: boundaries,
-        bparam_order: clamp_shift(max_u64(state.boundary_param_order_count +| (boundaries *| 8u64), 1024u64), scale_shift),
-        bscalar_params: clamp_shift(max_u64(state.boundary_scalar_param_count +| (boundaries *| 4u64), 512u64), scale_shift),
-        bstruct_params: clamp_shift(max_u64(state.boundary_struct_param_count +| (boundaries *| 4u64), 512u64), scale_shift),
-        brequires: clamp_shift(max_u64(state.boundary_require_count +| (boundaries *| 2u64), 256u64), scale_shift),
-        bservice_ids: clamp_shift(max_u64(state.boundary_service_id_count +| (boundaries *| 4u64), 1024u64), scale_shift),
-        mservice_ids: clamp_shift(max_u64(state.machine_service_id_count +| (machines *| 4u64), 1024u64), scale_shift),
+        bparam_order: clamp_shift(max_u64(state.boundary_param_order_count +| (base_boundaries *| 8u64), 1024u64), scale_shift),
+        bscalar_params: clamp_shift(max_u64(state.boundary_scalar_param_count +| (base_boundaries *| 4u64), 512u64), scale_shift),
+        bstruct_params: clamp_shift(max_u64(state.boundary_struct_param_count +| (base_boundaries *| 4u64), 512u64), scale_shift),
+        brequires: clamp_shift(max_u64(state.boundary_require_count +| (base_boundaries *| 2u64), 256u64), scale_shift),
+        bservice_ids: clamp_shift(max_u64(state.boundary_service_id_count +| (base_boundaries *| 4u64), 1024u64), scale_shift),
+        mservice_ids: clamp_shift(max_u64(state.machine_service_id_count +| (base_machines *| 4u64), 1024u64), scale_shift),
         ranked_comp: clamp_shift(max_u64(state.ranked_component_count +| wave_machines +| 64u64, 256u64), scale_shift),
         ranked_blocks: blocks,
         ranked_edges: blocks,
@@ -4561,11 +4602,11 @@ public machine sizing_for_program(
         callable_contracts: clamp_shift(max_u64(state.callable_contract_count +| wave_machines +| 64u64, 256u64), scale_shift),
         callable_contract_params: clamp_shift(max_u64(state.callable_contract_param_count +| (wave_machines *| 8u64) +| 256u64, 2048u64), scale_shift),
         callable_descriptors: clamp_shift(max_u64(state.callable_descriptor_count +| (wave_machines *| 2u64) +| 128u64, 1024u64), scale_shift),
-        calling_items: clamp_shift(max_u64(boundaries +| 64u64, 256u64), scale_shift),
-        calling_refs: clamp_shift(max_u64((boundaries *| 4u64) +| 128u64, 512u64), scale_shift),
-        schemas: clamp_shift(max_u64(services +| 64u64, 128u64), scale_shift),
+        calling_items: clamp_shift(max_u64(base_boundaries +| 64u64, 256u64), scale_shift),
+        calling_refs: clamp_shift(max_u64((base_boundaries *| 4u64) +| 128u64, 512u64), scale_shift),
+        schemas: clamp_shift(max_u64(base_services +| 64u64, 128u64), scale_shift),
         entries: clamp_shift(max_u64(state.iface_entry_count +| 64u64, 128u64), scale_shift),
-        providers: clamp_shift(max_u64(boundaries +| 64u64, 128u64), scale_shift),
+        providers: clamp_shift(max_u64(base_boundaries +| 64u64, 128u64), scale_shift),
         sum_cases: clamp_shift(max_u64(wave_types +| 128u64, 256u64), scale_shift),
         sum_bytes: clamp_shift(8192u64, scale_shift),
         layout_records: stypes,
@@ -4944,7 +4985,7 @@ public machine scratch_sizing_for_input(
     let root_deps: u64 = max_u64(state.root_reach_dep_count +| 16u64, 64u64);
     let callable_contracts: u64 = max_u64(state.callable_contract_count +| 16u64, 64u64);
     let callable_descriptors: u64 = max_u64(state.callable_descriptor_count +| 16u64, 64u64);
-    let layout_targets: u64 = max_u64(state.layouts_target_count +| 16u64, 128u64);
+    let layout_targets: u64 = max_u64(max_u64(state.layouts_count, state.layouts_target_count) +| 16u64, 128u64);
     let seals: u64 = max_u64(state.evidence_seal_count +| 16u64, 256u64);
     let struct_args: u64 = max_u64(state.struct_arg_count +| 16u64, 256u64);
     let schemas: u64 = max_u64(state.iface_schema_count +| 16u64, 64u64);
@@ -4958,9 +4999,10 @@ public machine scratch_sizing_for_input(
     let sites: u64 = clamp_shift(max_u64(site_base +| ops +| (machines *| 4u64), 2048u64), scale_shift);
     let behavior_edges: u64 = clamp_shift(max_u64(sc.calls_count +| ops +| (machines *| 4u64), 2048u64), scale_shift);
     let raw_ids: u64 = (machines *| 8u64) +| (params *| 2u64) +| (stypes *| 4u64) +| (sfields *| 3u64) +| (scases *| 2u64) +| (boundaries *| 8u64) +| (services *| 4u64) +| 1024u64;
-    let identities: u64 = clamp_shift(max_u64(raw_ids, 2048u64), scale_shift);
+    let base_identities: u64 = max_u64(raw_ids, 2048u64);
+    let identities: u64 = clamp_shift(base_identities, scale_shift);
     let identity_heads: u64 = next_pow2_min(identities *| 2u64, 4096u64);
-    let identity_text: u64 = clamp_shift(max_u64((state.name_len *| 4u64) +| (identities *| 64u64) +| 65536u64, 131072u64), scale_shift);
+    let identity_text: u64 = clamp_shift(max_u64((state.name_len *| 4u64) +| (base_identities *| 64u64) +| 65536u64, 131072u64), scale_shift);
     let id_tmp: u64 = clamp_shift(max_u64(state.name_len +| 8192u64, 16384u64), scale_shift);
     let encode_arena: u64 = clamp_shift(max_u64((ops *| 128u64) +| (state.name_len *| 4u64) +| (stypes *| 256u64) +| 262144u64, 524288u64), scale_shift);
     let col_records: u64 = clamp_shift(max_u64(sc.columns_used +| (ops *| 128u64) +| (machines *| 512u64) +| 262144u64, 524288u64), scale_shift);
@@ -5013,42 +5055,53 @@ public machine scratch_sizing_for_input(
 
 machine ensure_sc_cols(
     group: @mutable ScratchColsGroup,
+    state: @ScratchScalarState,
+    pages_used: u64,
     sz: @ScratchSizing
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.column_pages, sz.col_pages) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+    ensure_retained_prefix_zeroed::<u8>(@mutable group.column_pages, pages_used, sz.col_pages) && ensure_retained_prefix_zeroed::<u8>(
         @mutable group.column_records,
+        state.columns_used,
         sz.col_records
-    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.column_header_starts, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && ensure_retained_prefix_zeroed::<u64>(@mutable group.column_header_starts, state.columns_retired, sz.machines) && ensure_retained_prefix_zeroed::<u64>(
         @mutable group.column_ends,
+        state.columns_retired,
         sz.machines
-    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.origin_start, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && ensure_retained_prefix_zeroed::<u64>(@mutable group.origin_start, state.origins_machines, sz.machines) && ensure_retained_prefix_zeroed::<u64>(
         @mutable group.origin_length,
+        state.origins_machines,
         sz.machines
-    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::OriginEdge>(@mutable group.origin_edges, sz.sites) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && ensure_retained_prefix_zeroed::<|at|::OriginEdge>(@mutable group.origin_edges, state.origins_edge_count, sz.sites) && ensure_retained_prefix_zeroed::<u64>(
         @mutable group.origin_arguments,
+        state.origins_argument_count,
         sz.sites
     )
 }
 
 machine ensure_sc_calls(
     group: @mutable ScratchCallsGroup,
+    state: @ScratchScalarState,
     sz: @ScratchSizing
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable group.empty_frame, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<bool8>(
+    let live_machines: u64 = max_u64(state.calls_known, state.columns_retired);
+    ensure_retained_prefix_zeroed::<bool8>(@mutable group.empty_frame, live_machines, sz.machines) && ensure_retained_prefix_zeroed::<bool8>(
         @mutable group.local_terminates,
+        live_machines,
         sz.machines
-    ) && |dyn|::ensure_len_zeroed_in_place::<|canon|::SummarySite>(@mutable group.call_sites, sz.sites) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && ensure_retained_prefix_zeroed::<|canon|::SummarySite>(@mutable group.call_sites, state.calls_site_count, sz.sites) && ensure_retained_prefix_zeroed::<u64>(
         @mutable group.call_starts,
+        live_machines +| 1u64,
         sz.machines_plus1
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.progress_ordinals, sz.sites) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && ensure_retained_prefix_zeroed::<u32>(@mutable group.progress_ordinals, state.calls_site_count, sz.sites) && ensure_scratch_len_zeroed::<u64>(
         @mutable group.boundary_declarations,
         sz.boundaries
-    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::BehaviorEdge>(@mutable group.behavior_edges, sz.behavior_edges) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && ensure_retained_prefix_zeroed::<|at|::BehaviorEdge>(@mutable group.behavior_edges, state.calls_count, sz.behavior_edges) && ensure_retained_prefix_zeroed::<u64>(
         @mutable group.call_seen,
+        live_machines,
         sz.machines
     )
 }
@@ -5059,19 +5112,19 @@ machine ensure_sc_keys(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<|at|::SchemaKey>(@mutable group.schema_key_rows, sz.schemas) && |dyn|::ensure_len_zeroed_in_place::<|at|::ProviderSelectionCore>(
+    ensure_scratch_len_zeroed::<|at|::SchemaKey>(@mutable group.schema_key_rows, sz.schemas) && ensure_scratch_len_zeroed::<|at|::ProviderSelectionCore>(
         @mutable group.schema_key_providers,
         sz.providers
-    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::ByteSpan>(@mutable group.schema_key_names, sz.schemas) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && ensure_scratch_len_zeroed::<|at|::ByteSpan>(@mutable group.schema_key_names, sz.schemas) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.schema_key_indices,
         sz.providers
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.calling_requirements, sz.calling_items) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.calling_requirements, sz.calling_items) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.calling_applications,
         sz.calling_items
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.calling_operands, sz.calling_refs) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.calling_operands, sz.calling_refs) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.calling_declarations,
         sz.calling_items
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.calling_instances, sz.calling_items)
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.calling_instances, sz.calling_items)
 }
 
 machine ensure_sc_ids(
@@ -5080,19 +5133,16 @@ machine ensure_sc_ids(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<|at|::IdentitySlot>(@mutable group.identity_slots, sz.identities) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ensure_scratch_len_zeroed::<|at|::IdentitySlot>(@mutable group.identity_slots, sz.identities) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.identity_heads,
         sz.identity_heads
-    ) && |dyn|::ensure_len_zeroed_in_place::<|canon|::IdentityLink>(@mutable group.identity_links, sz.identities) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+    ) && ensure_scratch_len_zeroed::<|canon|::IdentityLink>(@mutable group.identity_links, sz.identities) && ensure_scratch_len_zeroed::<u8>(
         @mutable group.identity_text,
         sz.identity_text
-    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.identity_table_bytes, sz.identity_text) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+    ) && ensure_scratch_len_zeroed::<u8>(@mutable group.identity_table_bytes, sz.identity_text) && ensure_scratch_len_zeroed::<u8>(
         @mutable group.id_text_tmp_a,
         sz.id_tmp
-    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.id_text_tmp_b, sz.id_tmp) && |dyn|::ensure_len_zeroed_in_place::<u8>(
-        @mutable group.id_text_tmp_c,
-        sz.id_tmp
-    )
+    ) && ensure_scratch_len_zeroed::<u8>(@mutable group.id_text_tmp_b, sz.id_tmp) && ensure_scratch_len_zeroed::<u8>(@mutable group.id_text_tmp_c, sz.id_tmp)
 }
 
 machine ensure_sc_map_a(
@@ -5101,16 +5151,14 @@ machine ensure_sc_map_a(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.machine_id_idx, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<u32>(
-        @mutable group.state_id_idx,
-        sz.machines
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.semantic_decl_idx, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ensure_scratch_len_zeroed::<u32>(@mutable group.machine_id_idx, sz.machines) && ensure_scratch_len_zeroed::<u32>(@mutable group.state_id_idx, sz.machines)
+        && ensure_scratch_len_zeroed::<u32>(@mutable group.semantic_decl_idx, sz.machines) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.callable_id_idx,
         sz.machines
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.result_type_idx, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.result_type_idx, sz.machines) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.param_type_idx,
         sz.params
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.structural_type_id_idx, sz.stypes) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.structural_type_id_idx, sz.stypes) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.structural_field_id_idx,
         sz.sfields
     )
@@ -5122,16 +5170,16 @@ machine ensure_sc_map_b(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.structural_field_erased_type_id_idx, sz.sfields) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ensure_scratch_len_zeroed::<u32>(@mutable group.structural_field_erased_type_id_idx, sz.sfields) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.structural_case_id_idx,
         sz.scases
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.structural_referent_id_idx, sz.srefs) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.structural_referent_id_idx, sz.srefs) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.structural_domain_id_idx,
         sz.domains
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.structural_domain_subject_idx, sz.domains) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.structural_domain_subject_idx, sz.domains) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.domain_route_decl_idx,
         sz.domain_routes
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.domain_route_target_idx, sz.domain_routes) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.domain_route_target_idx, sz.domain_routes) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.service_id_idx,
         sz.services
     )
@@ -5146,47 +5194,48 @@ machine ensure_sc_map_c(
     // Every distinct proposition consumes at least one payload byte.
     // The open-addressed table requires a power of two and at most half load.
     let buckets: u64 = next_pow2_min(sz.evidence_bytes *| 2u64, 2u64);
-    buckets / 2u64 >= sz.evidence_bytes && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.boundary_parameter_types, sz.bparam_order)
-        && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.checked_boundaries, sz.boundaries) && |dyn|::ensure_len_zeroed_in_place::<u32>(
-        @mutable group.boundary_id_idx,
+    buckets / 2u64 >= sz.evidence_bytes && ensure_scratch_len_zeroed::<u32>(@mutable group.boundary_parameter_types, sz.bparam_order) && ensure_scratch_len_zeroed::<u64>(
+        @mutable group.checked_boundaries,
         sz.boundaries
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.boundary_owner_idx, sz.boundaries) && |dyn|::ensure_len_zeroed_in_place::<u32>(
-        @mutable group.root_reach_dep_id_idx,
-        sz.root_deps
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.layout_by_type, sz.stypes) && |dyn|::ensure_len_zeroed_in_place::<|at|::RecordApplication>(
-        @mutable group.layout_applications,
-        sz.layout_targets
-    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::RawSealRecord>(@mutable group.seal_records, sz.seals) && |dyn|::ensure_len_zeroed_in_place::<|at|::ParsedSealSummary>(
-        @mutable group.seal_summaries,
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.boundary_id_idx, sz.boundaries) && ensure_scratch_len_zeroed::<u32>(
+        @mutable group.boundary_owner_idx,
+        sz.boundaries
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.root_reach_dep_id_idx, sz.root_deps) && ensure_scratch_len_zeroed::<u32>(
+        @mutable group.layout_by_type,
+        sz.stypes
+    ) && ensure_scratch_len_zeroed::<|at|::RecordApplication>(@mutable group.layout_applications, sz.layout_targets) && ensure_scratch_len_zeroed::<|at|::RawSealRecord>(
+        @mutable group.seal_records,
         sz.seals
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.hyp_indices, sz.evidence_bytes) && |dyn|::ensure_len_zeroed_in_place::<u32>(
-        @mutable group.pool_starts,
+    ) && ensure_scratch_len_zeroed::<|at|::ParsedSealSummary>(@mutable group.seal_summaries, sz.seals) && ensure_scratch_len_zeroed::<u32>(
+        @mutable group.hyp_indices,
         sz.evidence_bytes
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.pool_lens, sz.evidence_bytes) && |dyn|::ensure_len_zeroed_in_place::<|at|::PropPoolBucket>(
-        @mutable group.pool_buckets,
-        buckets
-    )
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.pool_starts, sz.evidence_bytes) && ensure_scratch_len_zeroed::<u32>(
+        @mutable group.pool_lens,
+        sz.evidence_bytes
+    ) && ensure_scratch_len_zeroed::<|at|::PropPoolBucket>(@mutable group.pool_buckets, buckets)
 }
 
 machine ensure_sc_stats(
     group: @mutable ScratchStatsGroup,
+    state: @ScratchScalarState,
     sz: @ScratchSizing
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.direct_call_count, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    let live_machines: u64 = max_u64(state.calls_known, state.columns_retired);
+    ensure_retained_prefix_zeroed::<u64>(@mutable group.direct_call_count, live_machines, sz.machines) && ensure_retained_prefix_zeroed::<u64>(
         @mutable group.crash_count,
+        live_machines,
         sz.machines
-    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.obligation_owners, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+    ) && ensure_retained_prefix_zeroed::<u64>(@mutable group.obligation_owners, live_machines, sz.machines) && ensure_retained_prefix_zeroed::<u64>(
         @mutable group.ext_exit_count,
+        live_machines,
         sz.machines
-    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.decl_start, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<u64>(
-        @mutable group.decl_end,
-        sz.machines
-    ) && |dyn|::ensure_len_zeroed_in_place::<|canon|::ReferenceOriginList>(@mutable group.ref_origin_cache, sz.machines) && |dyn|::ensure_len_zeroed_in_place::<bool8>(
+    ) && ensure_scratch_len_zeroed::<u64>(@mutable group.decl_start, sz.machines) && ensure_scratch_len_zeroed::<u64>(@mutable group.decl_end, sz.machines)
+        && ensure_scratch_len_zeroed::<|canon|::ReferenceOriginList>(@mutable group.ref_origin_cache, sz.machines) && ensure_scratch_len_zeroed::<bool8>(
         @mutable group.bfs_visited,
         sz.machines
-    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable group.bfs_queue, sz.machines)
+    ) && ensure_scratch_len_zeroed::<u64>(@mutable group.bfs_queue, sz.machines)
 }
 
 machine ensure_sc_bytes(
@@ -5195,16 +5244,16 @@ machine ensure_sc_bytes(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.meta_bytes, sz.meta_bytes) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+    ensure_scratch_len_zeroed::<u8>(@mutable group.meta_bytes, sz.meta_bytes) && ensure_scratch_len_zeroed::<u8>(
         @mutable group.evidence_bytes,
         sz.evidence_bytes
-    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.pub_bytes, sz.pub_bytes) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+    ) && ensure_scratch_len_zeroed::<u8>(@mutable group.pub_bytes, sz.pub_bytes) && ensure_scratch_len_zeroed::<u8>(
         @mutable group.encode_arena,
         sz.encode_arena
-    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.scalar_req_buf, sz.scalar_req) && |dyn|::ensure_len_zeroed_in_place::<|canon|::DfsVisit>(
+    ) && ensure_scratch_len_zeroed::<u8>(@mutable group.scalar_req_buf, sz.scalar_req) && ensure_scratch_len_zeroed::<|canon|::DfsVisit>(
         @mutable group.dfs_visits,
         sz.services
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.sorted_service_ids, sz.services) && |dyn|::ensure_len_zeroed_in_place::<|at|::EstablishmentRouteWire>(
+    ) && ensure_scratch_len_zeroed::<u32>(@mutable group.sorted_service_ids, sz.services) && ensure_scratch_len_zeroed::<|at|::EstablishmentRouteWire>(
         @mutable group.wire_routes,
         sz.domain_routes
     )
@@ -5216,16 +5265,16 @@ machine ensure_sc_tmp(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<|at|::NativeNominalField>(@mutable group.nominal_fields, sz.sfields) && |dyn|::ensure_len_zeroed_in_place::<|at|::BoundaryDomainReqWire>(
+    ensure_scratch_len_zeroed::<|at|::NativeNominalField>(@mutable group.nominal_fields, sz.sfields) && ensure_scratch_len_zeroed::<|at|::BoundaryDomainReqWire>(
         @mutable group.wire_domains,
         sz.brequires
-    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::BoundaryStructuralParamWire>(@mutable group.wire_struct_params, sz.bstruct_params) && |dyn|::ensure_len_zeroed_in_place::<|at|::StructuralArgument>(
+    ) && ensure_scratch_len_zeroed::<|at|::BoundaryStructuralParamWire>(@mutable group.wire_struct_params, sz.bstruct_params) && ensure_scratch_len_zeroed::<|at|::StructuralArgument>(
         @mutable group.structural_args_tmp,
         sz.struct_args
-    ) && |dyn|::ensure_len_zeroed_in_place::<u16>(@mutable group.block_indegree, sz.blocks) && |dyn|::ensure_len_zeroed_in_place::<bool8>(
+    ) && ensure_scratch_len_zeroed::<u16>(@mutable group.block_indegree, sz.blocks) && ensure_scratch_len_zeroed::<bool8>(
         @mutable group.block_peeled,
         sz.blocks
-    ) && |dyn|::ensure_len_zeroed_in_place::<|at|::ScalarInterval>(@mutable group.contract_env_a, sz.contract_env) && |dyn|::ensure_len_zeroed_in_place::<|at|::ScalarInterval>(
+    ) && ensure_scratch_len_zeroed::<|at|::ScalarInterval>(@mutable group.contract_env_a, sz.contract_env) && ensure_scratch_len_zeroed::<|at|::ScalarInterval>(
         @mutable group.contract_env_b,
         sz.contract_env
     )
@@ -5237,7 +5286,7 @@ machine ensure_sc_callable(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable group.callable_contract_id_idx, sz.callable_contracts) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ensure_scratch_len_zeroed::<u32>(@mutable group.callable_contract_id_idx, sz.callable_contracts) && ensure_scratch_len_zeroed::<u32>(
         @mutable group.callable_descriptor_origin_idx,
         sz.callable_descriptors
     )
@@ -5249,15 +5298,18 @@ public machine ensure_scratch_arena(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
+    let state: ScratchScalarState = arena.state;
+    let pages_used: u64 = scratch_column_pages_used(@$arena);
     ensure_page_count::<|at|::BoundarySource>(@mutable arena.boundary_sources, sz.boundaries) && ensure_page_single::<|at|::ColumnStream>(@mutable arena.column_stream)
-        && ensure_metadata(@mutable arena.metadata, sz) && ensure_prov_bfs(@mutable arena.prov_bfs, sz) && ensure_sc_cols(@mutable arena.cols, sz)
-        && ensure_sc_calls(@mutable arena.calls, sz) && ensure_sc_keys(@mutable arena.keys, sz) && ensure_sc_ids(@mutable arena.ids, sz) && ensure_sc_map_a(
-        @mutable arena.map_a,
+        && ensure_metadata(@mutable arena.metadata, sz) && ensure_prov_bfs(@mutable arena.prov_bfs, sz) && ensure_sc_cols(
+        @mutable arena.cols,
+        @state,
+        pages_used,
         sz
-    ) && ensure_sc_map_b(@mutable arena.map_b, sz) && ensure_sc_map_c(@mutable arena.map_c, sz) && ensure_sc_stats(@mutable arena.stats, sz) && ensure_sc_bytes(
-        @mutable arena.bytes,
-        sz
-    ) && ensure_sc_tmp(@mutable arena.tmp, sz) && ensure_sc_callable(@mutable arena.callable, sz)
+    ) && ensure_sc_calls(@mutable arena.calls, @state, sz) && ensure_sc_keys(@mutable arena.keys, sz) && ensure_sc_ids(@mutable arena.ids, sz)
+        && ensure_sc_map_a(@mutable arena.map_a, sz) && ensure_sc_map_b(@mutable arena.map_b, sz) && ensure_sc_map_c(@mutable arena.map_c, sz)
+        && ensure_sc_stats(@mutable arena.stats, @state, sz) && ensure_sc_bytes(@mutable arena.bytes, sz) && ensure_sc_tmp(@mutable arena.tmp, sz)
+        && ensure_sc_callable(@mutable arena.callable, sz)
 }
 
 public machine ensure_reopen_buffers(
