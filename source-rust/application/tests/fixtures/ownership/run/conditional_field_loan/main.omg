@@ -35,10 +35,44 @@ machine choose_field(
     changed == condition && selected == expected && untouched == 5u64
 }
 
+machine bump_current(
+    tickets: @mutable Tickets
+) -> bool8 {
+    bump(@mutable tickets.current)
+}
+
+// The first join transfers disjoint siblings. At the next join, returning
+// the whole owner already accounts for the field returned on the other arm.
+machine choose_owner(
+    condition: bool8
+) -> bool8 {
+    mutable tickets: Tickets = Tickets {
+        current: Ticket { number: 3u64 },
+        spare: Ticket { number: 5u64 }
+    };
+    let changed: bool8 = match condition {
+        true -> bump(@mutable tickets.current),
+        false -> bump(@mutable tickets.spare)
+    };
+    let updated: bool8 = match condition {
+        true -> bump(@mutable tickets.current),
+        false -> bump_current(@mutable tickets)
+    };
+    let { current, spare } = move tickets;
+    let { number as first } = move current;
+    let { number as second } = move spare;
+    let expected: u64 = match condition {
+        true -> 5u64,
+        false -> 4u64
+    };
+    changed && updated && first == 4u64 && second == expected
+}
+
 public machine main()
     crashes? Trap
 {
-    let passed: bool8 = choose_field(true) && choose_field(false);
+    let branches: bool8 = choose_field(true) && choose_field(false);
+    let passed: bool8 = branches && choose_owner(true) && choose_owner(false);
     transition passed {
         true -> {},
         false -> {
