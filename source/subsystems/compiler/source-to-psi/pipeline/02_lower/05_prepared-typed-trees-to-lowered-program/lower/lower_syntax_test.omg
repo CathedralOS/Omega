@@ -17195,6 +17195,85 @@ public machine test_static_selection_layout_storage_and_darwin_alias_zero_twins(
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }
 
+public machine test_boundary_requirement_uses_record_field_positions()
+    satisfies BoundaryContractAndCallLowerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+    // Reserve the preceding declarations from the reduced Windows directory case.
+    // The first field has symbol 190 but occupies position zero in this record.
+    resolved.symbol_count = 188u32;
+    let record: u32 = |support|::declare_data(@mutable resolved, "Options", 17, 0, 7);
+    let first: u32 = |support|::declare_field(@mutable resolved, record, "delete", 51, 8, 14);
+    let second: u32 = |support|::declare_field(@mutable resolved, record, "flags", 52, 15, 20);
+    |support|::require_ok(record > 0 && first == 190 && second == 191);
+    |prepared_syntax_side_table|::sym_field_count_set(@mutable prepared, (record - 1) as u64, 2);
+    |support|::set_field_offset(@mutable prepared, first, 0);
+    |support|::set_field_offset(@mutable prepared, second, 1);
+    let service: u32 = |support|::declare_trait(@mutable resolved, "Directory", 0, 21, 30);
+    let member: u32 = |support|::declare_symbol(@mutable resolved, service, |resolved_syntax_side_table|::KIND_STATE, "apply", 0);
+    let input: u32 = |support|::declare_parameter(@mutable resolved, member, "input", 0, 31, 36);
+    |support|::require_ok(service > 0 && member > 0 && input > 0);
+    |resolved_syntax_side_table|::symbol_is_boundary_trait_set(@mutable resolved, (service - 1) as u64, true);
+    let options: u32 = |support|::intern_data_type(@mutable typed, record);
+    let borrowed: u32 = |support|::intern_reference_type(@mutable typed, options, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+    |support|::set_symbol_type(@mutable typed, input, borrowed);
+    |support|::set_plain_name_expression(@mutable tables, @mutable resolved, @mutable typed, 0, input, borrowed);
+    |support|::set_const_u64_expression(@mutable tables, @mutable typed, @mutable prepared, 1, 1);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1, |typed_syntax_side_table|::TYPE_U8);
+    |support|::set_member_field_expression(@mutable tables, @mutable typed, 2, |support|::make_handle(0), first, |typed_syntax_side_table|::TYPE_U8);
+    |support|::set_exact_binary_node(@mutable tables.expressions, 3, |expression_values|::BinaryOperator::Equal, 2, 1);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3, |typed_syntax_side_table|::TYPE_BOOL);
+    tables.expressions.count = 4;
+    |support|::set_clause_fact(@mutable resolved, @mutable typed, @mutable clauses, 0, |support|::make_handle(3), member);
+    clauses.fact_count = 1;
+    |machine_declarations|::clause_items_set(
+        @mutable clauses,
+        0,
+        |machine_declarations|::OperationalClause {
+            kind: |machine_declarations|::ClauseKind::Requires,
+            facts: |support|::make_span(0, 1),
+            ..
+        }
+    );
+    clauses.used = 1;
+    let signature: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        boundary: true,
+        bodyless: true,
+        parameters: |support|::make_span(0, 1),
+        clauses: |support|::make_span(0, 1),
+        ..
+    };
+
+    // Change only the field binding in requires input.field == 1.
+    |parameter_bounds|::lower_boundary_requirement_clauses(@tables, @resolved, @typed, @prepared, @clauses, signature, member, @mutable program);
+    |typed_syntax_side_table|::member_fields_set(@mutable typed, 2, second);
+    |parameter_bounds|::lower_boundary_requirement_clauses(@tables, @resolved, @typed, @prepared, @clauses, signature, member, @mutable program);
+    |typed_syntax_side_table|::member_fields_set(@mutable typed, 2, input);
+    |parameter_bounds|::lower_boundary_requirement_clauses(@tables, @resolved, @typed, @prepared, @clauses, signature, member, @mutable program);
+    |typed_syntax_side_table|::member_fields_set(@mutable typed, 2, 0);
+    |parameter_bounds|::lower_boundary_requirement_clauses(@tables, @resolved, @typed, @prepared, @clauses, signature, member, @mutable program);
+    |typed_syntax_side_table|::member_fields_set(@mutable typed, 2, 4294967295u32);
+    |parameter_bounds|::lower_boundary_requirement_clauses(@tables, @resolved, @typed, @prepared, @clauses, signature, member, @mutable program);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && program.boundary_requires_count == 5);
+    let delete_bound: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 0);
+    let flags_bound: |lowered_program|::BoundaryRequirementPrecondition = |lowered_program|::boundary_requires_at(@program, 1);
+    |support|::require_ok(delete_bound.kind == |lowered_program|::BOUNDARY_REQ_FIELD_BOUND && delete_bound.param_index == 0 && delete_bound.depth == 1
+        && delete_bound.offsets[0] == 0 && delete_bound.lower && delete_bound.upper && !delete_bound.strict && delete_bound.endpoint == 1);
+    |support|::require_ok(flags_bound.kind == |lowered_program|::BOUNDARY_REQ_FIELD_BOUND && flags_bound.depth == 1 && flags_bound.offsets[0] == 1);
+    |support|::require_ok(|lowered_program|::boundary_requires_at(@program, 2).kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+    |support|::require_ok(|lowered_program|::boundary_requires_at(@program, 3).kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+    |support|::require_ok(|lowered_program|::boundary_requires_at(@program, 4).kind == |lowered_program|::BOUNDARY_REQ_UNPROVED);
+    |support|::release_clause_stack(move tables, move resolved, move typed, move prepared, move clauses, move program);
+}
+
 public machine test_boundary_value_cast_domain_twins()
     satisfies BoundaryContractAndCallLowerTests::run
     reaches |virtual_memory|::OsPageMemory

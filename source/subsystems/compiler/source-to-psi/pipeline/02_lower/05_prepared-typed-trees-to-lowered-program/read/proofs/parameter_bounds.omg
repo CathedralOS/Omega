@@ -3500,6 +3500,7 @@ public machine lower_boundary_requirement_clauses(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         signature: |machines|::Machine,
         member: u32,
         handle: |relocation|::PageHandle,
@@ -3565,7 +3566,7 @@ public machine lower_boundary_requirement_clauses(
                                     true -> {
                                         mutable next_acc: |float_and_intervals|::BoundaryFieldPath = acc;
                                         next_acc.require_nonneg = acc.require_nonneg || nonneg_widening;
-                                        extract_param_or_field(tables, resolved, typed, signature, member, cast.value, next_acc, fuel - 1u64)
+                                        extract_param_or_field(tables, resolved, typed, prepared, signature, member, cast.value, next_acc, fuel - 1u64)
                                     }
                                 }
                             }
@@ -3593,13 +3594,18 @@ public machine lower_boundary_requirement_clauses(
                             is_slice_len -> {
                                 mutable next_acc: |float_and_intervals|::BoundaryFieldPath = acc;
                                 next_acc.is_length = true;
-                                extract_param_or_field(tables, resolved, typed, signature, member, value.receiver, next_acc, fuel - 1)
+                                extract_param_or_field(tables, resolved, typed, prepared, signature, member, value.receiver, next_acc, fuel - 1)
                             },
-                            acc.depth < 16 && !acc.is_length && entry_index - 1 < typed.member_fields.length && |typed_syntax_side_table|::member_fields_get(typed, entry_index - 1) > 0 -> {
+                            acc.depth < acc.offsets.length && !acc.is_length && entry_index - 1 < typed.member_fields.length -> {
+                                let field: u32 = |typed_syntax_side_table|::member_fields_get(typed, entry_index - 1);
                                 mutable next_acc: |float_and_intervals|::BoundaryFieldPath = acc;
-                                next_acc.offsets[acc.depth] = |typed_syntax_side_table|::member_fields_get(typed, entry_index - 1) -| 1;
-                                next_acc.depth = acc.depth + 1;
-                                extract_param_or_field(tables, resolved, typed, signature, member, value.receiver, next_acc, fuel - 1)
+                                match |data_bounds|::write_field_offset(resolved, prepared, field, @mutable next_acc.offsets[..], acc.depth) {
+                                    false -> |float_and_intervals|::BoundaryFieldPath { .. },
+                                    true -> {
+                                        next_acc.depth = acc.depth + 1;
+                                        extract_param_or_field(tables, resolved, typed, prepared, signature, member, value.receiver, next_acc, fuel - 1)
+                                    }
+                                }
                             },
                             _ -> |float_and_intervals|::BoundaryFieldPath { .. }
                         }
@@ -3655,7 +3661,7 @@ public machine lower_boundary_requirement_clauses(
                             }
                         }
                     },
-                    _ -> extract_param_or_field(tables, resolved, typed, signature, member, handle, invalid, 16u64)
+                    _ -> extract_param_or_field(tables, resolved, typed, prepared, signature, member, handle, invalid, 16u64)
                 }
         };
         subject
@@ -4178,6 +4184,7 @@ public machine lower_boundary_requirement_clauses(
                                     tables,
                                     resolved,
                                     typed,
+                                    prepared,
                                     signature,
                                     member,
                                     expression.left,
@@ -4192,6 +4199,7 @@ public machine lower_boundary_requirement_clauses(
                                             tables,
                                             resolved,
                                             typed,
+                                            prepared,
                                             signature,
                                             member,
                                             expression.right,
