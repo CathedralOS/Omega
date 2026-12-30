@@ -1,0 +1,2529 @@
+// DynamicBuffer-backed canonical `omega.lock` v4 -> `inspect_driver` audit bridge.
+//
+// Recovers every target and occurrence from `omega_lock 4`, verifies cross-target
+// source-graph identity (`lockfile_verify_targets_same_source_graph`), decodes each
+// selected target's `omega-source-closure 8` graph and `acceptance_schema 82`
+// historical acceptance rows with zero fixed stack caps, derives canonical BLAKE3
+// `PackageKeyIdentity` digests via `{package_manager_lockfile_primitives}/lockfile.omg`,
+// and renders the complete inspection report through `inspect_driver`
+// (`inspect_packages` + `package_report_render`).
+//
+// Every buffer is backed by growable OS-page `DynamicBuffer<T>` storage with zero
+// fixed caps, zero `Unsafe`, zero fail-open wildcards, and proved termination on
+// every loop (zero `terminates?`).
+
+use inspect_driver.omg;
+use {package_manager_lockfile_primitives}/lockfile.omg;
+use {package_manager_lockfile_primitives}/wire/hex_and_canonical.omg;
+use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg;
+use {package_manager_review_inspect}/inspect_packages.omg;
+use {package_manager_review_inspect}/reports/package_report.omg;
+use {package_manager_review_inspect}/reports/package_report_render.omg;
+use {package_manager_review_inspect}/reports/rendering.omg;
+use {package_manager_subject_text_framing}/source_closure_wire.omg;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg;
+use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/hashes/blake3.omg;
+
+public const LOCK_AUDIT_OK: u8 = 0u8;
+public const LOCK_AUDIT_ERR_ALLOCATION: u8 = 1u8;
+public const LOCK_AUDIT_ERR_INVALID_LOCK: u8 = 2u8;
+public const LOCK_AUDIT_ERR_SOURCE_GRAPH_MISMATCH: u8 = 3u8;
+public const LOCK_AUDIT_ERR_MISSING_TARGET: u8 = 4u8;
+public const LOCK_AUDIT_ERR_INVALID_SOURCE_SECTION: u8 = 5u8;
+public const LOCK_AUDIT_ERR_INVALID_ACCEPTANCE_SECTION: u8 = 6u8;
+public const LOCK_AUDIT_ERR_INVALID_PACKAGE_KEY: u8 = 7u8;
+public const LOCK_AUDIT_ERR_INVALID_RESOLUTION: u8 = 8u8;
+public const LOCK_AUDIT_ERR_BEGIN_INSPECTION: u8 = 9u8;
+public const LOCK_AUDIT_ERR_RENDER: u8 = 10u8;
+public const LOCK_AUDIT_ERR_FINISH_INSPECTION: u8 = 11u8;
+
+const INITIAL_TARGET_CAPACITY: u64 = 16u64;
+const INITIAL_OCCURRENCE_CAPACITY: u64 = 64u64;
+const INITIAL_SOURCE_ENTRY_CAPACITY: u64 = 32u64;
+const INITIAL_SOURCE_POOL_CAPACITY: u64 = 4096u64;
+const INITIAL_RENDER_POOL_CAPACITY: u64 = 8192u64;
+const INITIAL_ACCEPTANCE_ROW_CAPACITY: u64 = 64u64;
+const GROW_STEPS: u64 = 32u64;
+const U64_LIMIT: u64 = 18446744073709551615u64;
+const HALF_U64_LIMIT: u64 = 4611686018427387900u64;
+const BRIDGE_INSPECTION_TOKEN: u64 = 1u64;
+
+public data LockAuditReportOutcome [copy] {
+    status: u8;
+    detail_code: u64;
+    missing_target_id: u64;
+    targets_rendered: u64;
+    packages_seen: u64;
+    occurrences_seen: u64;
+    report_len: u64;
+}
+
+data LockWireBuffers [linear] {
+    lock_targets: |dynamic_buffer|::DynamicBuffer<|lockfile_wire|::LockTargetWireRecord>;
+    lock_occurrences: |dynamic_buffer|::DynamicBuffer<|lockfile_wire|::LockOccurrenceWireRecord>;
+    accepted_targets: |dynamic_buffer|::DynamicBuffer<|inspect_packages|::TargetIdentityEntry>;
+    requested_targets: |dynamic_buffer|::DynamicBuffer<|inspect_packages|::TargetIdentityEntry>;
+    src_packages: |dynamic_buffer|::DynamicBuffer<|source_closure_wire|::WirePackageEntry>;
+    src_authored: |dynamic_buffer|::DynamicBuffer<|source_closure_wire|::WireAuthoredUse>;
+    src_services: |dynamic_buffer|::DynamicBuffer<|source_closure_wire|::WireSpan>;
+    src_edges: |dynamic_buffer|::DynamicBuffer<|source_closure_wire|::WireEdgeEntry>;
+    src_catalogs: |dynamic_buffer|::DynamicBuffer<|source_closure_wire|::WireCatalogDependency>;
+    src_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+data TargetRenderBuffers [linear] {
+    render_pool: |dynamic_buffer|::DynamicBuffer<u8>;
+    graph_packages: |dynamic_buffer|::DynamicBuffer<|package_report_render|::GraphPackageNode>;
+    graph_edges: |dynamic_buffer|::DynamicBuffer<|package_report_render|::GraphEdgeRow>;
+    acc_occurrences: |dynamic_buffer|::DynamicBuffer<|package_report_render|::AcceptedOccurrenceRow>;
+    hist_rows: |dynamic_buffer|::DynamicBuffer<|package_report_render|::AcceptedHistoricalRow>;
+    decoded_acc_rows: |dynamic_buffer|::DynamicBuffer<|acceptance_wire|::CanonicalAcceptanceRow>;
+}
+
+data LockAuditWorkspace [linear] {
+    wire_bufs: LockWireBuffers;
+    render_bufs: TargetRenderBuffers;
+}
+
+data WireBuffersCreateOutcome {
+    case Ok(buffers: LockWireBuffers);
+    case Failed;
+}
+
+data RenderBuffersCreateOutcome {
+    case Ok(buffers: TargetRenderBuffers);
+    case Failed;
+}
+
+data WorkspaceCreateOutcome {
+    case Ok(workspace: LockAuditWorkspace);
+    case Failed;
+}
+
+data LineageMapOutcome [copy] {
+    ok: bool8;
+    view: |rendering|::SourceLineageView;
+}
+
+data ResolutionMapOutcome [copy] {
+    ok: bool8;
+    view: |rendering|::ResolutionView;
+}
+
+data HexDecodeOutcome [copy] {
+    ok: bool8;
+    byte_len: u64;
+    bytes: [u8; 32];
+}
+
+data TargetAuditStepResult [copy] {
+    status: u8;
+    detail_code: u64;
+    packages_count: u64;
+    occurrences_count: u64;
+}
+
+machine fail_outcome(
+    status: u8,
+    detail_code: u64,
+    missing_target_id: u64
+) -> LockAuditReportOutcome
+    reaches none
+{
+    LockAuditReportOutcome {
+        status: status,
+        detail_code: detail_code,
+        missing_target_id: missing_target_id,
+        targets_rendered: 0u64,
+        packages_seen: 0u64,
+        occurrences_seen: 0u64,
+        report_len: 0u64
+    }
+}
+
+machine max_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+    ensures result >= left, result >= right
+{
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine doubled_capacity(
+    current: u64,
+    floor_capacity: u64
+) -> u64
+    reaches none
+{
+    let doubled: u64 = match {
+        current == 0u64 -> floor_capacity,
+        current > HALF_U64_LIMIT -> HALF_U64_LIMIT,
+        _ -> current * 2u64
+    };
+    max_u64(doubled, floor_capacity)
+}
+
+machine empty_span(
+) -> |rendering|::TextSpan
+    reaches none
+{
+    |rendering|::TextSpan { start: 0u64, len: 0u64 }
+}
+
+machine empty_lineage(
+) -> |rendering|::SourceLineageView
+    reaches none
+{
+    |rendering|::SourceLineageView {
+        kind: |rendering|::LINEAGE_EXTERNAL_LOCAL,
+        git_transport: |rendering|::GIT_TRANSPORT_HTTPS,
+        has_a: false,
+        a: empty_span(),
+        b: empty_span(),
+        has_port: false,
+        port: 0u16,
+        c: empty_span(),
+        digest: zero_value::<[u8; 32]>()
+    }
+}
+
+machine empty_resolution(
+) -> |rendering|::ResolutionView
+    reaches none
+{
+    |rendering|::ResolutionView {
+        kind: |rendering|::RES_EXTERNAL_LOCAL,
+        commit_len: 0u64,
+        commit: zero_value::<[u8; 32]>(),
+        tree_len: 0u64,
+        tree: zero_value::<[u8; 32]>(),
+        content: zero_value::<[u8; 32]>()
+    }
+}
+
+machine empty_graph_summary(
+) -> |package_report_render|::GraphSummary
+    reaches none
+{
+    |package_report_render|::GraphSummary {
+        root_name: empty_span(),
+        root_digest: zero_value::<[u8; 32]>(),
+        root_lineage: empty_lineage(),
+        root_role: |package_report_render|::ROOT_ROLE_PACKAGE,
+        package_offset: 0u64,
+        package_count: 0u64,
+        edge_offset: 0u64,
+        edge_count: 0u64
+    }
+}
+
+// =========================================================================
+// 1. Workspace lifecycle (linear DynamicBuffer pools, zero leaks)
+// =========================================================================
+
+machine create_wire_buffers(
+) -> WireBuffersCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WireBuffersCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|lockfile_wire|::LockTargetWireRecord>(INITIAL_TARGET_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> WireBuffersCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as lock_targets } ->
+            match |dynamic_buffer|::allocate_zeroed::<|lockfile_wire|::LockOccurrenceWireRecord>(INITIAL_OCCURRENCE_CAPACITY) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+                    WireBuffersCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as lock_occurrences } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|inspect_packages|::TargetIdentityEntry>(INITIAL_TARGET_CAPACITY) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+                            |dynamic_buffer|::release::<|lockfile_wire|::LockOccurrenceWireRecord>(move lock_occurrences);
+                            WireBuffersCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as accepted_targets } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|inspect_packages|::TargetIdentityEntry>(INITIAL_TARGET_CAPACITY) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+                                    |dynamic_buffer|::release::<|lockfile_wire|::LockOccurrenceWireRecord>(move lock_occurrences);
+                                    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move accepted_targets);
+                                    WireBuffersCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as requested_targets } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|source_closure_wire|::WirePackageEntry>(INITIAL_SOURCE_ENTRY_CAPACITY) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+                                            |dynamic_buffer|::release::<|lockfile_wire|::LockOccurrenceWireRecord>(move lock_occurrences);
+                                            |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move accepted_targets);
+                                            |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move requested_targets);
+                                            WireBuffersCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as src_packages } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<|source_closure_wire|::WireAuthoredUse>(INITIAL_SOURCE_ENTRY_CAPACITY) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+                                                    |dynamic_buffer|::release::<|lockfile_wire|::LockOccurrenceWireRecord>(move lock_occurrences);
+                                                    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move accepted_targets);
+                                                    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move requested_targets);
+                                                    |dynamic_buffer|::release::<|source_closure_wire|::WirePackageEntry>(move src_packages);
+                                                    WireBuffersCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as src_authored } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|source_closure_wire|::WireSpan>(INITIAL_SOURCE_ENTRY_CAPACITY) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+                                                            |dynamic_buffer|::release::<|lockfile_wire|::LockOccurrenceWireRecord>(move lock_occurrences);
+                                                            |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move accepted_targets);
+                                                            |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move requested_targets);
+                                                            |dynamic_buffer|::release::<|source_closure_wire|::WirePackageEntry>(move src_packages);
+                                                            |dynamic_buffer|::release::<|source_closure_wire|::WireAuthoredUse>(move src_authored);
+                                                            WireBuffersCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as src_services } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<|source_closure_wire|::WireEdgeEntry>(INITIAL_SOURCE_ENTRY_CAPACITY) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+                                                                    |dynamic_buffer|::release::<|lockfile_wire|::LockOccurrenceWireRecord>(move lock_occurrences);
+                                                                    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move accepted_targets);
+                                                                    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move requested_targets);
+                                                                    |dynamic_buffer|::release::<|source_closure_wire|::WirePackageEntry>(move src_packages);
+                                                                    |dynamic_buffer|::release::<|source_closure_wire|::WireAuthoredUse>(move src_authored);
+                                                                    |dynamic_buffer|::release::<|source_closure_wire|::WireSpan>(move src_services);
+                                                                    WireBuffersCreateOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as src_edges } ->
+                                                                    match |dynamic_buffer|::allocate_zeroed::<|source_closure_wire|::WireCatalogDependency>(INITIAL_TARGET_CAPACITY) {
+                                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                            |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+                                                                            |dynamic_buffer|::release::<|lockfile_wire|::LockOccurrenceWireRecord>(move lock_occurrences);
+                                                                            |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move accepted_targets);
+                                                                            |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move requested_targets);
+                                                                            |dynamic_buffer|::release::<|source_closure_wire|::WirePackageEntry>(move src_packages);
+                                                                            |dynamic_buffer|::release::<|source_closure_wire|::WireAuthoredUse>(move src_authored);
+                                                                            |dynamic_buffer|::release::<|source_closure_wire|::WireSpan>(move src_services);
+                                                                            |dynamic_buffer|::release::<|source_closure_wire|::WireEdgeEntry>(move src_edges);
+                                                                            WireBuffersCreateOutcome::Failed
+                                                                        },
+                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as src_catalogs } ->
+                                                                            match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_SOURCE_POOL_CAPACITY) {
+                                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                                    |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+                                                                                    |dynamic_buffer|::release::<|lockfile_wire|::LockOccurrenceWireRecord>(move lock_occurrences);
+                                                                                    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move accepted_targets);
+                                                                                    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move requested_targets);
+                                                                                    |dynamic_buffer|::release::<|source_closure_wire|::WirePackageEntry>(move src_packages);
+                                                                                    |dynamic_buffer|::release::<|source_closure_wire|::WireAuthoredUse>(move src_authored);
+                                                                                    |dynamic_buffer|::release::<|source_closure_wire|::WireSpan>(move src_services);
+                                                                                    |dynamic_buffer|::release::<|source_closure_wire|::WireEdgeEntry>(move src_edges);
+                                                                                    |dynamic_buffer|::release::<|source_closure_wire|::WireCatalogDependency>(move src_catalogs);
+                                                                                    WireBuffersCreateOutcome::Failed
+                                                                                },
+                                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as src_pool } ->
+                                                                                    WireBuffersCreateOutcome::Ok {
+                                                                                        buffers: LockWireBuffers {
+                                                                                            lock_targets: move lock_targets,
+                                                                                            lock_occurrences: move lock_occurrences,
+                                                                                            accepted_targets: move accepted_targets,
+                                                                                            requested_targets: move requested_targets,
+                                                                                            src_packages: move src_packages,
+                                                                                            src_authored: move src_authored,
+                                                                                            src_services: move src_services,
+                                                                                            src_edges: move src_edges,
+                                                                                            src_catalogs: move src_catalogs,
+                                                                                            src_pool: move src_pool
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_wire_buffers(
+    buffers: LockWireBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let LockWireBuffers {
+        lock_targets,
+        lock_occurrences,
+        accepted_targets,
+        requested_targets,
+        src_packages,
+        src_authored,
+        src_services,
+        src_edges,
+        src_catalogs,
+        src_pool
+    } = move buffers;
+    |dynamic_buffer|::release::<|lockfile_wire|::LockTargetWireRecord>(move lock_targets);
+    |dynamic_buffer|::release::<|lockfile_wire|::LockOccurrenceWireRecord>(move lock_occurrences);
+    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move accepted_targets);
+    |dynamic_buffer|::release::<|inspect_packages|::TargetIdentityEntry>(move requested_targets);
+    |dynamic_buffer|::release::<|source_closure_wire|::WirePackageEntry>(move src_packages);
+    |dynamic_buffer|::release::<|source_closure_wire|::WireAuthoredUse>(move src_authored);
+    |dynamic_buffer|::release::<|source_closure_wire|::WireSpan>(move src_services);
+    |dynamic_buffer|::release::<|source_closure_wire|::WireEdgeEntry>(move src_edges);
+    |dynamic_buffer|::release::<|source_closure_wire|::WireCatalogDependency>(move src_catalogs);
+    |dynamic_buffer|::release::<u8>(move src_pool);
+}
+
+machine create_render_buffers(
+) -> RenderBuffersCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RenderBuffersCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_RENDER_POOL_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> RenderBuffersCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as render_pool } ->
+            match |dynamic_buffer|::allocate_zeroed::<|package_report_render|::GraphPackageNode>(INITIAL_SOURCE_ENTRY_CAPACITY) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move render_pool);
+                    RenderBuffersCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as graph_packages } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|package_report_render|::GraphEdgeRow>(INITIAL_SOURCE_ENTRY_CAPACITY) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move render_pool);
+                            |dynamic_buffer|::release::<|package_report_render|::GraphPackageNode>(move graph_packages);
+                            RenderBuffersCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as graph_edges } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|package_report_render|::AcceptedOccurrenceRow>(INITIAL_OCCURRENCE_CAPACITY) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move render_pool);
+                                    |dynamic_buffer|::release::<|package_report_render|::GraphPackageNode>(move graph_packages);
+                                    |dynamic_buffer|::release::<|package_report_render|::GraphEdgeRow>(move graph_edges);
+                                    RenderBuffersCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as acc_occurrences } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<|package_report_render|::AcceptedHistoricalRow>(INITIAL_ACCEPTANCE_ROW_CAPACITY) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move render_pool);
+                                            |dynamic_buffer|::release::<|package_report_render|::GraphPackageNode>(move graph_packages);
+                                            |dynamic_buffer|::release::<|package_report_render|::GraphEdgeRow>(move graph_edges);
+                                            |dynamic_buffer|::release::<|package_report_render|::AcceptedOccurrenceRow>(move acc_occurrences);
+                                            RenderBuffersCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as hist_rows } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<|acceptance_wire|::CanonicalAcceptanceRow>(INITIAL_ACCEPTANCE_ROW_CAPACITY) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move render_pool);
+                                                    |dynamic_buffer|::release::<|package_report_render|::GraphPackageNode>(move graph_packages);
+                                                    |dynamic_buffer|::release::<|package_report_render|::GraphEdgeRow>(move graph_edges);
+                                                    |dynamic_buffer|::release::<|package_report_render|::AcceptedOccurrenceRow>(move acc_occurrences);
+                                                    |dynamic_buffer|::release::<|package_report_render|::AcceptedHistoricalRow>(move hist_rows);
+                                                    RenderBuffersCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as decoded_acc_rows } ->
+                                                    RenderBuffersCreateOutcome::Ok {
+                                                        buffers: TargetRenderBuffers {
+                                                            render_pool: move render_pool,
+                                                            graph_packages: move graph_packages,
+                                                            graph_edges: move graph_edges,
+                                                            acc_occurrences: move acc_occurrences,
+                                                            hist_rows: move hist_rows,
+                                                            decoded_acc_rows: move decoded_acc_rows
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_render_buffers(
+    buffers: TargetRenderBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let TargetRenderBuffers {
+        render_pool,
+        graph_packages,
+        graph_edges,
+        acc_occurrences,
+        hist_rows,
+        decoded_acc_rows
+    } = move buffers;
+    |dynamic_buffer|::release::<u8>(move render_pool);
+    |dynamic_buffer|::release::<|package_report_render|::GraphPackageNode>(move graph_packages);
+    |dynamic_buffer|::release::<|package_report_render|::GraphEdgeRow>(move graph_edges);
+    |dynamic_buffer|::release::<|package_report_render|::AcceptedOccurrenceRow>(move acc_occurrences);
+    |dynamic_buffer|::release::<|package_report_render|::AcceptedHistoricalRow>(move hist_rows);
+    |dynamic_buffer|::release::<|acceptance_wire|::CanonicalAcceptanceRow>(move decoded_acc_rows);
+}
+
+machine create_workspace(
+) -> WorkspaceCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkspaceCreateOutcome = match create_wire_buffers() {
+        WireBuffersCreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
+        WireBuffersCreateOutcome::Ok { buffers as wire_bufs } ->
+            match create_render_buffers() {
+                RenderBuffersCreateOutcome::Failed -> {
+                    release_wire_buffers(move wire_bufs);
+                    WorkspaceCreateOutcome::Failed
+                },
+                RenderBuffersCreateOutcome::Ok { buffers as render_bufs } ->
+                    WorkspaceCreateOutcome::Ok {
+                        workspace: LockAuditWorkspace { wire_bufs: move wire_bufs, render_bufs: move render_bufs }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_workspace(
+    workspace: LockAuditWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let LockAuditWorkspace { wire_bufs, render_bufs } = move workspace;
+    release_wire_buffers(move wire_bufs);
+    release_render_buffers(move render_bufs);
+}
+
+// =========================================================================
+// 2. Growable byte pool & typed vector helpers
+// =========================================================================
+
+machine copy_bytes_loop(
+    destination: @mutable [u8],
+    start: u64,
+    source: @[u8],
+    index: u64
+)
+    requires start <= destination.length
+    requires source.length <= destination.length - start
+    requires index <= source.length
+    terminates by source.length - index
+    reaches none
+{
+    match index < source.length {
+        true -> {
+            destination[start + index] = source[index];
+            copy_bytes_loop(destination, start, source, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine pool_append_bytes(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    pool_used: @mutable u64,
+    bytes: @[u8],
+    span_out: @mutable |rendering|::TextSpan
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let used: u64 = $pool_used;
+    let outcome: bool8 = match used <= U64_LIMIT - bytes.length {
+        false -> false,
+        true -> {
+            let needed: u64 = used + bytes.length;
+            let current_cap: u64 = |dynamic_buffer|::len::<u8>(pool);
+            let grown_ok: bool8 = match needed <= current_cap {
+                true -> true,
+                false -> |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(pool, doubled_capacity(current_cap, needed))
+            };
+            match grown_ok {
+                false -> false,
+                true -> {
+                    let pool_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(pool);
+                    match used <= pool_slice.length && bytes.length <= pool_slice.length - used {
+                        false -> false,
+                        true -> {
+                            copy_bytes_loop(pool_slice, used, bytes, 0u64);
+                            $pool_used = needed;
+                            $span_out = |rendering|::TextSpan { start: used, len: bytes.length };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_accepted_occurrence(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<|package_report_render|::AcceptedOccurrenceRow>,
+    count: @mutable u64,
+    row: |package_report_render|::AcceptedOccurrenceRow
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = $count;
+    let outcome: bool8 = match index < HALF_U64_LIMIT {
+        false -> false,
+        true -> {
+            let needed: u64 = index + 1u64;
+            let current_cap: u64 = |dynamic_buffer|::len::<|package_report_render|::AcceptedOccurrenceRow>(buffer);
+            let ready: bool8 = match needed <= current_cap {
+                true -> true,
+                false ->
+                    |dynamic_buffer|::ensure_len_zeroed_in_place::<|package_report_render|::AcceptedOccurrenceRow>(
+                        buffer,
+                        doubled_capacity(current_cap, needed)
+                    )
+            };
+            match ready {
+                false -> false,
+                true -> {
+                    let slice: @mutable [|package_report_render|::AcceptedOccurrenceRow] = |dynamic_buffer|::as_mut_slice::<|package_report_render|::AcceptedOccurrenceRow>(buffer);
+                    match index < slice.length {
+                        false -> false,
+                        true -> {
+                            slice[index] = row;
+                            $count = needed;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_historical_row(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<|package_report_render|::AcceptedHistoricalRow>,
+    count: @mutable u64,
+    row: |package_report_render|::AcceptedHistoricalRow
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let index: u64 = $count;
+    let outcome: bool8 = match index < HALF_U64_LIMIT {
+        false -> false,
+        true -> {
+            let needed: u64 = index + 1u64;
+            let current_cap: u64 = |dynamic_buffer|::len::<|package_report_render|::AcceptedHistoricalRow>(buffer);
+            let ready: bool8 = match needed <= current_cap {
+                true -> true,
+                false ->
+                    |dynamic_buffer|::ensure_len_zeroed_in_place::<|package_report_render|::AcceptedHistoricalRow>(
+                        buffer,
+                        doubled_capacity(current_cap, needed)
+                    )
+            };
+            match ready {
+                false -> false,
+                true -> {
+                    let slice: @mutable [|package_report_render|::AcceptedHistoricalRow] = |dynamic_buffer|::as_mut_slice::<|package_report_render|::AcceptedHistoricalRow>(buffer);
+                    match index < slice.length {
+                        false -> false,
+                        true -> {
+                            slice[index] = row;
+                            $count = needed;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// 3. Growable lockfile, source-closure, and acceptance decoders
+// =========================================================================
+
+machine recover_omega_lock_growing(
+    lock_text: @[u8],
+    targets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|lockfile_wire|::LockTargetWireRecord>,
+    occurrences_buf: @mutable |dynamic_buffer|::DynamicBuffer<|lockfile_wire|::LockOccurrenceWireRecord>,
+    remaining_steps: u64
+) -> |lockfile_wire|::LockWireRecoveryResult
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_cap: u64 = |dynamic_buffer|::len::<|lockfile_wire|::LockTargetWireRecord>(targets_buf);
+    let occ_cap: u64 = |dynamic_buffer|::len::<|lockfile_wire|::LockOccurrenceWireRecord>(occurrences_buf);
+    let limits: |lockfile_wire|::LockWireLimits = |lockfile_wire|::LockWireLimits {
+        maximum_bytes: lock_text.length,
+        maximum_targets: target_cap,
+        maximum_occurrences_per_target: occ_cap
+    };
+    let recovered: |lockfile_wire|::LockWireRecoveryResult = |lockfile|::lockfile_recover_omega_lock_v4(
+        lock_text,
+        limits,
+        |dynamic_buffer|::as_mut_slice::<|lockfile_wire|::LockTargetWireRecord>(targets_buf),
+        |dynamic_buffer|::as_mut_slice::<|lockfile_wire|::LockOccurrenceWireRecord>(occurrences_buf)
+    );
+    let outcome: |lockfile_wire|::LockWireRecoveryResult = match recovered.status == |lockfile_wire|::LOCK_WIRE_ERR_COUNT_LIMIT && remaining_steps > 0u64 {
+        false -> recovered,
+        true -> {
+            let next_t: u64 = doubled_capacity(target_cap, INITIAL_TARGET_CAPACITY);
+            let next_o: u64 = doubled_capacity(occ_cap, INITIAL_OCCURRENCE_CAPACITY);
+            let grown: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|lockfile_wire|::LockTargetWireRecord>(targets_buf, next_t) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|lockfile_wire|::LockOccurrenceWireRecord>(
+                occurrences_buf,
+                next_o
+            );
+            match grown {
+                false ->
+                    |lockfile_wire|::LockWireRecoveryResult {
+                        status: |lockfile_wire|::LOCK_WIRE_ERR_COUNT_LIMIT,
+                        target_count: 0u64,
+                        occurrence_count: 0u64
+                    },
+                true -> recover_omega_lock_growing(lock_text, targets_buf, occurrences_buf, remaining_steps - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_source_closure_growing(
+    lock_text: @[u8],
+    target_record: @|lockfile_wire|::LockTargetWireRecord,
+    wire_bufs: @mutable LockWireBuffers,
+    remaining_steps: u64
+) -> |lockfile_wire|::LockSourceCatalogVerifyResult
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pkg_cap: u64 = |dynamic_buffer|::len::<|source_closure_wire|::WirePackageEntry>(@wire_bufs.src_packages);
+    let auth_cap: u64 = |dynamic_buffer|::len::<|source_closure_wire|::WireAuthoredUse>(@wire_bufs.src_authored);
+    let svc_cap: u64 = |dynamic_buffer|::len::<|source_closure_wire|::WireSpan>(@wire_bufs.src_services);
+    let edge_cap: u64 = |dynamic_buffer|::len::<|source_closure_wire|::WireEdgeEntry>(@wire_bufs.src_edges);
+    let cat_cap: u64 = |dynamic_buffer|::len::<|source_closure_wire|::WireCatalogDependency>(@wire_bufs.src_catalogs);
+    let pool_cap: u64 = |dynamic_buffer|::len::<u8>(@wire_bufs.src_pool);
+    let req_cap: u64 = max_u64(auth_cap, edge_cap);
+    let source_limits: |source_closure_wire|::WireLimits = |source_closure_wire|::WireLimits {
+        maximum_record_bytes: target_record.source_length,
+        maximum_packages: pkg_cap,
+        maximum_dependency_requests: req_cap,
+        maximum_identity_bytes: pool_cap,
+        maximum_request_bytes: pool_cap
+    };
+    let res: |lockfile_wire|::LockSourceCatalogVerifyResult = |lockfile|::lockfile_verify_recovered_source_with_catalog(
+        lock_text,
+        target_record,
+        source_limits,
+        |dynamic_buffer|::as_mut_slice::<|source_closure_wire|::WirePackageEntry>(@mutable wire_bufs.src_packages),
+        |dynamic_buffer|::as_mut_slice::<|source_closure_wire|::WireAuthoredUse>(@mutable wire_bufs.src_authored),
+        |dynamic_buffer|::as_mut_slice::<|source_closure_wire|::WireSpan>(@mutable wire_bufs.src_services),
+        |dynamic_buffer|::as_mut_slice::<|source_closure_wire|::WireEdgeEntry>(@mutable wire_bufs.src_edges),
+        |dynamic_buffer|::as_mut_slice::<|source_closure_wire|::WireCatalogDependency>(@mutable wire_bufs.src_catalogs),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable wire_bufs.src_pool)
+    );
+    let needs_grow: bool8 = res.status == |lockfile_wire|::LOCK_WIRE_ERR_CHILD_SOURCE && (res.detail_code == |source_closure_wire|::SCW_ERR_COUNT_LIMIT
+        || res.detail_code == |source_closure_wire|::SCW_ERR_POOL_CAPACITY) && remaining_steps > 0u64;
+    let outcome: |lockfile_wire|::LockSourceCatalogVerifyResult = match needs_grow {
+        false -> res,
+        true -> {
+            let grown: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|source_closure_wire|::WirePackageEntry>(
+                @mutable wire_bufs.src_packages,
+                doubled_capacity(pkg_cap, INITIAL_SOURCE_ENTRY_CAPACITY)
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|source_closure_wire|::WireAuthoredUse>(
+                @mutable wire_bufs.src_authored,
+                doubled_capacity(auth_cap, INITIAL_SOURCE_ENTRY_CAPACITY)
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|source_closure_wire|::WireSpan>(
+                @mutable wire_bufs.src_services,
+                doubled_capacity(svc_cap, INITIAL_SOURCE_ENTRY_CAPACITY)
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|source_closure_wire|::WireEdgeEntry>(
+                @mutable wire_bufs.src_edges,
+                doubled_capacity(edge_cap, INITIAL_SOURCE_ENTRY_CAPACITY)
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|source_closure_wire|::WireCatalogDependency>(
+                @mutable wire_bufs.src_catalogs,
+                doubled_capacity(cat_cap, INITIAL_TARGET_CAPACITY)
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable wire_bufs.src_pool, doubled_capacity(pool_cap, INITIAL_SOURCE_POOL_CAPACITY));
+            match grown {
+                false -> res,
+                true -> decode_source_closure_growing(lock_text, target_record, wire_bufs, remaining_steps - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_acceptance_growing(
+    acceptance_text: @[u8],
+    rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<|acceptance_wire|::CanonicalAcceptanceRow>,
+    remaining_steps: u64
+) -> |acceptance_wire|::AcceptanceWireRecoveryResult
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let row_cap: u64 = |dynamic_buffer|::len::<|acceptance_wire|::CanonicalAcceptanceRow>(rows_buf);
+    let max_owned: u64 = |acceptance_wire|::MAXIMUM_ACCEPTANCE_TEXT_BYTES;
+    let res: |acceptance_wire|::AcceptanceWireRecoveryResult = |acceptance_wire|::recover_acceptance_section(
+        acceptance_text,
+        row_cap,
+        max_owned,
+        |dynamic_buffer|::as_mut_slice::<|acceptance_wire|::CanonicalAcceptanceRow>(rows_buf)
+    );
+    let needs_grow: bool8 = res.status == |lock_acceptance_and_budget|::ERR_COUNT_LIMIT_EXCEEDED && remaining_steps > 0u64;
+    let outcome: |acceptance_wire|::AcceptanceWireRecoveryResult = match needs_grow {
+        false -> res,
+        true -> {
+            let grown: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|acceptance_wire|::CanonicalAcceptanceRow>(
+                rows_buf,
+                doubled_capacity(row_cap, INITIAL_ACCEPTANCE_ROW_CAPACITY)
+            );
+            match grown {
+                false -> res,
+                true -> decode_acceptance_growing(acceptance_text, rows_buf, remaining_steps - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// 4. Exhaustive wire -> report-view mappers (100% fail-closed)
+// =========================================================================
+
+machine shift_wire_span(
+    base: u64,
+    source_pool_len: u64,
+    span: |source_closure_wire|::WireSpan,
+    out: @mutable |rendering|::TextSpan
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match span.offset <= source_pool_len && span.length <= source_pool_len - span.offset && base <= U64_LIMIT - span.offset {
+        false -> false,
+        true -> {
+            $out = |rendering|::TextSpan { start: base + span.offset, len: span.length };
+            true
+        }
+    };
+    outcome
+}
+
+machine map_wire_root_role(
+    role: u64,
+    role_out: @mutable u8
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match {
+        role == |source_closure_wire|::ROLE_PACKAGE -> {
+            $role_out = |package_report_render|::ROOT_ROLE_PACKAGE;
+            true
+        },
+        role == |source_closure_wire|::ROLE_APPLICATION -> {
+            $role_out = |package_report_render|::ROOT_ROLE_APPLICATION;
+            true
+        },
+        role == |source_closure_wire|::ROLE_SHARED_LIBRARY -> {
+            $role_out = |package_report_render|::ROOT_ROLE_SHARED_LIBRARY;
+            true
+        },
+        role == |source_closure_wire|::ROLE_WORKSPACE -> {
+            $role_out = |package_report_render|::ROOT_ROLE_WORKSPACE;
+            true
+        },
+        _ -> false
+    };
+    outcome
+}
+
+machine map_wire_purpose(
+    purpose: u64,
+    purpose_out: @mutable u8
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match {
+        purpose == |source_closure_wire|::PURPOSE_PRODUCT -> {
+            $purpose_out = |rendering|::PURPOSE_PRODUCT;
+            true
+        },
+        purpose == |source_closure_wire|::PURPOSE_BUILD -> {
+            $purpose_out = |rendering|::PURPOSE_BUILD;
+            true
+        },
+        _ -> false
+    };
+    outcome
+}
+
+machine map_wire_lineage(
+    base: u64,
+    source_pool_len: u64,
+    lineage: @|source_closure_wire|::WireLineage
+) -> LineageMapOutcome
+    reaches none
+{
+    mutable span_a: |rendering|::TextSpan = empty_span();
+    mutable span_b: |rendering|::TextSpan = empty_span();
+    mutable span_c: |rendering|::TextSpan = empty_span();
+    let outcome: LineageMapOutcome = match {
+        lineage.kind == |source_closure_wire|::LINEAGE_GITHUB ->
+            match shift_wire_span(base, source_pool_len, lineage.field_a, @mutable span_a) && shift_wire_span(
+                    base,
+                    source_pool_len,
+                    lineage.field_b,
+                    @mutable span_b
+                ) {
+                false -> LineageMapOutcome { ok: false, view: empty_lineage() },
+                true ->
+                    LineageMapOutcome {
+                        ok: true,
+                        view: |rendering|::SourceLineageView {
+                            kind: |rendering|::LINEAGE_GITHUB,
+                            git_transport: |rendering|::GIT_TRANSPORT_HTTPS,
+                            has_a: true,
+                            a: span_a,
+                            b: span_b,
+                            has_port: false,
+                            port: 0u16,
+                            c: empty_span(),
+                            digest: zero_value::<[u8; 32]>()
+                        }
+                    }
+            },
+        lineage.kind == |source_closure_wire|::LINEAGE_GITLAB ->
+            match shift_wire_span(base, source_pool_len, lineage.field_a, @mutable span_a) {
+                false -> LineageMapOutcome { ok: false, view: empty_lineage() },
+                true ->
+                    LineageMapOutcome {
+                        ok: true,
+                        view: |rendering|::SourceLineageView {
+                            kind: |rendering|::LINEAGE_GITLAB,
+                            git_transport: |rendering|::GIT_TRANSPORT_HTTPS,
+                            has_a: true,
+                            a: span_a,
+                            b: empty_span(),
+                            has_port: false,
+                            port: 0u16,
+                            c: empty_span(),
+                            digest: zero_value::<[u8; 32]>()
+                        }
+                    }
+            },
+        lineage.kind == |source_closure_wire|::LINEAGE_GIT_HTTPS || lineage.kind == |source_closure_wire|::LINEAGE_GIT_SSH || lineage.kind == |source_closure_wire|::LINEAGE_GIT_SCP -> {
+            let transport: u8 = match {
+                lineage.kind == |source_closure_wire|::LINEAGE_GIT_HTTPS -> |rendering|::GIT_TRANSPORT_HTTPS,
+                lineage.kind == |source_closure_wire|::LINEAGE_GIT_SSH -> |rendering|::GIT_TRANSPORT_SSH,
+                _ -> |rendering|::GIT_TRANSPORT_SCP
+            };
+            let spans_ok: bool8 = shift_wire_span(base, source_pool_len, lineage.field_a, @mutable span_a) && shift_wire_span(
+                base,
+                source_pool_len,
+                lineage.field_b,
+                @mutable span_b
+            ) && shift_wire_span(base, source_pool_len, lineage.field_c, @mutable span_c);
+            match spans_ok {
+                false -> LineageMapOutcome { ok: false, view: empty_lineage() },
+                true ->
+                    LineageMapOutcome {
+                        ok: true,
+                        view: |rendering|::SourceLineageView {
+                            kind: |rendering|::LINEAGE_GIT,
+                            git_transport: transport,
+                            has_a: span_a.len > 0u64,
+                            a: span_a,
+                            b: span_b,
+                            has_port: lineage.has_port,
+                            port: lineage.port,
+                            c: span_c,
+                            digest: zero_value::<[u8; 32]>()
+                        }
+                    }
+            }
+        },
+        lineage.kind == |source_closure_wire|::LINEAGE_BUNDLED ->
+            match shift_wire_span(base, source_pool_len, lineage.field_a, @mutable span_a) {
+                false -> LineageMapOutcome { ok: false, view: empty_lineage() },
+                true ->
+                    LineageMapOutcome {
+                        ok: true,
+                        view: |rendering|::SourceLineageView {
+                            kind: |rendering|::LINEAGE_BUNDLED,
+                            git_transport: |rendering|::GIT_TRANSPORT_HTTPS,
+                            has_a: true,
+                            a: span_a,
+                            b: empty_span(),
+                            has_port: false,
+                            port: 0u16,
+                            c: empty_span(),
+                            digest: lineage.digest
+                        }
+                    }
+            },
+        lineage.kind == |source_closure_wire|::LINEAGE_WORKSPACE ->
+            match shift_wire_span(base, source_pool_len, lineage.field_a, @mutable span_a) {
+                false -> LineageMapOutcome { ok: false, view: empty_lineage() },
+                true ->
+                    LineageMapOutcome {
+                        ok: true,
+                        view: |rendering|::SourceLineageView {
+                            kind: |rendering|::LINEAGE_WORKSPACE,
+                            git_transport: |rendering|::GIT_TRANSPORT_HTTPS,
+                            has_a: true,
+                            a: span_a,
+                            b: empty_span(),
+                            has_port: false,
+                            port: 0u16,
+                            c: empty_span(),
+                            digest: lineage.digest
+                        }
+                    }
+            },
+        lineage.kind == |source_closure_wire|::LINEAGE_EXTERNAL_LOCAL ->
+            match shift_wire_span(base, source_pool_len, lineage.field_a, @mutable span_a) {
+                false -> LineageMapOutcome { ok: false, view: empty_lineage() },
+                true ->
+                    LineageMapOutcome {
+                        ok: true,
+                        view: |rendering|::SourceLineageView {
+                            kind: |rendering|::LINEAGE_EXTERNAL_LOCAL,
+                            git_transport: |rendering|::GIT_TRANSPORT_HTTPS,
+                            has_a: true,
+                            a: span_a,
+                            b: empty_span(),
+                            has_port: false,
+                            port: 0u16,
+                            c: empty_span(),
+                            digest: lineage.digest
+                        }
+                    }
+            },
+        _ -> LineageMapOutcome { ok: false, view: empty_lineage() }
+    };
+    outcome
+}
+
+machine decode_hex_bytes_step(
+    hex: @[u8],
+    byte_count: u64,
+    slot: u64,
+    out: @mutable [u8; 32]
+) -> bool8
+    requires byte_count <= 32u64
+    requires slot <= byte_count
+    requires byte_count * 2u64 == hex.length
+    terminates by byte_count - slot
+    reaches none
+{
+    let outcome: bool8 = match slot < byte_count {
+        false -> true,
+        true -> {
+            let hi_pos: u64 = slot * 2u64;
+            let lo_pos: u64 = hi_pos + 1u64;
+            match hi_pos < hex.length && lo_pos < hex.length {
+                false -> false,
+                true -> {
+                    let hi: u8 = |hex_and_canonical|::decode_lower_hex_nibble(hex[hi_pos]);
+                    let lo: u8 = |hex_and_canonical|::decode_lower_hex_nibble(hex[lo_pos]);
+                    match hi > 15u8 || lo > 15u8 {
+                        true -> false,
+                        false -> {
+                            out[slot] = (hi * 16u8) | lo;
+                            decode_hex_bytes_step(hex, byte_count, slot + 1u64, out)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_git_oid_hex(
+    source_pool: @[u8],
+    span: |source_closure_wire|::WireSpan
+) -> HexDecodeOutcome
+    reaches none
+{
+    let outcome: HexDecodeOutcome = match span.offset <= source_pool.length && span.length <= source_pool.length - span.offset && (span.length == 40u64
+            || span.length == 64u64) {
+        false -> HexDecodeOutcome { ok: false, byte_len: 0u64, bytes: zero_value::<[u8; 32]>() },
+        true -> {
+            let byte_count: u64 = span.length / 2u64;
+            mutable out: [u8; 32] = zero_value::<[u8; 32]>();
+            let ok: bool8 = decode_hex_bytes_step(@source_pool[span.offset..span.offset + span.length], byte_count, 0u64, @mutable out);
+            HexDecodeOutcome { ok: ok, byte_len: byte_count, bytes: out }
+        }
+    };
+    outcome
+}
+
+machine map_wire_resolution(
+    source_pool: @[u8],
+    resolution: @|source_closure_wire|::WireResolution
+) -> ResolutionMapOutcome
+    reaches none
+{
+    let outcome: ResolutionMapOutcome = match {
+        resolution.kind == |source_closure_wire|::RES_GIT -> {
+            let commit_dec: HexDecodeOutcome = decode_git_oid_hex(source_pool, resolution.commit_hex);
+            let tree_dec: HexDecodeOutcome = decode_git_oid_hex(source_pool, resolution.tree_hex);
+            match commit_dec.ok && tree_dec.ok {
+                false -> ResolutionMapOutcome { ok: false, view: empty_resolution() },
+                true ->
+                    ResolutionMapOutcome {
+                        ok: true,
+                        view: |rendering|::ResolutionView {
+                            kind: |rendering|::RES_GIT,
+                            commit_len: commit_dec.byte_len,
+                            commit: commit_dec.bytes,
+                            tree_len: tree_dec.byte_len,
+                            tree: tree_dec.bytes,
+                            content: resolution.content
+                        }
+                    }
+            }
+        },
+        resolution.kind == |source_closure_wire|::RES_BUNDLED ->
+            ResolutionMapOutcome {
+                ok: true,
+                view: |rendering|::ResolutionView {
+                    kind: |rendering|::RES_BUNDLED,
+                    commit_len: 0u64,
+                    commit: zero_value::<[u8; 32]>(),
+                    tree_len: 0u64,
+                    tree: zero_value::<[u8; 32]>(),
+                    content: resolution.content
+                }
+            },
+        resolution.kind == |source_closure_wire|::RES_WORKSPACE ->
+            ResolutionMapOutcome {
+                ok: true,
+                view: |rendering|::ResolutionView {
+                    kind: |rendering|::RES_WORKSPACE,
+                    commit_len: 0u64,
+                    commit: zero_value::<[u8; 32]>(),
+                    tree_len: 0u64,
+                    tree: zero_value::<[u8; 32]>(),
+                    content: resolution.content
+                }
+            },
+        resolution.kind == |source_closure_wire|::RES_EXTERNAL_LOCAL ->
+            ResolutionMapOutcome {
+                ok: true,
+                view: |rendering|::ResolutionView {
+                    kind: |rendering|::RES_EXTERNAL_LOCAL,
+                    commit_len: 0u64,
+                    commit: zero_value::<[u8; 32]>(),
+                    tree_len: 0u64,
+                    tree: zero_value::<[u8; 32]>(),
+                    content: resolution.content
+                }
+            },
+        _ -> ResolutionMapOutcome { ok: false, view: empty_resolution() }
+    };
+    outcome
+}
+
+machine append_edge_request_debug(
+    source_pool: @[u8],
+    request: @|source_closure_wire|::WireDepRequest,
+    render_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    pool_used: @mutable u64,
+    span_out: @mutable |rendering|::TextSpan
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = $pool_used;
+    mutable dummy: |rendering|::TextSpan = empty_span();
+    let label_ok: bool8 = match {
+        request.kind == |source_closure_wire|::DEP_REQ_BUNDLED -> pool_append_bytes(render_pool, pool_used, "bundled ", @mutable dummy),
+        request.kind == |source_closure_wire|::DEP_REQ_PATH -> pool_append_bytes(render_pool, pool_used, "path ", @mutable dummy),
+        request.kind == |source_closure_wire|::DEP_REQ_GIT -> pool_append_bytes(render_pool, pool_used, "git ", @mutable dummy),
+        _ -> false
+    };
+    let outcome: bool8 = match label_ok && request.field_a.offset <= source_pool.length && request.field_a.length <= source_pool.length - request.field_a.offset {
+        false -> false,
+        true ->
+            match pool_append_bytes(
+                    render_pool,
+                    pool_used,
+                    @source_pool[request.field_a.offset..request.field_a.offset + request.field_a.length],
+                    @mutable dummy
+                ) {
+                false -> false,
+                true -> {
+                    let end: u64 = $pool_used;
+                    match end >= start {
+                        false -> false,
+                        true -> {
+                            $span_out = |rendering|::TextSpan { start: start, len: end - start };
+                            true
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// =========================================================================
+// 5. Target selection & missing-target validation
+// =========================================================================
+
+machine lock_contains_target_loop(
+    targets: @[|lockfile_wire|::LockTargetWireRecord],
+    target_count: u64,
+    target_id: u64,
+    index: u64
+) -> bool8
+    requires target_count <= targets.length
+    requires index <= target_count
+    terminates by target_count - index
+    reaches none
+{
+    let outcome: bool8 = match index < target_count {
+        false -> false,
+        true ->
+            match targets[index].target_id == target_id {
+                true -> true,
+                false -> lock_contains_target_loop(targets, target_count, target_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_lock_target_index_loop(
+    targets: @[|lockfile_wire|::LockTargetWireRecord],
+    target_count: u64,
+    target_id: u64,
+    index: u64
+) -> u64
+    requires target_count <= targets.length
+    requires index <= target_count
+    ensures result <= target_count
+    terminates by target_count - index
+    reaches none
+{
+    let outcome: u64 = match index < target_count {
+        false -> target_count,
+        true ->
+            match targets[index].target_id == target_id {
+                true -> index,
+                false -> find_lock_target_index_loop(targets, target_count, target_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_lowest_missing_target_loop(
+    targets: @[|lockfile_wire|::LockTargetWireRecord],
+    target_count: u64,
+    requested: @[u64],
+    index: u64,
+    lowest_missing: u64
+) -> u64
+    requires target_count <= targets.length
+    requires index <= requested.length
+    terminates by requested.length - index
+    reaches none
+{
+    let outcome: u64 = match index < requested.length {
+        false -> lowest_missing,
+        true -> {
+            let candidate: u64 = requested[index];
+            let valid_and_present: bool8 = candidate != |lockfile_wire|::TARGET_NONE && candidate <= |lockfile_wire|::LAST_TARGET_ID && lock_contains_target_loop(
+                targets,
+                target_count,
+                candidate,
+                0u64
+            );
+            let next_lowest: u64 = match !valid_and_present && (lowest_missing == 0u64 || candidate < lowest_missing) {
+                true -> candidate,
+                false -> lowest_missing
+            };
+            find_lowest_missing_target_loop(targets, target_count, requested, index + 1u64, next_lowest)
+        }
+    };
+    outcome
+}
+
+machine populate_accepted_target_entries(
+    lock_targets: @[|lockfile_wire|::LockTargetWireRecord],
+    target_count: u64,
+    accepted_out: @mutable [|inspect_packages|::TargetIdentityEntry],
+    render_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    pool_used: @mutable u64,
+    index: u64
+) -> bool8
+    requires target_count <= lock_targets.length
+    requires target_count <= accepted_out.length
+    requires index <= target_count
+    terminates by target_count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < target_count {
+        false -> true,
+        true -> {
+            let target_id: u64 = lock_targets[index].target_id;
+            let identity_bytes: @[u8] = |lockfile_wire|::target_profile_identity_bytes(target_id);
+            mutable span: |rendering|::TextSpan = empty_span();
+            match identity_bytes.length > 0u64 && target_id <= |lockfile_wire|::LAST_TARGET_ID && pool_append_bytes(
+                    render_pool,
+                    pool_used,
+                    identity_bytes,
+                    @mutable span
+                ) {
+                false -> false,
+                true -> {
+                    accepted_out[index] = |inspect_packages|::TargetIdentityEntry { target_id: target_id as u32, identity_span: span };
+                    populate_accepted_target_entries(lock_targets, target_count, accepted_out, render_pool, pool_used, index + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_accepted_entry_by_id(
+    accepted: @[|inspect_packages|::TargetIdentityEntry],
+    accepted_count: u64,
+    target_id: u32,
+    index: u64
+) -> u64
+    requires accepted_count <= accepted.length
+    requires index <= accepted_count
+    ensures result <= accepted_count
+    terminates by accepted_count - index
+    reaches none
+{
+    let outcome: u64 = match index < accepted_count {
+        false -> accepted_count,
+        true ->
+            match accepted[index].target_id == target_id {
+                true -> index,
+                false -> find_accepted_entry_by_id(accepted, accepted_count, target_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine populate_requested_target_entries(
+    requested_ids: @[u64],
+    accepted: @[|inspect_packages|::TargetIdentityEntry],
+    accepted_count: u64,
+    requested_out: @mutable [|inspect_packages|::TargetIdentityEntry],
+    index: u64
+) -> bool8
+    requires accepted_count <= accepted.length
+    requires requested_ids.length <= requested_out.length
+    requires index <= requested_ids.length
+    terminates by requested_ids.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < requested_ids.length {
+        false -> true,
+        true -> {
+            let tid: u64 = requested_ids[index];
+            match tid == |lockfile_wire|::TARGET_NONE || tid > |lockfile_wire|::LAST_TARGET_ID {
+                true -> false,
+                false -> {
+                    let pos: u64 = find_accepted_entry_by_id(accepted, accepted_count, tid as u32, 0u64);
+                    match pos < accepted_count {
+                        false -> false,
+                        true -> {
+                            requested_out[index] = accepted[pos];
+                            populate_requested_target_entries(requested_ids, accepted, accepted_count, requested_out, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// 6. Per-target graph + acceptance decoding & rendering
+// =========================================================================
+
+machine append_acceptance_rows_loop(
+    acceptance_text: @[u8],
+    decoded_rows: @[|acceptance_wire|::CanonicalAcceptanceRow],
+    row_count: u64,
+    render_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    pool_used: @mutable u64,
+    hist_rows_buf: @mutable |dynamic_buffer|::DynamicBuffer<|package_report_render|::AcceptedHistoricalRow>,
+    hist_count: @mutable u64,
+    index: u64
+) -> bool8
+    requires row_count <= decoded_rows.length
+    requires index <= row_count
+    terminates by row_count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < row_count {
+        false -> true,
+        true -> {
+            let row: |acceptance_wire|::CanonicalAcceptanceRow = decoded_rows[index];
+            let kind_bytes: @[u8] = |acceptance_wire|::row_kind_name(row.kind);
+            let meaning_ok: bool8 = row.meaning_offset <= acceptance_text.length && row.meaning_length <= acceptance_text.length - row.meaning_offset;
+            mutable kind_span: |rendering|::TextSpan = empty_span();
+            mutable meaning_span: |rendering|::TextSpan = empty_span();
+            match kind_bytes.length > 0u64 && meaning_ok && pool_append_bytes(render_pool, pool_used, kind_bytes, @mutable kind_span) && pool_append_bytes(
+                    render_pool,
+                    pool_used,
+                    @acceptance_text[row.meaning_offset..row.meaning_offset + row.meaning_length],
+                    @mutable meaning_span
+                ) && push_historical_row(
+                    hist_rows_buf,
+                    hist_count,
+                    |package_report_render|::AcceptedHistoricalRow { kind_name: kind_span, canonical_text: meaning_span }
+                ) {
+                false -> false,
+                true -> append_acceptance_rows_loop(acceptance_text, decoded_rows, row_count, render_pool, pool_used, hist_rows_buf, hist_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_target_occurrences_coverage_loop(
+    source_header: @|source_closure_wire|::WireSubjectHeader,
+    occurrences: @[|lockfile_wire|::LockOccurrenceWireRecord],
+    occ_offset: u64,
+    occ_count: u64,
+    index: u64
+) -> bool8
+    requires occ_offset <= occurrences.length
+    requires occ_count <= occurrences.length - occ_offset
+    requires index <= occ_count
+    terminates by occ_count - index
+    reaches none
+{
+    let outcome: bool8 = match index < occ_count {
+        false -> true,
+        true -> {
+            let occ: |lockfile_wire|::LockOccurrenceWireRecord = occurrences[occ_offset + index];
+            match |lockfile_wire|::verify_occurrence_package_coverage(source_header, @occ) == |lockfile_wire|::LOCK_WIRE_OK {
+                false -> false,
+                true -> verify_target_occurrences_coverage_loop(source_header, occurrences, occ_offset, occ_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_package_occurrences_loop(
+    lock_text: @[u8],
+    occurrences: @[|lockfile_wire|::LockOccurrenceWireRecord],
+    occ_offset: u64,
+    occ_count: u64,
+    package_index: u64,
+    render_bufs: @mutable TargetRenderBuffers,
+    pool_used: @mutable u64,
+    acc_occ_count: @mutable u64,
+    hist_count: @mutable u64,
+    occ_index: u64,
+    error_detail_out: @mutable u64
+) -> u8
+    requires occ_offset <= occurrences.length
+    requires occ_count <= occurrences.length - occ_offset
+    requires occ_index <= occ_count
+    terminates by occ_count - occ_index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match occ_index < occ_count {
+        false -> LOCK_AUDIT_OK,
+        true -> {
+            let occ: |lockfile_wire|::LockOccurrenceWireRecord = occurrences[occ_offset + occ_index];
+            match occ.package_index != package_index {
+                true ->
+                    collect_package_occurrences_loop(
+                        lock_text,
+                        occurrences,
+                        occ_offset,
+                        occ_count,
+                        package_index,
+                        render_bufs,
+                        pool_used,
+                        acc_occ_count,
+                        hist_count,
+                        occ_index + 1u64,
+                        error_detail_out
+                    ),
+                false -> {
+                    mutable purpose_byte: u8 = |rendering|::PURPOSE_PRODUCT;
+                    let target_bytes: @[u8] = |lockfile_wire|::target_profile_identity_bytes(occ.checked_target_id);
+                    let has_exec: bool8 = occ.execution_target_id != |lockfile_wire|::TARGET_NONE;
+                    let exec_bytes: @[u8] = match has_exec {
+                        true -> |lockfile_wire|::target_profile_identity_bytes(occ.execution_target_id),
+                        false -> ""
+                    };
+                    match !map_wire_purpose(occ.purpose, @mutable purpose_byte) || target_bytes.length == 0u64 || (has_exec && exec_bytes.length == 0u64) {
+                        true -> {
+                            $error_detail_out = occ_index;
+                            LOCK_AUDIT_ERR_INVALID_ACCEPTANCE_SECTION
+                        },
+                        false ->
+                            match occ.acceptance_offset <= lock_text.length && occ.acceptance_length <= lock_text.length - occ.acceptance_offset {
+                                false -> {
+                                    $error_detail_out = occ_index;
+                                    LOCK_AUDIT_ERR_INVALID_ACCEPTANCE_SECTION
+                                },
+                                true -> {
+                                    let acc_text: @[u8] = @lock_text[occ.acceptance_offset..occ.acceptance_offset + occ.acceptance_length];
+                                    let dec: |acceptance_wire|::AcceptanceWireRecoveryResult = decode_acceptance_growing(
+                                        acc_text,
+                                        @mutable render_bufs.decoded_acc_rows,
+                                        GROW_STEPS
+                                    );
+                                    match dec.status != |lock_acceptance_and_budget|::TEXT_OK {
+                                        true -> {
+                                            $error_detail_out = dec.status;
+                                            LOCK_AUDIT_ERR_INVALID_ACCEPTANCE_SECTION
+                                        },
+                                        false -> {
+                                            mutable target_span: |rendering|::TextSpan = empty_span();
+                                            mutable exec_span: |rendering|::TextSpan = empty_span();
+                                            let row_start: u64 = $hist_count;
+                                            let spans_ok: bool8 = pool_append_bytes(
+                                                @mutable render_bufs.render_pool,
+                                                pool_used,
+                                                target_bytes,
+                                                @mutable target_span
+                                            ) && match has_exec {
+                                                true -> pool_append_bytes(@mutable render_bufs.render_pool, pool_used, exec_bytes, @mutable exec_span),
+                                                false -> true
+                                            };
+                                            match !spans_ok {
+                                                true -> LOCK_AUDIT_ERR_ALLOCATION,
+                                                false -> {
+                                                    let decoded_slice: @[|acceptance_wire|::CanonicalAcceptanceRow] = |dynamic_buffer|::as_slice::<|acceptance_wire|::CanonicalAcceptanceRow>(@render_bufs.decoded_acc_rows);
+                                                    let rows_ok: bool8 = match dec.row_count <= decoded_slice.length {
+                                                        false -> false,
+                                                        true ->
+                                                            append_acceptance_rows_loop(
+                                                                acc_text,
+                                                                decoded_slice,
+                                                                dec.row_count,
+                                                                @mutable render_bufs.render_pool,
+                                                                pool_used,
+                                                                @mutable render_bufs.hist_rows,
+                                                                hist_count,
+                                                                0u64
+                                                            )
+                                                    };
+                                                    let pushed_ok: bool8 = match rows_ok {
+                                                        false -> false,
+                                                        true ->
+                                                            push_accepted_occurrence(
+                                                                @mutable render_bufs.acc_occurrences,
+                                                                acc_occ_count,
+                                                                |package_report_render|::AcceptedOccurrenceRow {
+                                                                    purpose: purpose_byte,
+                                                                    target: target_span,
+                                                                    has_execution: has_exec,
+                                                                    execution: exec_span,
+                                                                    row_offset: row_start,
+                                                                    row_count: dec.row_count
+                                                                }
+                                                            )
+                                                    };
+                                                    match !pushed_ok {
+                                                        true -> LOCK_AUDIT_ERR_ALLOCATION,
+                                                        false ->
+                                                            collect_package_occurrences_loop(
+                                                                lock_text,
+                                                                occurrences,
+                                                                occ_offset,
+                                                                occ_count,
+                                                                package_index,
+                                                                render_bufs,
+                                                                pool_used,
+                                                                acc_occ_count,
+                                                                hist_count,
+                                                                occ_index + 1u64,
+                                                                error_detail_out
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine build_graph_packages_loop(
+    lock_text: @[u8],
+    source_pool: @[u8],
+    source_base: u64,
+    src_packages: @[|source_closure_wire|::WirePackageEntry],
+    package_count: u64,
+    occurrences: @[|lockfile_wire|::LockOccurrenceWireRecord],
+    occ_offset: u64,
+    occ_count: u64,
+    render_bufs: @mutable TargetRenderBuffers,
+    pool_used: @mutable u64,
+    acc_occ_count: @mutable u64,
+    hist_count: @mutable u64,
+    pkg_index: u64,
+    error_detail_out: @mutable u64
+) -> u8
+    requires package_count <= src_packages.length
+    requires occ_offset <= occurrences.length
+    requires occ_count <= occurrences.length - occ_offset
+    requires pkg_index <= package_count
+    terminates by package_count - pkg_index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match pkg_index < package_count {
+        false -> LOCK_AUDIT_OK,
+        true -> {
+            let entry: |source_closure_wire|::WirePackageEntry = src_packages[pkg_index];
+            mutable name_span: |rendering|::TextSpan = empty_span();
+            mutable key_digest: [u8; 32] = zero_value::<[u8; 32]>();
+            let name_ok: bool8 = shift_wire_span(source_base, source_pool.length, entry.source.key.name, @mutable name_span);
+            let digest_ok: bool8 = |lockfile|::lockfile_derive_package_key_identity(source_pool, @entry.source.key, @mutable key_digest);
+            let lin_res: LineageMapOutcome = map_wire_lineage(source_base, source_pool.length, @entry.source.key.lineage);
+            let res_res: ResolutionMapOutcome = map_wire_resolution(source_pool, @entry.source.resolution);
+            match {
+                !name_ok || !digest_ok || !lin_res.ok -> {
+                    $error_detail_out = pkg_index;
+                    LOCK_AUDIT_ERR_INVALID_PACKAGE_KEY
+                },
+                !res_res.ok -> {
+                    $error_detail_out = pkg_index;
+                    LOCK_AUDIT_ERR_INVALID_RESOLUTION
+                },
+                _ -> {
+                    let pkg_occ_start: u64 = $acc_occ_count;
+                    let occ_status: u8 = collect_package_occurrences_loop(
+                        lock_text,
+                        occurrences,
+                        occ_offset,
+                        occ_count,
+                        pkg_index,
+                        render_bufs,
+                        pool_used,
+                        acc_occ_count,
+                        hist_count,
+                        0u64,
+                        error_detail_out
+                    );
+                    match occ_status != LOCK_AUDIT_OK {
+                        true -> occ_status,
+                        false -> {
+                            let pkg_occ_end: u64 = $acc_occ_count;
+                            let pkg_occ_len: u64 = match pkg_occ_end >= pkg_occ_start {
+                                true -> pkg_occ_end - pkg_occ_start,
+                                false -> 0u64
+                            };
+                            let pkgs_slice: @mutable [|package_report_render|::GraphPackageNode] = |dynamic_buffer|::as_mut_slice::<|package_report_render|::GraphPackageNode>(@mutable render_bufs.graph_packages);
+                            match pkg_index < pkgs_slice.length {
+                                false -> LOCK_AUDIT_ERR_ALLOCATION,
+                                true -> {
+                                    pkgs_slice[pkg_index] = |package_report_render|::GraphPackageNode {
+                                        name: name_span,
+                                        key_digest: key_digest,
+                                        lineage: lin_res.view,
+                                        resolution: res_res.view,
+                                        has_dependency_path: false,
+                                        path_root_digest: zero_value::<[u8; 32]>(),
+                                        path_step_offset: 0u64,
+                                        path_step_count: 0u64,
+                                        unchanged: false,
+                                        source_changed: false,
+                                        audit_recommended: false,
+                                        occurrence_offset: pkg_occ_start,
+                                        occurrence_count: pkg_occ_len
+                                    };
+                                    build_graph_packages_loop(
+                                        lock_text,
+                                        source_pool,
+                                        source_base,
+                                        src_packages,
+                                        package_count,
+                                        occurrences,
+                                        occ_offset,
+                                        occ_count,
+                                        render_bufs,
+                                        pool_used,
+                                        acc_occ_count,
+                                        hist_count,
+                                        pkg_index + 1u64,
+                                        error_detail_out
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine build_graph_edges_loop(
+    source_pool: @[u8],
+    source_base: u64,
+    src_edges: @[|source_closure_wire|::WireEdgeEntry],
+    edge_count: u64,
+    render_bufs: @mutable TargetRenderBuffers,
+    pool_used: @mutable u64,
+    edge_index: u64,
+    error_detail_out: @mutable u64
+) -> u8
+    requires edge_count <= src_edges.length
+    requires edge_index <= edge_count
+    terminates by edge_count - edge_index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match edge_index < edge_count {
+        false -> LOCK_AUDIT_OK,
+        true -> {
+            let edge: |source_closure_wire|::WireEdgeEntry = src_edges[edge_index];
+            mutable req_name: |rendering|::TextSpan = empty_span();
+            mutable alias_span: |rendering|::TextSpan = empty_span();
+            mutable sel_name: |rendering|::TextSpan = empty_span();
+            mutable req_digest: [u8; 32] = zero_value::<[u8; 32]>();
+            mutable sel_digest: [u8; 32] = zero_value::<[u8; 32]>();
+            mutable purpose_byte: u8 = |rendering|::PURPOSE_PRODUCT;
+            mutable req_debug: |rendering|::TextSpan = empty_span();
+            let spans_ok: bool8 = shift_wire_span(source_base, source_pool.length, edge.requester.name, @mutable req_name) && shift_wire_span(
+                source_base,
+                source_pool.length,
+                edge.resolved_alias,
+                @mutable alias_span
+            ) && shift_wire_span(source_base, source_pool.length, edge.selected.key.name, @mutable sel_name);
+            let digests_ok: bool8 = |lockfile|::lockfile_derive_package_key_identity(source_pool, @edge.requester, @mutable req_digest) && |lockfile|::lockfile_derive_package_key_identity(
+                source_pool,
+                @edge.selected.key,
+                @mutable sel_digest
+            );
+            let purpose_ok: bool8 = map_wire_purpose(edge.purpose, @mutable purpose_byte);
+            let debug_ok: bool8 = append_edge_request_debug(source_pool, @edge.request, @mutable render_bufs.render_pool, pool_used, @mutable req_debug);
+            match !spans_ok || !digests_ok || !purpose_ok || !debug_ok {
+                true -> {
+                    $error_detail_out = edge_index;
+                    LOCK_AUDIT_ERR_INVALID_PACKAGE_KEY
+                },
+                false -> {
+                    let edges_slice: @mutable [|package_report_render|::GraphEdgeRow] = |dynamic_buffer|::as_mut_slice::<|package_report_render|::GraphEdgeRow>(@mutable render_bufs.graph_edges);
+                    match edge_index < edges_slice.length {
+                        false -> LOCK_AUDIT_ERR_ALLOCATION,
+                        true -> {
+                            edges_slice[edge_index] = |package_report_render|::GraphEdgeRow {
+                                requester_name: req_name,
+                                requester_digest: req_digest,
+                                alias: alias_span,
+                                purpose: purpose_byte,
+                                dependency_index: edge.ordinal,
+                                selected_name: sel_name,
+                                selected_digest: sel_digest,
+                                request_debug: req_debug
+                            };
+                            build_graph_edges_loop(source_pool, source_base, src_edges, edge_count, render_bufs, pool_used, edge_index + 1u64, error_detail_out)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine audit_single_selected_target(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch,
+    lock_text: @[u8],
+    target_entry: |inspect_packages|::TargetIdentityEntry,
+    target_record: @|lockfile_wire|::LockTargetWireRecord,
+    shared_pool_prefix_len: u64,
+    unavailable_span: |rendering|::TextSpan,
+    include_details: bool8,
+    workspace: @mutable LockAuditWorkspace
+) -> TargetAuditStepResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let decoded_src: |lockfile_wire|::LockSourceCatalogVerifyResult = decode_source_closure_growing(
+        lock_text,
+        target_record,
+        @mutable workspace.wire_bufs,
+        GROW_STEPS
+    );
+    let outcome: TargetAuditStepResult = match decoded_src.status != |lockfile_wire|::LOCK_WIRE_OK {
+        true ->
+            TargetAuditStepResult {
+                status: LOCK_AUDIT_ERR_INVALID_SOURCE_SECTION,
+                detail_code: decoded_src.detail_code,
+                packages_count: 0u64,
+                occurrences_count: 0u64
+            },
+        false -> {
+            let occ_slice: @[|lockfile_wire|::LockOccurrenceWireRecord] = |dynamic_buffer|::as_slice::<|lockfile_wire|::LockOccurrenceWireRecord>(@workspace.wire_bufs.lock_occurrences);
+            let occ_bounds_ok: bool8 = target_record.occurrence_offset <= occ_slice.length && target_record.occurrence_count <= occ_slice.length - target_record.occurrence_offset;
+            let cov_ok: bool8 = match occ_bounds_ok {
+                false -> false,
+                true ->
+                    verify_target_occurrences_coverage_loop(
+                        @decoded_src.header,
+                        occ_slice,
+                        target_record.occurrence_offset,
+                        target_record.occurrence_count,
+                        0u64
+                    )
+            };
+            match !cov_ok {
+                true ->
+                    TargetAuditStepResult {
+                        status: LOCK_AUDIT_ERR_INVALID_SOURCE_SECTION,
+                        detail_code: |lockfile_wire|::LOCK_WIRE_ERR_OCCURRENCE_COVERAGE,
+                        packages_count: 0u64,
+                        occurrences_count: 0u64
+                    },
+                false -> {
+                    let pkg_count: u64 = decoded_src.header.package_count;
+                    let edge_count: u64 = decoded_src.header.edge_count;
+                    let grow_graph_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|package_report_render|::GraphPackageNode>(
+                        @mutable workspace.render_bufs.graph_packages,
+                        max_u64(pkg_count, 1u64)
+                    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|package_report_render|::GraphEdgeRow>(
+                        @mutable workspace.render_bufs.graph_edges,
+                        max_u64(edge_count, 1u64)
+                    );
+                    let src_pool_full: @[u8] = |dynamic_buffer|::as_slice::<u8>(@workspace.wire_bufs.src_pool);
+                    let src_pool_ok: bool8 = decoded_src.pool_used <= src_pool_full.length;
+                    match !grow_graph_ok || !src_pool_ok {
+                        true -> TargetAuditStepResult {
+                                status: LOCK_AUDIT_ERR_ALLOCATION,
+                                detail_code: 0u64,
+                                packages_count: 0u64,
+                                occurrences_count: 0u64
+                            },
+                        false -> {
+                            mutable pool_used: u64 = shared_pool_prefix_len;
+                            let src_pool_slice: @[u8] = @src_pool_full[0u64..decoded_src.pool_used];
+                            mutable src_copy_span: |rendering|::TextSpan = empty_span();
+                            let copied_ok: bool8 = pool_append_bytes(
+                                @mutable workspace.render_bufs.render_pool,
+                                @mutable pool_used,
+                                src_pool_slice,
+                                @mutable src_copy_span
+                            );
+                            let source_base: u64 = src_copy_span.start;
+                            mutable root_name: |rendering|::TextSpan = empty_span();
+                            mutable root_digest: [u8; 32] = zero_value::<[u8; 32]>();
+                            mutable root_role: u8 = |package_report_render|::ROOT_ROLE_PACKAGE;
+                            let root_name_ok: bool8 = shift_wire_span(
+                                source_base,
+                                src_pool_slice.length,
+                                decoded_src.header.root.selected.key.name,
+                                @mutable root_name
+                            );
+                            let root_digest_ok: bool8 = |lockfile|::lockfile_derive_package_key_identity(
+                                src_pool_slice,
+                                @decoded_src.header.root.selected.key,
+                                @mutable root_digest
+                            );
+                            let root_lin: LineageMapOutcome = map_wire_lineage(
+                                source_base,
+                                src_pool_slice.length,
+                                @decoded_src.header.root.selected.key.lineage
+                            );
+                            let root_role_ok: bool8 = map_wire_root_role(decoded_src.header.root.role, @mutable root_role);
+                            match {
+                                !copied_ok ->
+                                    TargetAuditStepResult {
+                                        status: LOCK_AUDIT_ERR_ALLOCATION,
+                                        detail_code: 0u64,
+                                        packages_count: 0u64,
+                                        occurrences_count: 0u64
+                                    },
+                                !root_name_ok || !root_digest_ok || !root_lin.ok || !root_role_ok ->
+                                    TargetAuditStepResult {
+                                        status: LOCK_AUDIT_ERR_INVALID_PACKAGE_KEY,
+                                        detail_code: 0u64,
+                                        packages_count: 0u64,
+                                        occurrences_count: 0u64
+                                    },
+                                _ -> {
+                                    mutable acc_occ_count: u64 = 0u64;
+                                    mutable hist_count: u64 = 0u64;
+                                    mutable error_detail: u64 = 0u64;
+                                    let src_pkgs: @[|source_closure_wire|::WirePackageEntry] = |dynamic_buffer|::as_slice::<|source_closure_wire|::WirePackageEntry>(@workspace.wire_bufs.src_packages);
+                                    let pkgs_status: u8 = match pkg_count <= src_pkgs.length {
+                                        false -> LOCK_AUDIT_ERR_INVALID_SOURCE_SECTION,
+                                        true ->
+                                            build_graph_packages_loop(
+                                                lock_text,
+                                                src_pool_slice,
+                                                source_base,
+                                                src_pkgs,
+                                                pkg_count,
+                                                occ_slice,
+                                                target_record.occurrence_offset,
+                                                target_record.occurrence_count,
+                                                @mutable workspace.render_bufs,
+                                                @mutable pool_used,
+                                                @mutable acc_occ_count,
+                                                @mutable hist_count,
+                                                0u64,
+                                                @mutable error_detail
+                                            )
+                                    };
+                                    match pkgs_status != LOCK_AUDIT_OK {
+                                        true ->
+                                            TargetAuditStepResult {
+                                                status: pkgs_status,
+                                                detail_code: error_detail,
+                                                packages_count: 0u64,
+                                                occurrences_count: 0u64
+                                            },
+                                        false -> {
+                                            let src_edges: @[|source_closure_wire|::WireEdgeEntry] = |dynamic_buffer|::as_slice::<|source_closure_wire|::WireEdgeEntry>(@workspace.wire_bufs.src_edges);
+                                            let edges_status: u8 = match edge_count <= src_edges.length {
+                                                false -> LOCK_AUDIT_ERR_INVALID_SOURCE_SECTION,
+                                                true ->
+                                                    build_graph_edges_loop(
+                                                        src_pool_slice,
+                                                        source_base,
+                                                        src_edges,
+                                                        edge_count,
+                                                        @mutable workspace.render_bufs,
+                                                        @mutable pool_used,
+                                                        0u64,
+                                                        @mutable error_detail
+                                                    )
+                                            };
+                                            match edges_status != LOCK_AUDIT_OK {
+                                                true ->
+                                                    TargetAuditStepResult {
+                                                        status: edges_status,
+                                                        detail_code: error_detail,
+                                                        packages_count: 0u64,
+                                                        occurrences_count: 0u64
+                                                    },
+                                                false -> {
+                                                    let accepted_graph: |package_report_render|::GraphSummary = |package_report_render|::GraphSummary {
+                                                        root_name: root_name,
+                                                        root_digest: root_digest,
+                                                        root_lineage: root_lin.view,
+                                                        root_role: root_role,
+                                                        package_offset: 0u64,
+                                                        package_count: pkg_count,
+                                                        edge_offset: 0u64,
+                                                        edge_count: edge_count
+                                                    };
+                                                    let report_input: |package_report_render|::PackageInspectionReportInput = |package_report_render|::PackageInspectionReportInput {
+                                                        target_identity: target_entry.identity_span,
+                                                        has_accepted: true,
+                                                        accepted_target_matches: true,
+                                                        accepted_graph: accepted_graph,
+                                                        has_fresh: false,
+                                                        requires_review: false,
+                                                        fresh_graph: empty_graph_summary(),
+                                                        has_unavailable: true,
+                                                        unavailable_reason: unavailable_span,
+                                                        verbose: include_details
+                                                    };
+                                                    let review_in: |inspect_packages|::TargetSourcesReviewInput = |inspect_packages|::TargetSourcesReviewInput {
+                                                        target: target_entry,
+                                                        sources_available: false,
+                                                        sources_identity_token: BRIDGE_INSPECTION_TOKEN,
+                                                        has_accepted_baseline: true,
+                                                        local_graph_matches: false,
+                                                        fresh_review_succeeded: false,
+                                                        target_requires_decision: false,
+                                                        unavailable_reason_span: unavailable_span,
+                                                        has_explicit_unavailable_reason: true
+                                                    };
+                                                    let pkgs_view: @[|package_report_render|::GraphPackageNode] = |dynamic_buffer|::as_slice::<|package_report_render|::GraphPackageNode>(@workspace.render_bufs.graph_packages);
+                                                    let edges_view: @[|package_report_render|::GraphEdgeRow] = |dynamic_buffer|::as_slice::<|package_report_render|::GraphEdgeRow>(@workspace.render_bufs.graph_edges);
+                                                    let occs_view: @[|package_report_render|::AcceptedOccurrenceRow] = |dynamic_buffer|::as_slice::<|package_report_render|::AcceptedOccurrenceRow>(@workspace.render_bufs.acc_occurrences);
+                                                    let hist_view: @[|package_report_render|::AcceptedHistoricalRow] = |dynamic_buffer|::as_slice::<|package_report_render|::AcceptedHistoricalRow>(@workspace.render_bufs.hist_rows);
+                                                    let pool_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@workspace.render_bufs.render_pool);
+                                                    match pkg_count <= pkgs_view.length && edge_count <= edges_view.length && acc_occ_count <= occs_view.length
+                                                            && hist_count <= hist_view.length && pool_used <= pool_view.length {
+                                                        false ->
+                                                            TargetAuditStepResult {
+                                                                status: LOCK_AUDIT_ERR_ALLOCATION,
+                                                                detail_code: 0u64,
+                                                                packages_count: 0u64,
+                                                                occurrences_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let empty_steps: [|package_report_render|::InspectionPathStep; 0] = [];
+                                                            let empty_fresh: [|package_report_render|::FreshReviewOccurrenceRow; 0] = [];
+                                                            let empty_stages: [|package_report_render|::PreparationStageRow; 0] = [];
+                                                            let empty_reach: [|package_report_render|::PreparationReachEntry; 0] = [];
+                                                            let empty_settled: [|rendering|::TextSpan; 0] = [];
+                                                            let empty_sealed: [|package_report|::SealedOutputEntry; 0] = [];
+                                                            let rev_res: |inspect_packages|::ReviewTargetResult = |inspect_driver|::driver_review_package_inspection_target(
+                                                                scratch,
+                                                                @review_in,
+                                                                report_input,
+                                                                @pkgs_view[0u64..pkg_count],
+                                                                @edges_view[0u64..edge_count],
+                                                                @empty_steps[..],
+                                                                @occs_view[0u64..acc_occ_count],
+                                                                @hist_view[0u64..hist_count],
+                                                                @empty_fresh[..],
+                                                                @empty_stages[..],
+                                                                @empty_reach[..],
+                                                                @empty_settled[..],
+                                                                @empty_sealed[..],
+                                                                @pool_view[0u64..pool_used]
+                                                            );
+                                                            match rev_res.status != |inspect_packages|::INSPECT_OK {
+                                                                true ->
+                                                                    TargetAuditStepResult {
+                                                                        status: LOCK_AUDIT_ERR_RENDER,
+                                                                        detail_code: rev_res.render_status as u64,
+                                                                        packages_count: 0u64,
+                                                                        occurrences_count: 0u64
+                                                                    },
+                                                                false ->
+                                                                    TargetAuditStepResult {
+                                                                        status: LOCK_AUDIT_OK,
+                                                                        detail_code: 0u64,
+                                                                        packages_count: pkg_count,
+                                                                        occurrences_count: acc_occ_count
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine load_selected_target_entry(
+    scratch: @|inspect_driver|::InspectDriverScratch,
+    target_cursor: u64,
+    entry_out: @mutable |inspect_packages|::TargetIdentityEntry
+) -> bool8
+    reaches none
+{
+    let selected_targets: @[|inspect_packages|::TargetIdentityEntry] = |inspect_driver|::inspect_scratch_targets(scratch);
+    let outcome: bool8 = match target_cursor < selected_targets.length {
+        false -> false,
+        true -> {
+            $entry_out = selected_targets[target_cursor];
+            true
+        }
+    };
+    outcome
+}
+
+machine find_lock_target_record(
+    targets_buf: @|dynamic_buffer|::DynamicBuffer<|lockfile_wire|::LockTargetWireRecord>,
+    lock_target_count: u64,
+    target_id: u64,
+    rec_out: @mutable |lockfile_wire|::LockTargetWireRecord
+) -> bool8
+    reaches none
+{
+    let lock_targets: @[|lockfile_wire|::LockTargetWireRecord] = |dynamic_buffer|::as_slice::<|lockfile_wire|::LockTargetWireRecord>(targets_buf);
+    let outcome: bool8 = match lock_target_count <= lock_targets.length {
+        false -> false,
+        true -> {
+            let match_index: u64 = find_lock_target_index_loop(lock_targets, lock_target_count, target_id, 0u64);
+            match match_index < lock_target_count {
+                false -> false,
+                true -> {
+                    $rec_out = lock_targets[match_index];
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_lock_graph_and_targets(
+    lock_text: @[u8],
+    targets_buf: @|dynamic_buffer|::DynamicBuffer<|lockfile_wire|::LockTargetWireRecord>,
+    target_count: u64,
+    requested_target_ids: @[u64],
+    missing_out: @mutable u64
+) -> u64
+    reaches none
+{
+    let lock_targets_view: @[|lockfile_wire|::LockTargetWireRecord] = |dynamic_buffer|::as_slice::<|lockfile_wire|::LockTargetWireRecord>(targets_buf);
+    let same_graph_status: u64 = |lockfile|::lockfile_verify_targets_same_source_graph(lock_text, lock_targets_view, target_count);
+    match same_graph_status == |lockfile_wire|::LOCK_WIRE_OK && target_count <= lock_targets_view.length {
+        true -> {
+            $missing_out = find_lowest_missing_target_loop(lock_targets_view, target_count, requested_target_ids, 0u64, 0u64);
+        },
+        false -> {}
+    };
+    same_graph_status
+}
+
+machine populate_accepted_entries_from_buf(
+    targets_buf: @|dynamic_buffer|::DynamicBuffer<|lockfile_wire|::LockTargetWireRecord>,
+    target_count: u64,
+    accepted_buf: @mutable |dynamic_buffer|::DynamicBuffer<|inspect_packages|::TargetIdentityEntry>,
+    render_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    pool_used: @mutable u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lock_targets_slice: @[|lockfile_wire|::LockTargetWireRecord] = |dynamic_buffer|::as_slice::<|lockfile_wire|::LockTargetWireRecord>(targets_buf);
+    let accepted_mut: @mutable [|inspect_packages|::TargetIdentityEntry] = |dynamic_buffer|::as_mut_slice::<|inspect_packages|::TargetIdentityEntry>(accepted_buf);
+    let outcome: bool8 = match target_count <= lock_targets_slice.length && target_count <= accepted_mut.length {
+        false -> false,
+        true -> populate_accepted_target_entries(lock_targets_slice, target_count, accepted_mut, render_pool, pool_used, 0u64)
+    };
+    outcome
+}
+
+machine populate_requested_entries_from_buf(
+    requested_ids: @[u64],
+    accepted_buf: @|dynamic_buffer|::DynamicBuffer<|inspect_packages|::TargetIdentityEntry>,
+    accepted_count: u64,
+    requested_buf: @mutable |dynamic_buffer|::DynamicBuffer<|inspect_packages|::TargetIdentityEntry>
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match requested_ids.length == 0u64 {
+        true -> true,
+        false -> {
+            let accepted_view: @[|inspect_packages|::TargetIdentityEntry] = |dynamic_buffer|::as_slice::<|inspect_packages|::TargetIdentityEntry>(accepted_buf);
+            let requested_mut: @mutable [|inspect_packages|::TargetIdentityEntry] = |dynamic_buffer|::as_mut_slice::<|inspect_packages|::TargetIdentityEntry>(requested_buf);
+            match accepted_count <= accepted_view.length && requested_ids.length <= requested_mut.length {
+                false -> false,
+                true -> populate_requested_target_entries(requested_ids, accepted_view, accepted_count, requested_mut, 0u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine begin_inspection_from_workspace(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch,
+    lock_target_count: u64,
+    requested_len: u64,
+    include_details: bool8,
+    max_report_bytes: u64,
+    pool_used: u64,
+    zero_digest: @[u8; 32],
+    lock_digest: @[u8; 32],
+    workspace: @LockAuditWorkspace
+) -> |inspect_packages|::BeginInspectionResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let accepted_view: @[|inspect_packages|::TargetIdentityEntry] = |dynamic_buffer|::as_slice::<|inspect_packages|::TargetIdentityEntry>(@workspace.wire_bufs.accepted_targets);
+    let requested_view: @[|inspect_packages|::TargetIdentityEntry] = |dynamic_buffer|::as_slice::<|inspect_packages|::TargetIdentityEntry>(@workspace.wire_bufs.requested_targets);
+    let pool_prefix_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@workspace.render_bufs.render_pool);
+    let outcome: |inspect_packages|::BeginInspectionResult = match lock_target_count > 0u64 && lock_target_count <= accepted_view.length && requested_len <= requested_view.length
+            && pool_used <= pool_prefix_view.length {
+        false -> |inspect_packages|::BeginInspectionResult {
+                status: |inspect_packages|::INSPECT_ERR_CAPACITY,
+                offending_target_id: 0u32,
+                target_count: 0u64
+            },
+        true -> {
+            let dummy_root_req: |inspect_packages|::RootSourceRequestSummary = |inspect_packages|::RootSourceRequestSummary {
+                is_external_local: false,
+                requested_root: empty_span(),
+                source_context: zero_value::<[u8; 32]>()
+            };
+            let first_target: |inspect_packages|::TargetIdentityEntry = accepted_view[0u64];
+            let requested_slice: @[|inspect_packages|::TargetIdentityEntry] = match requested_len == 0u64 {
+                true -> @accepted_view[0u64..lock_target_count],
+                false -> @requested_view[0u64..requested_len]
+            };
+            |inspect_driver|::driver_begin_package_inspection(
+                scratch,
+                BRIDGE_INSPECTION_TOKEN,
+                include_details,
+                true,
+                zero_digest,
+                true,
+                lock_digest,
+                requested_slice,
+                true,
+                @accepted_view[0u64..lock_target_count],
+                false,
+                @dummy_root_req,
+                empty_span(),
+                zero_digest,
+                true,
+                first_target,
+                max_report_bytes,
+                @pool_prefix_view[0u64..pool_used]
+            )
+        }
+    };
+    outcome
+}
+
+machine audit_selected_targets_loop(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch,
+    lock_text: @[u8],
+    lock_target_count: u64,
+    selected_count: u64,
+    shared_pool_prefix_len: u64,
+    unavailable_span: |rendering|::TextSpan,
+    include_details: bool8,
+    workspace: @mutable LockAuditWorkspace,
+    target_cursor: u64,
+    packages_total: u64,
+    occurrences_total: u64
+) -> LockAuditReportOutcome
+    requires target_cursor <= selected_count
+    terminates by selected_count - target_cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LockAuditReportOutcome = match target_cursor < selected_count {
+        false ->
+            LockAuditReportOutcome {
+                status: LOCK_AUDIT_OK,
+                detail_code: 0u64,
+                missing_target_id: 0u64,
+                targets_rendered: selected_count,
+                packages_seen: packages_total,
+                occurrences_seen: occurrences_total,
+                report_len: scratch.report_len
+            },
+        true -> {
+            mutable target_entry: |inspect_packages|::TargetIdentityEntry = |inspect_packages|::TargetIdentityEntry {
+                target_id: 0u32,
+                identity_span: empty_span()
+            };
+            let has_entry: bool8 = load_selected_target_entry(scratch, target_cursor, @mutable target_entry);
+            match !has_entry {
+                true -> fail_outcome(LOCK_AUDIT_ERR_BEGIN_INSPECTION, target_cursor, 0u64),
+                false -> {
+                    mutable target_rec: |lockfile_wire|::LockTargetWireRecord = zero_value::<|lockfile_wire|::LockTargetWireRecord>();
+                    let found_target: bool8 = find_lock_target_record(
+                        @workspace.wire_bufs.lock_targets,
+                        lock_target_count,
+                        target_entry.target_id as u64,
+                        @mutable target_rec
+                    );
+                    match !found_target {
+                        true -> fail_outcome(LOCK_AUDIT_ERR_MISSING_TARGET, 0u64, target_entry.target_id as u64),
+                        false -> {
+                            let step: TargetAuditStepResult = audit_single_selected_target(
+                                scratch,
+                                lock_text,
+                                target_entry,
+                                @target_rec,
+                                shared_pool_prefix_len,
+                                unavailable_span,
+                                include_details,
+                                workspace
+                            );
+                            match step.status != LOCK_AUDIT_OK {
+                                true -> fail_outcome(step.status, step.detail_code, 0u64),
+                                false -> {
+                                    let next_pkgs: u64 = match packages_total <= U64_LIMIT - step.packages_count {
+                                        true -> packages_total + step.packages_count,
+                                        false -> U64_LIMIT
+                                    };
+                                    let next_occs: u64 = match occurrences_total <= U64_LIMIT - step.occurrences_count {
+                                        true -> occurrences_total + step.occurrences_count,
+                                        false -> U64_LIMIT
+                                    };
+                                    audit_selected_targets_loop(
+                                        scratch,
+                                        lock_text,
+                                        lock_target_count,
+                                        selected_count,
+                                        shared_pool_prefix_len,
+                                        unavailable_span,
+                                        include_details,
+                                        workspace,
+                                        target_cursor + 1u64,
+                                        next_pkgs,
+                                        next_occs
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// 7. Public entrypoints
+// =========================================================================
+
+machine audit_omega_lock_v4_in_workspace(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch,
+    lock_text: @[u8],
+    requested_target_ids: @[u64],
+    include_details: bool8,
+    max_report_bytes: u64,
+    workspace: @mutable LockAuditWorkspace
+) -> LockAuditReportOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let recovered: |lockfile_wire|::LockWireRecoveryResult = recover_omega_lock_growing(
+        lock_text,
+        @mutable workspace.wire_bufs.lock_targets,
+        @mutable workspace.wire_bufs.lock_occurrences,
+        GROW_STEPS
+    );
+    let outcome: LockAuditReportOutcome = match recovered.status != |lockfile_wire|::LOCK_WIRE_OK || recovered.target_count == 0u64 {
+        true -> fail_outcome(LOCK_AUDIT_ERR_INVALID_LOCK, recovered.status, 0u64),
+        false -> {
+            mutable missing_id: u64 = 0u64;
+            let same_graph_status: u64 = check_lock_graph_and_targets(
+                lock_text,
+                @workspace.wire_bufs.lock_targets,
+                recovered.target_count,
+                requested_target_ids,
+                @mutable missing_id
+            );
+            match {
+                same_graph_status != |lockfile_wire|::LOCK_WIRE_OK -> fail_outcome(LOCK_AUDIT_ERR_SOURCE_GRAPH_MISMATCH, same_graph_status, 0u64),
+                missing_id != 0u64 -> fail_outcome(LOCK_AUDIT_ERR_MISSING_TARGET, 0u64, missing_id),
+                _ -> {
+                    let target_bufs_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|inspect_packages|::TargetIdentityEntry>(
+                        @mutable workspace.wire_bufs.accepted_targets,
+                        recovered.target_count
+                    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|inspect_packages|::TargetIdentityEntry>(
+                        @mutable workspace.wire_bufs.requested_targets,
+                        max_u64(requested_target_ids.length, 1u64)
+                    );
+                    match !target_bufs_ok {
+                        true -> fail_outcome(LOCK_AUDIT_ERR_ALLOCATION, 0u64, 0u64),
+                        false -> {
+                            mutable pool_used: u64 = 0u64;
+                            mutable unavailable_span: |rendering|::TextSpan = empty_span();
+                            let unavail_ok: bool8 = pool_append_bytes(
+                                @mutable workspace.render_bufs.render_pool,
+                                @mutable pool_used,
+                                "fresh source compilation was not requested in lockfile-only inspection",
+                                @mutable unavailable_span
+                            );
+                            let accepted_pop_ok: bool8 = unavail_ok && populate_accepted_entries_from_buf(
+                                @workspace.wire_bufs.lock_targets,
+                                recovered.target_count,
+                                @mutable workspace.wire_bufs.accepted_targets,
+                                @mutable workspace.render_bufs.render_pool,
+                                @mutable pool_used
+                            );
+                            let req_pop_ok: bool8 = accepted_pop_ok && populate_requested_entries_from_buf(
+                                requested_target_ids,
+                                @workspace.wire_bufs.accepted_targets,
+                                recovered.target_count,
+                                @mutable workspace.wire_bufs.requested_targets
+                            );
+                            match !req_pop_ok {
+                                true -> fail_outcome(LOCK_AUDIT_ERR_ALLOCATION, 0u64, 0u64),
+                                false -> {
+                                    let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
+                                    let lock_digest: [u8; 32] = |blake3|::hash(lock_text).bytes;
+                                    let begin_res: |inspect_packages|::BeginInspectionResult = begin_inspection_from_workspace(
+                                        scratch,
+                                        recovered.target_count,
+                                        requested_target_ids.length,
+                                        include_details,
+                                        max_report_bytes,
+                                        pool_used,
+                                        @zero_digest,
+                                        @lock_digest,
+                                        workspace
+                                    );
+                                    match begin_res.status != |inspect_packages|::INSPECT_OK {
+                                        true -> fail_outcome(LOCK_AUDIT_ERR_BEGIN_INSPECTION, begin_res.status as u64, begin_res.offending_target_id as u64),
+                                        false -> {
+                                            let loop_res: LockAuditReportOutcome = audit_selected_targets_loop(
+                                                scratch,
+                                                lock_text,
+                                                recovered.target_count,
+                                                begin_res.target_count,
+                                                pool_used,
+                                                unavailable_span,
+                                                include_details,
+                                                workspace,
+                                                0u64,
+                                                0u64,
+                                                0u64
+                                            );
+                                            match loop_res.status != LOCK_AUDIT_OK {
+                                                true -> loop_res,
+                                                false -> {
+                                                    let finish_res: |inspect_packages|::PackageInspectionOutcome = |inspect_driver|::driver_finish_package_inspection(
+                                                        scratch,
+                                                        @zero_digest,
+                                                        true,
+                                                        @lock_digest
+                                                    );
+                                                    match finish_res.status != |inspect_packages|::INSPECT_OK {
+                                                        true -> fail_outcome(LOCK_AUDIT_ERR_FINISH_INSPECTION, finish_res.status as u64, 0u64),
+                                                        false ->
+                                                            LockAuditReportOutcome {
+                                                                status: LOCK_AUDIT_OK,
+                                                                detail_code: 0u64,
+                                                                missing_target_id: 0u64,
+                                                                targets_rendered: loop_res.targets_rendered,
+                                                                packages_seen: loop_res.packages_seen,
+                                                                occurrences_seen: loop_res.occurrences_seen,
+                                                                report_len: finish_res.report_len
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// End-to-end canonical `omega.lock` v4 inspection report driver.
+// Populates `scratch` (`inspect_scratch_report_bytes`) on `LOCK_AUDIT_OK`.
+public machine audit_omega_lock_v4(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch,
+    lock_text: @[u8],
+    requested_target_ids: @[u64],
+    include_details: bool8,
+    max_report_bytes: u64
+) -> LockAuditReportOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LockAuditReportOutcome = match create_workspace() {
+        WorkspaceCreateOutcome::Failed -> fail_outcome(LOCK_AUDIT_ERR_ALLOCATION, 0u64, 0u64),
+        WorkspaceCreateOutcome::Ok { workspace as raw_workspace } -> {
+            mutable workspace: LockAuditWorkspace = move raw_workspace;
+            let result: LockAuditReportOutcome = audit_omega_lock_v4_in_workspace(
+                scratch,
+                lock_text,
+                requested_target_ids,
+                include_details,
+                max_report_bytes,
+                @mutable workspace
+            );
+            release_workspace(move workspace);
+            result
+        }
+    };
+    outcome
+}
+
+// Renders a canonical missing-lock inspection report through `inspect_driver`
+// (`package_report_render`) so missing-lock CLI audits share one canonical renderer.
+public machine audit_missing_lock_report(
+    scratch: @mutable |inspect_driver|::InspectDriverScratch,
+    target_identity: @[u8],
+    include_details: bool8,
+    max_report_bytes: u64
+) -> LockAuditReportOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LockAuditReportOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_RENDER_POOL_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> fail_outcome(LOCK_AUDIT_ERR_ALLOCATION, 0u64, 0u64),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_pool } -> {
+            mutable pool: |dynamic_buffer|::DynamicBuffer<u8> = move raw_pool;
+            mutable pool_used: u64 = 0u64;
+            mutable target_span: |rendering|::TextSpan = empty_span();
+            mutable reason_span: |rendering|::TextSpan = empty_span();
+            let effective_target: @[u8] = match target_identity.length > 0u64 {
+                true -> target_identity,
+                false -> "all"
+            };
+            let built_ok: bool8 = pool_append_bytes(@mutable pool, @mutable pool_used, effective_target, @mutable target_span) && pool_append_bytes(
+                @mutable pool,
+                @mutable pool_used,
+                "omega.lock is absent; fresh unaccepted inspection requires review",
+                @mutable reason_span
+            );
+            let pool_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool);
+            let result: LockAuditReportOutcome = match !built_ok || pool_used > pool_slice.length {
+                true -> fail_outcome(LOCK_AUDIT_ERR_ALLOCATION, 0u64, 0u64),
+                false -> {
+                    let report_input: |package_report_render|::PackageInspectionReportInput = |package_report_render|::PackageInspectionReportInput {
+                        target_identity: target_span,
+                        has_accepted: false,
+                        accepted_target_matches: false,
+                        accepted_graph: empty_graph_summary(),
+                        has_fresh: false,
+                        requires_review: false,
+                        fresh_graph: empty_graph_summary(),
+                        has_unavailable: true,
+                        unavailable_reason: reason_span,
+                        verbose: include_details
+                    };
+                    let empty_nodes: [|package_report_render|::GraphPackageNode; 0] = [];
+                    let empty_edges: [|package_report_render|::GraphEdgeRow; 0] = [];
+                    let empty_steps: [|package_report_render|::InspectionPathStep; 0] = [];
+                    let empty_acc_occ: [|package_report_render|::AcceptedOccurrenceRow; 0] = [];
+                    let empty_hist: [|package_report_render|::AcceptedHistoricalRow; 0] = [];
+                    let empty_fresh: [|package_report_render|::FreshReviewOccurrenceRow; 0] = [];
+                    let empty_stages: [|package_report_render|::PreparationStageRow; 0] = [];
+                    let empty_reach: [|package_report_render|::PreparationReachEntry; 0] = [];
+                    let empty_settled: [|rendering|::TextSpan; 0] = [];
+                    let empty_sealed: [|package_report|::SealedOutputEntry; 0] = [];
+                    let rendered: |package_report_render|::PackageInspectionReportResult = |inspect_driver|::driver_render_package_report(
+                        scratch,
+                        report_input,
+                        @empty_nodes[..],
+                        @empty_edges[..],
+                        @empty_steps[..],
+                        @empty_acc_occ[..],
+                        @empty_hist[..],
+                        @empty_fresh[..],
+                        @empty_stages[..],
+                        @empty_reach[..],
+                        @empty_settled[..],
+                        @empty_sealed[..],
+                        @pool_slice[0u64..pool_used],
+                        max_report_bytes
+                    );
+                    match rendered.status != |package_report|::REPORT_OK {
+                        true -> fail_outcome(LOCK_AUDIT_ERR_RENDER, rendered.status as u64, 0u64),
+                        false ->
+                            LockAuditReportOutcome {
+                                status: LOCK_AUDIT_OK,
+                                detail_code: 0u64,
+                                missing_target_id: 0u64,
+                                targets_rendered: 1u64,
+                                packages_seen: 0u64,
+                                occurrences_seen: 0u64,
+                                report_len: rendered.written_bytes
+                            }
+                    }
+                }
+            };
+            |dynamic_buffer|::release::<u8>(move pool);
+            result
+        }
+    };
+    outcome
+}

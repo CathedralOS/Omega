@@ -10,6 +10,9 @@ machine build(
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../dependencies/subject-text-framing" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../lockfile" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../lockfile/text-and-framing" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../review/candidate" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../review/candidate/candidate-review-and-roster" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../review/decision" }));
