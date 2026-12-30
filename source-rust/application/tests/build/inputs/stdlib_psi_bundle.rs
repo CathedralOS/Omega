@@ -265,10 +265,10 @@ fn shipped_format_332_stdlib_psi_verifies_accelerates_and_fails_closed() {
         sys_cap.tree(),
         core_cap.tree(),
     );
-    let verified_ledger = CanonicalTerminalArtifact::open_verified_stdlib_ledger(
+    let verified_ledger = CanonicalTerminalArtifact::open_verified_proof_ledger(
         std::sync::Arc::new(mapped_product),
         compiler_identity::compiler_identity(),
-        expected_product_digest,
+        Some(expected_product_digest),
     )
     .expect("zero-copy mmap product ledger verifies");
     assert!(

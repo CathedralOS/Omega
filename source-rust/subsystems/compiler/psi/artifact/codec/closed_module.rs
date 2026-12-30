@@ -24,112 +24,202 @@ impl BuildTransfer {
     }
 }
 
-/// A module and its wire cells travel together. No caller can pair a
-/// fingerprint computed from one module with another module's storage.
-#[derive(Debug, Clone)]
-pub(crate) struct SemanticImage {
-    module: Arc<std::sync::OnceLock<Arc<TerminalModule>>>,
-    bytes: Arc<std::sync::OnceLock<Result<Vec<u8>, CodecError>>>,
-    identity: Arc<std::sync::OnceLock<TerminalPsiIdentity>>,
+#[derive(Debug)]
+pub(crate) struct LoadedSemanticBody {
+    module: Arc<TerminalModule>,
+    bytes: std::sync::OnceLock<Result<Arc<[u8]>, CodecError>>,
+    identity: std::sync::OnceLock<TerminalPsiIdentity>,
 }
 
-impl SemanticImage {
-    fn from_module(
+#[derive(Debug)]
+pub(crate) struct WireArchiveSemanticBody {
+    bytes: Arc<[u8]>,
+    identity: TerminalPsiIdentity,
+    rehydrated: std::sync::OnceLock<Arc<TerminalModule>>,
+}
+
+/// Explicit body state for a sealed module: either an in-memory `Loaded`
+/// `TerminalModule` (with lazily materialized wire bytes and identity) or a
+/// compact `WireArchive` carrying canonical Format 332 bytes and identity.
+#[derive(Debug, Clone)]
+pub(crate) enum SemanticBody {
+    Loaded(Arc<LoadedSemanticBody>),
+    WireArchive(Arc<WireArchiveSemanticBody>),
+}
+
+impl SemanticBody {
+    fn from_loaded(
         module: TerminalModule,
-        wire: std::sync::OnceLock<Result<Vec<u8>, CodecError>>,
+        bytes: Option<Vec<u8>>,
+        identity: Option<TerminalPsiIdentity>,
     ) -> Self {
-        let module_cell = std::sync::OnceLock::new();
-        let _ = module_cell.set(Arc::new(module));
-        Self {
-            module: Arc::new(module_cell),
-            bytes: Arc::new(wire),
-            identity: Arc::default(),
+        let bytes_cell = std::sync::OnceLock::new();
+        if let Some(bytes) = bytes {
+            let _ = bytes_cell.set(Ok(Arc::from(bytes)));
         }
+        let identity_cell = std::sync::OnceLock::new();
+        if let Some(identity) = identity {
+            let _ = identity_cell.set(identity);
+        }
+        Self::Loaded(Arc::new(LoadedSemanticBody {
+            module: Arc::new(module),
+            bytes: bytes_cell,
+            identity: identity_cell,
+        }))
+    }
+
+    fn from_wire_archive(bytes: Vec<u8>, identity: TerminalPsiIdentity) -> Self {
+        Self::WireArchive(Arc::new(WireArchiveSemanticBody {
+            bytes: Arc::from(bytes),
+            identity,
+            rehydrated: std::sync::OnceLock::new(),
+        }))
     }
 
     #[cfg(test)]
     pub(crate) fn wire_is_deferred(&self) -> bool {
-        self.bytes.get().is_none()
+        match self {
+            Self::Loaded(loaded) => loaded.bytes.get().is_none(),
+            Self::WireArchive(_) => false,
+        }
     }
 
-    fn from_streamed_bytes(bytes: Vec<u8>, identity: TerminalPsiIdentity) -> Self {
-        let wire = std::sync::OnceLock::new();
-        let _ = wire.set(Ok(bytes));
-        let id_cell = std::sync::OnceLock::new();
-        let _ = id_cell.set(identity);
-        Self {
-            module: Arc::new(std::sync::OnceLock::new()),
-            bytes: Arc::new(wire),
-            identity: Arc::new(id_cell),
+    #[cfg(test)]
+    pub(crate) fn identity_is_deferred(&self) -> bool {
+        match self {
+            Self::Loaded(loaded) => loaded.identity.get().is_none(),
+            Self::WireArchive(_) => false,
+        }
+    }
+
+    pub(crate) fn loaded_module(&self) -> Option<&TerminalModule> {
+        match self {
+            Self::Loaded(loaded) => Some(loaded.module.as_ref()),
+            Self::WireArchive(archive) => archive.rehydrated.get().map(Arc::as_ref),
         }
     }
 
     pub(crate) fn module_arc(&self) -> Arc<TerminalModule> {
-        Arc::clone(self.module.get_or_init(|| {
-            let bytes = self
-                .bytes
-                .get()
-                .and_then(|result| result.as_deref().ok())
-                .expect("compacted SemanticImage must carry canonical wire bytes");
-            let decoded = terminal_wire::sealing::decode_verified_module_bytes(bytes)
-                .expect("compacted SemanticImage bytes must decode");
-            Arc::new(decoded)
-        }))
+        match self {
+            Self::Loaded(loaded) => Arc::clone(&loaded.module),
+            Self::WireArchive(archive) => Arc::clone(archive.rehydrated.get_or_init(|| {
+                let decoded = terminal_wire::sealing::decode_verified_module_bytes(&archive.bytes)
+                    .expect("compacted WireArchiveSemanticBody bytes must decode");
+                Arc::new(decoded)
+            })),
+        }
     }
 
     pub(crate) fn module(&self) -> &TerminalModule {
-        self.module
-            .get_or_init(|| {
-                let bytes = self
-                    .bytes
-                    .get()
-                    .and_then(|result| result.as_deref().ok())
-                    .expect("compacted SemanticImage must carry canonical wire bytes");
-                let decoded = terminal_wire::sealing::decode_verified_module_bytes(bytes)
-                    .expect("compacted SemanticImage bytes must decode");
-                Arc::new(decoded)
-            })
-            .as_ref()
+        match self {
+            Self::Loaded(loaded) => loaded.module.as_ref(),
+            Self::WireArchive(archive) => archive
+                .rehydrated
+                .get_or_init(|| {
+                    let decoded =
+                        terminal_wire::sealing::decode_verified_module_bytes(&archive.bytes)
+                            .expect("compacted WireArchiveSemanticBody bytes must decode");
+                    Arc::new(decoded)
+                })
+                .as_ref(),
+        }
+    }
+
+    fn bytes_arc(&self) -> Result<Arc<[u8]>, CodecError> {
+        match self {
+            Self::Loaded(loaded) => loaded
+                .bytes
+                .get_or_init(|| {
+                    terminal_wire::sealing::encode_closed_execution_module(loaded.module.as_ref())
+                        .map(|(bytes, _)| Arc::from(bytes))
+                })
+                .as_ref()
+                .map(Arc::clone)
+                .map_err(Clone::clone),
+            Self::WireArchive(archive) => Ok(Arc::clone(&archive.bytes)),
+        }
     }
 
     fn bytes(&self) -> Result<&[u8], CodecError> {
-        self.bytes
-            .get_or_init(|| {
-                terminal_wire::sealing::encode_closed_execution_module(self.module())
-                    .map(|(bytes, _)| bytes)
-            })
-            .as_deref()
-            .map_err(Clone::clone)
+        match self {
+            Self::Loaded(loaded) => loaded
+                .bytes
+                .get_or_init(|| {
+                    terminal_wire::sealing::encode_closed_execution_module(loaded.module.as_ref())
+                        .map(|(bytes, _)| Arc::from(bytes))
+                })
+                .as_deref()
+                .map_err(Clone::clone),
+            Self::WireArchive(archive) => Ok(archive.bytes.as_ref()),
+        }
     }
 
     pub(crate) fn identity(&self) -> TerminalPsiIdentity {
-        *self.identity.get_or_init(|| {
-            let module = self.module();
-            TerminalPsiIdentity {
-                vocabulary_marker: module.vocabulary_marker,
-                program_fingerprint: terminal_wire::sealing::encoded_fingerprint(
-                    module,
-                    self.bytes().expect("validated module must encode"),
-                ),
-            }
-        })
+        match self {
+            Self::Loaded(loaded) => *loaded.identity.get_or_init(|| {
+                let module = loaded.module.as_ref();
+                TerminalPsiIdentity {
+                    vocabulary_marker: module.vocabulary_marker,
+                    program_fingerprint: terminal_wire::sealing::encoded_fingerprint(
+                        module,
+                        self.bytes().expect("validated module must encode"),
+                    ),
+                }
+            }),
+            Self::WireArchive(archive) => archive.identity,
+        }
     }
 
     pub(crate) fn same_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.module, &other.module) || Arc::ptr_eq(&self.bytes, &other.bytes)
+        match (self, other) {
+            (Self::Loaded(left), Self::Loaded(right)) => Arc::ptr_eq(left, right),
+            (Self::WireArchive(left), Self::WireArchive(right)) => {
+                Arc::ptr_eq(left, right) || Arc::ptr_eq(&left.bytes, &right.bytes)
+            }
+            (Self::Loaded(loaded), Self::WireArchive(archive))
+            | (Self::WireArchive(archive), Self::Loaded(loaded)) => loaded
+                .bytes
+                .get()
+                .and_then(|result| result.as_ref().ok())
+                .is_some_and(|bytes| Arc::ptr_eq(bytes, &archive.bytes)),
+        }
     }
 
-    /// Ensure canonical wire bytes and semantic identity are materialized, then
-    /// return a handle sharing those cells with an empty in-memory module cell
-    /// so dropping the previous handle frees `TerminalModule`.
+    /// Materialize canonical wire bytes and semantic identity, returning an
+    /// explicit `WireArchive` handle that drops the in-memory `TerminalModule`.
     pub(crate) fn compact_to_wire(&self) -> Result<Self, CodecError> {
-        let _ = self.bytes()?;
-        let _ = self.identity();
-        Ok(Self {
-            module: Arc::new(std::sync::OnceLock::new()),
-            bytes: Arc::clone(&self.bytes),
-            identity: Arc::clone(&self.identity),
-        })
+        match self {
+            Self::WireArchive(archive) if archive.rehydrated.get().is_none() => {
+                Ok(Self::WireArchive(Arc::clone(archive)))
+            }
+            Self::WireArchive(archive) => {
+                Ok(Self::WireArchive(Arc::new(WireArchiveSemanticBody {
+                    bytes: Arc::clone(&archive.bytes),
+                    identity: archive.identity,
+                    rehydrated: std::sync::OnceLock::new(),
+                })))
+            }
+            Self::Loaded(_) => {
+                let bytes = self.bytes_arc()?;
+                let identity = self.identity();
+                Ok(Self::WireArchive(Arc::new(WireArchiveSemanticBody {
+                    bytes,
+                    identity,
+                    rehydrated: std::sync::OnceLock::new(),
+                })))
+            }
+        }
+    }
+
+    fn into_unique_module(self) -> Option<TerminalModule> {
+        match self {
+            Self::Loaded(loaded) => {
+                Arc::into_inner(loaded).and_then(|body| Arc::into_inner(body.module))
+            }
+            Self::WireArchive(archive) => Arc::into_inner(archive)
+                .and_then(|body| body.rehydrated.into_inner())
+                .and_then(Arc::into_inner),
+        }
     }
 }
 
@@ -137,7 +227,7 @@ impl SemanticImage {
 /// external reader needs the fingerprint of that exact storage.
 #[derive(Debug)]
 pub struct DeferredEvidence {
-    origin: SemanticImage,
+    origin: SemanticBody,
     rows: crate::EvidenceSealList,
     bound: std::sync::OnceLock<Arc<EvidenceSeals>>,
 }
@@ -254,7 +344,7 @@ pub enum PublicationUse {
 
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
-    pub(crate) image: SemanticImage,
+    pub(crate) image: SemanticBody,
     types: ClosedTypeCatalog,
     synchronization: crate::synchronization::ClosedSynchronization,
     // A local package review can authorize only its closed, effect-free
@@ -316,10 +406,48 @@ impl ClosedTerminalModule {
             &module,
         )?;
         Ok(Self {
-            image: SemanticImage::from_module(module, std::sync::OnceLock::from(Ok(bytes))),
+            image: SemanticBody::from_loaded(module, Some(bytes), None),
             // Local reviews apply to the exact original program.
             package_policies: None,
             build_waits: None,
+            ..self.clone()
+        })
+    }
+
+    /// Rebind an already-checked portable module's primary entry root for
+    /// `target_name` to `entry` without re-running source checking or re-closing
+    /// its type catalog.
+    pub fn with_program_entry(
+        &self,
+        target_name: &str,
+        entry: semantic_vocabulary::MachineId,
+    ) -> Result<Self, CodecError> {
+        let prior = self.module();
+        if prior.machine(entry).is_none() {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "rebound program entry does not name a machine in this module",
+            ));
+        }
+        let target_matches = prior
+            .program_entry_contract(target_name)
+            .is_ok_and(|contract| contract.entry == entry);
+        let root_matches =
+            prior.entry == Some(semantic_vocabulary::TargetMachineCallable::Machine(entry));
+        if target_matches && root_matches {
+            return Ok(self.clone());
+        }
+        let mut module = prior.clone();
+        module.entry = Some(semantic_vocabulary::TargetMachineCallable::Machine(entry));
+        for contract in &mut module.interfaces.program_entry_contracts {
+            if contract.target.as_ref() == target_name {
+                contract.entry = entry;
+            }
+        }
+        Ok(Self {
+            image: SemanticBody::from_loaded(module, None, None),
+            package_policies: None,
+            build_waits: None,
+            publication_facts: None,
             ..self.clone()
         })
     }
@@ -345,7 +473,7 @@ impl ClosedTerminalModule {
             synchronization,
             package_policies: None,
             build_waits: None,
-            image: SemanticImage::from_streamed_bytes(bytes, identity),
+            image: SemanticBody::from_wire_archive(bytes, identity),
             types,
             admission: ModuleAdmission::Local,
             compacted_machine_declarations: Some(compacted_machine_declarations),
@@ -413,8 +541,9 @@ impl ClosedTerminalModule {
     }
 
     /// Completes portable publication from pre-encoded Format 332 wire bytes
-    /// without re-encoding. An immediate deployment needs the checked rows for
-    /// native bindings. Keep those rows until the image archive compacts them.
+    /// without re-encoding. Immediate deployment retains `SemanticBody::Loaded`
+    /// until archive compaction; portable export stores `SemanticBody::WireArchive`
+    /// directly and releases `module`.
     pub fn for_pre_encoded_publication(
         module: TerminalModule,
         bytes: Vec<u8>,
@@ -423,25 +552,38 @@ impl ClosedTerminalModule {
         consumer: PublicationUse,
     ) -> Self {
         let (synchronization, facts, declarations) = Self::collect_publication_metadata(&module);
-        let closed =
-            Self::from_streamed_wire(bytes, types, synchronization, identity, declarations, facts);
-        if consumer == PublicationUse::Deployment {
-            closed
-                .image
-                .module
-                .set(Arc::new(module))
-                .expect("new streamed image");
-        } else if module.machines.len() >= 512
-            && worker_budget::current_workers() > 1
-            && worker_budget::on_budget_worker()
-        {
-            // The streamed image owns all facts needed for sealing. Release the
-            // old bodies on this invocation's pool while publication continues.
-            worker_budget::spawn(move || drop_terminal_module_parallel(module));
-        } else {
-            drop(module);
+        match consumer {
+            PublicationUse::Deployment => Self {
+                synchronization,
+                package_policies: None,
+                build_waits: None,
+                image: SemanticBody::from_loaded(module, Some(bytes), Some(identity)),
+                types,
+                admission: ModuleAdmission::Local,
+                compacted_machine_declarations: Some(declarations),
+                publication_facts: Some(facts),
+            },
+            PublicationUse::Export => {
+                if module.machines.len() >= 512
+                    && worker_budget::current_workers() > 1
+                    && worker_budget::on_budget_worker()
+                {
+                    // The wire archive owns all facts needed for sealing. Release the
+                    // old bodies on this invocation's pool while publication continues.
+                    worker_budget::spawn(move || drop_terminal_module_parallel(module));
+                } else {
+                    drop(module);
+                }
+                Self::from_streamed_wire(
+                    bytes,
+                    types,
+                    synchronization,
+                    identity,
+                    declarations,
+                    facts,
+                )
+            }
         }
-        closed
     }
 
     pub fn is_portable(&self) -> bool {
@@ -494,17 +636,13 @@ impl ClosedTerminalModule {
             vocabulary_marker: module.vocabulary_marker,
             program_fingerprint: terminal_wire::sealing::encoded_fingerprint(&module, bytes),
         };
-        let closed = Self::from_parts(
+        let closed = Self::from_parts_with_identity(
             module,
             Some(bytes.to_vec()),
+            Some(identity),
             types,
             ModuleAdmission::Received(*account),
         );
-        closed
-            .image
-            .identity
-            .set(identity)
-            .expect("empty identity cell");
         Ok(closed)
     }
 
@@ -529,16 +667,22 @@ impl ClosedTerminalModule {
         types: ClosedTypeCatalog,
         admission: ModuleAdmission,
     ) -> Self {
+        Self::from_parts_with_identity(module, bytes, None, types, admission)
+    }
+
+    fn from_parts_with_identity(
+        module: TerminalModule,
+        bytes: Option<Vec<u8>>,
+        identity: Option<TerminalPsiIdentity>,
+        types: ClosedTypeCatalog,
+        admission: ModuleAdmission,
+    ) -> Self {
         let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
-        let wire = std::sync::OnceLock::new();
-        if let Some(bytes) = bytes {
-            wire.set(Ok(bytes)).expect("empty wire cell");
-        }
         Self {
             synchronization,
             package_policies: None,
             build_waits: None,
-            image: SemanticImage::from_module(module, wire),
+            image: SemanticBody::from_loaded(module, bytes, identity),
             types,
             admission,
             compacted_machine_declarations: None,
@@ -682,9 +826,7 @@ impl ClosedTerminalModule {
     /// Unwraps the owned `TerminalModule` when this closed handle holds the
     /// final strong reference, enabling callers to drop large IR tables in parallel.
     pub fn into_unique_module(self) -> Option<TerminalModule> {
-        Arc::into_inner(self.image.module)
-            .and_then(std::sync::OnceLock::into_inner)
-            .and_then(Arc::into_inner)
+        self.image.into_unique_module()
     }
 
     /// Compact this closed module to its canonical Format 332 wire bytes,
@@ -693,7 +835,7 @@ impl ClosedTerminalModule {
     pub fn compact_to_wire(&self) -> Result<Self, CodecError> {
         let declarations = if let Some(existing) = &self.compacted_machine_declarations {
             Some(Arc::clone(existing))
-        } else if let Some(module) = self.image.module.get() {
+        } else if let Some(module) = self.image.loaded_module() {
             let mut rows: Vec<(semantic_vocabulary::MachineId, Arc<str>)> = module
                 .machines
                 .iter()
@@ -712,8 +854,7 @@ impl ClosedTerminalModule {
         };
         let facts = self.publication_facts.clone().or_else(|| {
             self.image
-                .module
-                .get()
+                .loaded_module()
                 .map(|module| Arc::new(CompactPublicationFacts::from_module(module)))
         });
         let compacted_image = self.image.compact_to_wire()?;
@@ -732,7 +873,7 @@ impl ClosedTerminalModule {
     /// Return the authored declaration text for `machine_id` without rehydrating
     /// a compacted `TerminalModule`.
     pub fn machine_declaration_text(&self, machine_id: semantic_vocabulary::MachineId) -> &str {
-        if let Some(module) = self.image.module.get() {
+        if let Some(module) = self.image.loaded_module() {
             return module
                 .machine(machine_id)
                 .and_then(|machine| machine.declaration.as_ref())
@@ -944,15 +1085,15 @@ mod tests {
         let storage = module.types.structural_types.as_ptr();
         let closed = ClosedTerminalModule::new(module).unwrap();
         let retained = closed.clone();
-        assert!(closed.image.bytes.get().is_none());
-        assert!(closed.image.identity.get().is_none());
+        assert!(closed.image.wire_is_deferred());
+        assert!(closed.image.identity_is_deferred());
         assert_eq!(closed.module().types.structural_types.as_ptr(), storage);
         assert_eq!(retained.module().types.structural_types.as_ptr(), storage);
         assert!(std::ptr::eq(
             closed.semantic_bytes(),
             retained.semantic_bytes()
         ));
-        assert!(closed.image.identity.get().is_none());
+        assert!(closed.image.identity_is_deferred());
         assert_eq!(closed.identity(), retained.identity());
         assert_eq!(
             closed.identity(),
@@ -1061,10 +1202,15 @@ mod tests {
         };
         let export = publish(super::PublicationUse::Export);
         let deployment = publish(super::PublicationUse::Deployment);
-        assert!(export.image.module.get().is_none());
-        assert!(deployment.image.module.get().is_some());
+        assert!(matches!(export.image, super::SemanticBody::WireArchive(_)));
+        assert!(matches!(deployment.image, super::SemanticBody::Loaded(_)));
         let archive = deployment.compact_to_wire().unwrap();
-        assert!(archive.image.module.get().is_none());
+        assert!(matches!(archive.image, super::SemanticBody::WireArchive(_)));
+        assert!(archive.image.loaded_module().is_none());
+        assert!(
+            export.image.same_storage(&archive.image) || export.identity() == archive.identity()
+        );
+        assert!(deployment.image.same_storage(&archive.image));
         assert_eq!(export.identity(), deployment.identity());
         assert_eq!(archive.semantic_bytes(), export.semantic_bytes());
         assert_eq!(deployment.module(), export.module());

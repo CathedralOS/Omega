@@ -97,6 +97,7 @@ pub struct ProjectBuildRequest {
     pub build_directories: DirectoryMappings,
     pub stage_validators: StageValidatorRequest,
     pub installation_assumptions: Vec<InstallationEnvironmentAssumption>,
+    pub stdlib_reuse: package_compilation::stdlib_bundle::StdlibReusePolicy,
 }
 
 impl ProjectBuildRequest {
@@ -120,6 +121,7 @@ impl ProjectBuildRequest {
             build_directories: DirectoryMappings::default(),
             stage_validators: StageValidatorRequest::default(),
             installation_assumptions: Vec::new(),
+            stdlib_reuse: package_compilation::stdlib_bundle::StdlibReusePolicy::Enabled,
         }
     }
 
@@ -194,6 +196,32 @@ impl ProjectBuildRequest {
     pub fn network(mut self, network: BuildNetworkInvocation) -> Self {
         self.network = network;
         self
+    }
+
+    /// Control whether shipped stdlib `.psi` artifacts may be reused during this build.
+    pub fn stdlib_reuse(
+        mut self,
+        policy: package_compilation::stdlib_bundle::StdlibReusePolicy,
+    ) -> Self {
+        self.stdlib_reuse = policy;
+        self
+    }
+
+    pub(super) fn effective_stdlib_reuse(
+        &self,
+    ) -> package_compilation::stdlib_bundle::StdlibReusePolicy {
+        if matches!(
+            self.mode,
+            ProjectBuildMode::Check { verify: true, .. }
+                | ProjectBuildMode::Check {
+                    floor_only: true,
+                    ..
+                }
+        ) {
+            package_compilation::stdlib_bundle::StdlibReusePolicy::Disabled
+        } else {
+            self.stdlib_reuse
+        }
     }
 }
 
@@ -460,6 +488,7 @@ pub fn open_verified_proof_ledgers_from_paths(
             terminal_codec::CanonicalTerminalArtifact::open_verified_proof_ledger(
                 std::sync::Arc::new(mapped),
                 compiler_id,
+                None,
             )
         })
         .collect()
@@ -529,29 +558,14 @@ pub fn execute_project_build_with_proof_ledgers(
 ) -> ProjectExecutionSummary {
     let mut file_imports = FileImportAdvisories::default();
     let mut declaration_usage = DeclarationUsageAdvisories::default();
-    let disable_stdlib = matches!(
-        request.mode,
-        ProjectBuildMode::Check { verify: true, .. }
-            | ProjectBuildMode::Check {
-                floor_only: true,
-                ..
-            }
+    let result = execute_targets(
+        request,
+        options,
+        dependency_ledgers,
+        observer,
+        &mut file_imports,
+        &mut declaration_usage,
     );
-    let mut run = || {
-        execute_targets(
-            request,
-            options,
-            dependency_ledgers,
-            observer,
-            &mut file_imports,
-            &mut declaration_usage,
-        )
-    };
-    let result = if disable_stdlib {
-        package_compilation::stdlib_bundle::with_stdlib_psi_disabled(run)
-    } else {
-        run()
-    };
     match result {
         Ok(refusals) => ProjectExecutionSummary {
             outcome: batch_outcome(refusals),
@@ -715,6 +729,7 @@ fn execute_targets<Observer: BuildObserver>(
         snapshot,
         programs: request.programs.clone(),
         network: request.network,
+        stdlib_reuse: request.effective_stdlib_reuse(),
         ..Default::default()
     };
 
@@ -728,7 +743,6 @@ fn execute_targets<Observer: BuildObserver>(
                            plans: Option<OpenedProduct>,
                            observer: &mut Observer|
      -> Result<(), Vec<Diagnostic>> {
-        package_compilation::stdlib_bundle::clear_in_process_stdlib_ledgers();
         observer.on_subject_start(&subject_root);
         let subject_request = ProjectBuildRequest {
             root_path: subject_root,
@@ -891,7 +905,6 @@ fn compile_subject(
     if let Some(Ok(products)) = plans.as_ref() {
         products.release_catalogues();
     }
-    package_compilation::clear_build_input_caches();
     worker_budget::purge_phase_memory();
 
     let mut failures = Vec::new();
@@ -1837,146 +1850,152 @@ public machine main() {
         let app_tampered_psi = workspace.path().join("app_tampered.psi");
 
         worker_budget::within_budget(move || {
-            package_compilation::stdlib_bundle::with_stdlib_psi_disabled(|| {
-                let target = target::TargetProfile::host();
-                let options = ExecutionOptions::default();
+            let disable_stdlib = package_compilation::stdlib_bundle::StdlibReusePolicy::Disabled;
+            let target = target::TargetProfile::host();
+            let options = ExecutionOptions::default();
 
-                // 1. Emit user library `math_lib.psi` directly as an ordinary Mode A artifact.
-                let lib_request = ProjectBuildRequest::new(lib_dir.join("build.omg"))
+            // 1. Emit user library `math_lib.psi` directly as an ordinary Mode A artifact.
+            let lib_request = ProjectBuildRequest::new(lib_dir.join("build.omg"))
+                .target(target)
+                .stdlib_reuse(disable_stdlib)
+                .emit_psi(&lib_psi, None);
+            let mut lib_observer = ReuseProbeObserver::default();
+            let lib_summary = execute_project_build_with_proof_ledgers(
+                &lib_request,
+                &options,
+                &[],
+                &mut lib_observer,
+            );
+            assert_eq!(lib_summary.outcome, Complete);
+            assert_eq!(lib_observer.reused_machines, 0);
+
+            // Verify `math_lib.psi` opens cleanly via generalized `MappedProofLedger`
+            // and carries non-zero canonical `identity_hash` + `abi_hash` + `content_sha256`.
+            let mapped_lib = MappedPsiFile::open(&lib_psi).unwrap();
+            let compiler_id = compiler_identity::compiler_identity();
+            let verified_lib = CanonicalTerminalArtifact::open_verified_proof_ledger(
+                Arc::new(mapped_lib),
+                compiler_id,
+                None,
+            )
+            .expect("user dependency .psi must open as verified MappedProofLedger");
+            assert_eq!(verified_lib.source_digest(), [0; 32]);
+            assert!(
+                verified_lib
+                    .machines()
+                    .iter()
+                    .any(|span| span.identity_hash != [0; 32] && span.seal_count > 0),
+                "user library ledger must retain nominal identity hashes and proof seals"
+            );
+
+            // 2. Cold build of `app` (separate user package, different machine roster & declarations).
+            let mut cold_observer = ReuseProbeObserver::default();
+            let cold_summary = execute_project_build_with_proof_ledgers(
+                &ProjectBuildRequest::new(app_dir.join("build.omg"))
                     .target(target)
-                    .emit_psi(&lib_psi, None);
-                let mut lib_observer = ReuseProbeObserver::default();
-                let lib_summary = execute_project_build_with_proof_ledgers(
-                    &lib_request,
-                    &options,
-                    &[],
-                    &mut lib_observer,
-                );
-                assert_eq!(lib_summary.outcome, Complete);
-                assert_eq!(lib_observer.reused_machines, 0);
+                    .stdlib_reuse(disable_stdlib)
+                    .emit_psi(&app_cold_psi, None),
+                &options,
+                &[],
+                &mut cold_observer,
+            );
+            assert_eq!(cold_summary.outcome, Complete);
+            assert_eq!(cold_observer.reused_machines, 0);
+            let cold_bytes = fs::read(&app_cold_psi).unwrap();
 
-                // Verify `math_lib.psi` opens cleanly via generalized `MappedProofLedger`
-                // and carries non-zero canonical `identity_hash` + `abi_hash` + `content_sha256`.
-                let mapped_lib = MappedPsiFile::open(&lib_psi).unwrap();
-                let compiler_id = compiler_identity::compiler_identity();
-                let verified_lib = CanonicalTerminalArtifact::open_verified_proof_ledger(
-                    Arc::new(mapped_lib),
-                    compiler_id,
-                )
-                .expect("user dependency .psi must open as verified MappedProofLedger");
-                assert_eq!(verified_lib.source_digest(), [0; 32]);
-                assert!(
-                    verified_lib
-                        .machines()
-                        .iter()
-                        .any(|span| span.identity_hash != [0; 32] && span.seal_count > 0),
-                    "user library ledger must retain nominal identity hashes and proof seals"
-                );
+            // 3. Warm build of `app` reusing `math_lib.psi` via explicit path (`open_verified_proof_ledgers_from_paths`).
+            let path_ledgers = open_verified_proof_ledgers_from_paths(&[&lib_psi]);
+            assert_eq!(path_ledgers.len(), 1);
+            let mut warm_path_observer = ReuseProbeObserver::default();
+            let warm_path_summary = execute_project_build_with_proof_ledgers(
+                &ProjectBuildRequest::new(app_dir.join("build.omg"))
+                    .target(target)
+                    .stdlib_reuse(disable_stdlib)
+                    .emit_psi(&app_warm_path_psi, None),
+                &options,
+                &path_ledgers,
+                &mut warm_path_observer,
+            );
+            assert_eq!(warm_path_summary.outcome, Complete);
+            assert!(
+                warm_path_observer.reused_machines > 0
+                    && warm_path_observer.verified_certificates > 0,
+                "expected workspace dependency reuse from math_lib.psi, got reused={} certs={}",
+                warm_path_observer.reused_machines,
+                warm_path_observer.verified_certificates
+            );
+            assert_eq!(
+                fs::read(&app_warm_path_psi).unwrap(),
+                cold_bytes,
+                "dependency-reused .psi must be bit-for-bit identical to cold .psi"
+            );
 
-                // 2. Cold build of `app` (separate user package, different machine roster & declarations).
-                let mut cold_observer = ReuseProbeObserver::default();
-                let cold_summary = execute_project_build_with_proof_ledgers(
-                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
-                        .target(target)
-                        .emit_psi(&app_cold_psi, None),
-                    &options,
-                    &[],
-                    &mut cold_observer,
-                );
-                assert_eq!(cold_summary.outcome, Complete);
-                assert_eq!(cold_observer.reused_machines, 0);
-                let cold_bytes = fs::read(&app_cold_psi).unwrap();
+            // 4. Warm build of `app` reusing an already-decoded `CanonicalTerminalArtifact`
+            // (mirroring authorized `ComponentSuppliers` publication).
+            let lib_bytes = fs::read(&lib_psi).unwrap();
+            let lib_artifact = CanonicalTerminalArtifact::from_bytes(&lib_bytes).unwrap();
+            let artifact_ledgers = verified_proof_ledgers_from_artifacts([&lib_artifact]);
+            assert_eq!(artifact_ledgers.len(), 1);
+            let mut warm_artifact_observer = ReuseProbeObserver::default();
+            let warm_artifact_summary = execute_project_build_with_proof_ledgers(
+                &ProjectBuildRequest::new(app_dir.join("build.omg"))
+                    .target(target)
+                    .stdlib_reuse(disable_stdlib)
+                    .emit_psi(&app_warm_artifact_psi, None),
+                &options,
+                &artifact_ledgers,
+                &mut warm_artifact_observer,
+            );
+            assert_eq!(warm_artifact_summary.outcome, Complete);
+            assert_eq!(
+                warm_artifact_observer.reused_machines,
+                warm_path_observer.reused_machines
+            );
+            assert_eq!(
+                warm_artifact_observer.verified_certificates,
+                warm_path_observer.verified_certificates
+            );
+            assert_eq!(fs::read(&app_warm_artifact_psi).unwrap(), cold_bytes);
 
-                // 3. Warm build of `app` reusing `math_lib.psi` via explicit path (`open_verified_proof_ledgers_from_paths`).
-                let path_ledgers = open_verified_proof_ledgers_from_paths(&[&lib_psi]);
-                assert_eq!(path_ledgers.len(), 1);
-                let mut warm_path_observer = ReuseProbeObserver::default();
-                let warm_path_summary = execute_project_build_with_proof_ledgers(
-                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
-                        .target(target)
-                        .emit_psi(&app_warm_path_psi, None),
-                    &options,
-                    &path_ledgers,
-                    &mut warm_path_observer,
-                );
-                assert_eq!(warm_path_summary.outcome, Complete);
-                assert!(
-                    warm_path_observer.reused_machines > 0
-                        && warm_path_observer.verified_certificates > 0,
-                    "expected workspace dependency reuse from math_lib.psi, got reused={} certs={}",
-                    warm_path_observer.reused_machines,
-                    warm_path_observer.verified_certificates
-                );
-                assert_eq!(
-                    fs::read(&app_warm_path_psi).unwrap(),
-                    cold_bytes,
-                    "dependency-reused .psi must be bit-for-bit identical to cold .psi"
-                );
+            // 5. Fail-closed negative twin: tampered `math_lib.psi` yields zero ledgers and zero reuse.
+            let tampered_lib_psi = workspace.path().join("math_lib_tampered.psi");
+            let mut tampered_bytes = lib_bytes;
+            *tampered_bytes.last_mut().unwrap() ^= 0x01;
+            fs::write(&tampered_lib_psi, &tampered_bytes).unwrap();
+            let tampered_ledgers = open_verified_proof_ledgers_from_paths(&[&tampered_lib_psi]);
+            assert!(tampered_ledgers.is_empty());
+            let mut tampered_observer = ReuseProbeObserver::default();
+            let tampered_summary = execute_project_build_with_proof_ledgers(
+                &ProjectBuildRequest::new(app_dir.join("build.omg"))
+                    .target(target)
+                    .stdlib_reuse(disable_stdlib)
+                    .emit_psi(&app_tampered_psi, None),
+                &options,
+                &tampered_ledgers,
+                &mut tampered_observer,
+            );
+            assert_eq!(tampered_summary.outcome, Complete);
+            assert_eq!(tampered_observer.reused_machines, 0);
+            assert_eq!(fs::read(&app_tampered_psi).unwrap(), cold_bytes);
 
-                // 4. Warm build of `app` reusing an already-decoded `CanonicalTerminalArtifact`
-                // (mirroring authorized `ComponentSuppliers` publication).
-                let lib_bytes = fs::read(&lib_psi).unwrap();
-                let lib_artifact = CanonicalTerminalArtifact::from_bytes(&lib_bytes).unwrap();
-                let artifact_ledgers = verified_proof_ledgers_from_artifacts([&lib_artifact]);
-                assert_eq!(artifact_ledgers.len(), 1);
-                let mut warm_artifact_observer = ReuseProbeObserver::default();
-                let warm_artifact_summary = execute_project_build_with_proof_ledgers(
-                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
-                        .target(target)
-                        .emit_psi(&app_warm_artifact_psi, None),
-                    &options,
-                    &artifact_ledgers,
-                    &mut warm_artifact_observer,
-                );
-                assert_eq!(warm_artifact_summary.outcome, Complete);
-                assert_eq!(
-                    warm_artifact_observer.reused_machines,
-                    warm_path_observer.reused_machines
-                );
-                assert_eq!(
-                    warm_artifact_observer.verified_certificates,
-                    warm_path_observer.verified_certificates
-                );
-                assert_eq!(fs::read(&app_warm_artifact_psi).unwrap(), cold_bytes);
-
-                // 5. Fail-closed negative twin: tampered `math_lib.psi` yields zero ledgers and zero reuse.
-                let tampered_lib_psi = workspace.path().join("math_lib_tampered.psi");
-                let mut tampered_bytes = lib_bytes;
-                *tampered_bytes.last_mut().unwrap() ^= 0x01;
-                fs::write(&tampered_lib_psi, &tampered_bytes).unwrap();
-                let tampered_ledgers = open_verified_proof_ledgers_from_paths(&[&tampered_lib_psi]);
-                assert!(tampered_ledgers.is_empty());
-                let mut tampered_observer = ReuseProbeObserver::default();
-                let tampered_summary = execute_project_build_with_proof_ledgers(
-                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
-                        .target(target)
-                        .emit_psi(&app_tampered_psi, None),
-                    &options,
-                    &tampered_ledgers,
-                    &mut tampered_observer,
-                );
-                assert_eq!(tampered_summary.outcome, Complete);
-                assert_eq!(tampered_observer.reused_machines, 0);
-                assert_eq!(fs::read(&app_tampered_psi).unwrap(), cold_bytes);
-
-                // 6. Fail-closed negative twin: breaking an ensures obligation in `math_lib`
-                // must still be refused even when stale valid `math_lib.psi` ledgers are passed.
-                fs::write(
-                    lib_dir.join("main.omg"),
-                    lib_source(2).replace("ensures result <= 12u64", "ensures result <= 11u64"),
-                )
-                .unwrap();
-                let mut broken_observer = ReuseProbeObserver::default();
-                let broken_summary = execute_project_build_with_proof_ledgers(
-                    &ProjectBuildRequest::new(app_dir.join("build.omg"))
-                        .target(target)
-                        .emit_psi(workspace.path().join("app_broken.psi"), None),
-                    &options,
-                    &path_ledgers,
-                    &mut broken_observer,
-                );
-                assert_eq!(broken_summary.outcome, Reject);
-            });
+            // 6. Fail-closed negative twin: breaking an ensures obligation in `math_lib`
+            // must still be refused even when stale valid `math_lib.psi` ledgers are passed.
+            fs::write(
+                lib_dir.join("main.omg"),
+                lib_source(2).replace("ensures result <= 12u64", "ensures result <= 11u64"),
+            )
+            .unwrap();
+            let mut broken_observer = ReuseProbeObserver::default();
+            let broken_summary = execute_project_build_with_proof_ledgers(
+                &ProjectBuildRequest::new(app_dir.join("build.omg"))
+                    .target(target)
+                    .stdlib_reuse(disable_stdlib)
+                    .emit_psi(workspace.path().join("app_broken.psi"), None),
+                &options,
+                &path_ledgers,
+                &mut broken_observer,
+            );
+            assert_eq!(broken_summary.outcome, Reject);
         });
     }
 }

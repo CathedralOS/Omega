@@ -818,11 +818,32 @@ impl Program<'_> {
                 target,
             } => (compiled, subject, suppliers, runtime_consent, target),
         };
-        let authorized = authorize_current_compilation(std::sync::Arc::clone(&compiled.psi))?;
-        let native_bindings = compiled.target_native_bindings(target.profile.target_name())?;
+        let target_name = target.profile.target_name();
+        let (artifact, rebound_entry) = if let [single_entry] = cohort_entries
+            && compiled
+                .psi
+                .semantic_module()
+                .program_entry_contract(target_name)
+                .is_ok_and(|contract| contract.entry != *single_entry)
+        {
+            let rebound = compiled
+                .psi
+                .with_program_entry(target_name, *single_entry)
+                .map_err(|error| {
+                    vec![Diagnostic::error(error.to_string()).with_refusal_kind(
+                        diagnostics::DriverRefusalKind::CompilerOrchestrationFailed,
+                    )]
+                })?;
+            (std::sync::Arc::new(rebound), true)
+        } else {
+            (std::sync::Arc::clone(&compiled.psi), false)
+        };
+        let authorized = authorize_current_compilation(artifact)?;
+        let native_bindings = compiled.target_native_bindings(target_name)?;
         let semantic_bindings = std::sync::Arc::clone(&target.semantic_bindings);
-        let precomputed_reach = compiled
-            .settled_target_reach(target.profile.target_name())
+        let precomputed_reach = (!rebound_entry)
+            .then(|| compiled.settled_target_reach(target_name))
+            .flatten()
             .map(|settled| native_compiler::PrecomputedProgramReach {
                 identity: settled.identity,
                 target: std::sync::Arc::from(settled.target.as_ref()),

@@ -29,7 +29,7 @@ mod result;
 pub mod wasm;
 
 use super::super::ProductStage;
-use compiler::{Program, TestSelection};
+use compiler::TestSelection;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
 use source_compiler::registered_tests::{

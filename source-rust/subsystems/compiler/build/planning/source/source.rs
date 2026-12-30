@@ -699,6 +699,7 @@ fn assemble_sources(
                 captured,
                 project_core,
                 &mut catalogue,
+                execution.stdlib_reuse,
             )
         } else {
             None

@@ -145,6 +145,7 @@ impl<'a> PreparedProduct<'a> {
         if let Some(syntax) = owned_syntax {
             stage = stage.with_owned_syntax(syntax);
         }
+        stage.set_stdlib_reuse(request.effective_stdlib_reuse());
         if matches!(
             request.mode,
             ProjectBuildMode::Check {

@@ -74,6 +74,7 @@ pub(crate) struct PackageReviewBuilds(Vec<PackageReviewBuildEntry>);
 struct BundledBuildContext {
     staged: bool,
     diagnostic_sink: DiagnosticSinkGrant,
+    stdlib_reuse: package_compilation::stdlib_bundle::StdlibReusePolicy,
     source: AcquiredBuildSource,
     bundled_store_key: [u8; 32], // Domain-separated key for the session's bundled Build.
     profile: TargetProfile,      // Host Build profile used if live materialization is needed.
@@ -218,6 +219,7 @@ fn materialize_bundled_live_build(
         root_programs: Default::default(),
         root_network: Default::default(),
         diagnostic_sink: context.diagnostic_sink,
+        stdlib_reuse: context.stdlib_reuse,
         session,
         acquisitions: &mut acquisitions,
         profile: context.profile,
@@ -301,6 +303,7 @@ pub fn resolve_build_sources(
         root_programs: inputs.programs,
         root_network: inputs.network,
         diagnostic_sink: inputs.diagnostic_sink,
+        stdlib_reuse: inputs.stdlib_reuse,
         session,
         acquisitions,
         profile,
@@ -361,6 +364,7 @@ pub fn resolve_build_sources(
                 source: dependency.source,
                 staged: false,
                 diagnostic_sink: DiagnosticSinkGrant::Default,
+                stdlib_reuse: inputs.stdlib_reuse,
                 bundled_store_key,
                 profile,
             });
@@ -500,6 +504,7 @@ struct SourceHost<'session, 'policy> {
     root_programs: package_compilation::build_execution::BuildProgramInvocation,
     root_network: package_compilation::build_execution::BuildNetworkInvocation,
     diagnostic_sink: DiagnosticSinkGrant,
+    stdlib_reuse: package_compilation::stdlib_bundle::StdlibReusePolicy,
     session: &'session mut PackageBuildSession,
     acquisitions: &'session mut BuildSourceAcquisitions<'policy>,
     profile: TargetProfile, // Host profile executing Build programs.
@@ -1208,6 +1213,26 @@ pub fn open_product(
     build_directory: &Path,
     snapshot: Option<BuildSnapshotRequest>,
 ) -> Deployment {
+    open_product_with_stdlib_reuse(
+        root,
+        profile,
+        offline,
+        build_directory,
+        snapshot,
+        package_compilation::stdlib_bundle::StdlibReusePolicy::Enabled,
+    )
+}
+
+/// Prepares one target on the source Build route with an explicit shipped stdlib
+/// `.psi` reuse policy (used by stdlib emission to bypass shipped `.psi`).
+pub fn open_product_with_stdlib_reuse(
+    root: &Path,
+    profile: TargetProfile,
+    offline: bool,
+    build_directory: &Path,
+    snapshot: Option<BuildSnapshotRequest>,
+    stdlib_reuse: package_compilation::stdlib_bundle::StdlibReusePolicy,
+) -> Deployment {
     open_products(
         ProjectInput::Staged(root),
         &[profile],
@@ -1216,6 +1241,7 @@ pub fn open_product(
         build_directory,
         RootBuildInputs {
             snapshot,
+            stdlib_reuse,
             ..Default::default()
         },
     )?
@@ -1238,7 +1264,7 @@ pub enum DiagnosticSinkGrant {
     Withheld,
 }
 
-/// Inputs for the root Build (snapshot, programs, network grant, diagnostic sink).
+/// Inputs for the root Build (snapshot, programs, network grant, diagnostic sink, stdlib reuse policy).
 /// Child dependencies declare their own resource grants.
 #[derive(Default)]
 pub struct RootBuildInputs {
@@ -1246,6 +1272,7 @@ pub struct RootBuildInputs {
     pub programs: package_compilation::build_execution::BuildProgramInvocation,
     pub network: package_compilation::build_execution::BuildNetworkInvocation,
     pub diagnostic_sink: DiagnosticSinkGrant,
+    pub stdlib_reuse: package_compilation::stdlib_bundle::StdlibReusePolicy,
 }
 
 /// Runs the root Build once for all requested targets and waits for all
@@ -1487,6 +1514,7 @@ fn open_products_with_scoped(
             root_programs: root_inputs.programs,
             root_network: root_inputs.network,
             diagnostic_sink: root_inputs.diagnostic_sink,
+            stdlib_reuse: root_inputs.stdlib_reuse,
             session,
             acquisitions: &mut acquisitions,
             profile,
@@ -1689,6 +1717,7 @@ fn open_products_with_scoped(
                                             profile,
                                             staged,
                                             diagnostic_sink: root_inputs.diagnostic_sink,
+                                            stdlib_reuse: root_inputs.stdlib_reuse,
                                         };
                                         child.build = materialize_bundled_live_build(
                                             &context,
@@ -1764,6 +1793,7 @@ fn open_products_with_scoped(
                                     profile,
                                     staged,
                                     diagnostic_sink: root_inputs.diagnostic_sink,
+                                    stdlib_reuse: root_inputs.stdlib_reuse,
                                 };
                                 child.build =
                                     materialize_bundled_live_build(&context, &child.build, session)
@@ -1878,7 +1908,10 @@ pub fn open_bundled_package_whole_product(
             &mut session,
             preparation.acquire_root()?,
             &mut preparation.source_acquisitions()?,
-            Default::default(),
+            RootBuildInputs {
+                stdlib_reuse: package_compilation::stdlib_bundle::StdlibReusePolicy::Disabled,
+                ..Default::default()
+            },
         )?;
         let entry = resolved
             .builds

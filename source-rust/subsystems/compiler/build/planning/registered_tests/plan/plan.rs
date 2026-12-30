@@ -1,8 +1,10 @@
 // Plans, compiles, and stages registered tests before any guest runs, ensuring each test
 // executes the exact checked product whose provider bindings were reported in the plan.
 //
-// Compile each compatible group once. If a shared compilation fails, retry
-// its individual roots through the same planner for precise diagnostics.
+// Compile each compatible group through source-to-psi once. On a source/proof failure,
+// attribute the cohort's diagnostics directly across its roots without re-compiling
+// individual roots; on a downstream provider/native failure after source-to-psi succeeds,
+// isolate per-entry bindings directly against the already-compiled cohort deployment.
 // Only the first loaded Psi artifact stays resident. Later groups spill to disk.
 
 // This module owns test planning, side-table compilation, and staging. Guest execution
@@ -11,8 +13,8 @@
 
 use super::observation::{EngineError, EngineRun};
 use super::{
-    Diagnostic, InstallationEnvironmentAssumption, ProductStage, Program, TargetProfile,
-    TestExecution, TestPreparation, run_test,
+    Diagnostic, InstallationEnvironmentAssumption, ProductStage, TargetProfile, TestExecution,
+    TestPreparation, run_test,
 };
 use crate::planning::product::{authored_target_entry, target_entry};
 use source_compiler::registered_tests::{
@@ -57,13 +59,18 @@ fn authorize_artifact(
     Ok(authorized)
 }
 
-fn compile_test_program<'a>(
-    stage: &'a ProductStage<'a>,
+struct CompiledCohortDeployment {
+    deployment: source_compiler::CheckedDeployment,
+    grant: Option<provider_admission::IsolatedExecutionGrant>,
+    entries: Vec<semantic_vocabulary::MachineId>,
+}
+
+fn compile_test_cohort_deployment(
+    stage: &ProductStage<'_>,
     cohort: &CohortKey,
-    assumptions: &[InstallationEnvironmentAssumption],
     roots: &[&PlannedTestRoot],
     timings: &mut source_compiler::CompileTimings,
-) -> Result<(Program<'a>, Vec<semantic_vocabulary::MachineId>), Vec<Diagnostic>> {
+) -> Result<CompiledCohortDeployment, Vec<Diagnostic>> {
     use source_compiler::registered_tests::TestBinding;
     let grant = cohort.runner_grant(roots)?;
     let target = cohort.target;
@@ -107,8 +114,110 @@ fn compile_test_program<'a>(
         compiled: Arc::new(compiled),
         subject: source.product.subject,
     };
-    let program = stage.program_for_deployment(target, deployment, assumptions.to_vec(), grant)?;
-    Ok((program, entries))
+    Ok(CompiledCohortDeployment {
+        deployment,
+        grant,
+        entries,
+    })
+}
+
+fn attribute_cohort_diagnostics_for_root(
+    root: &PlannedTestRoot,
+    cohort_errors: &[Diagnostic],
+) -> Vec<Diagnostic> {
+    let source = root.declaration.source();
+    let span = root.declaration.span();
+    let start_line = diagnostics::resolve_line_column(&source.source, span.start).line;
+    let end_line = diagnostics::resolve_line_column(&source.source, span.end).line;
+    let root_name = root.name.as_ref();
+    let matched: Vec<Diagnostic> = cohort_errors
+        .iter()
+        .filter(|diagnostic| {
+            let location_matches = diagnostic
+                .resolved_location
+                .as_ref()
+                .is_some_and(|location| {
+                    location.path.as_path() == source.path.as_ref()
+                        && location.line >= start_line
+                        && location.line <= end_line
+                });
+            let span_matches = diagnostic.source_span.is_some_and(|source_span| {
+                source_span.span.start >= span.start && source_span.span.end <= span.end
+            });
+            let message_matches = diagnostic.message.contains(&format!("`{root_name}`"));
+            location_matches || span_matches || message_matches
+        })
+        .cloned()
+        .collect();
+    if matched.is_empty() {
+        cohort_errors.to_vec()
+    } else {
+        matched
+    }
+}
+
+fn stage_compiled_entries(
+    stage: &ProductStage<'_>,
+    cohort: &CohortKey,
+    assumptions: &[InstallationEnvironmentAssumption],
+    deployment: &source_compiler::CheckedDeployment,
+    grant: Option<provider_admission::IsolatedExecutionGrant>,
+    entries: &[semantic_vocabulary::MachineId],
+    preparation: &mut TestPreparation<'_>,
+) -> Result<
+    (
+        Arc<str>,
+        Vec<Option<super::native::PreparedNativeTest>>,
+        Option<Result<super::psi::StagedPsi, EngineError>>,
+        Duration,
+    ),
+    Vec<Diagnostic>,
+> {
+    let target = cohort.target;
+    let program = stage.program_for_deployment(
+        target,
+        source_compiler::CheckedDeployment {
+            compiled: Arc::clone(&deployment.compiled),
+            subject: deployment.subject,
+        },
+        assumptions.to_vec(),
+        grant,
+    )?;
+    let started = Instant::now();
+    let engine = if cohort.compile_native {
+        provider_admission::ExecutionEngine::Native
+    } else {
+        provider_admission::ExecutionEngine::Psi
+    };
+    let report = compiler::compile_registered_tests(program, entries, engine, preparation.timings)?;
+    let compile_time = started.elapsed();
+    let bindings: Arc<str> = bindings::describe(&report)
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
+        })?
+        .into();
+    let layouts = cohort
+        .run_psi
+        .then(|| super::psi::prepare_layouts(&report, target));
+    let (retained, natives) = if cohort.compile_native {
+        let retained = cohort
+            .run_psi
+            .then(|| report.retain_psi_program())
+            .flatten();
+        (retained, super::native::stage_cohort(report, entries))
+    } else {
+        (
+            report.into_retained_psi_program(),
+            (0..entries.len()).map(|_| None).collect(),
+        )
+    };
+    let psi = layouts.map(|layouts| {
+        super::psi::StagedPsi::prepare(retained, layouts, &mut preparation.keep_in_memory)
+    });
+    Ok((bindings, natives, psi, compile_time))
 }
 
 // Keep the product grouping through execution. The roster index only controls
@@ -333,65 +442,68 @@ impl PlannedTest {
     ) -> Vec<TestBatch> {
         let target = cohort.target;
         let shared = items.len() > 1;
-        let cohort_attempt = (|| -> Result<_, Vec<Diagnostic>> {
-            let roots: Vec<_> = items.iter().map(|(_, root)| root).collect();
-            let started = Instant::now();
-            let (program, entries) =
-                compile_test_program(stage, cohort, assumptions, &roots, preparation.timings)?;
-            let source_time = started.elapsed();
-            let started = Instant::now();
-            let engine = if cohort.compile_native {
-                provider_admission::ExecutionEngine::Native
-            } else {
-                provider_admission::ExecutionEngine::Psi
+        let roots: Vec<_> = items.iter().map(|(_, root)| root).collect();
+        let source_started = Instant::now();
+        let compiled =
+            match compile_test_cohort_deployment(stage, cohort, &roots, preparation.timings) {
+                Ok(compiled) => compiled,
+                Err(mut errors) => {
+                    // Attribute source/proof cohort diagnostics directly across the
+                    // cohort's roots without re-compiling every root individually.
+                    stage.product.attribute_diagnostics(&mut errors);
+                    let source_time = source_started.elapsed();
+                    if shared {
+                        preparation.stats.cohort_count += 1;
+                        preparation.stats.cohort_tests += items.len();
+                        preparation.stats.cohort_source_to_psi += source_time;
+                    } else {
+                        preparation.stats.single_tests += 1;
+                        preparation.stats.single_source_to_psi += source_time;
+                    }
+                    let tests = items
+                        .into_iter()
+                        .map(|(roster_index, root)| {
+                            let engines = Self::engines_for(&root, target, request);
+                            let attributed = attribute_cohort_diagnostics_for_root(&root, &errors);
+                            Self {
+                                roster_index,
+                                root,
+                                target,
+                                request,
+                                engines,
+                                product: Err(attributed),
+                            }
+                        })
+                        .collect();
+                    return vec![TestBatch { tests, psi: None }];
+                }
             };
-            let report =
-                compiler::compile_registered_tests(program, &entries, engine, preparation.timings)?;
-            let compile_time = started.elapsed();
-            let bindings: Arc<str> =
-                bindings::describe(&report)
-                    .map_err(|reason| {
-                        vec![Diagnostic::error(reason).with_refusal_kind(
-                            diagnostics::BuildRefusalKind::ProductPlanningInvalid,
-                        )]
-                    })?
-                    .into();
-            let layouts = cohort
-                .run_psi
-                .then(|| super::psi::prepare_layouts(&report, target));
-            let (retained, natives) = if cohort.compile_native {
-                let retained = cohort
-                    .run_psi
-                    .then(|| report.retain_psi_program())
-                    .flatten();
-                (retained, super::native::stage_cohort(report, &entries))
-            } else {
-                (
-                    report.into_retained_psi_program(),
-                    (0..entries.len()).map(|_| None).collect(),
-                )
-            };
-            let psi = layouts.map(|layouts| {
-                super::psi::StagedPsi::prepare(retained, layouts, &mut preparation.keep_in_memory)
-            });
-            let stats = &mut preparation.stats;
-            if shared {
-                stats.cohort_count += 1;
-                stats.cohort_tests += items.len();
-                stats.cohort_source_to_psi += source_time;
-                stats.cohort_native_compile += compile_time;
-            } else {
-                stats.single_tests += 1;
-                stats.single_source_to_psi += source_time;
-                stats.single_native_compile += compile_time;
-            }
-            Ok((bindings, entries, natives, psi))
-        })();
-        match cohort_attempt {
-            Ok((bindings, entries, staged_natives, psi)) => {
+        let source_time = source_started.elapsed();
+
+        match stage_compiled_entries(
+            stage,
+            cohort,
+            assumptions,
+            &compiled.deployment,
+            compiled.grant.clone(),
+            &compiled.entries,
+            preparation,
+        ) {
+            Ok((bindings, staged_natives, psi, compile_time)) => {
+                let stats = &mut preparation.stats;
+                if shared {
+                    stats.cohort_count += 1;
+                    stats.cohort_tests += items.len();
+                    stats.cohort_source_to_psi += source_time;
+                    stats.cohort_native_compile += compile_time;
+                } else {
+                    stats.single_tests += 1;
+                    stats.single_source_to_psi += source_time;
+                    stats.single_native_compile += compile_time;
+                }
                 let tests = items
                     .into_iter()
-                    .zip(entries)
+                    .zip(compiled.entries)
                     .zip(staged_natives)
                     .map(|(((roster_index, root), entry), native)| {
                         let engines = Self::engines_for(&root, target, request);
@@ -411,32 +523,62 @@ impl PlannedTest {
                     .collect();
                 vec![TestBatch { tests, psi }]
             }
-            Err(diagnostics) if shared => {
-                if preparation.timings.is_enabled()
-                    || std::env::var_os("OMEGA_TEST_TIMINGS").is_some()
-                {
-                    let first = diagnostics
-                        .first()
-                        .map(|diag| diag.message.as_str())
-                        .unwrap_or("unknown reason");
-                    eprintln!(
-                        "OMEGA_TEST_TIMINGS cohort_fallback target={} count={} reason={}",
-                        target.target_name(),
-                        items.len(),
-                        first
-                    );
-                }
+            Err(_) if shared => {
+                // Source-to-Psi succeeded once for the whole cohort; isolate
+                // downstream provider/native diagnostics per entry directly on
+                // the already-compiled deployment without re-running Stage 00..07.
+                preparation.stats.cohort_count += 1;
+                preparation.stats.cohort_tests += items.len();
+                preparation.stats.cohort_source_to_psi += source_time;
                 items
                     .into_iter()
-                    .flat_map(|item| {
-                        Self::prepare_cohort(
+                    .zip(compiled.entries)
+                    .map(|((roster_index, root), entry)| {
+                        let engines = Self::engines_for(&root, target, request);
+                        let staged = stage_compiled_entries(
                             stage,
-                            vec![item],
                             cohort,
                             assumptions,
-                            request,
+                            &compiled.deployment,
+                            compiled.grant.clone(),
+                            std::slice::from_ref(&entry),
                             preparation,
-                        )
+                        );
+                        match staged {
+                            Ok((bindings, mut staged_natives, psi, compile_time)) => {
+                                preparation.stats.cohort_native_compile += compile_time;
+                                let native = staged_natives.pop().flatten();
+                                TestBatch {
+                                    tests: vec![Self {
+                                        roster_index,
+                                        root,
+                                        target,
+                                        request,
+                                        engines,
+                                        product: Ok(PreparedProduct {
+                                            cohort_entry: entry,
+                                            native,
+                                            bindings,
+                                        }),
+                                    }],
+                                    psi,
+                                }
+                            }
+                            Err(mut errors) => {
+                                stage.product.attribute_diagnostics(&mut errors);
+                                TestBatch {
+                                    tests: vec![Self {
+                                        roster_index,
+                                        root,
+                                        target,
+                                        request,
+                                        engines,
+                                        product: Err(errors),
+                                    }],
+                                    psi: None,
+                                }
+                            }
+                        }
                     })
                     .collect()
             }
@@ -447,6 +589,7 @@ impl PlannedTest {
                     .next()
                     .expect("nonempty registered test batch");
                 preparation.stats.single_tests += 1;
+                preparation.stats.single_source_to_psi += source_time;
                 let tests = vec![Self {
                     roster_index,
                     engines: Self::engines_for(&root, target, request),

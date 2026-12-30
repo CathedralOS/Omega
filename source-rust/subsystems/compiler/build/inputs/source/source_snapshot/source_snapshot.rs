@@ -44,7 +44,6 @@ use build_consent::filesystem_authority::{
 use build_consent::sorted_slice::{first_sorted_index_by, lookup_sorted_by};
 use file_read::{hash_canonical_source_file, read_canonical_source_file};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 const CANONICAL_BUILD_SOURCE_CONTENT_DOMAIN: &[u8] = b"OMEGA-CANONICAL-BUILD-SOURCE-CONTENT-V1\0";
 const CANONICAL_BUILD_SOURCE_CONTENT_BYTE_LIMIT: u64 = 512 * 1024 * 1024;
@@ -58,88 +57,6 @@ pub use build_consent::source_acquisition::selection::{
 struct CapturedSourceMetadataRow {
     kind: CanonicalFilesystemMetadataRowKind,
     content_digest: Option<[u8; 32]>, // `None` for directories; `Some(blake3)` for files and symlink target spellings.
-}
-
-struct RetainedSourceInputEntry {
-    tree_ptr: usize,
-    tree: std::sync::Weak<build_consent::source_acquisition::capture::CapturedSourceTree>,
-    input: CapturedBuildSourceInput,
-}
-
-struct RetainedSourceInputCache {
-    entries: Vec<RetainedSourceInputEntry>,
-    sweep_threshold: usize,
-}
-
-impl RetainedSourceInputCache {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            sweep_threshold: 64,
-        }
-    }
-
-    fn sweep_dead_entries_if_needed(&mut self) {
-        if self.entries.len() >= self.sweep_threshold {
-            self.entries.retain(|entry| entry.tree.strong_count() > 0);
-            self.sweep_threshold = self.entries.len().saturating_mul(2).max(64);
-        }
-    }
-}
-
-static RETAINED_SOURCE_INPUT_CACHE: std::sync::OnceLock<
-    std::sync::RwLock<RetainedSourceInputCache>,
-> = std::sync::OnceLock::new();
-
-pub(crate) fn clear_retained_source_input_cache() {
-    if let Some(cache) = RETAINED_SOURCE_INPUT_CACHE.get() {
-        let mut guard = cache.write().unwrap_or_else(|error| error.into_inner());
-        guard.entries = Vec::new();
-        guard.sweep_threshold = 64;
-    }
-}
-
-pub(crate) fn retained_source_input_cached(
-    tree: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
-) -> Result<CapturedBuildSourceInput, String> {
-    let cache = RETAINED_SOURCE_INPUT_CACHE
-        .get_or_init(|| std::sync::RwLock::new(RetainedSourceInputCache::new()));
-    let tree_ptr = Arc::as_ptr(tree) as usize;
-    {
-        let guard = cache.read().unwrap_or_else(|error| error.into_inner());
-        let start = guard
-            .entries
-            .partition_point(|entry| entry.tree_ptr < tree_ptr);
-        for entry in &guard.entries[start..] {
-            if entry.tree_ptr != tree_ptr {
-                break;
-            }
-            if entry.tree.strong_count() > 0 {
-                return Ok(entry.input.clone());
-            }
-        }
-    }
-    let input = retained_source_input(tree)?;
-    let mut guard = cache.write().unwrap_or_else(|error| error.into_inner());
-    guard.sweep_dead_entries_if_needed();
-    let insert_at = guard
-        .entries
-        .partition_point(|entry| entry.tree_ptr < tree_ptr);
-    let already_present = guard.entries[insert_at..]
-        .iter()
-        .take_while(|entry| entry.tree_ptr == tree_ptr)
-        .any(|entry| entry.tree.strong_count() > 0);
-    if !already_present {
-        guard.entries.insert(
-            insert_at,
-            RetainedSourceInputEntry {
-                tree_ptr,
-                tree: Arc::downgrade(tree),
-                input: input.clone(),
-            },
-        );
-    }
-    Ok(input)
 }
 
 pub(crate) fn retained_source_input(

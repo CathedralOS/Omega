@@ -310,6 +310,58 @@ impl CanonicalTerminalArtifact {
         Self::from_validated_sections(closed, record, debug)
     }
 
+    /// Rebind this artifact's primary entry root for `target_name` to `entry`
+    /// so a single entry from a checked test cohort can be isolated without
+    /// re-running source compilation.
+    pub fn with_program_entry(
+        &self,
+        target_name: &str,
+        entry: semantic_vocabulary::MachineId,
+    ) -> Result<Self, CanonicalTerminalArtifactError> {
+        let closed = self
+            .closed_module()
+            .with_program_entry(target_name, entry)
+            .map_err(CanonicalTerminalArtifactError::Semantic)?;
+        let identity = closed.identity();
+        let record = PsiOptimizationExecutionRecord::new(Default::default(), identity, identity)
+            .map_err(|error| {
+                CanonicalTerminalArtifactError::Manifest(ArtifactManifestError::Optimization(error))
+            })?;
+        let debug = self
+            .debug_bytes
+            .as_ref()
+            .map(|bytes| {
+                let prior = self.view().identity();
+                if prior == identity {
+                    return Ok(bytes.clone());
+                }
+                terminal_wire::sealing::rebind_debug_fingerprint(
+                    bytes,
+                    prior,
+                    identity.program_fingerprint,
+                )
+            })
+            .transpose()
+            .map_err(CanonicalTerminalArtifactError::Debug)?;
+        let mut rebound = Self::from_validated_sections(closed, record, debug)?;
+        if let Some(prior_section) = &self.publication {
+            if !rebound.validate_publication_metadata(&prior_section.metadata) {
+                return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
+            }
+            let _ = Self::publication_bytes(prior_section);
+            rebound.publication = Some(PublicationSection {
+                metadata: std::sync::Arc::clone(&prior_section.metadata),
+                metadata_bytes: std::sync::Arc::clone(&prior_section.metadata_bytes),
+                has_evidence: prior_section.has_evidence,
+                seals_origin: prior_section.seals_origin.clone(),
+                evidence: std::sync::Arc::new(std::sync::OnceLock::new()),
+                wire_bytes: std::sync::Arc::new(std::sync::OnceLock::new()),
+                rebind_seed: Some((std::sync::Arc::clone(&prior_section.wire_bytes), identity)),
+            });
+        }
+        Ok(rebound)
+    }
+
     fn require_portable_scope(
         closed: &ClosedTerminalModule,
     ) -> Result<(), CanonicalTerminalArtifactError> {
@@ -697,6 +749,44 @@ impl CanonicalTerminalArtifact {
         })
     }
 
+    fn parse_ledger_prefix_and_identity(
+        bytes: &[u8],
+        limits: terminal_wire::PsiLoadLimits,
+        charge_work: bool,
+    ) -> Option<(usize, terminal_psi::TerminalPsiIdentity, Option<Box<[u8]>>)> {
+        let mut sections = EncodedPsiSections::parse(bytes, limits).ok()?;
+        let remaining = sections.ledger.len();
+        if remaining == 0 {
+            return None;
+        }
+        if charge_work {
+            sections
+                .account
+                .charge(
+                    "decode proof ledger",
+                    u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                )
+                .ok()?;
+        }
+        let prefix = bytes.len() - remaining;
+        let identity =
+            terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
+        // Section 6's whole-file BLAKE3 commitment already covers Section 4
+        // (`publication`). Retain its raw `PSIOEVD\0` slice lazily so Pass 2
+        // can reuse post-optimization operation seals on warm builds without
+        // paying any decode cost when Pass 1 certificates already match.
+        let publication_psioevd = sections.publication().and_then(|publication| {
+            let mut fields = Cursor::new(publication);
+            let metadata_len = section_len(&mut fields, "publication declarations").ok()?;
+            fields.take(metadata_len).ok()?;
+            if fields.remaining() == 0 {
+                return None;
+            }
+            fields.take(fields.remaining()).ok().map(Box::<[u8]>::from)
+        });
+        Some((prefix, identity, publication_psioevd))
+    }
+
     /// Decodes only the optional Section 6 proof ledger (`PSIALN\0\0`) from a
     /// published artifact envelope without unpacking the semantic tables.
     /// Validates envelope framing, portable `PSITERM\0` header and fingerprint,
@@ -707,7 +797,13 @@ impl CanonicalTerminalArtifact {
     pub fn decode_proof_ledger(
         bytes: &[u8],
     ) -> Option<std::sync::Arc<crate::proof_ledger::ProofLedger>> {
-        Self::decode_proof_ledger_within(bytes, Default::default())
+        let (prefix, identity, publication_psioevd) =
+            Self::parse_ledger_prefix_and_identity(bytes, Default::default(), true)?;
+        let mut ledger = crate::proof_ledger::ProofLedger::decode(bytes, prefix, identity)?;
+        if let Some(psioevd_bytes) = publication_psioevd {
+            ledger = ledger.with_publication_evidence(psioevd_bytes, identity);
+        }
+        Some(std::sync::Arc::new(ledger))
     }
 
     /// Zero-copy `mmap` variant of [`Self::decode_proof_ledger`] that borrows
@@ -715,42 +811,8 @@ impl CanonicalTerminalArtifact {
     pub fn decode_proof_ledger_mapped(
         mapped: std::sync::Arc<crate::MappedPsiFile>,
     ) -> Option<std::sync::Arc<crate::proof_ledger::ProofLedger>> {
-        Self::decode_proof_ledger_mapped_within(mapped, Default::default())
-    }
-
-    /// [`Self::decode_proof_ledger_mapped`] bounded by the receiving host's load limits.
-    pub fn decode_proof_ledger_mapped_within(
-        mapped: std::sync::Arc<crate::MappedPsiFile>,
-        limits: terminal_wire::PsiLoadLimits,
-    ) -> Option<std::sync::Arc<crate::proof_ledger::ProofLedger>> {
-        let (prefix, identity, publication_psioevd) = {
-            let bytes = mapped.as_bytes();
-            let mut sections = EncodedPsiSections::parse(bytes, limits).ok()?;
-            let remaining = sections.ledger.len();
-            if remaining == 0 {
-                return None;
-            }
-            sections
-                .account
-                .charge(
-                    "decode proof ledger",
-                    u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-                )
-                .ok()?;
-            let prefix = bytes.len() - remaining;
-            let identity =
-                terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
-            let publication_psioevd = sections.publication().and_then(|publication| {
-                let mut fields = Cursor::new(publication);
-                let metadata_len = section_len(&mut fields, "publication declarations").ok()?;
-                fields.take(metadata_len).ok()?;
-                if fields.remaining() == 0 {
-                    return None;
-                }
-                fields.take(fields.remaining()).ok().map(Box::<[u8]>::from)
-            });
-            (prefix, identity, publication_psioevd)
-        };
+        let (prefix, identity, publication_psioevd) =
+            Self::parse_ledger_prefix_and_identity(mapped.as_bytes(), Default::default(), true)?;
         let mut ledger = crate::proof_ledger::ProofLedger::decode_mapped(mapped, prefix, identity)?;
         if let Some(psioevd_bytes) = publication_psioevd {
             ledger = ledger.with_publication_evidence(psioevd_bytes, identity);
@@ -758,70 +820,25 @@ impl CanonicalTerminalArtifact {
         Some(std::sync::Arc::new(ledger))
     }
 
-    /// [`Self::decode_proof_ledger`] bounded by the receiving host's load limits.
-    pub fn decode_proof_ledger_within(
-        bytes: &[u8],
-        limits: terminal_wire::PsiLoadLimits,
-    ) -> Option<std::sync::Arc<crate::proof_ledger::ProofLedger>> {
-        let mut sections = EncodedPsiSections::parse(bytes, limits).ok()?;
-        let remaining = sections.ledger.len();
-        if remaining == 0 {
-            return None;
-        }
-        sections
-            .account
-            .charge(
-                "decode proof ledger",
-                u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-            )
-            .ok()?;
-        let prefix = bytes.len() - remaining;
-        let identity =
-            terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
-        let mut ledger = crate::proof_ledger::ProofLedger::decode(bytes, prefix, identity)?;
-        // Section 6's whole-file BLAKE3 commitment already covers Section 4
-        // (`publication`). Retain its raw `PSIOEVD\0` slice lazily so Pass 2
-        // can reuse post-optimization operation seals on warm builds without
-        // paying any decode cost when Pass 1 certificates already match.
-        if let Some(publication) = sections.publication() {
-            let mut fields = Cursor::new(publication);
-            if let Ok(metadata_len) = section_len(&mut fields, "publication declarations")
-                && fields.take(metadata_len).is_ok()
-                && fields.remaining() != 0
-                && let Ok(psioevd_bytes) = fields.take(fields.remaining())
-            {
-                ledger = ledger.with_publication_evidence(Box::from(psioevd_bytes), identity);
-            }
-        }
-        Some(std::sync::Arc::new(ledger))
-    }
-
     /// Opens a verified lazy proof ledger over any memory-mapped Format 332
-    /// Product `.psi` artifact (user-package Mode A or shipped stdlib Mode B)
-    /// without unpacking semantic tables or eagerly materializing unused machine
-    /// seals. Fails closed on any BLAKE3, compiler identity, or Build-companion
-    /// mismatch.
+    /// Product `.psi` artifact (Mode A user-package modular artifact when
+    /// `expected_source_digest` is `None`, or Mode B shipped stdlib artifact
+    /// when `Some(digest)`) without unpacking semantic tables or eagerly
+    /// materializing unused machine seals. Fails closed on any BLAKE3, compiler
+    /// identity, live source digest, or Build-companion mismatch.
     pub fn open_verified_proof_ledger(
         mapped: std::sync::Arc<crate::MappedPsiFile>,
         expected_compiler: [u8; 32],
+        expected_source_digest: Option<[u8; 32]>,
     ) -> Option<std::sync::Arc<crate::proof_ledger::MappedProofLedger>> {
-        let (prefix, identity) = {
-            let bytes = mapped.as_bytes();
-            let sections = EncodedPsiSections::parse(bytes, Default::default()).ok()?;
-            let remaining = sections.ledger.len();
-            if remaining == 0 {
-                return None;
-            }
-            let prefix = bytes.len() - remaining;
-            let identity =
-                terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
-            (prefix, identity)
-        };
-        let ledger = crate::proof_ledger::MappedProofLedger::open_verified_artifact(
+        let (prefix, identity, _) =
+            Self::parse_ledger_prefix_and_identity(mapped.as_bytes(), Default::default(), false)?;
+        let ledger = crate::proof_ledger::MappedProofLedger::open_verified_with_source_digest(
             mapped,
             prefix,
             identity,
             expected_compiler,
+            expected_source_digest,
         )?;
         Some(std::sync::Arc::new(ledger))
     }
@@ -831,27 +848,24 @@ impl CanonicalTerminalArtifact {
     pub fn decode_verified_proof_ledger(
         bytes: &[u8],
         expected_compiler: [u8; 32],
+        expected_source_digest: Option<[u8; 32]>,
     ) -> Option<std::sync::Arc<crate::proof_ledger::MappedProofLedger>> {
-        let sections = EncodedPsiSections::parse(bytes, Default::default()).ok()?;
-        let remaining = sections.ledger.len();
-        if remaining == 0 {
-            return None;
-        }
-        let prefix = bytes.len() - remaining;
-        let identity =
-            terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
-        let ledger = crate::proof_ledger::MappedProofLedger::from_owned_verified_artifact(
-            std::sync::Arc::from(bytes),
-            prefix,
-            identity,
-            expected_compiler,
-        )?;
+        let (prefix, identity, _) =
+            Self::parse_ledger_prefix_and_identity(bytes, Default::default(), false)?;
+        let ledger =
+            crate::proof_ledger::MappedProofLedger::from_owned_verified_with_source_digest(
+                std::sync::Arc::from(bytes),
+                prefix,
+                identity,
+                expected_compiler,
+                expected_source_digest,
+            )?;
         Some(std::sync::Arc::new(ledger))
     }
 
     /// Extracts a verified [`MappedProofLedger`] handle from an already-decoded
-    /// or freshly sealed artifact without unpacking semantic tables or cloning
-    /// seal storage when the decoded Section 6 ledger is retained in memory.
+    /// or freshly sealed artifact without unpacking semantic tables or copying
+    /// the artifact envelope into a temporary `Vec<u8>`.
     pub fn verified_proof_ledger(
         &self,
         expected_compiler: [u8; 32],
@@ -862,71 +876,20 @@ impl CanonicalTerminalArtifact {
                 .map(std::sync::Arc::new);
         }
         if self.ledger_bytes.is_some() {
-            return Self::decode_verified_proof_ledger(&self.to_bytes(), expected_compiler);
+            let identity = self.view().identity();
+            return self.with_encoded_sections(|sections| {
+                let (ledger_section, prefix_sections) = sections.split_last()?;
+                crate::proof_ledger::MappedProofLedger::open_verified_sections(
+                    prefix_sections,
+                    ledger_section,
+                    identity,
+                    expected_compiler,
+                    None,
+                )
+                .map(std::sync::Arc::new)
+            });
         }
         None
-    }
-
-    /// Opens a zero-copy verified shipped stdlib Product proof ledger over a
-    /// memory-mapped Format 332 artifact without unpacking semantic tables or
-    /// eagerly decoding unused machine seals. Fails closed on any BLAKE3,
-    /// compiler binary identity, live source digest, or Build-companion mismatch.
-    pub fn open_verified_stdlib_ledger(
-        mapped: std::sync::Arc<crate::MappedPsiFile>,
-        expected_compiler: [u8; 32],
-        expected_source_digest: [u8; 32],
-    ) -> Option<std::sync::Arc<crate::proof_ledger::MappedProofLedger>> {
-        if expected_source_digest == [0; 32] {
-            return None;
-        }
-        let (prefix, identity) = {
-            let bytes = mapped.as_bytes();
-            let sections = EncodedPsiSections::parse(bytes, Default::default()).ok()?;
-            let remaining = sections.ledger.len();
-            if remaining == 0 {
-                return None;
-            }
-            let prefix = bytes.len() - remaining;
-            let identity =
-                terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
-            (prefix, identity)
-        };
-        let ledger = crate::proof_ledger::MappedProofLedger::open_verified(
-            mapped,
-            prefix,
-            identity,
-            expected_compiler,
-            expected_source_digest,
-        )?;
-        Some(std::sync::Arc::new(ledger))
-    }
-
-    /// Byte-slice variant of [`Self::open_verified_stdlib_ledger`] for
-    /// in-memory callers and tests.
-    pub fn decode_verified_stdlib_ledger(
-        bytes: &[u8],
-        expected_compiler: [u8; 32],
-        expected_source_digest: [u8; 32],
-    ) -> Option<std::sync::Arc<crate::proof_ledger::MappedProofLedger>> {
-        if expected_source_digest == [0; 32] {
-            return None;
-        }
-        let sections = EncodedPsiSections::parse(bytes, Default::default()).ok()?;
-        let remaining = sections.ledger.len();
-        if remaining == 0 {
-            return None;
-        }
-        let prefix = bytes.len() - remaining;
-        let identity =
-            terminal_wire::sealing::portable_semantic_identity(sections.semantic_bytes).ok()?;
-        let ledger = crate::proof_ledger::MappedProofLedger::from_owned_verified(
-            std::sync::Arc::from(bytes),
-            prefix,
-            identity,
-            expected_compiler,
-            expected_source_digest,
-        )?;
-        Some(std::sync::Arc::new(ledger))
     }
 
     /// Decodes a verified shipped stdlib Build Format 332 artifact from a
@@ -1454,7 +1417,7 @@ pub(crate) mod execution_code {
     #[derive(Debug, Clone)]
     enum SemanticCustody {
         Portable(TerminalPsiIdentity),
-        Local(crate::closed_module::SemanticImage),
+        Local(crate::closed_module::SemanticBody),
     }
 
     #[derive(Debug, Clone)]
@@ -2406,26 +2369,43 @@ mod tests {
             full.proof_ledger().unwrap().decode_all_seals().unwrap()
         );
         assert!(
-            CanonicalTerminalArtifact::decode_verified_stdlib_ledger(
-                &bytes, [0x11; 32], [0x55; 32]
+            CanonicalTerminalArtifact::decode_verified_proof_ledger(
+                &bytes,
+                [0x11; 32],
+                Some([0x55; 32]),
             )
             .is_some()
         );
+        // Verify direct section-backed `verified_proof_ledger` works on Mode B stdlib artifacts too.
+        let sealed_stdlib = with_ledger
+            .verified_proof_ledger([0x11; 32])
+            .expect("sealed stdlib artifact exposes verified proof ledger directly from sections");
+        assert_eq!(sealed_stdlib.source_digest(), [0x55; 32]);
+        assert_eq!(sealed_stdlib.machines().len(), 1);
+        assert_eq!(sealed_stdlib.decode_machine_seals(0), Some(Vec::new()));
         assert!(
-            CanonicalTerminalArtifact::decode_verified_stdlib_ledger(
-                &bytes, [0x12; 32], [0x55; 32]
+            CanonicalTerminalArtifact::decode_verified_proof_ledger(
+                &bytes,
+                [0x12; 32],
+                Some([0x55; 32]),
             )
             .is_none()
         );
         assert!(
-            CanonicalTerminalArtifact::decode_verified_stdlib_ledger(
-                &bytes, [0x11; 32], [0x56; 32]
+            CanonicalTerminalArtifact::decode_verified_proof_ledger(
+                &bytes,
+                [0x11; 32],
+                Some([0x56; 32]),
             )
             .is_none()
         );
         assert!(
-            CanonicalTerminalArtifact::decode_verified_stdlib_ledger(&bytes, [0x11; 32], [0; 32])
-                .is_none()
+            CanonicalTerminalArtifact::decode_verified_proof_ledger(
+                &bytes,
+                [0x11; 32],
+                Some([0; 32]),
+            )
+            .is_none()
         );
 
         // Flipping a byte inside the semantic section and recomputing the
@@ -2491,16 +2471,19 @@ mod tests {
         assert_eq!(from_reopened.machines(), from_sealed.machines());
         assert!(reopened.verified_proof_ledger([0x12; 32]).is_none());
 
-        let direct = CanonicalTerminalArtifact::decode_verified_proof_ledger(&bytes, [0x11; 32])
-            .expect("direct modular proof ledger decode succeeds");
+        let direct =
+            CanonicalTerminalArtifact::decode_verified_proof_ledger(&bytes, [0x11; 32], None)
+                .expect("direct modular proof ledger decode succeeds");
         assert_eq!(direct.machines(), from_sealed.machines());
         assert!(
-            CanonicalTerminalArtifact::decode_verified_proof_ledger(&bytes, [0x12; 32]).is_none()
+            CanonicalTerminalArtifact::decode_verified_proof_ledger(&bytes, [0x12; 32], None)
+                .is_none()
         );
         assert!(
             CanonicalTerminalArtifact::decode_verified_proof_ledger(
                 &bytes[..bytes.len() - 1],
                 [0x11; 32],
+                None,
             )
             .is_none()
         );

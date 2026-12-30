@@ -118,8 +118,3 @@ pub fn capture_selected_anonymous_compilation_source(
     Ok(captured)
 }
 pub use package::NativeBindingProducer;
-
-/// Release retained source inputs once Build opening finishes and compilation crosses into Psi.
-pub fn clear_build_input_caches() {
-    source::source_snapshot::clear_retained_source_input_cache();
-}
