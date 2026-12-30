@@ -685,14 +685,16 @@ pub(super) fn enclosing_conf_params_for<'a>(
 }
 
 pub(super) fn close_specializations(
-    inputs: PreparationInputs<'_>,
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    rows: &mut TypeRows<'_>,
     index: &mut DeclarationIndex,
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
-    _coercion_base: usize,
-    _coercion_start: usize,
 ) {
-    let PreparationInputs { typed, .. } = inputs;
+    worklist.extend_types = matches!(rows, TypeRows::Product(_));
+    let typed = rows.table();
     let mut scratch: CloseScratch = Default::default();
     let has_trait_defaults =
         !typed.trait_default_calls.is_empty() || !typed.inherited_conformance_defaults.is_empty();
@@ -700,6 +702,12 @@ pub(super) fn close_specializations(
     let mut keys = FrozenKeys::default();
     let mut templates = arena::FlatFnvMap::new();
     while !worklist.pending.is_empty() {
+        let inputs = PreparationInputs {
+            syntax,
+            dense_index,
+            resolved,
+            typed: rows.table(),
+        };
         // Capture each parent's depth before any child is admitted.
         let mut wave = Vec::with_capacity(worklist.pending.len());
         while let Some(next) = worklist.pop() {
@@ -726,7 +734,7 @@ pub(super) fn close_specializations(
         let worker_count = worker_budget::current_workers().max(1);
         let walk = |&symbol: &u32| {
             let guarded = std::cell::Cell::new(false);
-            let body = walk_template(inputs, index, symbol, &|_| {
+            let body = walk_template((syntax, dense_index), index, symbol, &|_| {
                 guarded.set(true);
                 None
             });
@@ -800,6 +808,7 @@ pub(super) fn close_specializations(
         }
         // Repeated declarations may have shared an already committed ID.
         prepared.spec_expr_consts.truncate(commit.next_const);
+        rows.publish(worklist);
     }
 }
 
@@ -860,14 +869,14 @@ struct ChunkPlan<'a> {
 }
 
 fn walk_template<'a>(
-    inputs: PreparationInputs<'a>,
+    source: (&'a SyntaxTrees, &DenseSyntaxIndex),
     index: &DeclarationIndex,
     symbol: u32,
     guard: &impl Fn(ExpressionHandle) -> Option<bool>,
 ) -> TemplateBody<'a> {
     let mut result = (Vec::new(), u32::MAX, 0);
     walk_template_into(
-        inputs,
+        source,
         index,
         symbol,
         guard,
@@ -879,7 +888,7 @@ fn walk_template<'a>(
 }
 
 fn walk_template_into<'a>(
-    inputs: PreparationInputs<'a>,
+    source: (&'a SyntaxTrees, &DenseSyntaxIndex),
     index: &DeclarationIndex,
     symbol: u32,
     guard: &impl Fn(ExpressionHandle) -> Option<bool>,
@@ -890,7 +899,7 @@ fn walk_template_into<'a>(
     out.clear();
     *minimum = u32::MAX;
     *maximum = 0;
-    let syntax = inputs.syntax;
+    let (syntax, dense_index) = source;
     if let Some(template) = index.machine_by_symbol(symbol)
         && let Some(machine) = index.machine_syntax(syntax, template)
     {
@@ -902,7 +911,7 @@ fn walk_template_into<'a>(
         };
         collect_machine_expressions(
             syntax,
-            inputs.dense_index,
+            dense_index,
             machine,
             default_body,
             Some(guard),
@@ -1221,7 +1230,7 @@ fn plan_chunk<'a>(
             let mut min_slot = u32::MAX;
             let mut max_slot = 0;
             walk_template_into(
-                inputs,
+                (inputs.syntax, inputs.dense_index),
                 index,
                 symbol,
                 &|guard| {

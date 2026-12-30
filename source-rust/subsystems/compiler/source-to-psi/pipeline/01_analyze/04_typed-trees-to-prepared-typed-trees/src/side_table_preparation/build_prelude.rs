@@ -27,7 +27,7 @@ impl PreparedBuildPrelude {
             syntax,
             dense_index,
             resolved,
-            typed,
+            TypeRows::Frozen(typed),
             PreparationOptions::default(),
         );
         Self {
@@ -166,12 +166,13 @@ pub fn prepare_appended_build_entry(
         worklist.push(spec_id);
     }
     close_specializations(
-        inputs,
+        syntax,
+        dense_index,
+        resolved,
+        &mut TypeRows::Frozen(typed),
         &mut index,
         &mut prepared,
         &mut worklist,
-        first_expression,
-        prefix.coercions_len,
     );
     prepared.is_ok().then_some(prepared)
 }
