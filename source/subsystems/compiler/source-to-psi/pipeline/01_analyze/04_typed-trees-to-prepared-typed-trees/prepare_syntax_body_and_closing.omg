@@ -1508,6 +1508,7 @@ machine close_machine(
                         match resolved_arg.symbol == |resolved_syntax_side_table|::SYMBOL_NONE && resolved_arg.structure == |typed_syntax_side_table|::TYPE_NONE
                                 && resolved_arg.const_value.kind == |prepared_syntax_side_table|::CONST_NONE && is_runtime_binding && |prepare_syntax_const_and_calls|::target_generic_param_is_value(
                                 resolved,
+                                prepared,
                                 target_symbol,
                                 index
                             ) {

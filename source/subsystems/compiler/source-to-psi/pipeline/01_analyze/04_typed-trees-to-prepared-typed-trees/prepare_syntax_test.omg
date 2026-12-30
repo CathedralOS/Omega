@@ -9465,6 +9465,11 @@ public machine test_value_parameter_boundary_contract_and_requirement_twins()
         generics: |declarations|::GenericParameters { type_parameters: make_span(14u64, 1u64), .. },
         ..
     };
+    let choose_req_decl: |machines|::Machine = |machines|::Machine {
+        bodyless: true,
+        generics: |declarations|::GenericParameters { type_parameters: make_span(1u64, 2u64), .. },
+        ..
+    };
     let sec_choose_decl: |machines|::Machine = |machines|::Machine {
         generics: |declarations|::GenericParameters { type_parameters: make_span(5u64, 2u64), .. },
         ..
@@ -9628,6 +9633,7 @@ public machine test_value_parameter_boundary_contract_and_requirement_twins()
     );
     init_test_prepared(@mutable prepared);
     require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepare_syntax|::register_trait_requirement_value_binders(@tables, @resolved, choose_req_decl, choose_req_sym, @mutable prepared);
     |prepared_table|::set_sym_enclosing_generic_param_count(@mutable prepared, second_choose_sym, 1u32);
     |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, sec_choose_decl, second_choose_sym, 0u32, @mutable prepared);
     |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, adp_decl, adapter_sym, 5u32, @mutable prepared);
@@ -9715,6 +9721,7 @@ public machine test_value_parameter_boundary_contract_and_requirement_twins()
         }
     );
     init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_trait_requirement_value_binders(@tables, @resolved, choose_req_decl, choose_req_sym, @mutable prepared);
     |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, adp_decl, adapter_sym, 5u32, @mutable prepared);
     |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, adp_decl, adapter_sym, @mutable prepared);
     require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
@@ -9782,6 +9789,282 @@ public machine test_value_parameter_boundary_contract_and_requirement_twins()
     |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
     |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, main_sym, @mutable prepared);
     require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
+}
+
+public machine test_const_trait_requirement_generic_method_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    // Mirrors `control.omg:262-344` (`WindowsNamespaceOperation::apply<const Capacity: u64>`):
+    // `const` generic parameters on a non-boundary trait requirement share `PARAMETER_VALUE`
+    // in Stage 02 but must NOT be marked `runtime_value_binder` or populate `call.value_count`.
+    // Both open caller `const` forwarding (`Operation::apply::<CallerCap>()`) and concrete
+    // literal calls (`Operation::apply::<1024>()`) close cleanly to `RenameOp::apply<1024>`,
+    // while passing a runtime local to a `const` formal fails closed.
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    let clauses: |machines|::ClausePage = create_test_clauses();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let op_trait_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "NamespaceOp", true, 0u32, 0u64, 11u64);
+    let apply_req_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, op_trait_sym, "apply", false, 0u32, 12u64, 17u64);
+    let req_cap_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, apply_req_sym, "Capacity", false, 0u32, 18u64, 26u64);
+
+    let rename_conf_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "RenameOp", true, 0u32, 27u64, 35u64);
+    let rename_apply_sym: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, rename_conf_sym, "apply", false, 0u32, 36u64, 41u64);
+    let impl_cap_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, rename_apply_sym, "Capacity", false, 1u32, 42u64, 50u64);
+
+    let caller_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "two_path", true, 1u32, 51u64, 59u64);
+    let caller_cap_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, caller_sym, "CallerCap", false, 2u32, 60u64, 69u64);
+    let caller_op_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, caller_sym, "Operation", false, 3u32, 70u64, 79u64);
+    let runtime_local: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_LOCAL, caller_sym, "runtime_cap", false, 0u32, 80u64, 91u64);
+
+    require_ok(op_trait_sym > 0u32 && apply_req_sym > 0u32 && req_cap_param > 0u32 && rename_conf_sym > 0u32 && rename_apply_sym > 0u32 && impl_cap_param > 0u32
+        && caller_sym > 0u32 && caller_cap_param > 0u32 && caller_op_param > 0u32 && runtime_local > 0u32);
+
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(apply_req_sym), make_span(0u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(rename_apply_sym), make_span(1u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(caller_sym), make_span(2u64, 2u64));
+
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        0u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        1u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        2u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        3u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    tables.generics.type_count = 4u32;
+
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(req_cap_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(impl_cap_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(caller_cap_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(caller_op_param), |resolved_table|::PARAMETER_VALUE);
+
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        symbol_slot(rename_conf_sym),
+        |resolved_table|::ImplementationHead { selected_trait: op_trait_sym, .. }
+    );
+    |resolved_table|::implementation_heads_set(
+        @mutable resolved,
+        symbol_slot(caller_op_param),
+        |resolved_table|::ImplementationHead { selected_trait: op_trait_sym, .. }
+    );
+
+    let sig_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, 0u32, 0u32, |typed_table|::TYPE_I32);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(req_cap_param), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(impl_cap_param), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(caller_cap_param), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(runtime_local), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(apply_req_sym), sig_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(rename_apply_sym), sig_ty);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(caller_sym), sig_ty);
+
+    // Static arg 0: Name(CallerCap), Static arg 1: ConstLiteral(1024), Static arg 2: Name(runtime_local).
+    |expressions|::expr_path_members_set(
+        @mutable tables.expressions,
+        0u64,
+        |identifiers|::ident_source_backed(
+            1u32,
+            |relocation|::SyntaxSourceSpan {
+                source_id: 1u32,
+                span: |relocation|::SyntaxSpan { start: 60u32, end: 69u32 }
+            }
+        )
+    );
+    |expressions|::expr_path_members_set(
+        @mutable tables.expressions,
+        1u64,
+        |identifiers|::ident_source_backed(
+            1u32,
+            |relocation|::SyntaxSourceSpan {
+                source_id: 1u32,
+                span: |relocation|::SyntaxSpan { start: 80u32, end: 91u32 }
+            }
+        )
+    );
+    tables.expressions.path_count = 2u32;
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { .. }
+        }
+    );
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1u64,
+        |expressions|::StaticMachineArgument::ConstLiteral {
+            value: |numbers|::IntegerLiteral { magnitude: 1024u64, .. },
+            ..
+        }
+    );
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(1u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { .. }
+        }
+    );
+    tables.expressions.static_count = 3u32;
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, caller_cap_param);
+    |resolved_table|::static_syms_set(@mutable resolved, 2u64, runtime_local);
+
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1u64, |expressions|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 });
+    tables.expressions.count = 2u64;
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, apply_req_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1u64, caller_op_param);
+    |typed_table|::call_targets_set(@mutable typed, 0u64, apply_req_sym);
+    |typed_table|::expr_types_set(@mutable typed, 0u64, |typed_table|::TYPE_I32);
+
+    set_stmt_expr(@mutable tables.statements, 0u64, 0u64);
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    let apply_req_decl: |machines|::Machine = |machines|::Machine {
+        bodyless: true,
+        generics: |declarations|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        ..
+    };
+    let rename_apply_decl: |machines|::Machine = |machines|::Machine {
+        generics: |declarations|::GenericParameters { type_parameters: make_span(1u64, 1u64), .. },
+        ..
+    };
+    let caller_decl: |machines|::Machine = |machines|::Machine {
+        generics: |declarations|::GenericParameters { type_parameters: make_span(2u64, 2u64), .. },
+        statements: make_span(0u64, 1u64),
+        ..
+    };
+
+    // Positive Twin 1: `Operation::apply::<CallerCap>()` keeps `value_count == 0` and closes to `RenameOp::apply<1024>`.
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            receiver: make_handle(1u64),
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_trait_requirement_value_binders(@tables, @resolved, apply_req_decl, apply_req_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && !|prepared_table|::is_runtime_value_binder(@prepared, req_cap_param));
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, rename_apply_decl, rename_apply_sym, 0u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, caller_decl, caller_sym, 1u32, @mutable prepared);
+    let caller_args: [u32; 2] = [0u32, rename_conf_sym];
+    let caller_structs: [u32; 2] = [0u32, 0u32];
+    let caller_consts: [|prepared_table|::ConstValue; 2] = [
+        |prepared_table|::const_uint(1024u64),
+        |prepared_table|::const_none()
+    ];
+    let caller_spec: u32 = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: caller_sym, provider: 0u32 },
+        1u32,
+        false,
+        801u64,
+        @caller_args[..],
+        @caller_structs[..],
+        @caller_consts[..]
+    );
+    require_ok(caller_spec > 0u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, caller_decl, caller_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 1u32 && |prepared_table|::calls_get(@prepared, 0u64).value_count == 0u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.closed_count == 1u32);
+    let closed_spec_open: u32 = call_machine_spec_or_zero(|prepared_table|::closed_call_target(@prepared, caller_spec, 0u64));
+    require_ok(closed_spec_open != |prepared_table|::SPEC_NONE && |prepared_table|::spec_template_sym_get(@prepared.specs, symbol_slot(closed_spec_open)) == rename_apply_sym
+        && |prepared_table|::spec_arg_count_get(@prepared.specs, symbol_slot(closed_spec_open)) == 1u32);
+    let open_arg_start: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(closed_spec_open)) as u64;
+    let open_closed_const: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, open_arg_start);
+    require_ok(open_closed_const.kind == |prepared_table|::CONST_UINT && open_closed_const.u64_val == 1024u64);
+
+    // Positive Twin 2: `Operation::apply::<1024>()` (literal const arg) also keeps `value_count == 0` and closes to `RenameOp::apply<1024>`.
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            receiver: make_handle(1u64),
+            machine_arguments: make_span(1u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_trait_requirement_value_binders(@tables, @resolved, apply_req_decl, apply_req_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, rename_apply_decl, rename_apply_sym, 0u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, caller_decl, caller_sym, 1u32, @mutable prepared);
+    let caller_spec_lit: u32 = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: caller_sym, provider: 0u32 },
+        1u32,
+        false,
+        802u64,
+        @caller_args[..],
+        @caller_structs[..],
+        @caller_consts[..]
+    );
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, caller_decl, caller_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 1u32 && |prepared_table|::calls_get(@prepared, 0u64).value_count == 0u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.closed_count == 1u32);
+    let closed_spec_lit: u32 = call_machine_spec_or_zero(|prepared_table|::closed_call_target(@prepared, caller_spec_lit, 0u64));
+    require_ok(closed_spec_lit != |prepared_table|::SPEC_NONE && |prepared_table|::spec_template_sym_get(@prepared.specs, symbol_slot(closed_spec_lit)) == rename_apply_sym);
+
+    // Fail-Closed Negative Twin 1: runtime local `runtime_cap` passed to `const Capacity: u64` formal refuses `PREP_REFUSAL_UNRESOLVED_CALL_TARGET`.
+    set_call_expr(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::TableCallExpression {
+            target_is_static: true,
+            receiver: make_handle(1u64),
+            machine_arguments: make_span(2u64, 1u64),
+            ..
+        }
+    );
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_trait_requirement_value_binders(@tables, @resolved, apply_req_decl, apply_req_sym, @mutable prepared);
+    |prepare_syntax|::prepare_machine_spec(@tables, @resolved, @typed, caller_decl, caller_sym, 1u32, @mutable prepared);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, caller_decl, caller_sym, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    // Fail-Closed Negative Twin 2: `register_trait_requirement_value_binders` refuses invalid symbol `0u32`.
+    init_test_prepared(@mutable prepared);
+    |prepare_syntax|::register_trait_requirement_value_binders(@tables, @resolved, apply_req_decl, 0u32, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_INVALID_HANDLE);
 
     release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
 }

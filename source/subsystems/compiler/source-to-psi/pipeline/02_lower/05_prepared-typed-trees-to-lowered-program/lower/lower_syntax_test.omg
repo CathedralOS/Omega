@@ -18135,3 +18135,153 @@ public machine test_reflection_visitation_lowering_and_adjacency_twins()
         }
     }
 }
+
+public machine test_closed_requirement_value_arguments_twins()
+    satisfies BoundaryContractAndCallLowerTests::run
+    crashes? Trap
+{
+    // Positive twin: an open trait-requirement call (`calls[slot].target == CallTarget::Missing`)
+    // that closed to an all-Value conformance method (`closed_call_target == Machine { spec }`,
+    // `value_count == 1`, `runtime_formals == 1`) lowers `OP_CALL` with the trailing value operand.
+    // Fail-closed negative twin: when the closed target has `runtime_formals == 0` (e.g. a `const`
+    // generic method) while `calls[slot].value_count == 1`, lowering refuses `LOWER_REFUSAL_UNRESOLVED_CALL`.
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    tables.text.sources[0].generation = 1u32;
+    let parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    let clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+    let caller_sym: u32 = |support|::declare_machine(@mutable resolved, "adapter", 0u32, 0u64, 7u64);
+    let value_impl_sym: u32 = |support|::declare_machine(@mutable resolved, "val_apply", 1u32, 8u64, 17u64);
+    let value_param_sym: u32 = |support|::declare_generic_parameter(@mutable resolved, value_impl_sym, "Index", 0u32, 18u64, 23u64);
+    let const_impl_sym: u32 = |support|::declare_machine(@mutable resolved, "const_apply", 2u32, 24u64, 35u64);
+    |support|::require_ok(caller_sym > 0u32 && value_impl_sym > 0u32 && value_param_sym > 0u32 && const_impl_sym > 0u32);
+
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (value_impl_sym -| 1u32) as u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::parameter_role_set(@mutable resolved, (value_param_sym -| 1u32) as u64, |resolved_syntax_side_table|::PARAMETER_VALUE);
+
+    let sig_ty: u32 = |support|::intern_machine_type(@mutable typed, 0u32, 0u32, |typed_syntax_side_table|::TYPE_UNIT);
+    |support|::set_symbol_type(@mutable typed, caller_sym, sig_ty);
+    |support|::set_symbol_type(@mutable typed, value_impl_sym, sig_ty);
+    |support|::set_symbol_type(@mutable typed, value_param_sym, |typed_syntax_side_table|::TYPE_U32);
+    |support|::set_symbol_type(@mutable typed, const_impl_sym, sig_ty);
+
+    |expression_values|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 7u64,.. }, .. }
+    );
+    tables.expressions.static_count = 1u32;
+
+    let call_node: |expression_values|::TableCallExpression = |expression_values|::TableCallExpression {
+        callee: |support|::make_handle(0u64),
+        target_is_static: true,
+        machine_arguments: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        0u64,
+        |expression_values|::ExpressionNode::Name { members: |support|::make_span(0u64, 0u64), extra: 0u32 }
+    );
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        1u64,
+        |expression_values|::ExpressionNode::Call {
+            slot: |expression_values|::store_call(@mutable tables.expressions, call_node)
+        }
+    );
+    tables.expressions.count = 2u64;
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, sig_ty);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_UNIT);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, value_impl_sym);
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1u64, value_impl_sym);
+
+    |control_flow|::stmt_statements_set(
+        @mutable tables.statements,
+        0u64,
+        |control_flow|::StatementNode::Expression { expression: |support|::make_handle(1u64) }
+    );
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, |support|::make_handle(0u64));
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let caller_decl: |machine_declarations|::Machine = |machine_declarations|::Machine { statements: |support|::make_span(0u64, 1u64), .. };
+
+    // Positive twin: closed target `value_impl_spec` has `runtime_formals == 1`.
+    |support|::init_test_prepared(@mutable prepared);
+    let caller_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, caller_sym, 0u32, false);
+    let value_impl_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, value_impl_sym, 1u32, false);
+    let const_impl_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, const_impl_sym, 2u32, false);
+    |support|::require_ok(caller_spec > 0u32 && value_impl_spec > 0u32 && const_impl_spec > 0u32);
+    |prepared_syntax_side_table|::runtime_formals_set(@mutable prepared, (value_impl_sym -| 1u32) as u64, 1u32);
+    |prepared_syntax_side_table|::runtime_value_binder_set(@mutable prepared, (value_param_sym -| 1u32) as u64, 1u8);
+    |prepared_syntax_side_table|::calls_set(
+        @mutable prepared,
+        1u64,
+        |prepared_syntax_side_table|::PreparedCall {
+            target: |prepared_syntax_side_table|::CallTarget::Missing,
+            first_value: 0u32,
+            value_count: 1u32,
+            ..
+        }
+    );
+    |support|::require_ok(|prepared_syntax_side_table|::append_closed_call(
+        @mutable prepared,
+        caller_spec,
+        1u32,
+        |prepared_syntax_side_table|::CallTarget::Machine { spec: value_impl_spec }
+    ));
+    |support|::lower_machine_direct(
+        "adapter val_apply Index const_apply",
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        caller_decl,
+        caller_sym,
+        @mutable program
+    );
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program) && program.arg_count == 1u32);
+
+    // Fail-closed negative twin: closed target `const_impl_spec` has `runtime_formals == 0` while `value_count == 1`.
+    |support|::init_test_prepared(@mutable prepared);
+    let neg_caller_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, caller_sym, 0u32, false);
+    let neg_const_spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, const_impl_sym, 2u32, false);
+    |support|::require_ok(neg_caller_spec > 0u32 && neg_const_spec > 0u32);
+    |prepared_syntax_side_table|::calls_set(
+        @mutable prepared,
+        1u64,
+        |prepared_syntax_side_table|::PreparedCall {
+            target: |prepared_syntax_side_table|::CallTarget::Missing,
+            first_value: 0u32,
+            value_count: 1u32,
+            ..
+        }
+    );
+    |support|::require_ok(|prepared_syntax_side_table|::append_closed_call(
+        @mutable prepared,
+        neg_caller_spec,
+        1u32,
+        |prepared_syntax_side_table|::CallTarget::Machine { spec: neg_const_spec }
+    ));
+    |support|::lower_machine_direct(
+        "adapter val_apply Index const_apply",
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @parameters,
+        @clauses,
+        caller_decl,
+        caller_sym,
+        @mutable program
+    );
+    |support|::require_ok(!|syntax_lowerer|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL);
+
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+}

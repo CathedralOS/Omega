@@ -1912,12 +1912,17 @@ machine append_value_arguments(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    spec_id: u32,
     call: |prepared_syntax_side_table|::PreparedCall,
     block: u32,
     local_start: u32,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
-    let spec: u64 = |prepared_syntax_side_table|::machine_spec(call) as u64;
+    let resolved_spec: u32 = match spec_id != 0u32 {
+        true -> spec_id,
+        false -> |prepared_syntax_side_table|::machine_spec(call)
+    };
+    let spec: u64 = resolved_spec as u64;
     let base: u64 = call.first_value as u64;
     let count: u64 = call.value_count as u64;
     let outcome: bool8 = match {
@@ -6801,6 +6806,10 @@ machine finish_lower_expr(
                                                                     resolved,
                                                                     typed,
                                                                     prepared,
+                                                                    match opcode == |lowered_program|::OP_CALL {
+                                                                        true -> operation,
+                                                                        false -> 0u32
+                                                                    },
                                                                     call,
                                                                     block_id,
                                                                     local_start,

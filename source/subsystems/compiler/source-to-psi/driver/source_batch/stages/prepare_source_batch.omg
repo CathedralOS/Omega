@@ -541,7 +541,11 @@ machine prepare_roots(
         // `expressions/bodies.rs:504-506`). Only defaulted non-boundary bodies
         // are prepared here.
         match requirement.bodyless || |resolved_syntax_side_table|::body_deferred(resolved, symbol) {
-            true -> {},
+            true ->
+                match declares(phase) {
+                    true -> |stage04_prepare|::register_trait_requirement_value_binders(@roots.tables, resolved, requirement, symbol, prepared),
+                    false -> {}
+                },
             false ->
                 match declares(phase) {
                     true -> {
