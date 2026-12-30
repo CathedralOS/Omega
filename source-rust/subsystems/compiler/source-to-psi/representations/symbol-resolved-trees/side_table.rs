@@ -173,6 +173,14 @@ impl ResolvedSideTable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct SymbolId(u32);
 
+/// Result of looking up a non-`use` root item by its dense Stage 02 [`SymbolId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootItemLookup {
+    Absent,
+    Unique(ItemHandle),
+    Ambiguous,
+}
+
 impl SymbolId {
     /// Sentinel value marking an unbound or absent symbol in dense tables.
     pub const NONE: u32 = DenseSentinelTable::NONE;
@@ -970,6 +978,10 @@ pub struct ResolvedSideTable {
     pub type_syms: DenseSentinelTable,
     pub item_syms: DenseSentinelTable,
     pub local_syms: DenseSentinelTable,
+    /// Dense reverse index from `SymbolId` (`symbol.raw() - 1`) to its unique root item
+    /// index (`position + 1` in `SyntaxTrees::root_item_handles()`), `0` when absent, or
+    /// `u32::MAX` when multiple non-`use` root items share one symbol.
+    pub symbol_root_items: DenseSentinelTable,
 
     // --- Sparse resolution tables and admission metadata (serialized) ---
     /// Case declarations in increasing symbol order, paired with their data declaration.
@@ -1075,6 +1087,7 @@ impl PartialEq for ResolvedSideTable {
             && self.type_syms == other.type_syms
             && self.item_syms == other.item_syms
             && self.local_syms == other.local_syms
+            && self.symbol_root_items == other.symbol_root_items
             && self.call_routes == other.call_routes
             && self.constraint_domains == other.constraint_domains
             && self.static_descriptors == other.static_descriptors
@@ -1164,6 +1177,7 @@ impl ResolvedSideTable {
             type_syms: DenseSentinelTable::new(counts.type_reference_count),
             item_syms: DenseSentinelTable::new(counts.item_count),
             local_syms: DenseSentinelTable::new(counts.statement_count),
+            symbol_root_items: DenseSentinelTable::default(),
             call_routes: CallRoutes::default(),
             constraint_domains: SparseKeyIndex::default(),
             static_descriptors: SparseKeyIndex::default(),
@@ -1622,6 +1636,12 @@ impl ResolvedSideTable {
         Some(self.static_descriptors[position].1)
     }
 
+    /// Clears recorded static descriptors (used by fail-closed negative-twin tests).
+    #[inline]
+    pub fn clear_static_descriptors(&mut self) {
+        self.static_descriptors = SparseKeyIndex::default();
+    }
+
     pub fn imports_sibling(&self, importer: SourceId, selected: SourceId) -> bool {
         self.sibling_imports.contains(&(importer, selected))
     }
@@ -1784,6 +1804,15 @@ impl ResolvedSideTable {
             })
     }
 
+    pub fn static_conformance_symbol(&self, span: SourceSpan) -> Option<SymbolId> {
+        match self.static_descriptor(span)? {
+            StaticDescriptor::Conformance { symbol, .. } => Some(symbol),
+            StaticDescriptor::Declaration(_)
+            | StaticDescriptor::Data(_)
+            | StaticDescriptor::Machine(_) => None,
+        }
+    }
+
     pub fn static_conformance_argument(&self, span: SourceSpan) -> Option<(SymbolId, SymbolId)> {
         match self.static_descriptor(span)? {
             StaticDescriptor::Conformance {
@@ -1835,12 +1864,17 @@ impl ResolvedSideTable {
             })
     }
 
-    pub fn conformance_member_owner(&self, member: SymbolId) -> Option<SymbolId> {
+    pub fn conformance_member_location(&self, member: SymbolId) -> Option<(SymbolId, u32)> {
         let &(key, _) = self
             .conformance_members
             .iter()
             .find(|(_, candidate)| *candidate == member)?;
-        SymbolId::new((key >> 32) as u32)
+        Some((SymbolId::new((key >> 32) as u32)?, key as u32))
+    }
+
+    pub fn conformance_member_owner(&self, member: SymbolId) -> Option<SymbolId> {
+        self.conformance_member_location(member)
+            .map(|(owner, _)| owner)
     }
 
     pub fn selected_machine(&self, member: SymbolId) -> Option<SymbolId> {
@@ -1923,6 +1957,111 @@ impl ResolvedSideTable {
         self.item_syms
             .get_raw(&dense_index.items, item)
             .and_then(SymbolId::new)
+    }
+
+    /// Rebuilds the O(1) dense reverse index from `SymbolId` to unique non-`use` root items.
+    pub fn rebuild_symbol_root_items(&mut self, ast: &SyntaxTrees, dense_index: &DenseSyntaxIndex) {
+        self.symbol_root_items
+            .as_mut_slice()
+            .fill(DenseSentinelTable::NONE);
+        self.append_symbol_root_items(ast, dense_index, 0);
+    }
+
+    /// Appends root items from `start_root..` into `symbol_root_items` without disturbing
+    /// earlier prefix entries (used by recycled Build prelude tables).
+    pub fn append_symbol_root_items(
+        &mut self,
+        ast: &SyntaxTrees,
+        dense_index: &DenseSyntaxIndex,
+        start_root: usize,
+    ) {
+        let handles = ast.root_item_handles();
+        let Some(slice) = handles.get(start_root..) else {
+            return;
+        };
+        let mut max_slot = self.symbol_root_items.len();
+        for &handle in slice {
+            if matches!(ast.root_item(handle), syntax_trees::item::Item::Use(_)) {
+                continue;
+            }
+            if let Some(symbol) = self.item_symbol(dense_index, handle) {
+                max_slot = max_slot.max(symbol.raw() as usize);
+            }
+        }
+        if max_slot > self.symbol_root_items.len() {
+            self.symbol_root_items.resize(max_slot);
+        }
+        let item_syms = &self.item_syms;
+        let slots = self.symbol_root_items.as_mut_slice();
+        for (offset, &handle) in slice.iter().enumerate() {
+            if matches!(ast.root_item(handle), syntax_trees::item::Item::Use(_)) {
+                continue;
+            }
+            let Some(symbol) = item_syms
+                .get_raw(&dense_index.items, handle)
+                .and_then(SymbolId::new)
+            else {
+                continue;
+            };
+            let slot = (symbol.raw() - 1) as usize;
+            let encoded =
+                u32::try_from(start_root + offset + 1).expect("root item ordinal fits in u32");
+            debug_assert!(
+                encoded != u32::MAX,
+                "root item ordinal collides with ambiguous sentinel"
+            );
+            let current = slots[slot];
+            if current == DenseSentinelTable::NONE {
+                slots[slot] = encoded;
+            } else if current != encoded {
+                slots[slot] = u32::MAX;
+            }
+        }
+    }
+
+    /// Looks up the non-`use` root item bound to `symbol` in O(1), distinguishing absent
+    /// bindings from ambiguous multi-item bindings.
+    #[inline]
+    pub fn lookup_root_item_for_symbol(
+        &self,
+        ast: &SyntaxTrees,
+        symbol: SymbolId,
+    ) -> RootItemLookup {
+        let Some(encoded) = self
+            .symbol_root_items
+            .get_raw_slot((symbol.raw() - 1) as usize)
+        else {
+            return RootItemLookup::Absent;
+        };
+        if encoded == u32::MAX {
+            return RootItemLookup::Ambiguous;
+        }
+        match ast.root_item_handles().get((encoded - 1) as usize).copied() {
+            Some(handle) => RootItemLookup::Unique(handle),
+            None => RootItemLookup::Absent,
+        }
+    }
+
+    /// Returns the unique non-`use` root item bound to `symbol` in O(1), failing closed
+    /// (`None`) when absent or when multiple root items share `symbol`.
+    #[inline]
+    pub fn unique_item_for_symbol(
+        &self,
+        ast: &SyntaxTrees,
+        symbol: SymbolId,
+    ) -> Option<ItemHandle> {
+        match self.lookup_root_item_for_symbol(ast, symbol) {
+            RootItemLookup::Unique(handle) => Some(handle),
+            RootItemLookup::Absent | RootItemLookup::Ambiguous => None,
+        }
+    }
+
+    /// Returns `true` when at least one non-`use` root item binds `symbol`, in O(1).
+    #[inline]
+    pub fn has_root_item_for_symbol(&self, symbol: SymbolId) -> bool {
+        self.symbol_root_items
+            .get_raw_slot((symbol.raw() - 1) as usize)
+            .is_some()
     }
 
     /// Binds a local-declaration `statement` to `symbol` in `local_syms`.
@@ -2513,6 +2652,16 @@ impl ResolvedSyntaxProgram {
     #[inline]
     pub fn item_symbol(&self, item: ItemHandle) -> Option<SymbolId> {
         self.side_table.item_symbol(&self.dense_index, item)
+    }
+
+    #[inline]
+    pub fn unique_item_for_symbol(&self, symbol: SymbolId) -> Option<ItemHandle> {
+        self.side_table.unique_item_for_symbol(&self.ast, symbol)
+    }
+
+    #[inline]
+    pub fn has_root_item_for_symbol(&self, symbol: SymbolId) -> bool {
+        self.side_table.has_root_item_for_symbol(symbol)
     }
 
     #[inline]

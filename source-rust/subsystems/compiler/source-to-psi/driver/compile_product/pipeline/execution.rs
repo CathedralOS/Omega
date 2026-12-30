@@ -5,7 +5,6 @@ use super::super::layout_demand::{
     LayoutDemandShared, LayoutRoots, collect_demanded_layout_storage_types_with_shared,
 };
 use super::super::native_supplies::{complete_native_supplies, validate_foreign_crash_routes};
-use super::super::package_review::in_contract;
 use super::super::package_selections::{SelectionRootIndex, source_span_key};
 use super::super::provider_binding::resolve_provider_application_type_args;
 use super::super::publication::{
@@ -26,10 +25,9 @@ use super::super::{
     select_program_entry_contract_from_side_tables, stages,
 };
 
-use artifacts::compile_timings::{BoundaryCounts, StageMeta};
+use artifacts::compile_timings::StageMeta;
 use prepared_typed_trees_to_lowered_program::side_table_lowering::{
     SideTableFinishRequest, extract_side_table_bodies, finish_extracted_side_table_bodies,
-    finish_lowered_side_table_compilation,
 };
 use prepared_typed_trees_to_lowered_program::{
     SideTableEntryScope, SideTableLoweredOutput, SideTableLoweringInput, SideTableLoweringRequest,
@@ -181,70 +179,19 @@ pub(in super::super) fn compile_product_for_extent_target(
     }
 
     let resolved_symbols = stats.resolved.symbol_count;
-    let mut typed = timings.record_scope_counted(
-        stages::TYPE,
-        |_| symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved),
-        |typed| {
-            artifacts::compile_timings::BoundaryCounts::new(
-                resolved_symbols,
-                "symbols",
-                crate::driver::frontend_stats::TypedStageCounts::from_side_table(&typed.typed)
-                    .total_node_count,
-                "typed_nodes",
-            )
+    let mut typed = crate::driver::frontend_pipeline::FrontendPipeline::new(
+        crate::driver::frontend_pipeline::FrontendMode::Product,
+        timings,
+    )
+    .stage03_type(
+        resolved,
+        resolved_symbols,
+        Some(&mut stats),
+        crate::driver::frontend_pipeline::Stage03TypeOptions {
+            sources: Some(&source.parsed.files),
+            review_contract_diagnostics: review_declarations.is_some(),
         },
-    );
-    timings.record_scope(
-        StageMeta::new(
-            "Product/count typed nodes",
-            "TypedTrees",
-            "TypedStageCounts",
-        ),
-        |_| stats.record_typed_side_table(&typed.typed),
-    );
-    if !typed.is_ok() {
-        let diagnostics = timings.record_scope_counted(
-            StageMeta::new("Product/type diagnostics", "TypeRefusals", "Diagnostics"),
-            |_| {
-                let mut diagnostics = typed.typing_diagnostics_with_source_names(|source_id| {
-                    source
-                        .parsed
-                        .files
-                        .get(source_id)
-                        .and_then(|file| file.path.file_stem())
-                        .and_then(|stem| stem.to_str())
-                });
-                if review_declarations.is_some() {
-                    for (diagnostic, refusal) in diagnostics.iter_mut().zip(typed.refusals()) {
-                        if refusal.kind == typed_trees::side_table::TypeRefusalKind::TypeMismatch
-                            && in_contract(&typed.ast, refusal.span)
-                        {
-                            *diagnostic = Diagnostic::error("clause operand types differ")
-                                .with_source_span(refusal.span);
-                        }
-                    }
-                }
-                diagnostics
-            },
-            |rows| {
-                BoundaryCounts::new(
-                    typed.refusals().len() as u64,
-                    "refusals",
-                    rows.len() as u64,
-                    "diagnostics",
-                )
-            },
-        );
-        timings.record_scope(
-            StageMeta::new(
-                "Product/release rejected syntax",
-                "TypedSyntax",
-                "Diagnostics",
-            ),
-            |_| drop((typed, prepared_product)),
-        );
-        return Err(diagnostics);
-    }
+    )?;
 
     timings.record_result(
         StageMeta::new("Product/member scope", "TypedSyntax", "VisibleMembers"),
@@ -324,31 +271,20 @@ pub(in super::super) fn compile_product_for_extent_target(
         .filter_map(|test| test.adapter_request())
         .collect::<Vec<_>>();
     drop(inputs);
-    let mut prepared_side_table = timings.record_scope_counted(
-        stages::PREPARE,
-        |_| {
-            typed_trees_to_prepared_typed_trees::prepare_product_side_table(
-                &typed.ast,
-                &typed.dense_index,
-                &typed.resolved,
-                &mut typed.typed,
-                typed_trees_to_prepared_typed_trees::PreparationOptions {
-                    specialization_requests: &request.specialization_requests,
-                    explicit_provider_bindings: &extent_providers,
-                    callable_adapters: &adapters,
-                },
-            )
+    let mut prepared_side_table = crate::driver::frontend_pipeline::FrontendPipeline::new(
+        crate::driver::frontend_pipeline::FrontendMode::Product,
+        timings,
+    )
+    .stage04_prepare_product(
+        &mut typed,
+        typed_nodes,
+        typed_trees_to_prepared_typed_trees::PreparationOptions {
+            specialization_requests: &request.specialization_requests,
+            explicit_provider_bindings: &extent_providers,
+            callable_adapters: &adapters,
         },
-        |prepared| {
-            artifacts::compile_timings::BoundaryCounts::new(
-                typed_nodes,
-                "typed_nodes",
-                crate::driver::frontend_stats::PreparedStageCounts::from_side_table(prepared)
-                    .machine_count,
-                "prepared_bodies",
-            )
-        },
-    );
+        false,
+    )?;
     let mut preparation = ProductStep::begin(
         timings,
         StageMeta::new(
@@ -2019,17 +1955,6 @@ pub(in super::super) fn compile_product_for_extent_target(
         None
     };
 
-    let lower_b_start = Instant::now();
-    let lowered = finish_lowered_side_table_compilation(
-        lowered_bodies,
-        SideTableFinishRequest {
-            sources: Some(&source.parsed.files),
-            prepared_provider_selections: &prepared_provider_selections,
-            prelude_reuse: Default::default(),
-        },
-    )
-    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
-    let lower_total_elapsed = lower_a_elapsed + lower_b_start.elapsed();
     let SideTableLoweredOutput {
         mut elaboration,
         mathematics,
@@ -2037,36 +1962,20 @@ pub(in super::super) fn compile_product_for_extent_target(
         requirements: lowered_requirements,
         calls: collected_calls,
         ..
-    } = match lowered {
-        Ok(output) => {
-            if timings.is_enabled() {
-                timings.add_completed_with_counts(
-                    stages::LOWER,
-                    lower_total_elapsed.as_micros(),
-                    artifacts::compile_timings::BoundaryCounts::new(
-                        prepared_bodies,
-                        "prepared_bodies",
-                        output.elaboration.lowered_instruction_count(),
-                        "lowered_instructions",
-                    ),
-                );
-            }
-            output
-        }
-        Err(diagnostics) => {
-            if timings.is_enabled() {
-                timings.add_completed_with_counts(
-                    stages::LOWER,
-                    lower_total_elapsed.as_micros(),
-                    artifacts::compile_timings::BoundaryCounts::input(
-                        prepared_bodies,
-                        "prepared_bodies",
-                    ),
-                );
-            }
-            return Err(diagnostics);
-        }
-    };
+    } = crate::driver::frontend_pipeline::FrontendPipeline::new(
+        crate::driver::frontend_pipeline::FrontendMode::Product,
+        timings,
+    )
+    .stage05_finish_lowered(
+        lowered_bodies,
+        SideTableFinishRequest {
+            sources: Some(&source.parsed.files),
+            prepared_provider_selections: &prepared_provider_selections,
+            prelude_reuse: Default::default(),
+        },
+        prepared_bodies,
+        lower_a_elapsed,
+    )?;
     if timings.is_enabled() {
         timings.add_completed(
             StageMeta::new(
@@ -2346,15 +2255,15 @@ pub(in super::super) fn compile_product_for_extent_target(
         extra_root_machines.prepare_inventory(&mut elaboration);
         let (bodies, indexed_helpers, erased_private_machines, service_owners) =
             extra_root_machines.into_review_bindings();
-        *declarations = Some(PackageDeclarations {
-            syntax: retained_typed_for_review
+        *declarations = Some(PackageDeclarations::new(
+            retained_typed_for_review
                 .take()
                 .expect("review mode retained typed syntax"),
+            bodies,
             indexed_helpers,
             erased_private_machines,
-            bodies,
             service_owners,
-        });
+        ));
         None
     } else {
         // Stage 05 may use a free machine to anchor diagnostics. A package
@@ -2384,44 +2293,21 @@ pub(in super::super) fn compile_product_for_extent_target(
         ..PreparedCompilation::new(root_purpose, elaboration)
     });
     drop(lowering);
-    let judgment = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
-        let slow_check = timings.is_enabled();
-        timings.record_result_counted(
-            stages::CHECK,
-            || {
-                lowered_program_to_checked_program::with_slow_check_timings(slow_check, || {
-                    // Products always read advisories after checking the bindings. Compute
-                    // branch warnings while each machine's proof tables are still local so
-                    // those tables can be released before checking the next machine.
-                    lowered_program_to_checked_program::judge_publication_with_analyses(
-                        compilation,
-                        lowered_program_to_checked_program::PublicationJudgmentRequest {
-                            selections: optimization,
-                            policy: proof_policy,
-                            advisories: lowered_program_to_checked_program::AdvisoryRequest::Eager,
-                            proof_session,
-                            ..Default::default()
-                        },
-                    )
-                    .map_err(
-                        lowered_program_to_checked_program::PublicationRejection::into_diagnostics,
-                    )
-                })
-            },
-            |result| match result {
-                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
-                    lowered_instructions,
-                    "lowered_instructions",
-                    lowered_instructions,
-                    "checked_instructions",
-                ),
-                Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                    lowered_instructions,
-                    "lowered_instructions",
-                ),
-            },
-        )
-    });
+    let judgment = crate::driver::frontend_pipeline::FrontendPipeline::new(
+        crate::driver::frontend_pipeline::FrontendMode::Product,
+        timings,
+    )
+    .stage06_judge_with_analyses(
+        compilation,
+        lowered_instructions,
+        lowered_program_to_checked_program::PublicationJudgmentRequest {
+            selections: optimization,
+            policy: proof_policy,
+            advisories: lowered_program_to_checked_program::AdvisoryRequest::Eager,
+            proof_session,
+            ..Default::default()
+        },
+    );
     let validation = ProductStep::begin(
         timings,
         StageMeta::new(
@@ -2667,50 +2553,24 @@ pub(in super::super) fn compile_product_for_extent_target(
         ))
     });
     let Ok(native_supplies_result) = native_supplies_result;
-    let (program_arc, dependency_calls) = pre_summary
-        .into_published()
-        .into_checked_program_and_calls()
-        .expect("product summary owns checked program");
-
-    let (psi, program_arc) = match Arc::try_unwrap(program_arc) {
-        Ok(program) => {
-            let (psi, remainder) = timings.record_scope(stages::EMIT_PSI, |timings| {
-                let (prepared_pub, remainder) =
-                    checked_program_to_psi::PreparedTerminalPublication::from_checked_program_owned(
-                        program,
-                        terminal_codec::TerminalPublication::Portable,
-                        compact_remainder,
-                        match entry {
-                            ProductEntry::Deployment(_) => terminal_codec::PublicationUse::Deployment,
-                            ProductEntry::BuildBindings
-                            | ProductEntry::BuildBindingsWithOrigins
-                            | ProductEntry::EmitPsi(_)
-                            | ProductEntry::Inspection(_) => terminal_codec::PublicationUse::Export,
-                        },
-                    )?;
-                let psi = finish_publish(prepared_pub, timings)?;
-                Ok::<_, Vec<Diagnostic>>((psi, remainder))
-            })?;
-            (Ok(psi), Arc::new(remainder))
-        }
-        Err(program_arc) => {
-            let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
-                let prepared_pub =
-                    checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
-                        &program_arc,
-                        terminal_codec::TerminalPublication::Portable,
-                    )?;
-                finish_publish(prepared_pub, timings)
-            });
-            (psi, program_arc)
-        }
+    let publication_use = match entry {
+        ProductEntry::Deployment(_) => terminal_codec::PublicationUse::Deployment,
+        ProductEntry::BuildBindings
+        | ProductEntry::BuildBindingsWithOrigins
+        | ProductEntry::EmitPsi(_)
+        | ProductEntry::Inspection(_) => terminal_codec::PublicationUse::Export,
     };
-
-    let inner_summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
-        program_arc,
-        terminal_codec::TerminalPublication::Portable,
+    let (psi, inner_summary) = crate::driver::frontend_pipeline::FrontendPipeline::new(
+        crate::driver::frontend_pipeline::FrontendMode::Product,
+        timings,
     )
-    .with_dependency_calls(dependency_calls);
+    .stage07_publish_summary_owned(
+        pre_summary.into_published(),
+        terminal_codec::TerminalPublication::Portable,
+        compact_remainder,
+        publication_use,
+        finish_publish,
+    )?;
     let summary = crate::publication::AcceptedTerminalSummary::new(
         inner_summary,
         Arc::clone(&source.parsed.files),

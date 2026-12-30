@@ -1370,11 +1370,9 @@ fn resolve_item_body_inner(
                     && let Some(parent) = trait_def
                         .refines
                         .and_then(|reference| sink.type_symbol(reference))
-                    && let Some(Item::Trait(base)) = ast
-                        .root_item_handles()
-                        .iter()
-                        .copied()
-                        .find(|&handle| sink.item_symbol(handle) == Some(parent))
+                    && let Some(Item::Trait(base)) = sink
+                        .read_side_table()
+                        .unique_item_for_symbol(ast, parent)
                         .map(|handle| ast.root_item(handle))
                 {
                     let mut declarations = ast

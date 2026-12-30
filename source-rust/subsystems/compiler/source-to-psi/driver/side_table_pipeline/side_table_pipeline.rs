@@ -33,15 +33,12 @@
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use artifacts::compile_timings::CompileTimings;
-use checked_program_to_psi::{ProducedTerminalProgram, publish_checked_program};
+use checked_program_to_psi::ProducedTerminalProgram;
 use diagnostics::Diagnostic;
 use language_core::bundled_files::BundledFile;
-use lowered_program_to_checked_program::{
-    AcceptedAdvisories, CheckedPublication, ProofWorkPolicy, judge_publication,
-};
+use lowered_program_to_checked_program::{AcceptedAdvisories, CheckedPublication, ProofWorkPolicy};
 use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::SpecId;
 use prepared_typed_trees_to_lowered_program::{
@@ -49,78 +46,14 @@ use prepared_typed_trees_to_lowered_program::{
 };
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
-use typed_trees_to_prepared_typed_trees::{SpecializationRequest, prepare_product_side_table};
+use typed_trees_to_prepared_typed_trees::SpecializationRequest;
 
 use crate::driver::frontend_stats::FrontendStageStats;
 
 #[cfg(test)]
 mod tests;
 
-/// Namespace the enclosing machine using its admitted package directory.
-#[cold]
-pub(crate) fn resolution_diagnostics(
-    resolved_program: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
-    sources: Option<&crate::source_inputs::SourceMap>,
-) -> Vec<Diagnostic> {
-    let mut diagnostics = resolved_program.resolution_diagnostics();
-    if let Some(sources) = sources {
-        for (diagnostic, refusal) in diagnostics
-            .iter_mut()
-            .zip(resolved_program.side_table.refusals())
-        {
-            use symbol_resolved_trees::side_table::TypeLookup;
-            if let Some(TypeLookup::ValueLookup(Some(owner)) | TypeLookup::Call(Some(owner))) =
-                refusal.type_lookup
-                && let syntax_trees::item::Item::Machine(machine) =
-                    resolved_program.ast.root_item(owner)
-                && let Some(file) = sources.get(machine.name.source_span().source_id)
-                && let Ok(namespace) = file.directory_namespace()
-                && !namespace.is_empty()
-            {
-                diagnostic.message.push_str(&format!(
-                    " ({}::{})",
-                    namespace.join("::"),
-                    machine.name.as_str(&resolved_program.ast)
-                ));
-            }
-        }
-    }
-    diagnostics
-}
-
-/// Stage 05 reports source violations in the language of the authored rule.
-/// Keep the authored span and leave internal table coordinates out of the message.
-#[cold]
-#[inline(never)]
-pub(crate) fn lowering_diagnostics(refusal: terminal_check_tables::Refusal) -> Vec<Diagnostic> {
-    let mut diagnostic = match refusal.reason {
-        terminal_check_tables::RefusalReason::Unestablished => {
-            Diagnostic::error(format!("unestablished storage: {}", refusal.detail))
-                .with_refusal_kind(diagnostics::CheckingRefusalKind::UnestablishedStorage)
-        }
-        terminal_check_tables::RefusalReason::Violation => Diagnostic::error(refusal.detail)
-            .with_refusal_kind(diagnostics::CheckingRefusalKind::RuleViolation),
-        terminal_check_tables::RefusalReason::ConflictingLoan(_) => {
-            Diagnostic::error(refusal.detail)
-                .with_refusal_kind(diagnostics::CheckingRefusalKind::ConflictingLoan)
-        }
-        terminal_check_tables::RefusalReason::Unsupported => {
-            Diagnostic::error(format!("unsupported construct: {}", refusal.detail))
-        }
-        terminal_check_tables::RefusalReason::ForeignIdentity => Diagnostic::error(format!(
-            "invalid reference during lowering: {}",
-            refusal.detail
-        )),
-        terminal_check_tables::RefusalReason::Unproved(_)
-        | terminal_check_tables::RefusalReason::NotConserved
-        | terminal_check_tables::RefusalReason::Conflict
-        | terminal_check_tables::RefusalReason::ExceededCeiling(_) => {
-            Diagnostic::error(refusal.detail)
-        }
-    };
-    diagnostic.source_span = refusal.source_span;
-    diagnostics::DiagnosticStage::Lowering.attribute(vec![diagnostic])
-}
+pub(crate) use crate::driver::frontend_pipeline::{lowering_diagnostics, resolution_diagnostics};
 
 /// Request for compiling frozen [`syntax_trees::SyntaxTrees`] through the additive
 /// side-table frontend (`Stages 02 -> 06`).
@@ -711,43 +644,43 @@ pub struct SideTablePolicyBindings {
 
 // Keep the evidence and generic declaration forms attached to the
 // elaboration across the source-free checking boundary.
-fn lower_syntax(
+pub(crate) fn lower_syntax_with_pipeline(
+    pipeline: &mut crate::driver::frontend_pipeline::FrontendPipeline<'_>,
     request: SideTablePipelineRequest,
     policies: &SideTablePolicyBindings,
     stats: &mut FrontendStageStats,
 ) -> Result<TerminalCompilation, Vec<Diagnostic>> {
     stats.record_syntax(&request.resolution.syntax);
     let files = request.resolution.sources.clone();
-    let resolved_program = syntax_trees_to_symbol_resolved_trees::resolve_side_table(
+    let (resolved_program, resolved_symbols) = pipeline.stage02_resolve(
         request.resolution,
         syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
             imported_interfaces: &request.imported_interfaces,
             deferred_test_groups: None,
             deferred_stdlib_sources: None,
         },
+        Some(stats),
     );
-    stats.record_resolved_side_table(&resolved_program.side_table);
     if !resolved_program.is_ok() {
         return Err(resolution_diagnostics(&resolved_program, files.as_deref()));
     }
 
-    let mut typed_program =
-        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);
-    stats.record_typed_side_table(&typed_program.typed);
-    if !typed_program.is_ok() {
-        return Err(typed_program.typing_diagnostics());
-    }
-    let mut prepared = prepare_product_side_table(
-        &typed_program.ast,
-        &typed_program.dense_index,
-        &typed_program.resolved,
-        &mut typed_program.typed,
+    let mut typed_program = pipeline.stage03_type(
+        resolved_program,
+        resolved_symbols,
+        Some(stats),
+        crate::driver::frontend_pipeline::Stage03TypeOptions::default(),
+    )?;
+    let mut prepared = pipeline.stage04_prepare_product(
+        &mut typed_program,
+        stats.typed.total_node_count,
         typed_trees_to_prepared_typed_trees::PreparationOptions {
             specialization_requests: &request.specialization_requests,
             explicit_provider_bindings: &policies.providers,
             ..Default::default()
         },
-    );
+        false,
+    )?;
     crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
         &typed_program,
         &mut prepared,
@@ -920,15 +853,16 @@ fn lower_syntax(
     drop(prepared);
     drop(typed_program);
 
-    let lowered = prepared_typed_trees_to_lowered_program::side_table_lowering::finish_lowered_side_table_compilation(
+    let lowered = pipeline.stage05_finish_lowered(
         bodies,
         prepared_typed_trees_to_lowered_program::side_table_lowering::SideTableFinishRequest {
             sources: files.as_deref(),
             prepared_provider_selections: &providers,
             prelude_reuse: Default::default(),
         },
-    )
-    .map_err(lowering_diagnostics)?;
+        stats.prepared.machine_count,
+        std::time::Duration::ZERO,
+    )?;
     let mut elaboration = lowered.elaboration;
     if let Some(files) = files.as_deref() {
         // Resolve callable owners before dropping the standalone source map.
@@ -967,40 +901,35 @@ pub fn check_syntax_via_side_tables_with_policies(
     request: SideTablePipelineRequest,
     policies: &SideTablePolicyBindings,
 ) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
-    let started = Instant::now();
-    let optimization = request.optimization.clone();
-    let proof_policy = request.proof_policy;
-    let mut stats = FrontendStageStats::default();
-
-    let compilation = lower_syntax(request, policies, &mut stats)?;
-    let (checked, advisories) = judge_publication(
-        compilation,
-        lowered_program_to_checked_program::PublicationJudgmentRequest {
-            selections: optimization,
-            policy: proof_policy,
-            ..Default::default()
-        },
-    )?;
-
-    stats.record_baseline(started.elapsed());
-    Ok(SideTableCheckedProgram {
-        checked,
-        advisories,
-        stats,
-    })
+    let mut timings = CompileTimings::default();
+    crate::driver::frontend_pipeline::run_frontend_pipeline(
+        crate::driver::frontend_pipeline::FrontendMode::Standalone,
+        request,
+        policies,
+        &mut timings,
+    )
 }
 
 /// Runs the complete additive side-table pipeline (`Stages 02 -> 07`), dropping all frontend
 /// tables at the Stage 05 translation cliff before Stage 06 checking and publishing directly
-/// through Stage 07's source-free [`publish_checked_program`] into a portable [`ProducedTerminalProgram`].
+/// through Stage 07's source-free publication into a portable [`ProducedTerminalProgram`].
 pub fn publish_syntax_via_side_tables(
     request: SideTablePipelineRequest,
 ) -> Result<ProducedTerminalProgram, Vec<Diagnostic>> {
-    let checked = check_syntax_via_side_tables(request)?;
-    publish_checked_program(
-        checked.checked.program(),
+    let mut timings = CompileTimings::default();
+    let checked = crate::driver::frontend_pipeline::run_frontend_pipeline(
+        crate::driver::frontend_pipeline::FrontendMode::Standalone,
+        request,
+        &SideTablePolicyBindings::default(),
+        &mut timings,
+    )?;
+    crate::driver::frontend_pipeline::FrontendPipeline::new(
+        crate::driver::frontend_pipeline::FrontendMode::Standalone,
+        &mut timings,
+    )
+    .stage07_publish(
+        &checked.checked,
         terminal_codec::TerminalPublication::Portable,
-        &mut CompileTimings::default(),
     )
 }
 

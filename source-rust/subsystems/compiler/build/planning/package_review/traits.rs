@@ -751,13 +751,7 @@ pub(super) fn trait_member_type(
                 .syntax
                 .resolved
                 .type_symbol(&declarations.syntax.dense_index, reference)
-                && let Some(handle) = syntax.root_item_handles().iter().copied().find(|&handle| {
-                    declarations
-                        .syntax
-                        .resolved
-                        .item_symbol(&declarations.syntax.dense_index, handle)
-                        == Some(symbol)
-                })
+                && let Some(handle) = declarations.unique_item_for_symbol(symbol)
                 && let syntax_trees::item::Item::Data(data) = syntax.root_item(handle)
                 && data.generic_instance.is_none()
                 && !data.lifetime_parameters.is_empty()
