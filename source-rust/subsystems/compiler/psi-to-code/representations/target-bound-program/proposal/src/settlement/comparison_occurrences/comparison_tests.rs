@@ -290,3 +290,62 @@ fn integer_execution_identity_preserves_selected_meaning() {
         }
     }
 }
+
+#[test]
+fn settlement_preserves_builtin_omission_and_first_missing_plan() {
+    let identity = terminal_psi::TerminalPsiIdentity {
+        vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+        program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([7; 32]),
+    };
+    let demands =
+        terminal_psi::TerminalBoundaryApplicationDemands::new(identity, Vec::new()).unwrap();
+    let rows =
+        boundary_applications::TerminalBoundaryApplicationRealizations::new(&demands, Vec::new())
+            .unwrap();
+    let coverage =
+        boundary_applications::TerminalBoundaryApplicationCoverage::new(demands, rows).unwrap();
+    let left = ValueId::new(1).unwrap();
+    let right = ValueId::new(2).unwrap();
+    let mut module = comparison_module(
+        ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap()),
+        OperationKind::IntegerEqual { left, right },
+    );
+    let scope = (1..=80)
+        .map(|id| MachineId::new(id).unwrap())
+        .collect::<Vec<_>>();
+    module.machines = scope
+        .iter()
+        .map(|&id| {
+            let mut body = module.machines[0].clone();
+            body.id = id;
+            body.blocks[0].operations[0].id = OperationId::new(id.get()).unwrap();
+            body
+        })
+        .collect();
+    let run = |workers, module: &TerminalModule| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                super::super::comparison_settlement::settle_comparison_occurrences(
+                    module,
+                    &Default::default(),
+                    &coverage,
+                    &scope,
+                )
+                .map(|result| (result.ieee_float, result.integer))
+                .map_err(|errors| format!("{errors:?}"))
+            })
+    };
+    assert_eq!(run(1, &module), Ok((vec![], vec![])));
+    assert_eq!(run(1, &module), run(16, &module));
+    for index in [7, 55] {
+        module.machines[index].blocks[0].operations[0].kind = OperationKind::IeeeFloatCompare {
+            comparison: semantic_vocabulary::IeeeFloatComparisonOperation::Equal,
+            left,
+            right,
+        };
+    }
+    let first = run(1, &module).unwrap_err();
+    assert!(first.contains("Terminal comparison 8:"));
+    assert_eq!(first, run(16, &module).unwrap_err());
+}

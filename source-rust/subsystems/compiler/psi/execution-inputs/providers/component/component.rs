@@ -708,19 +708,11 @@ fn prove_token_free_entry_progress(
     let mut visited_boundaries = vec![false; boundaries.len()];
     while !frontier.is_empty() {
         next_frontier.clear();
-        if workers <= 1 || frontier.len() < 32 {
-            for &slot in &frontier {
-                local_slots.clear();
-                local_boundaries.clear();
-                if !scan_machine(
-                    slot,
-                    &mut local_slots,
-                    &mut local_boundaries,
-                    &mut type_worklist,
-                ) {
-                    return false;
-                }
-                for &callee_slot in &local_slots {
+        let mut merge_machine =
+            |slots: &[usize],
+             reached: &[BoundaryMachineId],
+             types: &mut Vec<semantic_vocabulary::StructuralTypeId>| {
+                for &callee_slot in slots {
                     if mark_visited(
                         callee_slot,
                         &mut visited_machines_small,
@@ -730,7 +722,7 @@ fn prove_token_free_entry_progress(
                         next_frontier.push(callee_slot);
                     }
                 }
-                for &boundary in &local_boundaries {
+                for &boundary in reached {
                     let Some(boundary_slot) = lookup_boundary_slot(boundary) else {
                         return false;
                     };
@@ -751,7 +743,21 @@ fn prove_token_free_entry_progress(
                         }
                     }
                 }
-                if has_any_token_type && !check_types(&mut type_worklist) {
+                !has_any_token_type || check_types(types)
+            };
+        if workers <= 1 || frontier.len() < 4 {
+            for &slot in &frontier {
+                local_slots.clear();
+                local_boundaries.clear();
+                if !scan_machine(
+                    slot,
+                    &mut local_slots,
+                    &mut local_boundaries,
+                    &mut type_worklist,
+                ) {
+                    return false;
+                }
+                if !merge_machine(&local_slots, &local_boundaries, &mut type_worklist) {
                     return false;
                 }
             }
@@ -764,6 +770,7 @@ fn prove_token_free_entry_progress(
                     let mut chunk_slots = Vec::new();
                     let mut chunk_boundaries = Vec::new();
                     let mut chunk_types = Vec::new();
+                    let mut ends = Vec::with_capacity(chunk.len());
                     for &slot in chunk {
                         if !scan_machine(
                             slot,
@@ -771,53 +778,34 @@ fn prove_token_free_entry_progress(
                             &mut chunk_boundaries,
                             &mut chunk_types,
                         ) {
-                            return None;
+                            break;
                         }
+                        ends.push((chunk_slots.len(), chunk_boundaries.len(), chunk_types.len()));
                     }
-                    Some((chunk_slots, chunk_boundaries, chunk_types))
+                    (ends, chunk_slots, chunk_boundaries, chunk_types)
                 })
                 .collect_vec();
-            for outcome in wave_outcomes {
-                let Some((chunk_slots, chunk_boundaries, chunk_types)) = outcome else {
-                    return false;
-                };
-                for callee_slot in chunk_slots {
-                    if mark_visited(
-                        callee_slot,
-                        &mut visited_machines_small,
-                        &mut visited_machines_dense,
-                        machines.len(),
+            // Preserve the serial order of direct calls, local boundary calls,
+            // type checks and refusals, even within a single worker chunk.
+            for (chunk, (ends, slots, reached, types)) in
+                frontier.chunks(chunk_size).zip(wave_outcomes)
+            {
+                let mut start = (0, 0, 0);
+                let complete = ends.len() == chunk.len();
+                for end in ends {
+                    type_worklist.extend_from_slice(&types[start.2..end.2]);
+                    if !merge_machine(
+                        &slots[start.0..end.0],
+                        &reached[start.1..end.1],
+                        &mut type_worklist,
                     ) {
-                        next_frontier.push(callee_slot);
-                    }
-                }
-                for boundary in chunk_boundaries {
-                    let Some(boundary_slot) = lookup_boundary_slot(boundary) else {
                         return false;
-                    };
-                    if std::mem::replace(&mut visited_boundaries[boundary_slot], true) {
-                        continue;
                     }
-                    if let Some(callee) = local(boundary) {
-                        let Some(callee_slot) = lookup_machine(callee) else {
-                            return false;
-                        };
-                        if mark_visited(
-                            callee_slot,
-                            &mut visited_machines_small,
-                            &mut visited_machines_dense,
-                            machines.len(),
-                        ) {
-                            next_frontier.push(callee_slot);
-                        }
-                    }
+                    start = end;
                 }
-                if has_any_token_type {
-                    type_worklist.extend(chunk_types);
+                if !complete {
+                    return false;
                 }
-            }
-            if has_any_token_type && !check_types(&mut type_worklist) {
-                return false;
             }
         }
         std::mem::swap(&mut frontier, &mut next_frontier);
@@ -1123,5 +1111,52 @@ mod tests {
             entry,
             &|b| (b == boundary_id).then_some(sync_id)
         ));
+    }
+    #[test]
+    fn token_free_frontiers_agree_across_budgets() {
+        let (artifact, _, _) = component_artifact(
+            BoundaryDeclarationRole::Callable,
+            BoundaryRequirementKind::Trait,
+        );
+        let mut module = artifact.view().module().clone();
+        let entry = MachineId::new(1).unwrap();
+        for identity in 3..=20 {
+            let mut body = module.machines[0].clone();
+            body.id = MachineId::new(identity).unwrap();
+            module.machines.push(body);
+        }
+        for identity in 3..=20 {
+            module.machines[0].blocks[0]
+                .operations
+                .push(terminal_psi::Operation::unsuspended(
+                    semantic_vocabulary::OperationId::new(identity).unwrap(),
+                    terminal_psi::OperationResult::Unit,
+                    terminal_psi::OperationKind::Call {
+                        callee: MachineId::new(identity).unwrap(),
+                        arguments: Vec::new().into(),
+                        erased_arguments: Vec::new().into(),
+                        erased_proof_arguments: Vec::new().into(),
+                        requirement_obligations: Vec::new().into(),
+                        crash_continuations: Vec::new().into(),
+                    },
+                ));
+        }
+        let check = |module: &TerminalModule, expected| {
+            for workers in [1, 16] {
+                assert_eq!(
+                    worker_budget::ExecutionBudget::with_workers(workers)
+                        .unwrap()
+                        .run(|| prove_token_free_entry_progress(module, entry, &|_| None)),
+                    expected
+                );
+            }
+        };
+        check(&module, true);
+        let mut invalid = module.machines[0].blocks[0].operations[0].clone();
+        if let terminal_psi::OperationKind::Call { callee, .. } = &mut invalid.kind {
+            *callee = MachineId::new(100).unwrap();
+        }
+        module.machines[15].blocks[0].operations.push(invalid);
+        check(&module, false);
     }
 }

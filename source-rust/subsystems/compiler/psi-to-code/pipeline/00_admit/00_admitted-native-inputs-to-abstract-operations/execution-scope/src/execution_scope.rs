@@ -327,6 +327,7 @@ impl TargetReach {
         // Pack per-machine visited and direct_only flags into one flat byte table.
         // Classify every incoming edge, including edges to already visited
         // bodies. An export, callback or address use overrides any direct call.
+        const FLAG_SCANNED: u8 = 1 << 2;
         const FLAG_VISITED: u8 = 1 << 0;
         const FLAG_DIRECT_ONLY: u8 = 1 << 1;
         let mut machine_flags = vec![FLAG_DIRECT_ONLY; module.machines.len()];
@@ -340,6 +341,279 @@ impl TargetReach {
         let mut assembly_returns = Vec::new();
         let mut assembly_hardware_entries = Vec::new();
         let mut verbatim_machines = Vec::new();
+        enum Edge {
+            Machine(MachineId, bool),
+            Callback(usize),
+            Boundary(BoundaryMachineId),
+        }
+        let scan =
+            |body: &terminal_psi::TerminalMachine,
+             emit: &mut dyn FnMut(Edge) -> Result<(), NativeExecutionScopeError>| {
+                for block in &body.blocks {
+                    if profile.is_wasm() && block.assembly_exit.is_some() {
+                        return Err(NativeExecutionScopeError::TargetContext(format!(
+                        "checked inline assembly exits are not supported on WebAssembly target `{target}`"
+                    ).into()));
+                    }
+                    for operation in &block.operations {
+                        if profile.is_wasm() {
+                            if !installed_helpers.is_empty()
+                                && installed_helpers
+                                    .binary_search_by_key(
+                                        &(body.id, operation.id),
+                                        |(operation_key, _)| *operation_key,
+                                    )
+                                    .is_ok()
+                            {
+                                return Err(NativeExecutionScopeError::InstalledInterrupt(format!(
+                                "static interrupt handlers are not supported on WebAssembly target `{target}`"
+                            ).into()));
+                            }
+                            if matches!(
+                                &operation.kind,
+                                OperationKind::ActivateTaskRegister { .. }
+                                    | OperationKind::ReadTaskRegister { .. }
+                                    | OperationKind::ReloadSegmentDescriptors { .. }
+                                    | OperationKind::ReadSegmentSelector { .. }
+                                    | OperationKind::GlobalDescriptorTable { .. }
+                                    | OperationKind::FxState { .. }
+                                    | OperationKind::PortWrite { .. }
+                                    | OperationKind::RegisterAccess { .. }
+                            ) {
+                                return Err(NativeExecutionScopeError::TargetContext(format!(
+                                "raw inline assembly and hardware privilege operations are not supported on WebAssembly target `{target}`"
+                            ).into()));
+                            }
+                        }
+                        if let OperationKind::BoundaryCall { .. } = operation.kind {
+                            if !installed_helpers.is_empty()
+                                && let Ok(position) = installed_helpers.binary_search_by_key(
+                                    &(body.id, operation.id),
+                                    |(operation, _)| *operation,
+                                )
+                            {
+                                for &helper in installed_helpers[position]
+                                    .1
+                                    .as_ref()
+                                    .map_err(|reason| {
+                                        NativeExecutionScopeError::InstalledInterrupt(
+                                            std::sync::Arc::from(reason.as_str()),
+                                        )
+                                    })?
+                                    .iter()
+                                {
+                                    emit(Edge::Machine(helper, false))?;
+                                }
+                            }
+                            if !callback_entries.is_empty() {
+                                let key = (body.id, operation.id);
+                                let start = callback_entries
+                                    .partition_point(|(entry_key, _)| *entry_key < key);
+                                for &(_, position) in callback_entries[start..]
+                                    .iter()
+                                    .take_while(|(entry_key, _)| *entry_key == key)
+                                {
+                                    emit(Edge::Callback(position))?;
+                                }
+                            }
+                        }
+                        if let Some(invocation) = operation.kind.module_invocation() {
+                            emit(Edge::Machine(
+                                invocation.callee,
+                                invocation.required_contract.is_none(),
+                            ))?;
+                        }
+                        match &operation.kind {
+                            OperationKind::SelectMachine { descriptor } => {
+                                let invalid =
+                                    |reason| NativeExecutionScopeError::InvalidMachineDescriptor {
+                                        descriptor: *descriptor,
+                                        reason,
+                                    };
+                                let selected =
+                                    module
+                                        .execution
+                                        .callables
+                                        .descriptor(*descriptor)
+                                        .ok_or_else(|| invalid("selected descriptor is absent"))?;
+                                if operation.result.scalar().map(|value| value.scalar_type)
+                                    != Some(semantic_vocabulary::ScalarType::Callable(
+                                        selected.contract,
+                                    ))
+                                    || module
+                                        .execution
+                                        .callables
+                                        .contract(selected.contract)
+                                        .is_none()
+                                {
+                                    return Err(invalid(
+                                        "selected descriptor changes its callable contract",
+                                    ));
+                                }
+                                emit(Edge::Machine(selected.machine, false))?;
+                            }
+                            OperationKind::EstablishNativeCodeLayout { machine }
+                            | OperationKind::MachineAddress { machine } => {
+                                emit(Edge::Machine(*machine, false))?
+                            }
+                            OperationKind::RegisterAccess {
+                                event:
+                                    terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
+                                        target,
+                                        ..
+                                    },
+                                ..
+                            } => emit(Edge::Machine(*target, false))?,
+                            OperationKind::BoundaryCall { boundary, .. } => {
+                                emit(Edge::Boundary(*boundary))?;
+                            }
+                            OperationKind::CpuSupports { .. }
+                            | OperationKind::ActivateTaskRegister { .. }
+                            | OperationKind::PackedIntegerUnary { .. }
+                            | OperationKind::PackedIntegerBinary { .. }
+                            | OperationKind::PackedIntegerTernary { .. }
+                            | OperationKind::PackedFloatUnary { .. }
+                            | OperationKind::PackedFloatBinary { .. }
+                            | OperationKind::PackedFloatTernary { .. }
+                            | OperationKind::ReadTaskRegister { .. }
+                            | OperationKind::ReloadSegmentDescriptors { .. }
+                            | OperationKind::ReadSegmentSelector { .. }
+                            | OperationKind::ReadScalarApplication { .. }
+                            | OperationKind::BorrowAt { .. }
+                            | OperationKind::UpgradeMutability { .. }
+                            | OperationKind::StorageAddress { .. }
+                            | OperationKind::StorageAlignment { .. }
+                            | OperationKind::FixedArrayLength { .. }
+                            | OperationKind::GlobalDescriptorTable { .. }
+                            | OperationKind::FxState { .. }
+                            | OperationKind::EstablishAccessReference { .. }
+                            | OperationKind::EstablishReference { .. }
+                            | OperationKind::ReleaseReference { .. }
+                            | OperationKind::EstablishScalarArray { .. }
+                            | OperationKind::EstablishActivationClaim { .. }
+                            | OperationKind::ReleaseActivationClaim { .. }
+                            | OperationKind::SplitActivationClaim { .. }
+                            | OperationKind::MergeActivationClaim { .. }
+                            | OperationKind::EstablishStructuralArray { .. }
+                            | OperationKind::EstablishZeroedStructural { .. }
+                            | OperationKind::EstablishStructuralLocal { .. }
+                            | OperationKind::EstablishPrimitiveLocal { .. }
+                            | OperationKind::PrimitiveScalarRead { .. }
+                            | OperationKind::StructuralByteSequenceFieldLength { .. }
+                            | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                            | OperationKind::WriteOnlyPrimitiveStore { .. }
+                            | OperationKind::ByteSequenceStore { .. }
+                            | OperationKind::StructuralByteSequenceFieldStore { .. }
+                            | OperationKind::StructuralByteViewFieldStore { .. }
+                            | OperationKind::StructuralByteSequenceFieldRead { .. }
+                            | OperationKind::StructuralScalarFieldStore { .. }
+                            | OperationKind::MoveStructuralField { .. }
+                            | OperationKind::StoreStructuralField { .. }
+                            | OperationKind::EstablishScalarCase { .. }
+                            | OperationKind::EstablishStructuralCase { .. }
+                            | OperationKind::StructuralCaseMembership { .. }
+                            | OperationKind::MoveStructuralValue { .. }
+                            | OperationKind::DecomposeStructuralValue { .. }
+                            | OperationKind::TransformContent { .. }
+                            | OperationKind::StructuralLeafCopy { .. }
+                            | OperationKind::StructuralCaseLeafCopy { .. }
+                            | OperationKind::EstablishByteSequenceConcatenation { .. }
+                            | OperationKind::EstablishByteSequenceLiteral { .. }
+                            | OperationKind::ByteSequenceLength { .. }
+                            | OperationKind::ByteSequenceRead { .. }
+                            | OperationKind::ByteSequenceWrite { .. }
+                            | OperationKind::ByteSequenceSubslice { .. }
+                            | OperationKind::ByteSequencePredicate { .. }
+                            | OperationKind::ByteSequenceEqual { .. }
+                            | OperationKind::EstablishElementView { .. }
+                            | OperationKind::EstablishMutableElementView { .. }
+                            | OperationKind::ElementViewLength { .. }
+                            | OperationKind::ElementViewRead { .. }
+                            | OperationKind::ElementViewSubslice { .. }
+                            | OperationKind::ElementViewFixedArray { .. }
+                            | OperationKind::ElementViewWrite { .. }
+                            | OperationKind::EstablishTrivialAffineLocal { .. }
+                            | OperationKind::EstablishRecord { .. }
+                            | OperationKind::CallMachine { .. }
+                            | OperationKind::Call { .. }
+                            | OperationKind::CallUnit { .. }
+                            | OperationKind::CallStructuralScalar { .. }
+                            | OperationKind::CallStructural { .. }
+                            | OperationKind::CallStructuralWithScalarArguments { .. }
+                            | OperationKind::PortWrite { .. }
+                            | OperationKind::RegisterAccess { .. }
+                            | OperationKind::IntegerConstant { .. }
+                            | OperationKind::BooleanConstant { .. }
+                            | OperationKind::IeeeFloatConstant { .. }
+                            | OperationKind::FloatResultPolicy { .. }
+                            | OperationKind::IeeeFloatCompare { .. }
+                            | OperationKind::ScalarRepresentationView { .. }
+                            | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                            | OperationKind::BooleanStructuralField { .. }
+                            | OperationKind::ScalarStructuralField { .. }
+                            | OperationKind::BooleanNot { .. }
+                            | OperationKind::BooleanEqual { .. }
+                            | OperationKind::IntegerEqual { .. }
+                            | OperationKind::IntegerLessThan { .. }
+                            | OperationKind::IntegerLessOrEqual { .. }
+                            | OperationKind::IntegerBitwiseNot { .. }
+                            | OperationKind::IntegerBitOp { .. }
+                            | OperationKind::IntegerWiden { .. }
+                            | OperationKind::IntegerExactCast { .. }
+                            | OperationKind::IntegerBitwiseAnd { .. }
+                            | OperationKind::IntegerBitwiseOr { .. }
+                            | OperationKind::IntegerBitwiseXor { .. }
+                            | OperationKind::WrappingIntegerShiftLeft { .. }
+                            | OperationKind::WrappingIntegerShiftRight { .. }
+                            | OperationKind::ExactIntegerShiftLeft { .. }
+                            | OperationKind::ExactIntegerShiftRight { .. }
+                            | OperationKind::ExactIntegerAdd { .. }
+                            | OperationKind::ExactIntegerSubtract { .. }
+                            | OperationKind::ExactIntegerMultiply { .. }
+                            | OperationKind::ExactIntegerDivide { .. }
+                            | OperationKind::ExactIntegerRemainder { .. }
+                            | OperationKind::WrappingIntegerDivide { .. }
+                            | OperationKind::WrappingIntegerRemainder { .. }
+                            | OperationKind::SaturatingIntegerDivide { .. }
+                            | OperationKind::SaturatingIntegerRemainder { .. }
+                            | OperationKind::WrappingIntegerAdd { .. }
+                            | OperationKind::SaturatingIntegerAdd { .. }
+                            | OperationKind::WrappingIntegerSubtract { .. }
+                            | OperationKind::SaturatingIntegerSubtract { .. }
+                            | OperationKind::WrappingIntegerMultiply { .. }
+                            | OperationKind::SaturatingIntegerMultiply { .. }
+                            | OperationKind::TrappingInteger { .. }
+                            | OperationKind::AtomicAccess { .. }
+                            | OperationKind::AtomicFence { .. } => {}
+                        }
+                    }
+                    for (_, cleanup) in block.terminator.cleanup_rosters() {
+                        for action in cleanup {
+                            if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
+                                action
+                            {
+                                emit(Edge::Machine(cleanup.cleanup_machine, false))?;
+                            }
+                        }
+                    }
+                    if let Some(invocation) = block.terminator.module_invocation() {
+                        emit(Edge::Machine(
+                            invocation.callee,
+                            invocation.required_contract.is_none(),
+                        ))?;
+                    }
+                    if let Terminator::ExternalCompletion { boundary, .. } = block.terminator {
+                        emit(Edge::Boundary(boundary))?;
+                    }
+                }
+                Ok(())
+            };
+        use target_bound_program::worker_budget;
+        let workers = worker_budget::current_workers();
+        let mut scanned = Vec::new();
+        let mut batch = Vec::new();
+        // Only scan known reachable bodies. Store results by machine position,
+        // then apply them in DFS order, including errors after earlier boundaries.
         while let Some((machine, is_direct)) = pending.pop() {
             let function_position = machine_index
                 .lookup_position(machine)
@@ -350,6 +624,50 @@ impl TargetReach {
             if (machine_flags[function_position] & FLAG_VISITED) != 0 {
                 continue;
             }
+            if workers > 1
+                && pending.len() >= 3
+                && machine_flags[function_position] & FLAG_SCANNED == 0
+            {
+                let start = pending.len().saturating_sub(workers * 4);
+                batch.clear();
+                batch.push(function_position);
+                machine_flags[function_position] |= FLAG_SCANNED;
+                for &(id, _) in &pending[start..] {
+                    if let Some(position) = machine_index.lookup_position(id)
+                        && machine_flags[position] & (FLAG_VISITED | FLAG_SCANNED) == 0
+                    {
+                        machine_flags[position] |= FLAG_SCANNED;
+                        batch.push(position);
+                    }
+                }
+                if batch.len() >= 4 {
+                    if scanned.is_empty() {
+                        scanned.resize_with(module.machines.len(), || None);
+                    }
+                    batch.sort_unstable_by_key(|&position| module.machines[position].id);
+                    let results = worker_budget::run_units(
+                        &batch,
+                        workers,
+                        || (),
+                        |(), _, &position| {
+                            let mut edges = Vec::new();
+                            let outcome = scan(&module.machines[position], &mut |edge| {
+                                edges.push(edge);
+                                Ok(())
+                            });
+                            (edges, outcome)
+                        },
+                    );
+                    for (&position, result) in batch.iter().zip(results) {
+                        scanned[position] = Some(result);
+                    }
+                } else {
+                    for &position in &batch {
+                        machine_flags[position] &= !FLAG_SCANNED;
+                    }
+                }
+            }
+            machine_flags[function_position] &= !FLAG_SCANNED;
             machine_flags[function_position] |= FLAG_VISITED;
             machines.push(machine);
             let body = &module.machines[function_position];
@@ -393,264 +711,29 @@ impl TargetReach {
                     assembly_hardware_entries.push(plan);
                 }
             }
-            for block in &body.blocks {
-                if profile.is_wasm() && block.assembly_exit.is_some() {
-                    return Err(NativeExecutionScopeError::TargetContext(format!(
-                        "checked inline assembly exits are not supported on WebAssembly target `{target}`"
-                    ).into()));
-                }
-                for operation in &block.operations {
-                    if profile.is_wasm() {
-                        if !installed_helpers.is_empty()
-                            && installed_helpers
-                                .binary_search_by_key(
-                                    &(body.id, operation.id),
-                                    |(operation_key, _)| *operation_key,
-                                )
-                                .is_ok()
-                        {
-                            return Err(NativeExecutionScopeError::InstalledInterrupt(format!(
-                                "static interrupt handlers are not supported on WebAssembly target `{target}`"
-                            ).into()));
-                        }
-                        if matches!(
-                            &operation.kind,
-                            OperationKind::ActivateTaskRegister { .. }
-                                | OperationKind::ReadTaskRegister { .. }
-                                | OperationKind::ReloadSegmentDescriptors { .. }
-                                | OperationKind::ReadSegmentSelector { .. }
-                                | OperationKind::GlobalDescriptorTable { .. }
-                                | OperationKind::FxState { .. }
-                                | OperationKind::PortWrite { .. }
-                                | OperationKind::RegisterAccess { .. }
-                        ) {
-                            return Err(NativeExecutionScopeError::TargetContext(format!(
-                                "raw inline assembly and hardware privilege operations are not supported on WebAssembly target `{target}`"
-                            ).into()));
-                        }
+            let mut apply = |edge| {
+                match edge {
+                    Edge::Machine(id, direct) => pending.push((id, direct)),
+                    Edge::Callback(position) => {
+                        reached_callbacks[position] = true;
+                        pending
+                            .push((callbacks[position].callback_thunk_artifact().entry(), false));
                     }
-                    if let OperationKind::BoundaryCall { .. } = operation.kind {
-                        if !installed_helpers.is_empty()
-                            && let Ok(position) = installed_helpers
-                                .binary_search_by_key(&(body.id, operation.id), |(operation, _)| {
-                                    *operation
-                                })
-                        {
-                            pending.extend(
-                                installed_helpers[position]
-                                    .1
-                                    .as_ref()
-                                    .map_err(|reason| {
-                                        NativeExecutionScopeError::InstalledInterrupt(
-                                            std::sync::Arc::from(reason.as_str()),
-                                        )
-                                    })?
-                                    .iter()
-                                    .map(|&id| (id, false)),
-                            );
-                        }
-                        if !callback_entries.is_empty() {
-                            let key = (body.id, operation.id);
-                            let start =
-                                callback_entries.partition_point(|(entry_key, _)| *entry_key < key);
-                            for &(_, position) in callback_entries[start..]
-                                .iter()
-                                .take_while(|(entry_key, _)| *entry_key == key)
-                            {
-                                reached_callbacks[position] = true;
-                                pending.push((
-                                    callbacks[position].callback_thunk_artifact().entry(),
-                                    false,
-                                ));
-                            }
-                        }
-                    }
-                    if let Some(invocation) = operation.kind.module_invocation() {
-                        pending.push((invocation.callee, invocation.required_contract.is_none()));
-                    }
-                    match &operation.kind {
-                        OperationKind::SelectMachine { descriptor } => {
-                            let invalid =
-                                |reason| NativeExecutionScopeError::InvalidMachineDescriptor {
-                                    descriptor: *descriptor,
-                                    reason,
-                                };
-                            let selected = module
-                                .execution
-                                .callables
-                                .descriptor(*descriptor)
-                                .ok_or_else(|| invalid("selected descriptor is absent"))?;
-                            if operation.result.scalar().map(|value| value.scalar_type)
-                                != Some(semantic_vocabulary::ScalarType::Callable(
-                                    selected.contract,
-                                ))
-                                || module
-                                    .execution
-                                    .callables
-                                    .contract(selected.contract)
-                                    .is_none()
-                            {
-                                return Err(invalid(
-                                    "selected descriptor changes its callable contract",
-                                ));
-                            }
-                            pending.push((selected.machine, false));
-                        }
-                        OperationKind::EstablishNativeCodeLayout { machine }
-                        | OperationKind::MachineAddress { machine } => {
-                            pending.push((*machine, false))
-                        }
-                        OperationKind::RegisterAccess {
-                            event:
-                                terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite {
-                                    target,
-                                    ..
-                                },
-                            ..
-                        } => pending.push((*target, false)),
-                        OperationKind::BoundaryCall { boundary, .. } => {
-                            index.retain_boundary(
-                                module,
-                                &machine_index,
-                                *boundary,
-                                &mut pending,
-                            )?;
-                        }
-                        OperationKind::CpuSupports { .. }
-                        | OperationKind::ActivateTaskRegister { .. }
-                        | OperationKind::PackedIntegerUnary { .. }
-                        | OperationKind::PackedIntegerBinary { .. }
-                        | OperationKind::PackedIntegerTernary { .. }
-                        | OperationKind::PackedFloatUnary { .. }
-                        | OperationKind::PackedFloatBinary { .. }
-                        | OperationKind::PackedFloatTernary { .. }
-                        | OperationKind::ReadTaskRegister { .. }
-                        | OperationKind::ReloadSegmentDescriptors { .. }
-                        | OperationKind::ReadSegmentSelector { .. }
-                        | OperationKind::ReadScalarApplication { .. }
-                        | OperationKind::BorrowAt { .. }
-                        | OperationKind::UpgradeMutability { .. }
-                        | OperationKind::StorageAddress { .. }
-                        | OperationKind::StorageAlignment { .. }
-                        | OperationKind::FixedArrayLength { .. }
-                        | OperationKind::GlobalDescriptorTable { .. }
-                        | OperationKind::FxState { .. }
-                        | OperationKind::EstablishAccessReference { .. }
-                        | OperationKind::EstablishReference { .. }
-                        | OperationKind::ReleaseReference { .. }
-                        | OperationKind::EstablishScalarArray { .. }
-                        | OperationKind::EstablishActivationClaim { .. }
-                        | OperationKind::ReleaseActivationClaim { .. }
-                        | OperationKind::SplitActivationClaim { .. }
-                        | OperationKind::MergeActivationClaim { .. }
-                        | OperationKind::EstablishStructuralArray { .. }
-                        | OperationKind::EstablishZeroedStructural { .. }
-                        | OperationKind::EstablishStructuralLocal { .. }
-                        | OperationKind::EstablishPrimitiveLocal { .. }
-                        | OperationKind::PrimitiveScalarRead { .. }
-                        | OperationKind::StructuralByteSequenceFieldLength { .. }
-                        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
-                        | OperationKind::WriteOnlyPrimitiveStore { .. }
-                        | OperationKind::ByteSequenceStore { .. }
-                        | OperationKind::StructuralByteSequenceFieldStore { .. }
-                        | OperationKind::StructuralByteViewFieldStore { .. }
-                        | OperationKind::StructuralByteSequenceFieldRead { .. }
-                        | OperationKind::StructuralScalarFieldStore { .. }
-                        | OperationKind::MoveStructuralField { .. }
-                        | OperationKind::StoreStructuralField { .. }
-                        | OperationKind::EstablishScalarCase { .. }
-                        | OperationKind::EstablishStructuralCase { .. }
-                        | OperationKind::StructuralCaseMembership { .. }
-                        | OperationKind::MoveStructuralValue { .. }
-                        | OperationKind::DecomposeStructuralValue { .. }
-                        | OperationKind::TransformContent { .. }
-                        | OperationKind::StructuralLeafCopy { .. }
-                        | OperationKind::StructuralCaseLeafCopy { .. }
-                        | OperationKind::EstablishByteSequenceConcatenation { .. }
-                        | OperationKind::EstablishByteSequenceLiteral { .. }
-                        | OperationKind::ByteSequenceLength { .. }
-                        | OperationKind::ByteSequenceRead { .. }
-                        | OperationKind::ByteSequenceWrite { .. }
-                        | OperationKind::ByteSequenceSubslice { .. }
-                        | OperationKind::ByteSequencePredicate { .. }
-                        | OperationKind::ByteSequenceEqual { .. }
-                        | OperationKind::EstablishElementView { .. }
-                        | OperationKind::EstablishMutableElementView { .. }
-                        | OperationKind::ElementViewLength { .. }
-                        | OperationKind::ElementViewRead { .. }
-                        | OperationKind::ElementViewSubslice { .. }
-                        | OperationKind::ElementViewFixedArray { .. }
-                        | OperationKind::ElementViewWrite { .. }
-                        | OperationKind::EstablishTrivialAffineLocal { .. }
-                        | OperationKind::EstablishRecord { .. }
-                        | OperationKind::CallMachine { .. }
-                        | OperationKind::Call { .. }
-                        | OperationKind::CallUnit { .. }
-                        | OperationKind::CallStructuralScalar { .. }
-                        | OperationKind::CallStructural { .. }
-                        | OperationKind::CallStructuralWithScalarArguments { .. }
-                        | OperationKind::PortWrite { .. }
-                        | OperationKind::RegisterAccess { .. }
-                        | OperationKind::IntegerConstant { .. }
-                        | OperationKind::BooleanConstant { .. }
-                        | OperationKind::IeeeFloatConstant { .. }
-                        | OperationKind::FloatResultPolicy { .. }
-                        | OperationKind::IeeeFloatCompare { .. }
-                        | OperationKind::ScalarRepresentationView { .. }
-                        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | OperationKind::BooleanStructuralField { .. }
-                        | OperationKind::ScalarStructuralField { .. }
-                        | OperationKind::BooleanNot { .. }
-                        | OperationKind::BooleanEqual { .. }
-                        | OperationKind::IntegerEqual { .. }
-                        | OperationKind::IntegerLessThan { .. }
-                        | OperationKind::IntegerLessOrEqual { .. }
-                        | OperationKind::IntegerBitwiseNot { .. }
-                        | OperationKind::IntegerBitOp { .. }
-                        | OperationKind::IntegerWiden { .. }
-                        | OperationKind::IntegerExactCast { .. }
-                        | OperationKind::IntegerBitwiseAnd { .. }
-                        | OperationKind::IntegerBitwiseOr { .. }
-                        | OperationKind::IntegerBitwiseXor { .. }
-                        | OperationKind::WrappingIntegerShiftLeft { .. }
-                        | OperationKind::WrappingIntegerShiftRight { .. }
-                        | OperationKind::ExactIntegerShiftLeft { .. }
-                        | OperationKind::ExactIntegerShiftRight { .. }
-                        | OperationKind::ExactIntegerAdd { .. }
-                        | OperationKind::ExactIntegerSubtract { .. }
-                        | OperationKind::ExactIntegerMultiply { .. }
-                        | OperationKind::ExactIntegerDivide { .. }
-                        | OperationKind::ExactIntegerRemainder { .. }
-                        | OperationKind::WrappingIntegerDivide { .. }
-                        | OperationKind::WrappingIntegerRemainder { .. }
-                        | OperationKind::SaturatingIntegerDivide { .. }
-                        | OperationKind::SaturatingIntegerRemainder { .. }
-                        | OperationKind::WrappingIntegerAdd { .. }
-                        | OperationKind::SaturatingIntegerAdd { .. }
-                        | OperationKind::WrappingIntegerSubtract { .. }
-                        | OperationKind::SaturatingIntegerSubtract { .. }
-                        | OperationKind::WrappingIntegerMultiply { .. }
-                        | OperationKind::SaturatingIntegerMultiply { .. }
-                        | OperationKind::TrappingInteger { .. }
-                        | OperationKind::AtomicAccess { .. }
-                        | OperationKind::AtomicFence { .. } => {}
+                    Edge::Boundary(boundary) => {
+                        index.retain_boundary(module, &machine_index, boundary, &mut pending)?
                     }
                 }
-                for (_, cleanup) in block.terminator.cleanup_rosters() {
-                    for action in cleanup {
-                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
-                            action
-                        {
-                            pending.push((cleanup.cleanup_machine, false));
-                        }
-                    }
+                Ok(())
+            };
+            if let Some((edges, outcome)) =
+                scanned.get_mut(function_position).and_then(Option::take)
+            {
+                for edge in edges {
+                    apply(edge)?;
                 }
-                if let Some(invocation) = block.terminator.module_invocation() {
-                    pending.push((invocation.callee, invocation.required_contract.is_none()));
-                }
-                if let Terminator::ExternalCompletion { boundary, .. } = block.terminator {
-                    index.retain_boundary(module, &machine_index, boundary, &mut pending)?;
-                }
+                outcome?;
+            } else {
+                scan(body, &mut apply)?;
             }
         }
         let reached_boundaries = index
