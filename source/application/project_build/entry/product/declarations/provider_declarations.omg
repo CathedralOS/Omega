@@ -16,6 +16,9 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_facade}/source/source_imports.omg as syntax;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg;
+use {backend_target}/target_profile.omg as targets;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -370,5 +373,1433 @@ machine has_applied_choice(
         index == rows.length -> false,
         rows[index].applied && rows[index].subject == subject && rows[index].provider == provider && rows[index].mode == mode -> true,
         _ -> has_applied_choice(rows, subject, provider, mode, index + 1u64)
+    }
+}
+
+public const SYNC_CYCLE_OK: u8 = 0u8;
+public const SYNC_CYCLE_FOUND: u8 = 1u8;
+public const SYNC_CYCLE_ALLOCATION: u8 = 2u8;
+public const SYNC_CYCLE_INVALID: u8 = 3u8;
+
+public data SynchronousCycleOutcome [copy] {
+    status: u8;
+    written: u64;
+    cycle_subject: u32;
+    cycle_len: u64;
+}
+
+data SynchronousCycleScratch [linear] {
+    conformance_machines: |dynamic_buffer|::DynamicBuffer<u32>;
+    machine_seen_epoch: |dynamic_buffer|::DynamicBuffer<u32>;
+    bfs_queue: |dynamic_buffer|::DynamicBuffer<u32>;
+    edge_seen_epoch: |dynamic_buffer|::DynamicBuffer<u32>;
+    plan_edge_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    plan_edge_targets: |dynamic_buffer|::DynamicBuffer<u32>;
+    dfs_color: |dynamic_buffer|::DynamicBuffer<u8>;
+    dfs_stack_node: |dynamic_buffer|::DynamicBuffer<u32>;
+    dfs_stack_edge: |dynamic_buffer|::DynamicBuffer<u64>;
+    ancestor_queue: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+data SynchronousCycleScratchOutcome {
+    case Ok(scratch: SynchronousCycleScratch);
+    case Failed;
+}
+
+machine allocate_cycle_scratch(
+    choice_count: u64,
+    machine_count: u64,
+    ancestor_capacity: u64
+) -> SynchronousCycleScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let offsets_len: u64 = choice_count +| 1u64;
+    let outcome: SynchronousCycleScratchOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> SynchronousCycleScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as conformance_machines } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count) {
+                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move conformance_machines);
+                    SynchronousCycleScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as machine_seen_epoch } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(machine_count) {
+                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move machine_seen_epoch);
+                            |dynamic_buffer|::release::<u32>(move conformance_machines);
+                            SynchronousCycleScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as bfs_queue } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(choice_count) {
+                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move bfs_queue);
+                                    |dynamic_buffer|::release::<u32>(move machine_seen_epoch);
+                                    |dynamic_buffer|::release::<u32>(move conformance_machines);
+                                    SynchronousCycleScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as edge_seen_epoch } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(offsets_len) {
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move edge_seen_epoch);
+                                            |dynamic_buffer|::release::<u32>(move bfs_queue);
+                                            |dynamic_buffer|::release::<u32>(move machine_seen_epoch);
+                                            |dynamic_buffer|::release::<u32>(move conformance_machines);
+                                            SynchronousCycleScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as plan_edge_offsets } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move plan_edge_offsets);
+                                                    |dynamic_buffer|::release::<u32>(move edge_seen_epoch);
+                                                    |dynamic_buffer|::release::<u32>(move bfs_queue);
+                                                    |dynamic_buffer|::release::<u32>(move machine_seen_epoch);
+                                                    |dynamic_buffer|::release::<u32>(move conformance_machines);
+                                                    SynchronousCycleScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as plan_edge_targets } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<u8>(choice_count) {
+                                                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move plan_edge_targets);
+                                                            |dynamic_buffer|::release::<u64>(move plan_edge_offsets);
+                                                            |dynamic_buffer|::release::<u32>(move edge_seen_epoch);
+                                                            |dynamic_buffer|::release::<u32>(move bfs_queue);
+                                                            |dynamic_buffer|::release::<u32>(move machine_seen_epoch);
+                                                            |dynamic_buffer|::release::<u32>(move conformance_machines);
+                                                            SynchronousCycleScratchOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as dfs_color } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<u32>(choice_count) {
+                                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                                    |dynamic_buffer|::release::<u8>(move dfs_color);
+                                                                    |dynamic_buffer|::release::<u32>(move plan_edge_targets);
+                                                                    |dynamic_buffer|::release::<u64>(move plan_edge_offsets);
+                                                                    |dynamic_buffer|::release::<u32>(move edge_seen_epoch);
+                                                                    |dynamic_buffer|::release::<u32>(move bfs_queue);
+                                                                    |dynamic_buffer|::release::<u32>(move machine_seen_epoch);
+                                                                    |dynamic_buffer|::release::<u32>(move conformance_machines);
+                                                                    SynchronousCycleScratchOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as dfs_stack_node } ->
+                                                                    match |dynamic_buffer|::allocate_zeroed::<u64>(choice_count) {
+                                                                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                                                            |dynamic_buffer|::release::<u32>(move dfs_stack_node);
+                                                                            |dynamic_buffer|::release::<u8>(move dfs_color);
+                                                                            |dynamic_buffer|::release::<u32>(move plan_edge_targets);
+                                                                            |dynamic_buffer|::release::<u64>(move plan_edge_offsets);
+                                                                            |dynamic_buffer|::release::<u32>(move edge_seen_epoch);
+                                                                            |dynamic_buffer|::release::<u32>(move bfs_queue);
+                                                                            |dynamic_buffer|::release::<u32>(move machine_seen_epoch);
+                                                                            |dynamic_buffer|::release::<u32>(move conformance_machines);
+                                                                            SynchronousCycleScratchOutcome::Failed
+                                                                        },
+                                                                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as dfs_stack_edge } ->
+                                                                            match |dynamic_buffer|::allocate_zeroed::<u32>(ancestor_capacity) {
+                                                                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                                                                    |dynamic_buffer|::release::<u64>(move dfs_stack_edge);
+                                                                                    |dynamic_buffer|::release::<u32>(move dfs_stack_node);
+                                                                                    |dynamic_buffer|::release::<u8>(move dfs_color);
+                                                                                    |dynamic_buffer|::release::<u32>(move plan_edge_targets);
+                                                                                    |dynamic_buffer|::release::<u64>(move plan_edge_offsets);
+                                                                                    |dynamic_buffer|::release::<u32>(move edge_seen_epoch);
+                                                                                    |dynamic_buffer|::release::<u32>(move bfs_queue);
+                                                                                    |dynamic_buffer|::release::<u32>(move machine_seen_epoch);
+                                                                                    |dynamic_buffer|::release::<u32>(move conformance_machines);
+                                                                                    SynchronousCycleScratchOutcome::Failed
+                                                                                },
+                                                                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as ancestor_queue } ->
+                                                                                    SynchronousCycleScratchOutcome::Ok {
+                                                                                        scratch: SynchronousCycleScratch {
+                                                                                            conformance_machines: move conformance_machines,
+                                                                                            machine_seen_epoch: move machine_seen_epoch,
+                                                                                            bfs_queue: move bfs_queue,
+                                                                                            edge_seen_epoch: move edge_seen_epoch,
+                                                                                            plan_edge_offsets: move plan_edge_offsets,
+                                                                                            plan_edge_targets: move plan_edge_targets,
+                                                                                            dfs_color: move dfs_color,
+                                                                                            dfs_stack_node: move dfs_stack_node,
+                                                                                            dfs_stack_edge: move dfs_stack_edge,
+                                                                                            ancestor_queue: move ancestor_queue
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_cycle_scratch(
+    scratch: SynchronousCycleScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        conformance_machines,
+        machine_seen_epoch,
+        bfs_queue,
+        edge_seen_epoch,
+        plan_edge_offsets,
+        plan_edge_targets,
+        dfs_color,
+        dfs_stack_node,
+        dfs_stack_edge,
+        ancestor_queue
+    } = move scratch;
+    |dynamic_buffer|::release::<u32>(move ancestor_queue);
+    |dynamic_buffer|::release::<u64>(move dfs_stack_edge);
+    |dynamic_buffer|::release::<u32>(move dfs_stack_node);
+    |dynamic_buffer|::release::<u8>(move dfs_color);
+    |dynamic_buffer|::release::<u32>(move plan_edge_targets);
+    |dynamic_buffer|::release::<u64>(move plan_edge_offsets);
+    |dynamic_buffer|::release::<u32>(move edge_seen_epoch);
+    |dynamic_buffer|::release::<u32>(move bfs_queue);
+    |dynamic_buffer|::release::<u32>(move machine_seen_epoch);
+    |dynamic_buffer|::release::<u32>(move conformance_machines);
+}
+
+machine sync_cycle_outcome(
+    status: u8,
+    written: u64,
+    cycle_subject: u32,
+    cycle_len: u64
+) -> SynchronousCycleOutcome
+    ensures result.written == written
+{
+    SynchronousCycleOutcome {
+        status: status,
+        written: written,
+        cycle_subject: cycle_subject,
+        cycle_len: cycle_len
+    }
+}
+
+machine symbol_parent_safe(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    transition symbol != 0u32 && symbol <= resolved.symbol_count && slot < resolved.symbol_parent.length {
+        true -> |symbols|::symbol_parent_get(resolved, slot),
+        false -> 0u32
+    }
+}
+
+machine symbol_kind_safe(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u8 {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    transition symbol != 0u32 && symbol <= resolved.symbol_count && slot < resolved.symbol_kind.length {
+        true -> |symbols|::symbol_kind_get(resolved, slot),
+        false -> 0u8
+    }
+}
+
+machine symbol_name_bytes<'view>(
+    resolved: @'view |symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> @'view [u8] {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    let name_id: u32 = match symbol != 0u32 && symbol <= resolved.symbol_count && slot < resolved.symbol_name.length {
+        true -> |symbols|::symbol_name_get(resolved, slot),
+        false -> 0u32
+    };
+    |symbols|::name_path(@resolved.names, name_id)
+}
+
+machine append_diag_bytes(
+    source: @[u8],
+    destination: @mutable [u8],
+    offset: u64
+) -> u64
+    requires offset <= destination.length
+    ensures result <= destination.length
+{
+    copy_slice(source, destination, offset, 0u64)
+
+    machine copy_slice(
+        source: @[u8],
+        destination: @mutable [u8],
+        offset: u64,
+        index: u64
+    ) -> u64
+        requires offset <= destination.length && index <= source.length
+        ensures result <= destination.length
+        terminates by source.length - index
+    {
+        let outcome: u64 = match index == source.length || offset == destination.length {
+            true -> offset,
+            false -> {
+                destination[offset] = source[index];
+                copy_slice(source, destination, offset + 1u64, index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
+// Check whether `start_trait` equals `target_trait` or inherits from `target_trait`
+// through `resolved.trait_parents` using caller-owned dynamic queue storage.
+machine trait_has_ancestor_dynamic(
+    parent_rows: @[|symbols|::BoundaryParent],
+    parent_count: u64,
+    start_trait: u32,
+    target_trait: u32,
+    queue: @mutable [u32]
+) -> bool8
+    requires parent_count <= parent_rows.length
+{
+    let outcome: bool8 = match {
+        start_trait == 0u32 || target_trait == 0u32 -> false,
+        start_trait == target_trait -> true,
+        parent_count == 0u64 || queue.length == 0u64 -> false,
+        _ -> {
+            queue[0u64] = start_trait;
+            bfs_ancestors(parent_rows, parent_count, target_trait, queue, 0u64, 1u64)
+        }
+    };
+    outcome
+
+    machine queue_has_trait(
+        queue: @[u32],
+        tail: u64,
+        candidate: u32,
+        index: u64
+    ) -> bool8
+        requires index <= tail && tail <= queue.length
+        terminates by tail - index
+    {
+        transition {
+            index == tail -> false,
+            queue[index] == candidate -> true,
+            _ -> queue_has_trait(queue, tail, candidate, index + 1u64)
+        }
+    }
+
+    machine push_parent_edges(
+        parent_rows: @[|symbols|::BoundaryParent],
+        parent_count: u64,
+        current_trait: u32,
+        target_trait: u32,
+        queue: @mutable [u32],
+        tail: u64,
+        edge_index: u64,
+        found: @mutable bool8
+    ) -> u64
+        requires parent_count <= parent_rows.length && edge_index <= parent_count && tail <= queue.length
+        ensures result >= tail && result <= queue.length
+        terminates by parent_count - edge_index
+    {
+        let outcome: u64 = match edge_index == parent_count {
+            true -> tail,
+            false -> {
+                let edge: |symbols|::BoundaryParent = parent_rows[edge_index];
+                match edge.child != current_trait || edge.parent == 0u32 {
+                    true -> push_parent_edges(parent_rows, parent_count, current_trait, target_trait, queue, tail, edge_index + 1u64, found),
+                    false ->
+                        match edge.parent == target_trait {
+                            true -> {
+                                $found = true;
+                                tail
+                            },
+                            false ->
+                                match tail < queue.length && !queue_has_trait(@$queue, tail, edge.parent, 0u64) {
+                                    true -> {
+                                        queue[tail] = edge.parent;
+                                        push_parent_edges(parent_rows, parent_count, current_trait, target_trait, queue, tail + 1u64, edge_index + 1u64, found)
+                                    },
+                                    false -> push_parent_edges(parent_rows, parent_count, current_trait, target_trait, queue, tail, edge_index + 1u64, found)
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bfs_ancestors(
+        parent_rows: @[|symbols|::BoundaryParent],
+        parent_count: u64,
+        target_trait: u32,
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64
+    ) -> bool8
+        requires parent_count <= parent_rows.length && head <= tail && tail <= queue.length
+        terminates by queue.length - head
+    {
+        let outcome: bool8 = match head == tail {
+            true -> false,
+            false -> {
+                let current_trait: u32 = queue[head];
+                mutable found: bool8 = false;
+                let next_tail: u64 = push_parent_edges(parent_rows, parent_count, current_trait, target_trait, queue, tail, 0u64, @mutable found);
+                match found {
+                    true -> true,
+                    false -> bfs_ancestors(parent_rows, parent_count, target_trait, queue, head + 1u64, next_tail)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine applied_selection_binds_provider(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    requirement_member: u32,
+    receiver: u32,
+    provider_conformance: u32
+) -> bool8 {
+    let selection_count: u64 = program.boundary_provider_selection_count;
+    let selections: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
+    let machines: @[|ir|::LoweredMachine] = |ir|::machines_slice(program);
+    let machine_count: u64 = program.machine_count as u64;
+    let outcome: bool8 = match selection_count <= selections.length && machine_count <= machines.length {
+        false -> false,
+        true -> scan_selections(resolved, selections, selection_count, machines, machine_count, requirement_member, receiver, provider_conformance, 0u64)
+    };
+    outcome
+
+    machine scan_selections(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        selections: @[|ir|::BoundaryProviderSelection],
+        selection_count: u64,
+        machines: @[|ir|::LoweredMachine],
+        machine_count: u64,
+        requirement_member: u32,
+        receiver: u32,
+        provider_conformance: u32,
+        index: u64
+    ) -> bool8
+        requires index <= selection_count && selection_count <= selections.length && machine_count <= machines.length
+        terminates by selection_count - index
+    {
+        let outcome: bool8 = match index == selection_count {
+            true -> false,
+            false -> {
+                let row: |ir|::BoundaryProviderSelection = selections[index];
+                let matches_key: bool8 = row.requirement_member == requirement_member && row.receiver == receiver && row.provider_machine != 0u32
+                    && (row.provider_machine as u64) <= machine_count;
+                let matches_provider: bool8 = match matches_key {
+                    false -> false,
+                    true -> {
+                        let machine_slot: u64 = (row.provider_machine - 1u32) as u64;
+                        symbol_parent_safe(resolved, machines[machine_slot].sym_id) == provider_conformance
+                    }
+                };
+                match matches_provider {
+                    true -> true,
+                    false ->
+                        scan_selections(
+                            resolved,
+                            selections,
+                            selection_count,
+                            machines,
+                            machine_count,
+                            requirement_member,
+                            receiver,
+                            provider_conformance,
+                            index + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Validate that the selected providers for one target row realize an acyclic
+// synchronous `invokes` graph over `program.service_edges`.
+// Mirrors Rust `synchronous_invocations.rs::validate_selected_synchronous_composition`
+// and `checked.rs` unrequested Build row diagnostic prefixing.
+public machine check_synchronous_provider_cycles(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    choices: @[Choice],
+    target_profile: u8,
+    is_unrequested_row: bool8,
+    output: @mutable [u8]
+) -> SynchronousCycleOutcome
+    reaches |virtual_memory|::OsPageMemory
+    ensures result.written <= output.length
+{
+    let choice_count: u64 = choices.length;
+    let machine_count: u64 = program.machine_count as u64;
+    let block_count: u64 = program.block_count as u64;
+    let parent_count: u64 = resolved.trait_parent_count;
+    let outcome: SynchronousCycleOutcome = match {
+        choice_count == 0u64 -> sync_cycle_outcome(SYNC_CYCLE_OK, 0u64, 0u32, 0u64),
+        !|symbols|::is_ok(resolved) || !|ir|::is_ok(program) -> sync_cycle_outcome(SYNC_CYCLE_INVALID, 0u64, 0u32, 0u64),
+        choice_count >= 4294967294u64 || machine_count >= 4294967294u64 || machine_count > program.machines.length || block_count > program.blocks.length || parent_count > resolved.trait_parents.length ->
+            sync_cycle_outcome(SYNC_CYCLE_INVALID, 0u64, 0u32, 0u64),
+        machine_count == 0u64 -> sync_cycle_outcome(SYNC_CYCLE_OK, 0u64, 0u32, 0u64),
+        _ -> {
+            let ancestor_capacity: u64 = parent_count +| 1u64;
+            match allocate_cycle_scratch(choice_count, machine_count, ancestor_capacity) {
+                SynchronousCycleScratchOutcome::Failed -> sync_cycle_outcome(SYNC_CYCLE_ALLOCATION, 0u64, 0u32, 0u64),
+                SynchronousCycleScratchOutcome::Ok { scratch as owned_scratch } -> {
+                    mutable scratch: SynchronousCycleScratch = move owned_scratch;
+                    let result: SynchronousCycleOutcome = run_cycle_check(
+                        resolved,
+                        program,
+                        choices,
+                        target_profile,
+                        is_unrequested_row,
+                        @mutable scratch,
+                        output
+                    );
+                    release_cycle_scratch(move scratch);
+                    result
+                }
+            }
+        }
+    };
+    outcome
+
+    machine collect_conformance_machines(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        machines: @[|ir|::LoweredMachine],
+        machine_count: u64,
+        conformance_machines: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        machine_slot: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires machine_slot <= machine_count && machine_count <= machines.length
+        terminates by machine_count - machine_slot
+    {
+        let outcome: bool8 = match machine_slot == machine_count {
+            true -> true,
+            false -> {
+                let parent_sym: u32 = symbol_parent_safe(resolved, machines[machine_slot].sym_id);
+                let pushed: bool8 = match symbol_kind_safe(resolved, parent_sym) == |symbols|::KIND_CONFORMANCE {
+                    false -> true,
+                    true -> machine_slot < 4294967294u64 && |dynamic_buffer|::push_in_place::<u32>(conformance_machines, machine_slot as u32)
+                };
+                match pushed {
+                    false -> false,
+                    true -> collect_conformance_machines(resolved, machines, machine_count, conformance_machines, machine_slot + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine seed_provider_machines(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        machines: @[|ir|::LoweredMachine],
+        machine_count: u64,
+        conformance_machines: @[u32],
+        provider_conformance: u32,
+        visit_epoch: u32,
+        machine_seen_epoch: @mutable [u32],
+        bfs_queue: @mutable [u32],
+        tail: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= conformance_machines.length
+            && machine_count < 4294967294u64
+            && machine_count <= machines.length
+            && machine_count <= machine_seen_epoch.length
+            && machine_count <= bfs_queue.length
+            && tail <= machine_count
+        ensures result <= machine_count
+        terminates by conformance_machines.length - cursor
+    {
+        let outcome: u64 = match cursor == conformance_machines.length {
+            true -> tail,
+            false -> {
+                let slot: u64 = conformance_machines[cursor] as u64;
+                let belongs: bool8 = slot < machine_count && symbol_parent_safe(resolved, machines[slot].sym_id) == provider_conformance;
+                match belongs && machine_seen_epoch[slot] != visit_epoch && tail < machine_count {
+                    true -> {
+                        machine_seen_epoch[slot] = visit_epoch;
+                        bfs_queue[tail] = slot as u32;
+                        seed_provider_machines(
+                            resolved,
+                            machines,
+                            machine_count,
+                            conformance_machines,
+                            provider_conformance,
+                            visit_epoch,
+                            machine_seen_epoch,
+                            bfs_queue,
+                            tail + 1u64,
+                            cursor + 1u64
+                        )
+                    },
+                    false ->
+                        seed_provider_machines(
+                            resolved,
+                            machines,
+                            machine_count,
+                            conformance_machines,
+                            provider_conformance,
+                            visit_epoch,
+                            machine_seen_epoch,
+                            bfs_queue,
+                            tail,
+                            cursor + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine record_matching_target_choices(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        parent_rows: @[|symbols|::BoundaryParent],
+        parent_count: u64,
+        choices: @[Choice],
+        requirement_member: u32,
+        requirement_trait: u32,
+        receiver: u32,
+        is_unrequested_row: bool8,
+        visit_epoch: u32,
+        edge_seen_epoch: @mutable [u32],
+        ancestor_queue: @mutable [u32],
+        plan_edge_targets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        target_index: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires parent_count <= parent_rows.length && target_index <= choices.length && choices.length <= edge_seen_epoch.length
+        terminates by choices.length - target_index
+    {
+        let outcome: bool8 = match target_index == choices.length {
+            true -> true,
+            false -> {
+                let target_choice: Choice = choices[target_index];
+                let matched: bool8 = match {
+                    !target_choice.applied && receiver == 0u32 ->
+                        trait_has_ancestor_dynamic(parent_rows, parent_count, target_choice.subject, requirement_trait, ancestor_queue),
+                    target_choice.applied && !is_unrequested_row ->
+                        applied_selection_binds_provider(resolved, program, requirement_member, receiver, target_choice.provider),
+                    _ -> false
+                };
+                let step_ok: bool8 = match matched && edge_seen_epoch[target_index] != visit_epoch {
+                    false -> true,
+                    true -> {
+                        edge_seen_epoch[target_index] = visit_epoch;
+                        target_index < 4294967294u64 && |dynamic_buffer|::push_in_place::<u32>(plan_edge_targets, target_index as u32)
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        record_matching_target_choices(
+                            resolved,
+                            program,
+                            parent_rows,
+                            parent_count,
+                            choices,
+                            requirement_member,
+                            requirement_trait,
+                            receiver,
+                            is_unrequested_row,
+                            visit_epoch,
+                            edge_seen_epoch,
+                            ancestor_queue,
+                            plan_edge_targets,
+                            target_index + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_block_edges(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        parent_rows: @[|symbols|::BoundaryParent],
+        parent_count: u64,
+        service_edges: @[|ir|::ServiceEdge],
+        choices: @[Choice],
+        machine_count: u64,
+        is_unrequested_row: bool8,
+        visit_epoch: u32,
+        machine_seen_epoch: @mutable [u32],
+        bfs_queue: @mutable [u32],
+        tail: @mutable u64,
+        edge_seen_epoch: @mutable [u32],
+        ancestor_queue: @mutable [u32],
+        plan_edge_targets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        edge_index: u64,
+        edge_end: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        requires parent_count <= parent_rows.length
+            && edge_index <= edge_end
+            && edge_end <= service_edges.length
+            && machine_count < 4294967294u64
+            && machine_count <= machine_seen_epoch.length
+            && machine_count <= bfs_queue.length
+            && choices.length <= edge_seen_epoch.length
+        terminates by edge_end - edge_index
+    {
+        let outcome: u8 = match edge_index == edge_end {
+            true -> SYNC_CYCLE_OK,
+            false -> {
+                let edge: |ir|::ServiceEdge = service_edges[edge_index];
+                let step_status: u8 = match edge.application != 0u32 {
+                    true -> {
+                        let app_slot: u64 = (edge.application - 1u32) as u64;
+                        match (edge.application as u64) <= program.types.boundary_count && app_slot < program.types.boundary_applications.length {
+                            false -> SYNC_CYCLE_INVALID,
+                            true -> {
+                                let app: |lowered_types|::BoundaryApplication = |lowered_types|::boundary_application_at(@program.types, app_slot);
+                                let req_member: u32 = app.symbol;
+                                let req_trait: u32 = symbol_parent_safe(resolved, req_member);
+                                let req_trait_slot: u64 = (req_trait as u64) -| 1u64;
+                                let is_boundary_req: bool8 = req_trait > |symbols|::ROOT_SYMBOL && req_trait <= resolved.symbol_count && req_trait_slot < resolved.symbol_is_boundary_trait.length
+                                    && symbol_kind_safe(resolved, req_trait) == |symbols|::KIND_TRAIT && |symbols|::symbol_is_boundary_trait_get(
+                                    resolved,
+                                    req_trait_slot
+                                );
+                                match is_boundary_req {
+                                    false -> SYNC_CYCLE_OK,
+                                    true ->
+                                        match record_matching_target_choices(
+                                                resolved,
+                                                program,
+                                                parent_rows,
+                                                parent_count,
+                                                choices,
+                                                req_member,
+                                                req_trait,
+                                                app.receiver,
+                                                is_unrequested_row,
+                                                visit_epoch,
+                                                edge_seen_epoch,
+                                                ancestor_queue,
+                                                plan_edge_targets,
+                                                0u64
+                                            ) {
+                                            true -> SYNC_CYCLE_OK,
+                                            false -> SYNC_CYCLE_ALLOCATION
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    false ->
+                        match edge.spec_id != 0u32 {
+                            false -> SYNC_CYCLE_OK,
+                            true -> {
+                                let callee_id: u32 = |ir|::find_machine_by_spec(program, edge.spec_id);
+                                match callee_id != 0u32 && (callee_id as u64) <= machine_count {
+                                    true -> {
+                                        let callee_slot: u64 = (callee_id - 1u32) as u64;
+                                        let current_tail: u64 = $tail;
+                                        match machine_seen_epoch[callee_slot] != visit_epoch && current_tail < machine_count {
+                                            true -> {
+                                                machine_seen_epoch[callee_slot] = visit_epoch;
+                                                bfs_queue[current_tail] = callee_slot as u32;
+                                                $tail = current_tail + 1u64;
+                                            },
+                                            false -> {}
+                                        };
+                                        SYNC_CYCLE_OK
+                                    },
+                                    false -> SYNC_CYCLE_OK
+                                }
+                            }
+                        }
+                };
+                match step_status != SYNC_CYCLE_OK {
+                    true -> step_status,
+                    false ->
+                        walk_block_edges(
+                            resolved,
+                            program,
+                            parent_rows,
+                            parent_count,
+                            service_edges,
+                            choices,
+                            machine_count,
+                            is_unrequested_row,
+                            visit_epoch,
+                            machine_seen_epoch,
+                            bfs_queue,
+                            tail,
+                            edge_seen_epoch,
+                            ancestor_queue,
+                            plan_edge_targets,
+                            edge_index + 1u64,
+                            edge_end
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_machine_blocks(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        parent_rows: @[|symbols|::BoundaryParent],
+        parent_count: u64,
+        blocks: @[|ir|::LoweredBlock],
+        service_edges: @[|ir|::ServiceEdge],
+        choices: @[Choice],
+        machine_count: u64,
+        is_unrequested_row: bool8,
+        visit_epoch: u32,
+        machine_seen_epoch: @mutable [u32],
+        bfs_queue: @mutable [u32],
+        tail: @mutable u64,
+        edge_seen_epoch: @mutable [u32],
+        ancestor_queue: @mutable [u32],
+        plan_edge_targets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        block_index: u64,
+        block_end: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        requires parent_count <= parent_rows.length && block_index <= block_end && block_end <=
+        blocks.length
+            && machine_count < 4294967294u64
+            && machine_count <= machine_seen_epoch.length
+            && machine_count <= bfs_queue.length
+            && choices.length <= edge_seen_epoch.length
+        terminates by block_end - block_index
+    {
+        let outcome: u8 = match block_index == block_end {
+            true -> SYNC_CYCLE_OK,
+            false -> {
+                let block: |ir|::LoweredBlock = blocks[block_index];
+                let first_edge: u64 = block.first_edge;
+                let edge_count: u64 = block.edge_count as u64;
+                let edge_end: u64 = first_edge +| edge_count;
+                match first_edge > service_edges.length || edge_count > service_edges.length - first_edge || edge_end < first_edge || edge_end > service_edges.length {
+                    true -> SYNC_CYCLE_INVALID,
+                    false -> {
+                        let step_status: u8 = walk_block_edges(
+                            resolved,
+                            program,
+                            parent_rows,
+                            parent_count,
+                            service_edges,
+                            choices,
+                            machine_count,
+                            is_unrequested_row,
+                            visit_epoch,
+                            machine_seen_epoch,
+                            bfs_queue,
+                            tail,
+                            edge_seen_epoch,
+                            ancestor_queue,
+                            plan_edge_targets,
+                            first_edge,
+                            edge_end
+                        );
+                        match step_status != SYNC_CYCLE_OK {
+                            true -> step_status,
+                            false ->
+                                walk_machine_blocks(
+                                    resolved,
+                                    program,
+                                    parent_rows,
+                                    parent_count,
+                                    blocks,
+                                    service_edges,
+                                    choices,
+                                    machine_count,
+                                    is_unrequested_row,
+                                    visit_epoch,
+                                    machine_seen_epoch,
+                                    bfs_queue,
+                                    tail,
+                                    edge_seen_epoch,
+                                    ancestor_queue,
+                                    plan_edge_targets,
+                                    block_index + 1u64,
+                                    block_end
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_provider_bfs(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        parent_rows: @[|symbols|::BoundaryParent],
+        parent_count: u64,
+        machines: @[|ir|::LoweredMachine],
+        blocks: @[|ir|::LoweredBlock],
+        service_edges: @[|ir|::ServiceEdge],
+        choices: @[Choice],
+        machine_count: u64,
+        block_count: u64,
+        is_unrequested_row: bool8,
+        visit_epoch: u32,
+        machine_seen_epoch: @mutable [u32],
+        bfs_queue: @mutable [u32],
+        head: u64,
+        tail: @mutable u64,
+        edge_seen_epoch: @mutable [u32],
+        ancestor_queue: @mutable [u32],
+        plan_edge_targets: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        requires parent_count <= parent_rows.length && machine_count < 4294967294u64 && machine_count <= machines.length && block_count <=
+        blocks.length
+            && head <= machine_count
+            && machine_count <= machine_seen_epoch.length
+            && machine_count <= bfs_queue.length
+            && choices.length <= edge_seen_epoch.length
+        terminates by machine_count - head
+    {
+        let current_tail: u64 = $tail;
+        let outcome: u8 = match head >= current_tail || head == machine_count {
+            true -> SYNC_CYCLE_OK,
+            false -> {
+                let current_slot: u64 = bfs_queue[head] as u64;
+                match current_slot >= machine_count {
+                    true -> SYNC_CYCLE_INVALID,
+                    false -> {
+                        let body: |ir|::LoweredMachine = machines[current_slot];
+                        let first_block: u64 = body.block_start as u64;
+                        let count_blocks: u64 = body.block_count as u64;
+                        let block_end: u64 = first_block +| count_blocks;
+                        match first_block > block_count || count_blocks > block_count - first_block || block_end < first_block || block_end > block_count {
+                            true -> SYNC_CYCLE_INVALID,
+                            false -> {
+                                let step_status: u8 = walk_machine_blocks(
+                                    resolved,
+                                    program,
+                                    parent_rows,
+                                    parent_count,
+                                    blocks,
+                                    service_edges,
+                                    choices,
+                                    machine_count,
+                                    is_unrequested_row,
+                                    visit_epoch,
+                                    machine_seen_epoch,
+                                    bfs_queue,
+                                    tail,
+                                    edge_seen_epoch,
+                                    ancestor_queue,
+                                    plan_edge_targets,
+                                    first_block,
+                                    block_end
+                                );
+                                match step_status != SYNC_CYCLE_OK {
+                                    true -> step_status,
+                                    false ->
+                                        drain_provider_bfs(
+                                            resolved,
+                                            program,
+                                            parent_rows,
+                                            parent_count,
+                                            machines,
+                                            blocks,
+                                            service_edges,
+                                            choices,
+                                            machine_count,
+                                            block_count,
+                                            is_unrequested_row,
+                                            visit_epoch,
+                                            machine_seen_epoch,
+                                            bfs_queue,
+                                            head + 1u64,
+                                            tail,
+                                            edge_seen_epoch,
+                                            ancestor_queue,
+                                            plan_edge_targets
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine build_provider_graph(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        parent_rows: @[|symbols|::BoundaryParent],
+        parent_count: u64,
+        machines: @[|ir|::LoweredMachine],
+        blocks: @[|ir|::LoweredBlock],
+        service_edges: @[|ir|::ServiceEdge],
+        conformance_machines: @[u32],
+        choices: @[Choice],
+        machine_count: u64,
+        block_count: u64,
+        is_unrequested_row: bool8,
+        machine_seen_epoch: @mutable [u32],
+        bfs_queue: @mutable [u32],
+        edge_seen_epoch: @mutable [u32],
+        ancestor_queue: @mutable [u32],
+        plan_edge_offsets: @mutable [u64],
+        plan_edge_targets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        source_choice: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        requires parent_count <= parent_rows.length && machine_count < 4294967294u64 && machine_count <= machines.length && block_count <=
+        blocks.length
+            && choices.length < 4294967294u64
+            && source_choice <= choices.length
+            && choices.length < plan_edge_offsets.length
+            && machine_count <= machine_seen_epoch.length
+            && machine_count <= bfs_queue.length
+            && choices.length <= edge_seen_epoch.length
+        terminates by choices.length - source_choice
+    {
+        let outcome: u8 = match source_choice == choices.length {
+            true -> {
+                plan_edge_offsets[source_choice] = plan_edge_targets.length;
+                SYNC_CYCLE_OK
+            },
+            false -> {
+                plan_edge_offsets[source_choice] = plan_edge_targets.length;
+                let visit_epoch: u32 = (source_choice + 1u64) as u32;
+                mutable tail: u64 = seed_provider_machines(
+                    resolved,
+                    machines,
+                    machine_count,
+                    conformance_machines,
+                    choices[source_choice].provider,
+                    visit_epoch,
+                    machine_seen_epoch,
+                    bfs_queue,
+                    0u64,
+                    0u64
+                );
+                let step_status: u8 = drain_provider_bfs(
+                    resolved,
+                    program,
+                    parent_rows,
+                    parent_count,
+                    machines,
+                    blocks,
+                    service_edges,
+                    choices,
+                    machine_count,
+                    block_count,
+                    is_unrequested_row,
+                    visit_epoch,
+                    machine_seen_epoch,
+                    bfs_queue,
+                    0u64,
+                    @mutable tail,
+                    edge_seen_epoch,
+                    ancestor_queue,
+                    plan_edge_targets
+                );
+                match step_status != SYNC_CYCLE_OK {
+                    true -> step_status,
+                    false ->
+                        build_provider_graph(
+                            resolved,
+                            program,
+                            parent_rows,
+                            parent_count,
+                            machines,
+                            blocks,
+                            service_edges,
+                            conformance_machines,
+                            choices,
+                            machine_count,
+                            block_count,
+                            is_unrequested_row,
+                            machine_seen_epoch,
+                            bfs_queue,
+                            edge_seen_epoch,
+                            ancestor_queue,
+                            plan_edge_offsets,
+                            plan_edge_targets,
+                            source_choice + 1u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_stack_pos(
+        stack_node: @[u32],
+        depth: u64,
+        target_node: u32,
+        index: u64
+    ) -> u64
+        requires index <= depth && depth <= stack_node.length
+        ensures result <= depth
+        terminates by depth - index
+    {
+        transition {
+            index == depth -> depth,
+            stack_node[index] == target_node -> index,
+            _ -> find_stack_pos(stack_node, depth, target_node, index + 1u64)
+        }
+    }
+
+    machine format_cycle_diagnostic(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        choices: @[Choice],
+        stack_node: @[u32],
+        cycle_start: u64,
+        depth: u64,
+        target_profile: u8,
+        is_unrequested_row: bool8,
+        output: @mutable [u8]
+    ) -> SynchronousCycleOutcome
+        requires cycle_start < depth && depth <= stack_node.length
+        ensures result.written <= output.length
+    {
+        let start_choice: u64 = stack_node[cycle_start] as u64;
+        let first_subject: u32 = match start_choice < choices.length {
+            true -> choices[start_choice].subject,
+            false -> 0u32
+        };
+        let p0: u64 = match is_unrequested_row {
+            false -> 0u64,
+            true -> {
+                let a: u64 = append_diag_bytes("the `", output, 0u64);
+                let b: u64 = append_diag_bytes(|targets|::profile_target_name(target_profile), output, a);
+                append_diag_bytes("` Build row: ", output, b)
+            }
+        };
+        let p1: u64 = append_diag_bytes("selected providers realize a cyclic synchronous `invokes` graph: ", output, p0);
+        let p2: u64 = append_cycle_nodes(resolved, choices, stack_node, cycle_start, depth, output, p1, cycle_start);
+        let p3: u64 = append_diag_bytes(" -> ", output, p2);
+        let p4: u64 = append_diag_bytes(symbol_name_bytes(resolved, first_subject), output, p3);
+        let written: u64 = append_diag_bytes("; break one edge with a mailbox, queue, scheduler handoff, or other new activation", output, p4);
+        sync_cycle_outcome(SYNC_CYCLE_FOUND, written, first_subject, depth - cycle_start)
+
+        machine append_cycle_nodes(
+            resolved: @|symbols|::ResolvedSyntaxSideTable,
+            choices: @[Choice],
+            stack_node: @[u32],
+            cycle_start: u64,
+            depth: u64,
+            output: @mutable [u8],
+            offset: u64,
+            index: u64
+        ) -> u64
+            requires cycle_start <= index && index <= depth && depth <= stack_node.length && offset <= output.length
+            ensures result <= output.length
+            terminates by depth - index
+        {
+            let outcome: u64 = match index == depth {
+                true -> offset,
+                false -> {
+                    let after_sep: u64 = match index > cycle_start {
+                        true -> append_diag_bytes(" -> ", output, offset),
+                        false -> offset
+                    };
+                    let choice_idx: u64 = stack_node[index] as u64;
+                    let subj: u32 = match choice_idx < choices.length {
+                        true -> choices[choice_idx].subject,
+                        false -> 0u32
+                    };
+                    let next_offset: u64 = append_diag_bytes(symbol_name_bytes(resolved, subj), output, after_sep);
+                    append_cycle_nodes(resolved, choices, stack_node, cycle_start, depth, output, next_offset, index + 1u64)
+                }
+            };
+            outcome
+        }
+    }
+
+    machine dfs_component(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        choices: @[Choice],
+        plan_edge_offsets: @[u64],
+        plan_edge_targets: @[u32],
+        target_profile: u8,
+        is_unrequested_row: bool8,
+        dfs_color: @mutable [u8],
+        dfs_stack_node: @mutable [u32],
+        dfs_stack_edge: @mutable [u64],
+        depth: u64,
+        budget: u64,
+        output: @mutable [u8]
+    ) -> SynchronousCycleOutcome
+        requires choices.length < 4294967294u64
+            && choices.length < plan_edge_offsets.length
+            && choices.length <= dfs_color.length
+            && choices.length <= dfs_stack_node.length
+            && choices.length <= dfs_stack_edge.length
+            && depth <= choices.length
+        ensures result.written <= output.length
+        terminates by budget
+    {
+        let outcome: SynchronousCycleOutcome = match {
+            depth == 0u64 -> sync_cycle_outcome(SYNC_CYCLE_OK, 0u64, 0u32, 0u64),
+            budget == 0u64 -> sync_cycle_outcome(SYNC_CYCLE_INVALID, 0u64, 0u32, 0u64),
+            _ -> {
+                let top: u64 = depth - 1u64;
+                let current_node: u64 = dfs_stack_node[top] as u64;
+                let cursor: u64 = dfs_stack_edge[top];
+                match current_node >= choices.length {
+                    true -> sync_cycle_outcome(SYNC_CYCLE_INVALID, 0u64, 0u32, 0u64),
+                    false -> {
+                        let edge_end: u64 = plan_edge_offsets[current_node + 1u64];
+                        match {
+                            edge_end > plan_edge_targets.length -> sync_cycle_outcome(SYNC_CYCLE_INVALID, 0u64, 0u32, 0u64),
+                            cursor >= edge_end -> {
+                                dfs_color[current_node] = 2u8;
+                                dfs_component(
+                                    resolved,
+                                    choices,
+                                    plan_edge_offsets,
+                                    plan_edge_targets,
+                                    target_profile,
+                                    is_unrequested_row,
+                                    dfs_color,
+                                    dfs_stack_node,
+                                    dfs_stack_edge,
+                                    top,
+                                    budget - 1u64,
+                                    output
+                                )
+                            },
+                            _ -> {
+                                dfs_stack_edge[top] = cursor + 1u64;
+                                let next_node: u64 = plan_edge_targets[cursor] as u64;
+                                match next_node >= choices.length {
+                                    true -> sync_cycle_outcome(SYNC_CYCLE_INVALID, 0u64, 0u32, 0u64),
+                                    false -> {
+                                        let color: u8 = dfs_color[next_node];
+                                        match {
+                                            color == 1u8 -> {
+                                                let cycle_start: u64 = find_stack_pos(@$dfs_stack_node, depth, next_node as u32, 0u64);
+                                                match cycle_start < depth {
+                                                    true ->
+                                                        format_cycle_diagnostic(
+                                                            resolved,
+                                                            choices,
+                                                            @$dfs_stack_node,
+                                                            cycle_start,
+                                                            depth,
+                                                            target_profile,
+                                                            is_unrequested_row,
+                                                            output
+                                                        ),
+                                                    false -> sync_cycle_outcome(SYNC_CYCLE_INVALID, 0u64, 0u32, 0u64)
+                                                }
+                                            },
+                                            color == 0u8 -> {
+                                                match depth < choices.length {
+                                                    false -> sync_cycle_outcome(SYNC_CYCLE_INVALID, 0u64, 0u32, 0u64),
+                                                    true -> {
+                                                        dfs_color[next_node] = 1u8;
+                                                        dfs_stack_node[depth] = next_node as u32;
+                                                        dfs_stack_edge[depth] = plan_edge_offsets[next_node];
+                                                        dfs_component(
+                                                            resolved,
+                                                            choices,
+                                                            plan_edge_offsets,
+                                                            plan_edge_targets,
+                                                            target_profile,
+                                                            is_unrequested_row,
+                                                            dfs_color,
+                                                            dfs_stack_node,
+                                                            dfs_stack_edge,
+                                                            depth + 1u64,
+                                                            budget - 1u64,
+                                                            output
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            color == 2u8 ->
+                                                dfs_component(
+                                                    resolved,
+                                                    choices,
+                                                    plan_edge_offsets,
+                                                    plan_edge_targets,
+                                                    target_profile,
+                                                    is_unrequested_row,
+                                                    dfs_color,
+                                                    dfs_stack_node,
+                                                    dfs_stack_edge,
+                                                    depth,
+                                                    budget - 1u64,
+                                                    output
+                                                ),
+                                            _ -> sync_cycle_outcome(SYNC_CYCLE_INVALID, 0u64, 0u32, 0u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine dfs_all_roots(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        choices: @[Choice],
+        plan_edge_offsets: @[u64],
+        plan_edge_targets: @[u32],
+        target_profile: u8,
+        is_unrequested_row: bool8,
+        dfs_color: @mutable [u8],
+        dfs_stack_node: @mutable [u32],
+        dfs_stack_edge: @mutable [u64],
+        start_node: u64,
+        output: @mutable [u8]
+    ) -> SynchronousCycleOutcome
+        requires choices.length < 4294967294u64
+            && start_node <= choices.length
+            && choices.length < plan_edge_offsets.length
+            && choices.length <= dfs_color.length
+            && choices.length <= dfs_stack_node.length
+            && choices.length <= dfs_stack_edge.length
+        ensures result.written <= output.length
+        terminates by choices.length - start_node
+    {
+        let outcome: SynchronousCycleOutcome = match start_node == choices.length {
+            true -> sync_cycle_outcome(SYNC_CYCLE_OK, 0u64, 0u32, 0u64),
+            false ->
+                match dfs_color[start_node] != 0u8 {
+                    true ->
+                        dfs_all_roots(
+                            resolved,
+                            choices,
+                            plan_edge_offsets,
+                            plan_edge_targets,
+                            target_profile,
+                            is_unrequested_row,
+                            dfs_color,
+                            dfs_stack_node,
+                            dfs_stack_edge,
+                            start_node + 1u64,
+                            output
+                        ),
+                    false -> {
+                        dfs_color[start_node] = 1u8;
+                        dfs_stack_node[0u64] = start_node as u32;
+                        dfs_stack_edge[0u64] = plan_edge_offsets[start_node];
+                        let budget: u64 = (choices.length +| choices.length) +| plan_edge_targets.length +| 1u64;
+                        let comp_result: SynchronousCycleOutcome = dfs_component(
+                            resolved,
+                            choices,
+                            plan_edge_offsets,
+                            plan_edge_targets,
+                            target_profile,
+                            is_unrequested_row,
+                            dfs_color,
+                            dfs_stack_node,
+                            dfs_stack_edge,
+                            1u64,
+                            budget,
+                            output
+                        );
+                        match comp_result.status != SYNC_CYCLE_OK {
+                            true -> comp_result,
+                            false ->
+                                dfs_all_roots(
+                                    resolved,
+                                    choices,
+                                    plan_edge_offsets,
+                                    plan_edge_targets,
+                                    target_profile,
+                                    is_unrequested_row,
+                                    dfs_color,
+                                    dfs_stack_node,
+                                    dfs_stack_edge,
+                                    start_node + 1u64,
+                                    output
+                                )
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine run_cycle_check(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        choices: @[Choice],
+        target_profile: u8,
+        is_unrequested_row: bool8,
+        scratch: @mutable SynchronousCycleScratch,
+        output: @mutable [u8]
+    ) -> SynchronousCycleOutcome
+        reaches |virtual_memory|::OsPageMemory
+        requires choices.length > 0u64
+            && choices.length < 4294967294u64
+            && (program.machine_count as u64) < 4294967294u64
+            && (program.machine_count as u64) <= program.machines.length
+            && (program.block_count as u64) <= program.
+        blocks.length && resolved.trait_parent_count <= resolved.trait_parents.length
+        ensures result.written <= output.length
+    {
+        let machine_count: u64 = program.machine_count as u64;
+        let block_count: u64 = program.block_count as u64;
+        let parent_count: u64 = resolved.trait_parent_count;
+        let machines: @[|ir|::LoweredMachine] = |ir|::machines_slice(program);
+        let blocks: @[|ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|ir|::LoweredBlock>(@program.blocks);
+        let service_edges: @[|ir|::ServiceEdge] = |dynamic_buffer|::as_slice::<|ir|::ServiceEdge>(@program.service_edges);
+        let parent_rows: @[|symbols|::BoundaryParent] = |dynamic_buffer|::as_slice::<|symbols|::BoundaryParent>(@resolved.trait_parents);
+        let collected: bool8 = collect_conformance_machines(resolved, machines, machine_count, @mutable scratch.conformance_machines, 0u64);
+        let outcome: SynchronousCycleOutcome = match {
+            !collected -> sync_cycle_outcome(SYNC_CYCLE_ALLOCATION, 0u64, 0u32, 0u64),
+            scratch.plan_edge_offsets.length <= choices.length || scratch.machine_seen_epoch.length < machine_count || scratch.bfs_queue.length < machine_count || scratch.edge_seen_epoch.length < choices.length || scratch.dfs_color.length < choices.length || scratch.dfs_stack_node.length < choices.length || scratch.dfs_stack_edge.length < choices.length ->
+                sync_cycle_outcome(SYNC_CYCLE_ALLOCATION, 0u64, 0u32, 0u64),
+            _ -> {
+                let build_status: u8 = build_provider_graph(
+                    resolved,
+                    program,
+                    parent_rows,
+                    parent_count,
+                    machines,
+                    blocks,
+                    service_edges,
+                    |dynamic_buffer|::as_slice::<u32>(@scratch.conformance_machines),
+                    choices,
+                    machine_count,
+                    block_count,
+                    is_unrequested_row,
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.machine_seen_epoch),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.bfs_queue),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.edge_seen_epoch),
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.ancestor_queue),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.plan_edge_offsets),
+                    @mutable scratch.plan_edge_targets,
+                    0u64
+                );
+                match build_status != SYNC_CYCLE_OK {
+                    true -> sync_cycle_outcome(build_status, 0u64, 0u32, 0u64),
+                    false ->
+                        dfs_all_roots(
+                            resolved,
+                            choices,
+                            |dynamic_buffer|::as_slice::<u64>(@scratch.plan_edge_offsets),
+                            |dynamic_buffer|::as_slice::<u32>(@scratch.plan_edge_targets),
+                            target_profile,
+                            is_unrequested_row,
+                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.dfs_color),
+                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.dfs_stack_node),
+                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.dfs_stack_edge),
+                            0u64,
+                            output
+                        )
+                }
+            }
+        };
+        outcome
     }
 }

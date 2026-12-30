@@ -7,6 +7,10 @@ use {compiler_foundation}/semantic-records/source/source_selections.omg as catal
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {backend_target}/target_profile.omg as targets;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait ProviderDeclarationTests {
@@ -230,4 +234,377 @@ public machine test_only_matching_fused_providers_contribute_a_unique_choice(
         && rows[4].provider == 14 && rows[4].mode == |catalog|::COMP_MODE_FUSED && rows[4].applied;
     |declarations|::choices_release(move choices);
     |fixture|::check(ok);
+}
+
+machine append_test_machine(
+    program: @mutable |ir|::LoweredProgram,
+    sym_id: u32,
+    spec_id: u32,
+    first_edge: u64,
+    edge_count: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |fixture|::check(program.block_count < 4294967294u32 && program.machine_count < 4294967294u32);
+    let block_index: u32 = program.block_count;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::LoweredBlock>(
+        @mutable program.blocks,
+        |ir|::LoweredBlock { first_edge: first_edge, edge_count: edge_count, .. }
+    ));
+    program.block_count = block_index + 1u32;
+    let machine_index: u32 = program.machine_count;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::LoweredMachine>(
+        @mutable program.machines,
+        |ir|::LoweredMachine {
+            sym_id: sym_id,
+            spec_id: spec_id,
+            block_start: block_index,
+            block_count: 1u32,
+            ..
+        }
+    ));
+    program.machine_count = machine_index + 1u32;
+    program.machine_count
+}
+
+machine append_test_boundary_app(
+    program: @mutable |ir|::LoweredProgram,
+    requirement_symbol: u32,
+    receiver: u32
+) -> u32
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let app: |lowered_types|::BoundaryApplication = |lowered_types|::BoundaryApplication { symbol: requirement_symbol, receiver: receiver, .. };
+    |fixture|::check(|lowered_types|::push_boundary_application(@mutable program.types, app));
+    |fixture|::check(program.types.boundary_count > 0u64 && program.types.boundary_count < 4294967294u64);
+    program.types.boundary_count as u32
+}
+
+machine declare_test_symbol(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    kind: u8,
+    parent: u32,
+    spelling: @[u8]
+) -> u32
+    crashes? Trap
+    ensures result > 0u32
+{
+    let name_id: u32 = |symbols|::intern_name(@mutable product.names, spelling);
+    let sym: u32 = |symbols|::insert_symbol_raw(product, kind, parent, name_id, true, 0u32, 0u64, 0u64);
+    |fixture|::check(sym > 0u32);
+    |fixture|::check((sym as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT);
+    sym
+}
+
+public machine test_synchronous_provider_cycle_detection_positive_and_negative_twins(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies ProviderDeclarationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    // Build symbols for:
+    // - IndependentSource (boundary trait) -> source (requirement), WindowsSource (cyclic), LinuxSource (acyclic)
+    // - Other (unfilled boundary trait) -> value (requirement)
+    // - TraitA, TraitB, TraitC (for mutual cycles, tail->cycle, and acyclic diamond)
+    // - ParentTrait, ChildTrait : ParentTrait (inherited boundary trait cycle)
+    // - GenericApi (applied generic trait) -> op, ImplGenericA, ImplGenericB
+    let indep_trait: u32 = declare_test_symbol(product, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "IndependentSource");
+    |symbols|::symbol_is_boundary_trait_set(product, (indep_trait - 1u32) as u64, true);
+    let indep_req: u32 = declare_test_symbol(product, |symbols|::KIND_STATE, indep_trait, "source");
+    let win_conf: u32 = declare_test_symbol(product, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "WindowsSource");
+    let win_method: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, win_conf, "source");
+    let linux_conf: u32 = declare_test_symbol(product, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "LinuxSource");
+    let linux_method: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, linux_conf, "source");
+    let forwarded_sym: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "forwarded");
+
+    let other_trait: u32 = declare_test_symbol(product, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "Other");
+    |symbols|::symbol_is_boundary_trait_set(product, (other_trait - 1u32) as u64, true);
+    let other_req: u32 = declare_test_symbol(product, |symbols|::KIND_STATE, other_trait, "value");
+
+    let trait_a: u32 = declare_test_symbol(product, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "TraitA");
+    |symbols|::symbol_is_boundary_trait_set(product, (trait_a - 1u32) as u64, true);
+    let req_a: u32 = declare_test_symbol(product, |symbols|::KIND_STATE, trait_a, "op");
+    let impl_a: u32 = declare_test_symbol(product, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "ImplA");
+    let method_a: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, impl_a, "op");
+
+    let trait_b: u32 = declare_test_symbol(product, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "TraitB");
+    |symbols|::symbol_is_boundary_trait_set(product, (trait_b - 1u32) as u64, true);
+    let req_b: u32 = declare_test_symbol(product, |symbols|::KIND_STATE, trait_b, "op");
+    let impl_b: u32 = declare_test_symbol(product, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "ImplB");
+    let method_b: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, impl_b, "op");
+
+    let trait_c: u32 = declare_test_symbol(product, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "TraitC");
+    |symbols|::symbol_is_boundary_trait_set(product, (trait_c - 1u32) as u64, true);
+    let req_c: u32 = declare_test_symbol(product, |symbols|::KIND_STATE, trait_c, "op");
+    let impl_c_cyc: u32 = declare_test_symbol(product, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "ImplCCyclic");
+    let method_c_cyc: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, impl_c_cyc, "op");
+    let impl_c_leaf: u32 = declare_test_symbol(product, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "ImplCLeaf");
+    let method_c_leaf: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, impl_c_leaf, "op");
+
+    let parent_trait: u32 = declare_test_symbol(product, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "ParentTrait");
+    |symbols|::symbol_is_boundary_trait_set(product, (parent_trait - 1u32) as u64, true);
+    let parent_req: u32 = declare_test_symbol(product, |symbols|::KIND_STATE, parent_trait, "ping");
+    let child_trait: u32 = declare_test_symbol(product, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "ChildTrait");
+    |symbols|::symbol_is_boundary_trait_set(product, (child_trait - 1u32) as u64, true);
+    let child_conf: u32 = declare_test_symbol(product, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "ChildImpl");
+    let child_method: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, child_conf, "ping");
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|symbols|::BoundaryParent>(
+        @mutable product.trait_parents,
+        |symbols|::BoundaryParent { child: child_trait, parent: parent_trait }
+    ));
+    product.trait_parent_count = product.trait_parent_count +| 1u64;
+
+    let generic_trait: u32 = declare_test_symbol(product, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "GenericApi");
+    |symbols|::symbol_is_boundary_trait_set(product, (generic_trait - 1u32) as u64, true);
+    let generic_req: u32 = declare_test_symbol(product, |symbols|::KIND_STATE, generic_trait, "step");
+    let gen_impl_a: u32 = declare_test_symbol(product, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "GenImplA");
+    let gen_method_a: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, gen_impl_a, "step");
+    let gen_impl_b: u32 = declare_test_symbol(product, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "GenImplB");
+    let gen_method_b: u32 = declare_test_symbol(product, |symbols|::KIND_MACHINE, gen_impl_b, "step");
+
+    // Register boundary applications in `program.types`.
+    let app_indep: u32 = append_test_boundary_app(@mutable program, indep_req, 0u32);
+    let app_other: u32 = append_test_boundary_app(@mutable program, other_req, 0u32);
+    let app_b: u32 = append_test_boundary_app(@mutable program, req_b, 0u32);
+    let app_c: u32 = append_test_boundary_app(@mutable program, req_c, 0u32);
+    let app_parent: u32 = append_test_boundary_app(@mutable program, parent_req, 0u32);
+    let app_gen_b: u32 = append_test_boundary_app(@mutable program, generic_req, 102u32);
+
+    // Build service_edges & lowered machines:
+    // 1. forwarded (spec 10): calls IndependentSource::source
+    let e_fwd: u64 = program.service_edges.length;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: app_indep,.. }));
+    _ = append_test_machine(@mutable program, forwarded_sym, 10u32, e_fwd, 1u32);
+
+    // 2. WindowsSource::source (spec 11): calls Other::value (unfilled) AND direct-calls forwarded (spec 10)
+    let e_win: u64 = program.service_edges.length;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: app_other,.. }));
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { spec_id: 10u32,.. }));
+    _ = append_test_machine(@mutable program, win_method, 11u32, e_win, 2u32);
+
+    // 3. LinuxSource::source (spec 12): calls Other::value (unfilled) only -> acyclic!
+    let e_linux: u64 = program.service_edges.length;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: app_other,.. }));
+    _ = append_test_machine(@mutable program, linux_method, 12u32, e_linux, 1u32);
+
+    // 4. ImplA::op (spec 13): calls TraitB::op AND TraitC::op (diamond / tail into cycle)
+    let e_a: u64 = program.service_edges.length;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: app_b,.. }));
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: app_c,.. }));
+    _ = append_test_machine(@mutable program, method_a, 13u32, e_a, 2u32);
+
+    // 5. ImplB::op (spec 14): calls TraitC::op
+    let e_b: u64 = program.service_edges.length;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: app_c,.. }));
+    _ = append_test_machine(@mutable program, method_b, 14u32, e_b, 1u32);
+
+    // 6. ImplCCyclic::op (spec 15): calls TraitB::op (creates B -> C -> B cycle with tail A)
+    let e_cc: u64 = program.service_edges.length;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: app_b,.. }));
+    _ = append_test_machine(@mutable program, method_c_cyc, 15u32, e_cc, 1u32);
+
+    // 7. ImplCLeaf::op (spec 16): no calls (acyclic diamond A -> {B, C}, B -> C)
+    _ = append_test_machine(@mutable program, method_c_leaf, 16u32, program.service_edges.length, 0u32);
+
+    // 8. ChildImpl::ping (spec 17): calls ParentTrait::ping (inherited boundary trait self-cycle!)
+    let e_child: u64 = program.service_edges.length;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: app_parent,.. }));
+    _ = append_test_machine(@mutable program, child_method, 17u32, e_child, 1u32);
+
+    // 9. GenImplA::step (spec 18) calls GenericApi<102>::step; GenImplB::step (spec 19) is leaf
+    let e_ga: u64 = program.service_edges.length;
+    |fixture|::check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: app_gen_b,.. }));
+    let ga_id: u32 = append_test_machine(@mutable program, gen_method_a, 18u32, e_ga, 1u32);
+    let gb_id: u32 = append_test_machine(@mutable program, gen_method_b, 19u32, program.service_edges.length, 0u32);
+    |fixture|::check(ga_id > 0u32 && gb_id > 0u32);
+    |ir|::record_applied_boundary_provider_selection(@mutable program, generic_req, 101u32, ga_id);
+    |ir|::record_applied_boundary_provider_selection(@mutable program, generic_req, 102u32, gb_id);
+    |fixture|::check(|ir|::rebuild_machine_spec_index(@mutable program));
+
+    mutable diag: [u8; 512];
+
+    // Positive twin 1: empty choices -> OK
+    let empty_choices: [|declarations|::Choice; 0] = [];
+    let res_empty: |declarations|::SynchronousCycleOutcome = |declarations|::check_synchronous_provider_cycles(
+        @($product),
+        @program,
+        @empty_choices[..],
+        |targets|::PROFILE_LINUX_X64,
+        false,
+        @mutable diag[..]
+    );
+    |fixture|::check(res_empty.status == |declarations|::SYNC_CYCLE_OK && res_empty.written == 0u64);
+
+    // Positive twin 2: LinuxSource with unfilled Other::value on unrequested row -> OK (entry_rows_every_target.rs:198)
+    let linux_choices: [|declarations|::Choice; 1] = [|declarations|::Choice { subject: indep_trait, provider: linux_conf, mode: |catalog|::COMP_MODE_FUSED, applied: false }];
+    let res_linux: |declarations|::SynchronousCycleOutcome = |declarations|::check_synchronous_provider_cycles(
+        @($product),
+        @program,
+        @linux_choices[..],
+        |targets|::PROFILE_WINDOWS_X64,
+        true,
+        @mutable diag[..]
+    );
+    |fixture|::check(res_linux.status == |declarations|::SYNC_CYCLE_OK && res_linux.written == 0u64);
+
+    // Positive twin 3: acyclic diamond A -> {B, C}, B -> C (leaf) -> OK
+    let diamond_choices: [|declarations|::Choice; 3] = [
+        |declarations|::Choice {
+            subject: trait_a,
+            provider: impl_a,
+            mode: |catalog|::COMP_MODE_FUSED,
+            applied: false
+        },
+        |declarations|::Choice {
+            subject: trait_b,
+            provider: impl_b,
+            mode: |catalog|::COMP_MODE_FUSED,
+            applied: false
+        },
+        |declarations|::Choice {
+            subject: trait_c,
+            provider: impl_c_leaf,
+            mode: |catalog|::COMP_MODE_FUSED,
+            applied: false
+        }
+    ];
+    let res_diamond: |declarations|::SynchronousCycleOutcome = |declarations|::check_synchronous_provider_cycles(
+        @($product),
+        @program,
+        @diamond_choices[..],
+        |targets|::PROFILE_LINUX_X64,
+        false,
+        @mutable diag[..]
+    );
+    |fixture|::check(res_diamond.status == |declarations|::SYNC_CYCLE_OK);
+
+    // Positive twin 4: distinct applied generic receivers (GenericApi<101> -> GenericApi<102>, leaf) -> OK (no false cycle)
+    let generic_choices: [|declarations|::Choice; 2] = [
+        |declarations|::Choice {
+            subject: generic_trait,
+            provider: gen_impl_a,
+            mode: |catalog|::COMP_MODE_FUSED,
+            applied: true
+        },
+        |declarations|::Choice {
+            subject: generic_trait,
+            provider: gen_impl_b,
+            mode: |catalog|::COMP_MODE_FUSED,
+            applied: true
+        }
+    ];
+    let res_generic: |declarations|::SynchronousCycleOutcome = |declarations|::check_synchronous_provider_cycles(
+        @($product),
+        @program,
+        @generic_choices[..],
+        |targets|::PROFILE_LINUX_X64,
+        false,
+        @mutable diag[..]
+    );
+    |fixture|::check(res_generic.status == |declarations|::SYNC_CYCLE_OK);
+
+    // Negative twin 1: requested target self-cycle WindowsSource -> forwarded -> IndependentSource::source
+    let win_choices: [|declarations|::Choice; 1] = [|declarations|::Choice { subject: indep_trait, provider: win_conf, mode: |catalog|::COMP_MODE_FUSED, applied: false }];
+    let res_win_req: |declarations|::SynchronousCycleOutcome = |declarations|::check_synchronous_provider_cycles(
+        @($product),
+        @program,
+        @win_choices[..],
+        |targets|::PROFILE_WINDOWS_X64,
+        false,
+        @mutable diag[..]
+    );
+    |fixture|::check(res_win_req.status == |declarations|::SYNC_CYCLE_FOUND && res_win_req.cycle_subject == indep_trait && res_win_req.cycle_len == 1u64);
+    |fixture|::check(|targets|::bytes_eq(
+        @diag[..res_win_req.written],
+        "selected providers realize a cyclic synchronous `invokes` graph: IndependentSource -> IndependentSource; break one edge with a mailbox, queue, scheduler handoff, or other new activation"
+    ));
+
+    // Negative twin 2: unrequested windows_arm64 Build row self-cycle (even with unfilled Other::value) -> exact Build row prefix!
+    let res_win_unreq: |declarations|::SynchronousCycleOutcome = |declarations|::check_synchronous_provider_cycles(
+        @($product),
+        @program,
+        @win_choices[..],
+        |targets|::PROFILE_WINDOWS_ARM64,
+        true,
+        @mutable diag[..]
+    );
+    |fixture|::check(res_win_unreq.status == |declarations|::SYNC_CYCLE_FOUND && res_win_unreq.cycle_subject == indep_trait && res_win_unreq.cycle_len == 1u64);
+    |fixture|::check(|targets|::bytes_eq(
+        @diag[..res_win_unreq.written],
+        "the `windows_arm64` Build row: selected providers realize a cyclic synchronous `invokes` graph: IndependentSource -> IndependentSource; break one edge with a mailbox, queue, scheduler handoff, or other new activation"
+    ));
+
+    // Negative twin 3: tail A -> B -> C -> B reports only the cycle `TraitB -> TraitC -> TraitB` (excluding tail TraitA)
+    let tail_cycle_choices: [|declarations|::Choice; 3] = [
+        |declarations|::Choice {
+            subject: trait_a,
+            provider: impl_a,
+            mode: |catalog|::COMP_MODE_FUSED,
+            applied: false
+        },
+        |declarations|::Choice {
+            subject: trait_b,
+            provider: impl_b,
+            mode: |catalog|::COMP_MODE_FUSED,
+            applied: false
+        },
+        |declarations|::Choice {
+            subject: trait_c,
+            provider: impl_c_cyc,
+            mode: |catalog|::COMP_MODE_FUSED,
+            applied: false
+        }
+    ];
+    let res_tail: |declarations|::SynchronousCycleOutcome = |declarations|::check_synchronous_provider_cycles(
+        @($product),
+        @program,
+        @tail_cycle_choices[..],
+        |targets|::PROFILE_LINUX_X64,
+        false,
+        @mutable diag[..]
+    );
+    |fixture|::check(res_tail.status == |declarations|::SYNC_CYCLE_FOUND && res_tail.cycle_subject == trait_b && res_tail.cycle_len == 2u64);
+    |fixture|::check(|targets|::bytes_eq(
+        @diag[..res_tail.written],
+        "selected providers realize a cyclic synchronous `invokes` graph: TraitB -> TraitC -> TraitB; break one edge with a mailbox, queue, scheduler handoff, or other new activation"
+    ));
+
+    // Negative twin 4: inherited boundary trait cycle (ChildTrait : ParentTrait, ChildImpl calls ParentTrait::ping)
+    let child_choices: [|declarations|::Choice; 1] = [|declarations|::Choice { subject: child_trait, provider: child_conf, mode: |catalog|::COMP_MODE_FUSED, applied: false }];
+    let res_child: |declarations|::SynchronousCycleOutcome = |declarations|::check_synchronous_provider_cycles(
+        @($product),
+        @program,
+        @child_choices[..],
+        |targets|::PROFILE_LINUX_X64,
+        false,
+        @mutable diag[..]
+    );
+    |fixture|::check(res_child.status == |declarations|::SYNC_CYCLE_FOUND && res_child.cycle_subject == child_trait && res_child.cycle_len == 1u64);
+    |fixture|::check(|targets|::bytes_eq(
+        @diag[..res_child.written],
+        "selected providers realize a cyclic synchronous `invokes` graph: ChildTrait -> ChildTrait; break one edge with a mailbox, queue, scheduler handoff, or other new activation"
+    ));
+
+    // Negative twin 5: refused program fails closed with SYNC_CYCLE_INVALID
+    |ir|::record_refusal(@mutable program, |ir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+    let res_invalid: |declarations|::SynchronousCycleOutcome = |declarations|::check_synchronous_provider_cycles(
+        @($product),
+        @program,
+        @linux_choices[..],
+        |targets|::PROFILE_LINUX_X64,
+        false,
+        @mutable diag[..]
+    );
+    |fixture|::check(res_invalid.status == |declarations|::SYNC_CYCLE_INVALID);
+
+    |ir|::lowered_program_release(move program);
 }

@@ -22,6 +22,8 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -1321,6 +1323,487 @@ machine lookup_in_page(
                 }
             }
         }
+    };
+    outcome
+}
+
+// Canonical `TargetProfile::ALL` check order mirroring Rust
+// `source-rust/subsystems/compiler/psi-to-code/targets/target/src/target_profile.rs:419`.
+const TARGET_PROFILE_CHECK_COUNT: u64 = 18u64;
+
+machine target_profile_at_check_order(
+    order_index: u64
+) -> u8 {
+    transition {
+        order_index == 0u64 -> |targets|::PROFILE_LINUX_ARM64,
+        order_index == 1u64 -> |targets|::PROFILE_LINUX_X64,
+        order_index == 2u64 -> |targets|::PROFILE_MACOS_ARM64,
+        order_index == 3u64 -> |targets|::PROFILE_MACOS_X64,
+        order_index == 4u64 -> |targets|::PROFILE_WINDOWS_X64,
+        order_index == 5u64 -> |targets|::PROFILE_WINDOWS_ARM64,
+        order_index == 6u64 -> |targets|::PROFILE_UEFI_X64,
+        order_index == 7u64 -> |targets|::PROFILE_CROSS_PLATFORM_CLI,
+        order_index == 8u64 -> |targets|::PROFILE_LOCAL_UNCHECKED,
+        order_index == 9u64 -> |targets|::PROFILE_ALPHA_BOOTSTRAP,
+        order_index == 10u64 -> |targets|::PROFILE_WASM32_WASI,
+        order_index == 11u64 -> |targets|::PROFILE_WASM32_FREESTANDING,
+        order_index == 12u64 -> |targets|::PROFILE_WASM32_WASI_P2,
+        order_index == 13u64 -> |targets|::PROFILE_WASM64_WASI,
+        order_index == 14u64 -> |targets|::PROFILE_WASM64_FREESTANDING,
+        order_index == 15u64 -> |targets|::PROFILE_LINUX_RISCV64,
+        order_index == 16u64 -> |targets|::PROFILE_IOS_ARM64,
+        order_index == 17u64 -> |targets|::PROFILE_IOS_ARM64_SIMULATOR,
+        _ -> |targets|::PROFILE_NONE
+    }
+}
+
+machine binds_physical_contract_target(
+    selected_roots: @|local|::SelectedRoots,
+    profile: u8
+) -> bool8 {
+    let count: u64 = selected_roots.count;
+    let outcome: bool8 = match count == 0u64 || count > selected_roots.rows.length || profile == |targets|::PROFILE_NONE {
+        true -> false,
+        false -> scan_rows(selected_roots, profile, count, 0u64)
+    };
+    outcome
+
+    machine scan_rows(
+        selected_roots: @|local|::SelectedRoots,
+        profile: u8,
+        count: u64,
+        row_index: u64
+    ) -> bool8
+        requires row_index <= count && count <= selected_roots.rows.length
+        terminates by count - row_index
+    {
+        let outcome: bool8 = match row_index == count {
+            true -> false,
+            false -> {
+                let resolved_slot: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(
+                    @selected_roots.names,
+                    selected_roots.rows[row_index].slot
+                ));
+                let matches_physical: bool8 = resolved_slot.error == |targets|::SLOT_RESOLVE_OK && resolved_slot.slot.exists && resolved_slot.slot.owner == profile
+                    && resolved_slot.slot.physical_contract_package != |targets|::ENTRY_CONTRACT_PKG_NONE;
+                match matches_physical {
+                    true -> true,
+                    false -> scan_rows(selected_roots, profile, count, row_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Collect resolved provider selections applicable to an unrequested target row
+// from the already-loaded Product pages. Providers whose files live only in a
+// different target's unloaded source partition are skipped without false-rejecting
+// the active target partition; any resolved selection in loaded pages is included.
+machine collect_loaded_providers_for_target(
+    build: @|sources|::Workspace,
+    build_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    planning: @|local|::Planning,
+    policy_names: @|retained_inputs|::CompanionNames,
+    policy_rows: @[|providers|::Selection],
+    pages: |sources|::ProductView,
+    package_buffers: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    row_target: u8,
+    choices: @mutable |declarations|::Choices,
+    index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= planning.providers.requests.count
+    terminates by planning.providers.requests.count - index
+{
+    let outcome: bool8 = match {
+        index == planning.providers.requests.count -> true,
+        index >= policy_rows.length -> false,
+        _ -> {
+            let row: |providers|::Selection = policy_rows[index];
+            match !|providers|::applies(row, row_target) {
+                true ->
+                    collect_loaded_providers_for_target(
+                        build,
+                        build_pool,
+                        roots,
+                        planning,
+                        policy_names,
+                        policy_rows,
+                        pages,
+                        package_buffers,
+                        additional_bindings,
+                        product_pool,
+                        resolved,
+                        row_target,
+                        choices,
+                        index + 1u64
+                    ),
+                false -> {
+                    let selected: |declarations|::Resolution = lookup(
+                        build,
+                        build_pool,
+                        roots,
+                        @planning.providers,
+                        policy_names,
+                        row,
+                        pages,
+                        package_buffers,
+                        additional_bindings,
+                        product_pool,
+                        resolved
+                    );
+                    let included: bool8 = match selected {
+                        |declarations|::Resolution::Selected { .. } -> |declarations|::include(choices, row_target, row, selected),
+                        |declarations|::Resolution::InvalidSubject -> true,
+                        |declarations|::Resolution::InvalidProvider -> true,
+                        |declarations|::Resolution::Mismatch -> false
+                    };
+                    match included {
+                        false -> false,
+                        true ->
+                            collect_loaded_providers_for_target(
+                                build,
+                                build_pool,
+                                roots,
+                                planning,
+                                policy_names,
+                                policy_rows,
+                                pages,
+                                package_buffers,
+                                additional_bindings,
+                                product_pool,
+                                resolved,
+                                row_target,
+                                choices,
+                                index + 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Validate realized synchronous `invokes` provider-graph acyclicity across the
+// requested target row first and then every unrequested bound hosted Build row.
+public machine verify_synchronous_provider_cycles_all_rows(
+    build: @|sources|::Workspace,
+    build_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    selected_roots: @|local|::SelectedRoots,
+    planning: @|local|::Planning,
+    policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|providers|::ExecutedBuffers,
+    pages: |sources|::ProductView,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    requested_target: u8,
+    output: @mutable [u8]
+) -> |declarations|::SynchronousCycleOutcome
+    reaches |virtual_memory|::OsPageMemory
+    ensures result.written <= output.length
+{
+    let count: u64 = planning.providers.requests.count;
+    let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
+    let ok_outcome: |declarations|::SynchronousCycleOutcome = |declarations|::SynchronousCycleOutcome {
+        status: |declarations|::SYNC_CYCLE_OK,
+        written: 0u64,
+        cycle_subject: 0u32,
+        cycle_len: 0u64
+    };
+    let outcome: |declarations|::SynchronousCycleOutcome = match {
+        count == 0u64 -> ok_outcome,
+        count > policy_rows.length ->
+            |declarations|::SynchronousCycleOutcome {
+                status: |declarations|::SYNC_CYCLE_INVALID,
+                written: 0u64,
+                cycle_subject: 0u32,
+                cycle_len: 0u64
+            },
+        _ ->
+            match |declarations|::choices_create() {
+                |declarations|::ChoicesOutcome::Failed ->
+                    |declarations|::SynchronousCycleOutcome {
+                        status: |declarations|::SYNC_CYCLE_ALLOCATION,
+                        written: 0u64,
+                        cycle_subject: 0u32,
+                        cycle_len: 0u64
+                    },
+                |declarations|::ChoicesOutcome::Ok { choices as owned_choices } -> {
+                    mutable choices: |declarations|::Choices = move owned_choices;
+                    let collected_req: bool8 = collect_selected_providers(
+                        build,
+                        build_pool,
+                        roots,
+                        planning,
+                        policy_names,
+                        policy_bufs,
+                        pages,
+                        packages_bufs,
+                        additional_bindings,
+                        product_pool,
+                        resolved,
+                        @mutable choices
+                    );
+                    let req_result: |declarations|::SynchronousCycleOutcome = match collected_req {
+                        false ->
+                            |declarations|::SynchronousCycleOutcome {
+                                status: |declarations|::SYNC_CYCLE_INVALID,
+                                written: 0u64,
+                                cycle_subject: 0u32,
+                                cycle_len: 0u64
+                            },
+                        true ->
+                            |declarations|::check_synchronous_provider_cycles(
+                                resolved,
+                                program,
+                                |declarations|::choices_slice(@choices),
+                                requested_target,
+                                false,
+                                output
+                            )
+                    };
+                    let final_result: |declarations|::SynchronousCycleOutcome = match req_result.status != |declarations|::SYNC_CYCLE_OK {
+                        true -> req_result,
+                        false ->
+                            check_unrequested_rows(
+                                build,
+                                build_pool,
+                                roots,
+                                selected_roots,
+                                planning,
+                                policy_names,
+                                policy_rows,
+                                pages,
+                                packages_bufs,
+                                additional_bindings,
+                                product_pool,
+                                resolved,
+                                program,
+                                requested_target,
+                                @mutable choices,
+                                0u64,
+                                output
+                            )
+                    };
+                    |declarations|::choices_release(move choices);
+                    final_result
+                }
+            }
+    };
+    outcome
+
+    machine check_unrequested_rows(
+        build: @|sources|::Workspace,
+        build_pool: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        selected_roots: @|local|::SelectedRoots,
+        planning: @|local|::Planning,
+        policy_names: @|retained_inputs|::CompanionNames,
+        policy_rows: @[|providers|::Selection],
+        pages: |sources|::ProductView,
+        packages_bufs: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        requested_target: u8,
+        choices: @mutable |declarations|::Choices,
+        order_index: u64,
+        output: @mutable [u8]
+    ) -> |declarations|::SynchronousCycleOutcome
+        reaches |virtual_memory|::OsPageMemory
+        requires order_index <= TARGET_PROFILE_CHECK_COUNT
+        ensures result.written <= output.length
+        terminates by TARGET_PROFILE_CHECK_COUNT - order_index
+    {
+        let outcome: |declarations|::SynchronousCycleOutcome = match order_index == TARGET_PROFILE_CHECK_COUNT {
+            true -> |declarations|::SynchronousCycleOutcome {
+                    status: |declarations|::SYNC_CYCLE_OK,
+                    written: 0u64,
+                    cycle_subject: 0u32,
+                    cycle_len: 0u64
+                },
+            false -> {
+                let profile: u8 = target_profile_at_check_order(order_index);
+                let should_check: bool8 = profile != |targets|::PROFILE_NONE && profile != requested_target && binds_physical_contract_target(
+                    selected_roots,
+                    profile
+                );
+                let step_result: |declarations|::SynchronousCycleOutcome = match should_check {
+                    false ->
+                        |declarations|::SynchronousCycleOutcome {
+                            status: |declarations|::SYNC_CYCLE_OK,
+                            written: 0u64,
+                            cycle_subject: 0u32,
+                            cycle_len: 0u64
+                        },
+                    true -> {
+                        let row_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(profile));
+                        match row_target >= |catalog|::TARGET_COUNT {
+                            true ->
+                                |declarations|::SynchronousCycleOutcome {
+                                    status: |declarations|::SYNC_CYCLE_OK,
+                                    written: 0u64,
+                                    cycle_subject: 0u32,
+                                    cycle_len: 0u64
+                                },
+                            false -> {
+                                |dynamic_buffer|::clear::<|declarations|::Choice>(@mutable choices.rows);
+                                let collected: bool8 = collect_loaded_providers_for_target(
+                                    build,
+                                    build_pool,
+                                    roots,
+                                    planning,
+                                    policy_names,
+                                    policy_rows,
+                                    pages,
+                                    packages_bufs,
+                                    additional_bindings,
+                                    product_pool,
+                                    resolved,
+                                    row_target,
+                                    choices,
+                                    0u64
+                                );
+                                match collected {
+                                    false ->
+                                        |declarations|::SynchronousCycleOutcome {
+                                            status: |declarations|::SYNC_CYCLE_INVALID,
+                                            written: 0u64,
+                                            cycle_subject: 0u32,
+                                            cycle_len: 0u64
+                                        },
+                                    true ->
+                                        |declarations|::check_synchronous_provider_cycles(
+                                            resolved,
+                                            program,
+                                            |declarations|::choices_slice(@($choices)),
+                                            profile,
+                                            true,
+                                            output
+                                        )
+                                }
+                            }
+                        }
+                    }
+                };
+                match step_result.status != |declarations|::SYNC_CYCLE_OK {
+                    true -> step_result,
+                    false ->
+                        check_unrequested_rows(
+                            build,
+                            build_pool,
+                            roots,
+                            selected_roots,
+                            planning,
+                            policy_names,
+                            policy_rows,
+                            pages,
+                            packages_bufs,
+                            additional_bindings,
+                            product_pool,
+                            resolved,
+                            program,
+                            requested_target,
+                            choices,
+                            order_index + 1u64,
+                            output
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Validate realized synchronous `invokes` provider-graph acyclicity for the
+// requested target row only (used both directly and to surface provider cycles
+// ahead of generic unranked-cycle diagnostics on the requested target).
+public machine verify_synchronous_provider_cycles_requested_row(
+    build: @|sources|::Workspace,
+    build_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    planning: @|local|::Planning,
+    policy_names: @|retained_inputs|::CompanionNames,
+    policy_bufs: @|providers|::ExecutedBuffers,
+    pages: |sources|::ProductView,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    requested_target: u8,
+    output: @mutable [u8]
+) -> |declarations|::SynchronousCycleOutcome
+    reaches |virtual_memory|::OsPageMemory
+    ensures result.written <= output.length
+{
+    let count: u64 = planning.providers.requests.count;
+    let ok_outcome: |declarations|::SynchronousCycleOutcome = |declarations|::SynchronousCycleOutcome {
+        status: |declarations|::SYNC_CYCLE_OK,
+        written: 0u64,
+        cycle_subject: 0u32,
+        cycle_len: 0u64
+    };
+    let outcome: |declarations|::SynchronousCycleOutcome = match count == 0u64 {
+        true -> ok_outcome,
+        false ->
+            match |declarations|::choices_create() {
+                |declarations|::ChoicesOutcome::Failed ->
+                    |declarations|::SynchronousCycleOutcome {
+                        status: |declarations|::SYNC_CYCLE_ALLOCATION,
+                        written: 0u64,
+                        cycle_subject: 0u32,
+                        cycle_len: 0u64
+                    },
+                |declarations|::ChoicesOutcome::Ok { choices as owned_choices } -> {
+                    mutable choices: |declarations|::Choices = move owned_choices;
+                    let collected: bool8 = collect_selected_providers(
+                        build,
+                        build_pool,
+                        roots,
+                        planning,
+                        policy_names,
+                        policy_bufs,
+                        pages,
+                        packages_bufs,
+                        additional_bindings,
+                        product_pool,
+                        resolved,
+                        @mutable choices
+                    );
+                    let result: |declarations|::SynchronousCycleOutcome = match collected {
+                        false ->
+                            |declarations|::SynchronousCycleOutcome {
+                                status: |declarations|::SYNC_CYCLE_INVALID,
+                                written: 0u64,
+                                cycle_subject: 0u32,
+                                cycle_len: 0u64
+                            },
+                        true ->
+                            |declarations|::check_synchronous_provider_cycles(
+                                resolved,
+                                program,
+                                |declarations|::choices_slice(@choices),
+                                requested_target,
+                                false,
+                                output
+                            )
+                    };
+                    |declarations|::choices_release(move choices);
+                    result
+                }
+            }
     };
     outcome
 }
