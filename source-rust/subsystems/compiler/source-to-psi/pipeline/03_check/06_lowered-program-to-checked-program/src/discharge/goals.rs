@@ -592,6 +592,7 @@ pub(crate) fn stated_goal(
                 &clause.proposition,
                 &mut storage.at_return(references, tables, exit, concerns)?,
             )
+            .map(|goal| storage.with_indexed_entry_names(tables, goal))
             .map_err(|unbound| unbound.refusal(id, concerns))
         }
         ObligationKind::PublishedGuarantee { .. } => Err(refusal(

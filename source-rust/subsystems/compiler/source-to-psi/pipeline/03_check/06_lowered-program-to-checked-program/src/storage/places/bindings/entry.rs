@@ -2,6 +2,95 @@
 
 use super::super::*;
 
+impl Storage<'_> {
+    /// The checked invocation snapshot and the symbolic input read identify
+    /// the same initial array element. State that correspondence only within
+    /// this goal. In particular a post-call name, a header snapshot or an
+    /// executed read after a write cannot introduce such a premise.
+    pub(crate) fn with_indexed_entry_names(
+        &self,
+        tables: &MachineTables,
+        goal: Proposition,
+    ) -> Proposition {
+        let mut names = Vec::new();
+        goal.visit_value_ids(|value| {
+            if let Some(equation) = self.indexed_entry_name(tables, value) {
+                names.push(equation);
+            }
+        });
+        if names.is_empty() {
+            return goal;
+        }
+        names.sort();
+        names.dedup();
+        let premise = if names.len() == 1 {
+            names.pop().expect("one entry name")
+        } else {
+            Proposition::Conjunction(names)
+        };
+        Proposition::Implication {
+            premise: Box::new(premise),
+            conclusion: Box::new(goal),
+        }
+    }
+
+    fn indexed_entry_name(&self, tables: &MachineTables, value: ValueId) -> Option<Proposition> {
+        use semantic_vocabulary::{IntegerSign, IntegerValue};
+        let row = tables.values.get(value)?;
+        let ValueOrigin::StorageContent { place, after: None } = row.origin else {
+            return None;
+        };
+        if self
+            .boundaries
+            .entry
+            .get(index(place.get()))
+            .copied()
+            .flatten()?
+            != value
+            || !matches!(row.scalar_type, ScalarType::Integer(_))
+        {
+            return None;
+        }
+        let leaf = lineage(self.machine, &tables.places, place).ok()?;
+        let [Segment::RuntimeIndex { selector }] = leaf.segments.as_slice() else {
+            return None;
+        };
+        let input = tables.values.get(*selector)?;
+        let ScalarType::Integer(integer) = input.scalar_type else {
+            return None;
+        };
+        if !matches!(input.origin, ValueOrigin::MachineParameter { .. })
+            || integer.sign() != IntegerSign::Unsigned
+            || integer.is_address()
+        {
+            return None;
+        }
+        let owner = self.root_type(leaf.root, Construct::Machine).ok()?;
+        let StructuralTypeShape::FixedArray {
+            length: terminal_psi::ArrayExtent::Literal(length),
+            ..
+        } = self.declaration(owner, Construct::Machine).ok()?.shape
+        else {
+            return None;
+        };
+        let read = self.entry_read(
+            tables,
+            &leaf,
+            &[],
+            row.scalar_type,
+            EntryContents::Unwritten,
+        )?;
+        // The read may be partial under a guard. Introduce no premise
+        // unless an unconditional entry bound covers this exact selector.
+        let bound =
+            ScalarTerm::integer(integer, IntegerValue::Unsigned(u128::from(length))).ok()?;
+        let within = Proposition::LessThan(ScalarTerm::value(*selector, input.scalar_type), bound);
+        self.lowered.contract.requires.iter().any(|requirement| {
+            requirement == &within || matches!(requirement, Proposition::Conjunction(parts) if parts.contains(&within))
+        }).then(|| Proposition::Equal(ScalarTerm::value(value, row.scalar_type), read))
+    }
+}
+
 /// See `Storage::at_entry`.
 pub(crate) struct AtEntry<'s, 'a> {
     pub(in crate::storage::places) storage: &'s Storage<'a>,

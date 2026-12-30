@@ -3,6 +3,95 @@
 use super::program;
 
 #[test]
+fn directly_bounded_input_indices_follow_their_selector_equality() {
+    let source = r"
+machine observe(left: @[u32; 16], right: @[u32; 16], position: u64, source [erased]: u64)
+    requires position >= 1 && position < 16 && source < 16
+    requires source == position - 1
+    ensures left[source] == left[position - 1]
+{
+}
+
+machine main() {
+    mutable left: [u32; 16];
+    mutable right: [u32; 16];
+    observe(@left, @right, 5, 4);
+}";
+    program::assert_silent_return(source);
+    for broken in [
+        source.replace("== left[position - 1]", "== right[position - 1]"),
+        source.replace("== left[position - 1]", "== left[position]"),
+    ] {
+        let (output, report) = program::invoke(&broken, &["--check", "--verify"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(report.contains("cannot prove ensures"), "{report}");
+    }
+}
+
+const INCREMENT_PREFIX: &str = r"
+machine extend(words: @mutable [u32; 16], position: u64, prior [erased]: u64, selected [erased]: u64, source [erased]: u64)
+    requires position >= 1 && position < 16
+    requires prior < position && selected >= 1 && selected < 16 && source < 16 && source == selected - 1
+    requires position <= selected || words[selected] == words[source] +% 1
+    ensures words[prior] == old(words[prior])
+    ensures words[position] == old(words[position - 1]) +% 1
+    ensures position + 1 <= selected || words[selected] == old(words[source]) +% 1
+    ensures position + 1 <= selected || words[source] == old(words[source])
+{
+    let preceding: u32 = words[position - 1];
+    words[position] = preceding +% 1;
+}
+
+machine fill(words: @mutable [u32; 16], position: u64, prior [erased]: u64, selected [erased]: u64, source [erased]: u64)
+    requires position >= 1 && position <= 16
+    requires prior < position && selected >= 1 && selected < 16 && source < 16 && source == selected - 1
+    requires position <= selected || words[selected] == words[source] +% 1
+    ensures words[prior] == old(words[prior])
+    ensures words[selected] == words[source] +% 1
+    terminates by 16 - position
+{
+    transition {
+        position < 16 -> next(words, position, prior, selected, source),
+        _ -> {}
+    }
+
+    machine next(words: @mutable [u32; 16], position: u64, prior [erased]: u64, selected [erased]: u64, source [erased]: u64)
+        requires position >= 1 && position < 16
+        requires prior < position && selected >= 1 && selected < 16 && source < 16 && source == selected - 1
+        requires position <= selected || words[selected] == words[source] +% 1
+        ensures words[prior] == old(words[prior])
+        ensures words[selected] == words[source] +% 1
+        terminates by 16 - position
+    {
+        extend(words, position, prior, selected, source);
+        fill(words, position + 1, prior, selected, source)
+    }
+}
+
+machine main() {
+    mutable words: [u32; 16];
+    fill(@mutable words, 1, 0, 5, 4);
+}";
+
+#[test]
+fn a_recurrence_can_extend_one_prefix_while_preserving_an_earlier_word() {
+    program::assert_silent_return(INCREMENT_PREFIX);
+}
+
+#[test]
+fn a_different_recurrence_cannot_use_the_same_entry_names() {
+    let wrong = INCREMENT_PREFIX
+        .replace("preceding +% 1", "preceding +% 2")
+        .replace(
+            "old(words[position - 1]) +% 1",
+            "old(words[position - 1]) +% 2",
+        );
+    let (output, report) = program::invoke(&wrong, &["--check", "--verify"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("cannot prove ensures"), "{report}");
+}
+
+#[test]
 fn a_named_indexed_postcondition_keeps_a_resultless_store_executable() {
     let source = r"
 use {omega}/language/core/proof/foundation.omg as proof;
