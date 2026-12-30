@@ -29,6 +29,8 @@ pub(in crate::side_table_lowering) enum BodyContext<'a, 'ctx> {
         needs_serial_intern: bool,
         active_type_parameters: Option<arena::HandleSpan<TypeParameter>>,
         active_spec_type_arg_refs: Vec<TypeReferenceHandle>,
+        active_const_overrides: &'a [(usize, u64)],
+        carriers: &'a [super::QualifiedCarrier],
         qualified_arguments: Vec<(MachineId, usize, ValueType)>,
     },
 }
@@ -49,10 +51,14 @@ impl<'a, 'ctx> BodyContext<'a, 'ctx> {
         context: &'a SideTableContext<'ctx>,
         active_type_parameters: Option<arena::HandleSpan<TypeParameter>>,
         active_spec_type_arg_refs: Vec<TypeReferenceHandle>,
+        active_const_overrides: &'a [(usize, u64)],
+        carriers: &'a [super::QualifiedCarrier],
     ) -> Self {
         Self::ReadOnly {
             context,
             needs_serial_intern: false,
+            carriers,
+            active_const_overrides,
             active_type_parameters,
             active_spec_type_arg_refs,
             qualified_arguments: Vec::new(),
@@ -128,7 +134,10 @@ impl<'a, 'ctx> BodyContext<'a, 'ctx> {
     pub(super) fn active_const_overrides(&self) -> &[(usize, u64)] {
         match self {
             Self::Mutable(context) => &context.active_const_overrides,
-            Self::ReadOnly { .. } => &[],
+            Self::ReadOnly {
+                active_const_overrides,
+                ..
+            } => active_const_overrides,
         }
     }
 
@@ -549,12 +558,16 @@ impl<'a, 'ctx> BodyContext<'a, 'ctx> {
                 context.qualified_scalar_carrier_record(machine_id, base_id, scalar, qualification)
             }
             Self::ReadOnly {
-                context,
+                carriers,
                 needs_serial_intern,
                 ..
             } => {
-                match context.lookup_qualified_scalar_carrier_record(base_id, scalar, qualification)
-                {
+                match super::QualifiedCarrier::lookup_qualified_scalar_carrier_record(
+                    carriers,
+                    base_id,
+                    scalar,
+                    qualification,
+                ) {
                     Some(id) => Ok(id),
                     None => {
                         *needs_serial_intern = true;

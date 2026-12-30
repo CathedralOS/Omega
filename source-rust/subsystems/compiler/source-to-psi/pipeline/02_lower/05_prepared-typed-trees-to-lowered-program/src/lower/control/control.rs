@@ -112,15 +112,24 @@ impl Lowering<'_> {
         // jumps build argument paths before emitting ranking checks, so we
         // re-anchor those bounds checks here when the block closes.
         let point = self.here()?;
-        for projection in terminator.storage_uses() {
-            for segment in projection.path {
-                if let terminal_psi::StructuralPathSegment::RuntimeIndex { obligation, .. } =
-                    segment
-                {
-                    self.reanchor_runtime_index_obligation(*obligation, point)?;
+        let mut result = Ok(());
+        terminator.visit_storage_uses_with_arguments(
+            |_| true,
+            |projection| {
+                for segment in projection.path {
+                    if result.is_err() {
+                        return;
+                    }
+                    if let terminal_psi::StructuralPathSegment::RuntimeIndex {
+                        obligation, ..
+                    } = segment
+                    {
+                        result = self.reanchor_runtime_index_obligation(*obligation, point);
+                    }
                 }
-            }
-        }
+            },
+        );
+        result?;
         let draft = self.draft()?;
         if draft.terminator.is_some() {
             return Err(self.internal("block terminated twice"));

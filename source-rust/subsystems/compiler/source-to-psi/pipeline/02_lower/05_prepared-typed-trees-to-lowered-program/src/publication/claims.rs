@@ -239,7 +239,7 @@ pub(crate) fn publish(
     let claim_wave = if evict_between_waves {
         crate::MACHINE_WAVE
     } else {
-        crate::ANALYSIS_WAVE
+        missing_slots.len().max(1)
     };
     for wave_slots in missing_slots.chunks(claim_wave) {
         let (computed, returned_carried): (

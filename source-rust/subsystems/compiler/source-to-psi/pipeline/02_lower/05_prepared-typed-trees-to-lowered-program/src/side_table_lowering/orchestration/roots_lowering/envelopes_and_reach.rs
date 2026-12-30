@@ -1045,7 +1045,7 @@ pub(super) fn publish_envelopes_and_reach(
             machine_param_origins.push((machine.id, origins));
         }
 
-        let mut parameter_inv_changed = true;
+        let mut parameter_inv_changed = !machine_param_origins.is_empty();
         while parameter_inv_changed {
             parameter_inv_changed = false;
             let snapshot_envelopes = machine_envelopes.map(|_, entry| {

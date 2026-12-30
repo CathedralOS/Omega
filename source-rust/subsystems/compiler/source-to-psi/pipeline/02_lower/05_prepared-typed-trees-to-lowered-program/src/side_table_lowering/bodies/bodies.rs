@@ -128,10 +128,52 @@ pub(super) fn constant_boolean_arm(
     None
 }
 
+pub(super) struct QualifiedCarrier {
+    pub(super) base: semantic_vocabulary::StructuralTypeId,
+    pub(super) scalar: ScalarType,
+    pub(super) qualification: crate::body::Qualification,
+    pub(super) id: semantic_vocabulary::StructuralTypeId,
+}
+
+impl QualifiedCarrier {
+    pub(super) fn hash(&self) -> u64 {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one((self.base, self.scalar, self.qualification))
+    }
+
+    fn lookup_qualified_scalar_carrier_record(
+        entries: &[Self],
+        base: semantic_vocabulary::StructuralTypeId,
+        scalar: ScalarType,
+        qualification: crate::body::Qualification,
+    ) -> Option<semantic_vocabulary::StructuralTypeId> {
+        if qualification.is_none() {
+            return Some(base);
+        }
+        let hash = Self {
+            base,
+            scalar,
+            qualification,
+            id: base,
+        }
+        .hash();
+        let start = entries.partition_point(|entry| entry.hash() < hash);
+        entries[start..]
+            .iter()
+            .take_while(|entry| entry.hash() == hash)
+            .find(|entry| {
+                entry.base == base && entry.scalar == scalar && entry.qualification == qualification
+            })
+            .map(|entry| entry.id)
+    }
+}
+
 /// Telemetry from Stage 05's reset-and-reuse per-machine body lowering scratch buffers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SideTableScratchStats {
     pub machines_lowered: usize,
+    pub read_only_completed: usize,
+    pub deferred_count: usize,
     pub scratch_resets: usize,
     pub peak_slot_capacity: usize,
     pub peak_symbol_slot_capacity: usize,
@@ -550,6 +592,154 @@ pub(crate) fn lower_open_generic_layout_body(
     })
 }
 
+// Intern in plan order on every worker budget. Lanes never decide which
+// declaration gets the next structural ID. Scan each specialization span
+// once even when its states have separate body plans.
+fn warm_body_types(
+    context: &mut SideTableContext<'_>,
+    plan_count: usize,
+    frozen_tail: Option<&super::prelude_declarations::FrozenPreludeTail>,
+    witnesses: &[bool],
+) -> Checked<()> {
+    use typed_trees::side_table::{FixedArrayExtent, TypeKind};
+    let mut visited = vec![false; context.prepared.specialization_count() + 1];
+    let mut arguments = Vec::new();
+    let mut seen = vec![usize::MAX; context.typed.type_pool.len() + 1];
+    for (slot, &witness) in witnesses.iter().enumerate().take(plan_count) {
+        let plan = context.machine_plans[slot];
+        if witness
+            || frozen_tail.is_some_and(|tail| {
+                (tail.first_machine_id..=tail.last_machine_id).contains(&plan.machine_id)
+            })
+        {
+            continue;
+        }
+        let Some(state) = context.machine_state(plan.source, plan.state_index) else {
+            continue;
+        };
+        let Some(machine) = context.machine_decl(plan.source) else {
+            continue;
+        };
+        arguments.clear();
+        arguments.extend_from_slice(context.plan_type_args(&plan));
+        let parameters =
+            Some(context.effective_machine_type_parameters(Some(plan.source), machine));
+        let previous_parameters =
+            std::mem::replace(&mut context.active_type_parameters, parameters);
+        let previous_machine =
+            std::mem::replace(&mut context.active_machine_type_parameters, parameters);
+        let overrides = context.plan_const_overrides(&plan).to_vec();
+        let previous_overrides = std::mem::replace(&mut context.active_const_overrides, overrides);
+        let references = context.plan_type_arg_refs(Some(plan));
+        let previous_refs = std::mem::replace(&mut context.active_spec_type_arg_refs, references);
+        let mut warm = |context: &mut SideTableContext<'_>, raw: TypeId| -> Checked<()> {
+            let ty = substitute_generic_param_type(context, raw, &arguments);
+            let Some(epoch) = seen.get_mut(ty.raw() as usize) else {
+                return Ok(());
+            };
+            if std::mem::replace(epoch, slot) == slot {
+                return Ok(());
+            }
+            let Some(row) = context.typed.type_pool.row(ty) else {
+                return Ok(());
+            };
+            // Leave open applications and symbolic extents to the actual use.
+            let candidate = match row.kind {
+                TypeKind::Data | TypeKind::GenericInstance => {
+                    (row.kind != TypeKind::Data
+                        || context.record_for_symbol(row.data_first).is_none())
+                        && context.item_for_symbol(row.data_first).is_some_and(|item| {
+                            let syntax_trees::item::Item::Data(data) =
+                                context.syntax.items.item(item)
+                            else {
+                                return false;
+                            };
+                            (row.kind == TypeKind::GenericInstance
+                                || data.type_parameters.is_empty())
+                                && !super::declarations::is_directly_recursive_proof_data(
+                                    context,
+                                    row.data_first,
+                                    data,
+                                )
+                        })
+                }
+                TypeKind::Array => matches!(
+                    context.typed.type_pool.array_extent(ty),
+                    FixedArrayExtent::Literal(_)
+                ),
+                TypeKind::Machine => context.callable_signature_for_type(ty).is_some(),
+                TypeKind::Reference | TypeKind::Slice | TypeKind::Str => true,
+                _ => false,
+            };
+            if candidate
+                && (!arguments.is_empty() || !context.type_contains_generic_param(ty))
+                && context
+                    .lookup_type_read_only(plan.machine_id, ty, &arguments, parameters)?
+                    .is_none()
+            {
+                context.lower_type(plan.machine_id, ty, &arguments)?;
+            }
+            Ok(())
+        };
+        for &handle in context.syntax.items.statements(state.statements) {
+            if let StatementNode::LocalData(local) = context.syntax.statements.statement(handle) {
+                let local = context.syntax.statements.local_data(*local);
+                if local.relevance == language_core::BindingRelevance::Erased {
+                    continue;
+                }
+                if let Some(ty) = context
+                    .local_statement_type(handle, local.type_reference)
+                    .or_else(|| {
+                        context.effective_expression_type(plan.spec_id, local.initial_value)
+                    })
+                {
+                    warm(context, ty)?;
+                }
+            }
+        }
+        if let Some(spec) = plan.spec_id
+            && let Some(entry) = context.prepared.specialization(spec)
+            && !std::mem::replace(&mut visited[spec.raw() as usize], true)
+        {
+            for offset in 0..entry.body_expression_count {
+                if let Some(ty) = context
+                    .prepared
+                    .specialized_type(spec, offset)
+                    .and_then(TypeId::new)
+                    .or_else(|| {
+                        context
+                            .typed
+                            .expression_type(entry.body_expression_base + offset)
+                    })
+                {
+                    warm(context, ty)?;
+                }
+            }
+        } else if plan.spec_id.is_none() && plan.state_index == 0 {
+            let mut result = Ok(());
+            syntax_trees::visit::visit_machine_expressions(
+                context.syntax,
+                machine,
+                None,
+                &|_| None,
+                &mut |expression| {
+                    if result.is_ok()
+                        && let Some(ty) = context.effective_expression_type(None, expression)
+                    {
+                        result = warm(context, ty);
+                    }
+                },
+            );
+            result?;
+        }
+        context.active_spec_type_arg_refs = previous_refs;
+        context.active_const_overrides = previous_overrides;
+        context.active_machine_type_parameters = previous_machine;
+        context.active_type_parameters = previous_parameters;
+    }
+    Ok(())
+}
+
 pub(super) fn lower_machine_bodies_with_tail(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
@@ -663,6 +853,9 @@ pub(super) fn lower_machine_bodies_with_tail(
         }
     }
 
+    if plan_count >= 32 {
+        warm_body_types(context, plan_count, frozen_tail, &slot_witness_present)?;
+    }
     if workers > 1 && plan_count >= 32 {
         struct ParallelTask {
             slot: usize,
@@ -680,7 +873,7 @@ pub(super) fn lower_machine_bodies_with_tail(
             {
                 continue;
             }
-            if slot_witness_present[slot] || !context.plan_const_overrides(&plan).is_empty() {
+            if slot_witness_present[slot] {
                 continue;
             }
             if signatures.get(plan.machine_id).is_none() {
@@ -691,9 +884,7 @@ pub(super) fn lower_machine_bodies_with_tail(
             };
             let effective_tparams =
                 context.effective_machine_type_parameters(Some(plan.source), decl);
-            if effective_tparams != decl.type_parameters {
-                continue;
-            }
+
             let weight = context
                 .machine_state(plan.source, plan.state_index)
                 .map_or(0, |state| {
@@ -731,6 +922,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                 lanes[lane].push(task);
             }
             let context_ref: &SideTableContext<'_> = &*context;
+            let carriers = context_ref.qualified_scalar_carriers();
             let lane_outputs: Vec<(SideTableScratchStats, Vec<(usize, ParallelSlotResult)>)> = {
                 use worker_budget::prelude::*;
                 lanes
@@ -747,6 +939,8 @@ pub(super) fn lower_machine_bodies_with_tail(
                                 context_ref,
                                 task.active_type_parameters,
                                 task.active_spec_type_arg_refs,
+                                context_ref.plan_const_overrides(&plan),
+                                &carriers,
                             );
                             let mut slot_calls = Vec::new();
                             let (needs_serial_intern, qualified_arguments, result) =
@@ -822,6 +1016,15 @@ pub(super) fn lower_machine_bodies_with_tail(
                     .peak_statement_scratch_capacity
                     .max(lane_stats.peak_statement_scratch_capacity);
                 for (slot, entry) in entries {
+                    match &entry {
+                        ParallelSlotResult::Lowered { .. } => {
+                            scratch.stats.read_only_completed += 1
+                        }
+                        ParallelSlotResult::DeferredIntern { .. } => {
+                            scratch.stats.deferred_count += 1
+                        }
+                        ParallelSlotResult::Refused(_) => {}
+                    }
                     parallel_results[slot] = Some(entry);
                 }
             }
@@ -1854,7 +2057,11 @@ fn lower_single_machine(
         _ => None,
     };
 
-    let evidence = if context.indexed.records.is_empty() {
+    // Match EvidenceScope::new's activation condition before requesting mutation.
+    let needs_evidence = !context.indexed.records.is_empty() && (
+parameter_handles.iter().any(|&handle| super::indexed::family(&context, context.syntax.items.state_parameter(handle).type_reference).is_some())
+|| context.syntax.items.statements(state.statements).iter().any(|&handle| matches!(context.syntax.statements.statement(handle), StatementNode::LocalData(local) if super::indexed::family(&context, context.syntax.statements.local_data(*local).type_reference).is_some())));
+    let evidence = if !needs_evidence {
         super::indexed::EvidenceScope::default()
     } else {
         let evidence_res = match context.as_mut_or_defer(plan.machine_id) {
@@ -2068,6 +2275,9 @@ fn lower_machine_body_with_lowerer<'a, 'ctx>(
         let is_tail = index + 1 == statement_count;
         let first = lowered_statements.len();
         lowerer.lower_statement(statement_handle, is_tail, &mut lowered_statements)?;
+        if lowerer.context.needs_serial_intern() {
+            return Err(lowerer.context.defer_to_serial(lowerer.machine_id));
+        }
         // A single written statement can emit several arms and temporaries.
         // Keep its ordinal before partitioning changes the lowered sequence.
         let is_dispatch = matches!(
@@ -2778,5 +2988,255 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             });
         }
         Ok(index)
+    }
+}
+
+#[cfg(test)]
+mod parallel_tests {
+    use super::*;
+    use crate::side_table_lowering::test_inputs::*;
+    use source_text::SourceId;
+    use symbol_resolved_trees::side_table::SymbolId;
+    use syntax_trees::{
+        SyntaxTrees,
+        expression::{TableStructLiteral, TableStructLiteralField},
+        types::{FixedArrayLength, TypeReferenceNode},
+    };
+    use typed_trees::side_table::{FixedArrayExtent, REFERENCE_ACCESS_SHARED};
+
+    fn compare(syntax: &SyntaxTrees, bundle: &SideTableBundle) -> Checked<SideTableScratchStats> {
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| bundle.lower_compilation(syntax, None, Default::default()))
+        };
+        let serial = run(1);
+        let parallel = run(16);
+        assert_eq!(serial.as_ref().err(), parallel.as_ref().err());
+        let serial = serial?;
+        let parallel = parallel?;
+        assert_eq!(serial.calls, parallel.calls);
+        assert_eq!(
+            terminal_codec::encode_module(&serial.elaboration.module).unwrap(),
+            terminal_codec::encode_module(&parallel.elaboration.module).unwrap()
+        );
+        assert_eq!(
+            format!("{:?}", serial.elaboration),
+            format!("{:?}", parallel.elaboration)
+        );
+        Ok(parallel.scratch_stats)
+    }
+
+    #[test]
+    fn read_only_typed_locals_and_imported_literals() {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let scalar = make_named_type(&mut syntax, "u64");
+        let data = push_single_field_data(
+            &mut syntax,
+            make_identifier_in("Point", SourceId(2), 1),
+            make_identifier_in("x", SourceId(2), 7),
+            scalar,
+        );
+        let point = make_named_type(&mut syntax, "Point");
+        let array = make_fixed_array_type(&mut syntax, scalar, FixedArrayLength::Literal(4));
+        let slice = syntax.type_references.insert(TypeReferenceNode::Slice {
+            element_type: scalar,
+        });
+        let view = make_reference_type(&mut syntax, slice, language_core::ReferenceAccess::Shared);
+        let reference =
+            make_reference_type(&mut syntax, scalar, language_core::ReferenceAccess::Shared);
+        let mut inputs = Vec::new();
+        for ordinal in 0..40 {
+            let mut parameters = Vec::new();
+            let mut statements = Vec::new();
+            let mut expressions = Vec::new();
+            for (name, ty) in [("items", array), ("view", view), ("borrow", reference)] {
+                parameters.push(make_state_parameter(&mut syntax, name, 1, ty));
+                let value = make_name_expression(&mut syntax, &[name]);
+                expressions.push(value);
+                statements.push(make_local_data(
+                    &mut syntax,
+                    &format!("copy_{name}"),
+                    12,
+                    ty,
+                    value,
+                    false,
+                ));
+            }
+            let value = integer(&mut syntax, 42);
+            let fields = syntax
+                .expressions
+                .insert_struct_fields([TableStructLiteralField {
+                    qualifier: None,
+                    name: make_identifier("x", 18),
+                    value,
+                }]);
+            let literal = syntax.expressions.insert_struct_literal_expression(
+                TableStructLiteral {
+                    zero_omitted_fields: false,
+                    application_type: point,
+                    constructor_name: make_identifier("Point", 14),
+                    fields,
+                },
+                Default::default(),
+            );
+            statements.push(make_local_data(
+                &mut syntax,
+                "point",
+                20,
+                point,
+                literal,
+                false,
+            ));
+            let number = integer(&mut syntax, 17);
+            statements.push(make_local_data(
+                &mut syntax,
+                "answer",
+                28,
+                scalar,
+                number,
+                false,
+            ));
+            let tail = make_name_expression(&mut syntax, &["answer"]);
+            statements.push(expression_statement(&mut syntax, tail));
+            let parameters = push_parameters(&mut syntax, &parameters);
+            let body = push_statements(&mut syntax, &statements);
+            let item = push_machine(
+                &mut syntax,
+                total_machine(make_identifier(&format!("read{ordinal}"), ordinal * 64 + 1)),
+                parameters,
+                scalar,
+                body,
+            );
+            inputs.push((item, expressions, literal, [value, number, tail]));
+        }
+        use syntax_trees::item::{ConformanceItem, ConformanceMember, Item, State, StateSignature};
+        let method_name = make_identifier("measure", 1);
+        let parameter = make_state_parameter(&mut syntax, "value", 1, scalar);
+        let parameters = push_parameters(&mut syntax, &[parameter]);
+        let value = make_name_expression(&mut syntax, &["value"]);
+        let statements = expression_body(&mut syntax, value);
+        let state = syntax.items.insert_state(&State {
+            name: method_name.clone(),
+            parameters,
+            return_type: scalar,
+            statements,
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let member = syntax
+            .items
+            .append_conformance_member(ConformanceMember::Machine(syntax_trees::item::Machine {
+                states,
+                ..total_machine(method_name.clone())
+            }));
+        let (owner, _) = push_single_signature_trait(
+            &mut syntax,
+            make_identifier("Measure", 1),
+            false,
+            StateSignature {
+                name: method_name,
+                parameters,
+                return_type: scalar,
+                ..Default::default()
+            },
+        );
+        let conformance = syntax.push_root_item(Item::Conformance(ConformanceItem {
+            is_public: true,
+            trait_name: make_identifier("Measure", 1),
+            members: arena::HandleSpan::from_parts(member, 1),
+            ..Default::default()
+        }));
+        let mut bundle = SideTableBundle::new(&syntax, 128);
+        let owner_symbol = SymbolId::new(50).unwrap();
+        let member_symbol = SymbolId::new(51).unwrap();
+        let conformance_symbol = SymbolId::new(52).unwrap();
+        bundle.bind_item(owner, owner_symbol);
+        bundle.bind_item(conformance, conformance_symbol);
+        bundle
+            .resolved
+            .conformance_traits
+            .push((conformance_symbol, owner_symbol));
+        bundle
+            .resolved
+            .bind_conformance_member(conformance_symbol, 0, member_symbol);
+        bundle.bind_expression_type(value, TypeId::U64);
+        bundle.bind_item(data, SymbolId::new(1).unwrap());
+        let pool = &mut bundle.typed.type_pool;
+        let record = pool.intern_data(1);
+        let array_id = pool
+            .intern_array(TypeId::U64, FixedArrayExtent::Literal(4))
+            .unwrap();
+        let slice_id = pool.intern_slice(TypeId::U64);
+        let view_id = pool.intern_reference(slice_id, REFERENCE_ACCESS_SHARED);
+        let reference_id = pool.intern_reference(TypeId::U64, REFERENCE_ACCESS_SHARED);
+        bundle.bind_types(&[
+            (scalar, TypeId::U64),
+            (point, record),
+            (array, array_id),
+            (view, view_id),
+            (slice, slice_id),
+            (reference, reference_id),
+        ]);
+        for (slot, (item, expressions, literal, scalars)) in inputs.into_iter().enumerate() {
+            bundle.bind_item(item, SymbolId::new(slot as u32 + 2).unwrap());
+            for (expression, ty) in expressions
+                .into_iter()
+                .zip([array_id, view_id, reference_id])
+            {
+                bundle.bind_expression_type(expression, ty);
+            }
+            bundle.bind_expression_type(literal, record);
+            for expression in scalars {
+                bundle.bind_expression_type(expression, TypeId::U64);
+            }
+        }
+        let stats = compare(&syntax, &bundle).unwrap();
+        assert_eq!(stats.read_only_completed, 41);
+        assert_eq!(stats.deferred_count, 0);
+    }
+
+    #[test]
+    fn new_float_boundaries_defer_in_slot_order_and_invalid_bodies_agree() {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let scalar = make_named_type(&mut syntax, "f64");
+        let mut inputs = Vec::new();
+        for ordinal in 0..32 {
+            let parameter = make_state_parameter(&mut syntax, "value", 1, scalar);
+            let parameters = push_parameters(&mut syntax, &[parameter]);
+            let left = make_name_expression(&mut syntax, &["value"]);
+            let right = make_name_expression(&mut syntax, &["value"]);
+            let operator = if ordinal % 2 == 0 {
+                BinaryOperator::Add
+            } else {
+                BinaryOperator::Multiply
+            };
+            let sum = make_binary(&mut syntax, operator, left, right);
+            let body = expression_body(&mut syntax, sum);
+            let item = push_machine(
+                &mut syntax,
+                total_machine(make_identifier(
+                    &format!("compute{ordinal}"),
+                    ordinal * 32 + 1,
+                )),
+                parameters,
+                scalar,
+                body,
+            );
+            inputs.push((item, [left, right, sum]));
+        }
+        let mut bundle = SideTableBundle::new(&syntax, 64);
+        bundle.bind_type(scalar, TypeId::F64);
+        for (slot, (item, expressions)) in inputs.iter().enumerate() {
+            bundle.bind_item(*item, SymbolId::new(slot as u32 + 1).unwrap());
+            for &expression in expressions {
+                bundle.bind_expression_type(expression, TypeId::F64);
+            }
+        }
+        let stats = compare(&syntax, &bundle).unwrap();
+        assert_eq!(stats.deferred_count, 32);
+        assert_eq!(stats.read_only_completed, 0);
+        bundle.bind_expression_type(inputs[1].1[2], TypeId::new(999999).unwrap());
+        assert!(compare(&syntax, &bundle).is_err());
     }
 }

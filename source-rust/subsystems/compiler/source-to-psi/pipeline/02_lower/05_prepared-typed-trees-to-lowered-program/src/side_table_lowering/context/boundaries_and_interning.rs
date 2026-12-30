@@ -2,6 +2,32 @@
 
 use super::*;
 
+#[cfg(test)]
+#[test]
+fn callable_names_follow_finalized_rows_and_skip_taken_suffixes() {
+    use crate::side_table_lowering::test_inputs::SideTableBundle;
+    let syntax = SyntaxTrees::new(source_text::SourceId(1));
+    let bundle = SideTableBundle::new(&syntax, 1);
+    let mut context = bundle.context(&syntax);
+    let first = context.allocate_boundary("read", Signature::unread(), BoundaryOrigin::Other);
+    context.set_boundary_requires(first, [std::sync::Arc::from("value")], Vec::new());
+    let renamed =
+        context.allocate_boundary("temporary", Signature::unread(), BoundaryOrigin::Other);
+    context
+        .boundaries
+        .rows
+        .get_mut(renamed)
+        .unwrap()
+        .declaration
+        .callable = std::sync::Arc::from("read#3");
+    let next = context.allocate_boundary("read", Signature::unread(), BoundaryOrigin::Other);
+    assert_eq!(context.boundary_for_name("read#4"), Some(next));
+    let reusable =
+        context.allocate_boundary("temporary", Signature::unread(), BoundaryOrigin::Other);
+    assert_eq!(context.boundary_for_name("temporary"), Some(reusable));
+    assert_eq!(context.boundary_requires_for(first).unwrap().len(), 1);
+}
+
 impl<'a> SideTableContext<'a> {
     pub(crate) fn register_boundary(
         &mut self,
@@ -32,6 +58,47 @@ impl<'a> SideTableContext<'a> {
         boundary_id
     }
 
+    // The boundary metadata table is snapshotted with the declarations.
+    // Plain keys are one-based row IDs (bounded by the allocation's isize
+    // byte limit). Key zero holds the indexed prefix. High-bit keys point
+    // to callable rows, with exact string checks on hash collisions.
+    fn callable_slot(&self, name: &str) -> (u64, bool) {
+        const NAME: u64 = 1 << 63;
+        let mut key = NAME | fnv1a_hash_bytes(name.as_bytes());
+        while let Some(&(low, high)) = self.boundary_requires_ranges.get(key) {
+            let raw = u64::from(low) | (u64::from(high) << 32);
+            let id = BoundaryMachineId::new(raw).expect("indexed boundary id");
+            let row = self.boundaries.rows.get(id).expect("indexed boundary row");
+            if row.declaration.callable.as_ref() == name {
+                return (key, true);
+            }
+            key = NAME | key.wrapping_add(1);
+        }
+        (key, false)
+    }
+
+    fn index_boundary_callables(&mut self) {
+        // The specialization pass may suffix the just-allocated row. Index
+        // only finalized names, including rows appended by other interners.
+        let mut indexed = self
+            .boundary_requires_ranges
+            .get(0)
+            .map_or(0, |&(low, high)| u64::from(low) | (u64::from(high) << 32));
+        let count = self.boundaries.rows.len() as u64;
+        while indexed < count {
+            indexed += 1;
+            let id = BoundaryMachineId::new(indexed).expect("one-based boundary id");
+            let row = self.boundaries.rows.get(id).expect("dense boundary row");
+            let (key, found) = self.callable_slot(&row.declaration.callable);
+            if !found {
+                self.boundary_requires_ranges
+                    .insert(key, (indexed as u32, (indexed >> 32) as u32));
+            }
+        }
+        self.boundary_requires_ranges
+            .insert(0, (count as u32, (count >> 32) as u32));
+    }
+
     pub(in super::super) fn allocate_boundary(
         &mut self,
         name: &str,
@@ -57,22 +124,13 @@ impl<'a> SideTableContext<'a> {
         {
             declaration.callable = std::sync::Arc::from(format!("{name} in {policy:?}"));
         }
-        let disambiguated_base = if self
-            .boundaries
-            .rows
-            .iter()
-            .any(|(_, row)| row.declaration.callable == declaration.callable)
-        {
+        self.index_boundary_callables();
+        let disambiguated_base = if self.callable_slot(&declaration.callable).1 {
             let base = std::sync::Arc::clone(&declaration.callable);
             let mut suffix = self.boundaries.rows.len() + 1;
             loop {
                 let candidate = format!("{base}#{suffix}");
-                if !self
-                    .boundaries
-                    .rows
-                    .iter()
-                    .any(|(_, row)| row.declaration.callable.as_ref() == candidate.as_str())
-                {
+                if !self.callable_slot(&candidate).1 {
                     declaration.callable = std::sync::Arc::from(candidate);
                     break;
                 }
