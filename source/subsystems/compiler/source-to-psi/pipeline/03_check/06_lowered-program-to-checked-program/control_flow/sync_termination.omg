@@ -1,3 +1,7 @@
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Independently verifies synchronization-proved termination cycles for sealed
 // `omega::core` synchronization primitives
 // (`wiki/spec/language/concurrency.md#synchronization-proved-termination`,
@@ -1384,6 +1388,346 @@ public machine verify_sync_retry_cycles(
                         0u64,
                         0u64
                     )
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic `WaveCheckTables`-backed synchronization-proved termination gate.
+// Zero fixed scratch arrays (`DynamicBuffer` throughout).
+// ---------------------------------------------------------------------------
+
+data SyncWaveCsrPartA [linear] {
+    succ_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    succ_targets: |dynamic_buffer|::DynamicBuffer<u64>;
+    pred_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    pred_sources: |dynamic_buffer|::DynamicBuffer<u64>;
+    incoming_edges: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data SyncWaveCsrPartAOutcome {
+    case Ok(part: SyncWaveCsrPartA);
+    case Failed;
+}
+
+data SyncWaveCsrPartB [linear] {
+    succ_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+    pred_cursor: |dynamic_buffer|::DynamicBuffer<u64>;
+    color: |dynamic_buffer|::DynamicBuffer<u8>;
+    stack_node: |dynamic_buffer|::DynamicBuffer<u64>;
+    stack_edge: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data SyncWaveCsrPartBOutcome {
+    case Ok(part: SyncWaveCsrPartB);
+    case Failed;
+}
+
+machine sync_csr_part_a_create(
+    block_count: u64,
+    edge_count: u64
+) -> SyncWaveCsrPartAOutcome
+    requires block_count <= 4294967294u64
+    ensures result in SyncWaveCsrPartAOutcome::Failed
+        || (result.part.succ_offsets.length == block_count + 1u64 && result.part.succ_targets.length == edge_count && result.part.pred_offsets.length == block_count + 1u64 && result.part.pred_sources.length == edge_count && result.part.incoming_edges.length == edge_count)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SyncWaveCsrPartAOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(block_count + 1u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SyncWaveCsrPartAOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as succ_offsets } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(edge_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move succ_offsets);
+                    SyncWaveCsrPartAOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as succ_targets } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(block_count + 1u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move succ_targets);
+                            |dynamic_buffer|::release::<u64>(move succ_offsets);
+                            SyncWaveCsrPartAOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pred_offsets } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(edge_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move pred_offsets);
+                                    |dynamic_buffer|::release::<u64>(move succ_targets);
+                                    |dynamic_buffer|::release::<u64>(move succ_offsets);
+                                    SyncWaveCsrPartAOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as pred_sources } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(edge_count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move pred_sources);
+                                            |dynamic_buffer|::release::<u64>(move pred_offsets);
+                                            |dynamic_buffer|::release::<u64>(move succ_targets);
+                                            |dynamic_buffer|::release::<u64>(move succ_offsets);
+                                            SyncWaveCsrPartAOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as incoming_edges } ->
+                                            SyncWaveCsrPartAOutcome::Ok {
+                                                part: SyncWaveCsrPartA {
+                                                    succ_offsets: move succ_offsets,
+                                                    succ_targets: move succ_targets,
+                                                    pred_offsets: move pred_offsets,
+                                                    pred_sources: move pred_sources,
+                                                    incoming_edges: move incoming_edges
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine sync_csr_part_b_create(
+    block_count: u64
+) -> SyncWaveCsrPartBOutcome
+    requires block_count <= 4294967294u64
+    ensures result in SyncWaveCsrPartBOutcome::Failed
+        || (result.part.succ_cursor.length == block_count && result.part.pred_cursor.length == block_count && result.part.color.length == block_count && result.part.stack_node.length == block_count && result.part.stack_edge.length == block_count)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SyncWaveCsrPartBOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(block_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SyncWaveCsrPartBOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as succ_cursor } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(block_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move succ_cursor);
+                    SyncWaveCsrPartBOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as pred_cursor } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(block_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move pred_cursor);
+                            |dynamic_buffer|::release::<u64>(move succ_cursor);
+                            SyncWaveCsrPartBOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as color } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(block_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move color);
+                                    |dynamic_buffer|::release::<u64>(move pred_cursor);
+                                    |dynamic_buffer|::release::<u64>(move succ_cursor);
+                                    SyncWaveCsrPartBOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_node } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(block_count) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move stack_node);
+                                            |dynamic_buffer|::release::<u8>(move color);
+                                            |dynamic_buffer|::release::<u64>(move pred_cursor);
+                                            |dynamic_buffer|::release::<u64>(move succ_cursor);
+                                            SyncWaveCsrPartBOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_edge } ->
+                                            SyncWaveCsrPartBOutcome::Ok {
+                                                part: SyncWaveCsrPartB {
+                                                    succ_cursor: move succ_cursor,
+                                                    pred_cursor: move pred_cursor,
+                                                    color: move color,
+                                                    stack_node: move stack_node,
+                                                    stack_edge: move stack_edge
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine validate_wave_sync_edges_step(
+    edges: @[SyncRetryCycleEdge],
+    block_count: u64,
+    cursor: u64,
+    control_edge_out: @mutable |dynamic_buffer|::DynamicBuffer<|graph|::EdgeRow>,
+    has_witness: bool8
+) -> u8
+    requires cursor <= edges.length
+    terminates by edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor >= edges.length {
+        true ->
+            match has_witness {
+                true -> SYNC_TERM_OK,
+                false -> SYNC_TERM_NO_WITNESS
+            },
+        false -> {
+            let e: SyncRetryCycleEdge = edges[cursor];
+            match e.source_block == 0u64 || e.source_block > block_count || e.target_block == 0u64 || e.target_block > block_count {
+                true -> SYNC_TERM_MISSING_BLOCK,
+                false ->
+                    match {
+                        e.kind == SYNC_RETRY_CONTROL_FLOW ->
+                            match |dynamic_buffer|::push_in_place::<|graph|::EdgeRow>(
+                                    control_edge_out,
+                                    |graph|::EdgeRow { source_block: e.source_block, target_block: e.target_block }
+                                ) {
+                                false -> SYNC_TERM_CAPACITY_EXHAUSTED,
+                                true -> validate_wave_sync_edges_step(edges, block_count, cursor + 1u64, control_edge_out, has_witness)
+                            },
+                        e.kind == SYNC_RETRY_PARKED_WAIT || e.kind == SYNC_RETRY_CAS_CONTENTION ->
+                            validate_wave_sync_edges_step(edges, block_count, cursor + 1u64, control_edge_out, true),
+                        _ -> SYNC_TERM_UNKNOWN_EDGE_KIND
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_ctrl_edges_acyclic(
+    block_count: u64,
+    ctrl_edges: @[|graph|::EdgeRow]
+) -> u8
+    requires block_count <= 4294967294u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match ctrl_edges.length == 0u64 {
+        true -> SYNC_TERM_OK,
+        false ->
+            match sync_csr_part_a_create(block_count, ctrl_edges.length) {
+                SyncWaveCsrPartAOutcome::Failed -> SYNC_TERM_CAPACITY_EXHAUSTED,
+                SyncWaveCsrPartAOutcome::Ok { part as pa_init } -> {
+                    let {
+                        succ_offsets as so_i,
+                        succ_targets as st_i,
+                        pred_offsets as po_i,
+                        pred_sources as ps_i,
+                        incoming_edges as ie_i
+                    } = move pa_init;
+                    mutable succ_offsets: |dynamic_buffer|::DynamicBuffer<u64> = move so_i;
+                    mutable succ_targets: |dynamic_buffer|::DynamicBuffer<u64> = move st_i;
+                    mutable pred_offsets: |dynamic_buffer|::DynamicBuffer<u64> = move po_i;
+                    mutable pred_sources: |dynamic_buffer|::DynamicBuffer<u64> = move ps_i;
+                    mutable incoming_edges: |dynamic_buffer|::DynamicBuffer<u64> = move ie_i;
+                    let status: u8 = match sync_csr_part_b_create(block_count) {
+                        SyncWaveCsrPartBOutcome::Failed -> SYNC_TERM_CAPACITY_EXHAUSTED,
+                        SyncWaveCsrPartBOutcome::Ok { part as pb_init } -> {
+                            let {
+                                succ_cursor as sc_i,
+                                pred_cursor as pc_i,
+                                color as col_i,
+                                stack_node as sn_i,
+                                stack_edge as se_i
+                            } = move pb_init;
+                            mutable succ_cursor: |dynamic_buffer|::DynamicBuffer<u64> = move sc_i;
+                            mutable pred_cursor: |dynamic_buffer|::DynamicBuffer<u64> = move pc_i;
+                            mutable color: |dynamic_buffer|::DynamicBuffer<u8> = move col_i;
+                            mutable stack_node: |dynamic_buffer|::DynamicBuffer<u64> = move sn_i;
+                            mutable stack_edge: |dynamic_buffer|::DynamicBuffer<u64> = move se_i;
+                            let topo_st: u8 = |graph|::build_csr_topology(
+                                block_count,
+                                ctrl_edges.length,
+                                ctrl_edges,
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable succ_offsets),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable succ_targets),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable pred_offsets),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable pred_sources),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable incoming_edges),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable succ_cursor),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable pred_cursor)
+                            );
+                            let acyclic: bool8 = match topo_st == |graph|::TOPO_OK {
+                                false -> false,
+                                true ->
+                                    |graph|::is_csr_acyclic(
+                                        block_count,
+                                        |dynamic_buffer|::as_slice::<u64>(@succ_offsets),
+                                        |dynamic_buffer|::as_slice::<u64>(@succ_targets),
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable color),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable stack_node),
+                                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable stack_edge)
+                                    )
+                            };
+                            |dynamic_buffer|::release::<u64>(move stack_edge);
+                            |dynamic_buffer|::release::<u64>(move stack_node);
+                            |dynamic_buffer|::release::<u8>(move color);
+                            |dynamic_buffer|::release::<u64>(move pred_cursor);
+                            |dynamic_buffer|::release::<u64>(move succ_cursor);
+                            match acyclic {
+                                true -> SYNC_TERM_OK,
+                                false -> SYNC_TERM_UNGUARDED_CYCLE
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move incoming_edges);
+                    |dynamic_buffer|::release::<u64>(move pred_sources);
+                    |dynamic_buffer|::release::<u64>(move pred_offsets);
+                    |dynamic_buffer|::release::<u64>(move succ_targets);
+                    |dynamic_buffer|::release::<u64>(move succ_offsets);
+                    status
+                }
+            }
+    };
+    outcome
+}
+
+public machine verify_sync_termination_wave(
+    machine: |lp_ir|::LoweredMachine,
+    machine_identity: @[u8],
+    expected_owner: @[u8],
+    has_progress_profile: bool8,
+    retry_edges: @[SyncRetryCycleEdge],
+    tables: @|sym_tables|::WaveCheckTables
+) -> SyncVerifyOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let block_count: u64 =
+
+    machine.block_count as u64;
+
+    let outcome: SyncVerifyOutcome = match !is_authentic_core_sync_identity(machine_identity, expected_owner) {
+        true -> SyncVerifyOutcome {
+                status: SYNC_TERM_NOT_CORE_SYNC,
+                failing_edge_id: 0u64,
+                guarded_word_root: 0u64
+            },
+        false ->
+            match !has_progress_profile {
+                true -> SyncVerifyOutcome {
+                        status: SYNC_TERM_MISSING_PROGRESS_PROFILE,
+                        failing_edge_id: 0u64,
+                        guarded_word_root: 0u64
+                    },
+                false ->
+                    match block_count == 0u64 || block_count > 4294967294u64 || tables.edges.edges.length == 0u64 {
+                        true -> SyncVerifyOutcome {
+                                status: SYNC_TERM_INVALID_GRAPH,
+                                failing_edge_id: 0u64,
+                                guarded_word_root: 0u64
+                            },
+                        false ->
+                            match |dynamic_buffer|::allocate::<|graph|::EdgeRow>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed ->
+                                    SyncVerifyOutcome {
+                                        status: SYNC_TERM_CAPACITY_EXHAUSTED,
+                                        failing_edge_id: 0u64,
+                                        guarded_word_root: 0u64
+                                    },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ctrl_init } -> {
+                                    mutable ctrl_edges: |dynamic_buffer|::DynamicBuffer<|graph|::EdgeRow> = move ctrl_init;
+                                    let edge_status: u8 = validate_wave_sync_edges_step(retry_edges, block_count, 0u64, @mutable ctrl_edges, false);
+                                    let ctrl_ro: @[|graph|::EdgeRow] = |dynamic_buffer|::as_slice::<|graph|::EdgeRow>(@ctrl_edges);
+                                    let final_status: u8 = match edge_status != SYNC_TERM_OK {
+                                        true -> edge_status,
+                                        false -> check_ctrl_edges_acyclic(block_count, ctrl_ro)
+                                    };
+                                    |dynamic_buffer|::release::<|graph|::EdgeRow>(move ctrl_edges);
+                                    SyncVerifyOutcome {
+                                        status: final_status,
+                                        failing_edge_id: 0u64,
+                                        guarded_word_root: 0u64
+                                    }
+                                }
+                            }
+                    }
             }
     };
     outcome
