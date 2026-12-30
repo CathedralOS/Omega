@@ -2456,6 +2456,17 @@ fn transition_result_rejects_a_unit_arm_in_a_value_machine() {
 }
 
 #[test]
+fn indexed_record_remaining_capacity_bounds_the_exact_sum() {
+    let source = include_str!("../../tests/fixtures/boolean_match/run/indexed_capacity/main.omg");
+    let borrowed = source.replace("span: Span = spans", "span: @Span = @spans");
+    for program in [source, borrowed.as_str()] {
+        assert_pipeline_accepts(program);
+        let unchecked = program.replace("span.count > bytes.length - span.start -> 0,", "");
+        assert_pipeline_refuses(&unchecked, "may overflow");
+    }
+}
+
+#[test]
 fn disjunctive_guard_preserves_indexed_record_bounds_on_fallthrough() {
     let source = include_str!("../../tests/fixtures/boolean_match/run/disjunctive_guard/main.omg");
     let transition = source
