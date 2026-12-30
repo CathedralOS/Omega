@@ -2548,3 +2548,817 @@ public machine test_boundary_merge_at_disjunction_twins()
 
     |lpir|::lowered_program_release(move program);
 }
+
+// ============================================================================
+// 9. Joined-return OP_BLOCK_PARAM postconditions with block.edge_count > 0
+//    (service_edges call-graph count) and 2-level nested OP_BLOCK_PARAM
+//    EnsuresFieldBound / ResultFieldIdentity (`split_extent` shape).
+// ============================================================================
+// Mode values:
+//   0 = positive: 3-arm nested match, block.edge_count = 1 on call blocks,
+//       with EmbedEquation E0 (`result.taken.base == whole.base`),
+//       E4 (`embed(result.taken.length) + embed(result.rest.length) == embed(whole.length)`),
+//       E6 (`result.rest.length == 0 || embed(result.rest.base) == embed(whole.base) + embed(requested)`),
+//       and depth-2 EnsuresFieldBound E1 (`result.taken.length == requested`).
+//   1 = positive: pure depth-2 EnsuresFieldBound E1 with embed_equation_count == 0
+//       and 2-level nested OP_BLOCK_PARAM + block.edge_count = 1.
+//   2 = negative: arm 3 stores `rest_length` into `taken.length` (violates E1 in inner arm).
+//   3 = negative: arm 2 stores `rest_base` (base + 1) into `taken.base` (violates E0 in inner arm).
+//   4 = negative: extra TERM_BRANCH edge targeting outer join block directly (`bad_edge`).
+machine build_split_joined_return_program(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let empty_atom: |lpir|::EmbedAtom = |lpir|::EmbedAtom { .. };
+
+    // Record 1 (`ExtentRec`): field 0 = base (address), field 1 = length (u64)
+    // Record 2 (`PartsRec`):  field 0 = taken (ExtentRec), field 1 = rest (ExtentRec)
+    let extent_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    let parts_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2u32, 0u32, 0u32);
+    |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(program, 1u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 10u32, type_id: |lowered_types|::TYPE_ADDRESS,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 11u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 2u64, |lpir|::SourceField { symbol: 12u32, type_id: extent_type,.. });
+    _ = |lpir|::set_fields_at(program, 3u64, |lpir|::SourceField { symbol: 13u32, type_id: extent_type,.. });
+    program.field_count = 4u64;
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, extent_type);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, parts_type);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 9u64, |lowered_types|::TYPE_ADDRESS);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 10u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 11u64, extent_type);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 12u64, extent_type);
+
+    // Record 1 (`ExtentRec`) invariant: ScalarGuard::NoWrap(self.base [1], self.length [2], strict=false).
+    let inv_guard_slot: u64 = program.guards.length;
+    _ = |lpir|::append_guard(
+        program,
+        |lpir|::EntryGuard {
+            machine_id: 0u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::NoWrap {
+                base: |lpir|::GuardSubject { local: 0u32, field: 1u32, is_length: false },
+                length: |lpir|::GuardSubject { local: 0u32, field: 2u32, is_length: false },
+                strict_u64: false
+            }
+        },
+        1u32
+    );
+    let fb_slot: u64 = program.field_bound_count;
+    match inv_guard_slot < 4294967294u64 && fb_slot < 4294967294u64 {
+        true -> {
+            _ = |lpir|::set_field_bounds_at(program, fb_slot, |lpir|::FieldBound { owner: 1u32, alternative: (inv_guard_slot + 1u64) as u32,.. });
+            program.field_bound_count = fb_slot + 1u64;
+        },
+        false -> {}
+    };
+
+    // Machine 1 (spec 961): helper_nop(x: u64) -> u64 (represents `split_vacant` call creating `block.edge_count = 1`).
+    let helper_x_local: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_U64, true, false);
+    let helper_blk: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, helper_blk);
+    let helper_x_val: u32 = |lpir|::append_inst(program, helper_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, helper_x_local, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, helper_blk, |lpir|::TERM_RETURN, helper_x_val, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(961u32, |lowered_types|::TYPE_U64, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, helper_blk, 1u32))
+    );
+
+    // Machine 2 (spec 962): split_rec(whole: ExtentRec, requested: u64) -> PartsRec
+    //   requires requested <= whole.length
+    let whole_local: u32 = |lpir|::append_local(program, 2u32, extent_type, true, false);
+    let req_local: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_U64, true, false);
+    let base_local: u32 = |lpir|::append_local(program, 4u32, |lowered_types|::TYPE_ADDRESS, false, false);
+    let len_local: u32 = |lpir|::append_local(program, 5u32, |lowered_types|::TYPE_U64, false, false);
+    let rest_len_local: u32 = |lpir|::append_local(program, 6u32, |lowered_types|::TYPE_U64, false, false);
+    let outcome_local: u32 = |lpir|::append_local(program, 7u32, parts_type, false, false);
+
+    let entry_blk: u32 = |lpir|::append_block(program);
+    let arm1_blk: u32 = |lpir|::append_block(program);
+    let check_zero_blk: u32 = |lpir|::append_block(program);
+    let arm2_blk: u32 = |lpir|::append_block(program);
+    let arm3_blk: u32 = |lpir|::append_block(program);
+    let inner_join_blk: u32 = |lpir|::append_block(program);
+    let outer_join_blk: u32 = |lpir|::append_block(program);
+
+    // Entry: read whole.base, whole.length; rest_length = length - requested; branch requested == length.
+    |lpir|::begin_block_insts(program, entry_blk);
+    let whole_val: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_PARAM, extent_type, whole_local, 0u32, 0u64);
+    let req_val: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, req_local, 0u32, 0u64);
+    let base_read: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_ADDRESS, whole_val, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, entry_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_ADDRESS, base_local, base_read, 0u64);
+    let len_read: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, whole_val, 1u32, 0u64);
+    _ = |lpir|::append_inst(program, entry_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, len_local, len_read, 0u64);
+    let len_ld_entry: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, len_local, 0u32, 0u64);
+    let req_ld_entry: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, req_local, 0u32, 0u64);
+    let rest_len_sub: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_SUB, |lowered_types|::TYPE_U64, len_ld_entry, req_ld_entry, 0u64);
+    _ = |lpir|::append_inst(program, entry_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, rest_len_local, rest_len_sub, 0u64);
+    let eq_len_cond: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, req_ld_entry, len_ld_entry, 0u64);
+    let outer_true_target: u32 = match mode == 4u8 {
+        true -> outer_join_blk,
+        false -> arm1_blk
+    };
+    |lpir|::set_block_terminator(program, entry_blk, |lpir|::TERM_BRANCH, eq_len_cond, 0u32, outer_true_target, check_zero_blk);
+
+    // Arm 1 (requested == length): calls helper_nop (edge_count = 1), builds PartsRec { taken: (base, requested), rest: (base, rest_length) }.
+    |lpir|::begin_block_insts(program, arm1_blk);
+    let a1_req: u32 = |lpir|::append_inst(program, arm1_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, req_local, 0u32, 0u64);
+    let a1_call_base: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a1_req));
+    _ = |lpir|::append_inst(program, arm1_blk, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 961u32, a1_call_base, 1u64);
+    let a1_base: u32 = |lpir|::append_inst(program, arm1_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_ADDRESS, base_local, 0u32, 0u64);
+    let a1_rlen: u32 = |lpir|::append_inst(program, arm1_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, rest_len_local, 0u32, 0u64);
+    let a1_taken_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a1_base));
+    require_ok(|lpir|::append_arg(program, a1_req));
+    let a1_taken: u32 = |lpir|::append_inst(program, arm1_blk, |lpir|::OP_STRUCT_INIT, extent_type, a1_taken_args, 2u32, 0u64);
+    let a1_rest_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a1_base));
+    require_ok(|lpir|::append_arg(program, a1_rlen));
+    let a1_rest: u32 = |lpir|::append_inst(program, arm1_blk, |lpir|::OP_STRUCT_INIT, extent_type, a1_rest_args, 2u32, 0u64);
+    let a1_parts_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a1_taken));
+    require_ok(|lpir|::append_arg(program, a1_rest));
+    let a1_parts: u32 = |lpir|::append_inst(program, arm1_blk, |lpir|::OP_STRUCT_INIT, parts_type, a1_parts_args, 2u32, 0u64);
+    |lpir|::set_block_terminator(program, arm1_blk, |lpir|::TERM_JUMP, a1_parts, 0u32, outer_join_blk, 0u32);
+
+    // Check zero (requested != length): branch requested == 0.
+    |lpir|::begin_block_insts(program, check_zero_blk);
+    let cz_req: u32 = |lpir|::append_inst(program, check_zero_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, req_local, 0u32, 0u64);
+    let cz_zero: u32 = |lpir|::append_inst(program, check_zero_blk, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let eq_zero_cond: u32 = |lpir|::append_inst(program, check_zero_blk, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, cz_req, cz_zero, 0u64);
+    |lpir|::set_block_terminator(program, check_zero_blk, |lpir|::TERM_BRANCH, eq_zero_cond, 0u32, arm2_blk, arm3_blk);
+
+    // Arm 2 (requested == 0, requested != length): builds PartsRec, jumps to inner_join_blk.
+    |lpir|::begin_block_insts(program, arm2_blk);
+    let a2_req: u32 = |lpir|::append_inst(program, arm2_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, req_local, 0u32, 0u64);
+    let a2_call_base: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a2_req));
+    _ = |lpir|::append_inst(program, arm2_blk, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 961u32, a2_call_base, 1u64);
+    let a2_base: u32 = |lpir|::append_inst(program, arm2_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_ADDRESS, base_local, 0u32, 0u64);
+    let a2_rlen: u32 = |lpir|::append_inst(program, arm2_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, rest_len_local, 0u32, 0u64);
+    let a2_taken_base: u32 = match mode == 3u8 {
+        true -> |lpir|::append_inst(program, arm2_blk, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_ADDRESS, 0u32, 0u32, 0u64),
+        false -> a2_base
+    };
+    let a2_taken_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a2_taken_base));
+    require_ok(|lpir|::append_arg(program, a2_req));
+    let a2_taken: u32 = |lpir|::append_inst(program, arm2_blk, |lpir|::OP_STRUCT_INIT, extent_type, a2_taken_args, 2u32, 0u64);
+    let a2_rest_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a2_base));
+    require_ok(|lpir|::append_arg(program, a2_rlen));
+    let a2_rest: u32 = |lpir|::append_inst(program, arm2_blk, |lpir|::OP_STRUCT_INIT, extent_type, a2_rest_args, 2u32, 0u64);
+    let a2_parts_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a2_taken));
+    require_ok(|lpir|::append_arg(program, a2_rest));
+    let a2_parts: u32 = |lpir|::append_inst(program, arm2_blk, |lpir|::OP_STRUCT_INIT, parts_type, a2_parts_args, 2u32, 0u64);
+    |lpir|::set_block_terminator(program, arm2_blk, |lpir|::TERM_JUMP, a2_parts, 0u32, inner_join_blk, 0u32);
+
+    // Arm 3 (0 < requested < length): rest_base = base + requested, builds PartsRec, jumps to inner_join_blk.
+    |lpir|::begin_block_insts(program, arm3_blk);
+    let a3_req: u32 = |lpir|::append_inst(program, arm3_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, req_local, 0u32, 0u64);
+    let a3_call_base: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a3_req));
+    _ = |lpir|::append_inst(program, arm3_blk, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 961u32, a3_call_base, 1u64);
+    let a3_base: u32 = |lpir|::append_inst(program, arm3_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_ADDRESS, base_local, 0u32, 0u64);
+    let a3_rlen: u32 = |lpir|::append_inst(program, arm3_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, rest_len_local, 0u32, 0u64);
+    let a3_rbase: u32 = |lpir|::append_inst(program, arm3_blk, |lpir|::OP_ADD, |lowered_types|::TYPE_ADDRESS, a3_base, a3_req, 0u64);
+    let a3_taken_len: u32 = match mode == 2u8 {
+        true -> a3_rlen,
+        false -> a3_req
+    };
+    let a3_taken_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a3_base));
+    require_ok(|lpir|::append_arg(program, a3_taken_len));
+    let a3_taken: u32 = |lpir|::append_inst(program, arm3_blk, |lpir|::OP_STRUCT_INIT, extent_type, a3_taken_args, 2u32, 0u64);
+    let a3_rest_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a3_rbase));
+    require_ok(|lpir|::append_arg(program, a3_rlen));
+    let a3_rest: u32 = |lpir|::append_inst(program, arm3_blk, |lpir|::OP_STRUCT_INIT, extent_type, a3_rest_args, 2u32, 0u64);
+    let a3_parts_args: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, a3_taken));
+    require_ok(|lpir|::append_arg(program, a3_rest));
+    let a3_parts: u32 = |lpir|::append_inst(program, arm3_blk, |lpir|::OP_STRUCT_INIT, parts_type, a3_parts_args, 2u32, 0u64);
+    |lpir|::set_block_terminator(program, arm3_blk, |lpir|::TERM_JUMP, a3_parts, 0u32, inner_join_blk, 0u32);
+
+    // Inner join: inner_bp -> jump to outer_join_blk
+    |lpir|::begin_block_insts(program, inner_join_blk);
+    let inner_bp: u32 = |lpir|::append_inst(program, inner_join_blk, |lpir|::OP_BLOCK_PARAM, parts_type, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, inner_join_blk, |lpir|::TERM_JUMP, inner_bp, 0u32, outer_join_blk, 0u32);
+
+    // Outer join: outer_bp -> store outcome -> load outcome -> return
+    |lpir|::begin_block_insts(program, outer_join_blk);
+    let outer_bp: u32 = |lpir|::append_inst(program, outer_join_blk, |lpir|::OP_BLOCK_PARAM, parts_type, 0u32, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, outer_join_blk, |lpir|::OP_STORE_LOCAL, parts_type, outcome_local, outer_bp, 0u64);
+    let ret_val: u32 = |lpir|::append_inst(program, outer_join_blk, |lpir|::OP_LOAD_LOCAL, parts_type, outcome_local, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, outer_join_blk, |lpir|::TERM_RETURN, ret_val, 0u32, 0u32, 0u32);
+
+    // Simulate `service_ceilings.omg:1146` setting `block.edge_count = 1` on blocks with OP_CALL!
+    set_block_edge_count(program, arm1_blk, 1u32);
+    set_block_edge_count(program, arm2_blk, 1u32);
+    set_block_edge_count(program, arm3_blk, 1u32);
+
+    _ = |lpir|::append_machine(program, |fixture|::row(962u32, parts_type, |fixture|::frame(1u32, 2u32, 6u32), |fixture|::block_range(1u32, entry_blk, 7u32)));
+
+    // Precondition on split_rec: requested <= whole.length (ScalarGuard::Ordered).
+    _ = |lpir|::append_guard(
+        program,
+        |lpir|::EntryGuard {
+            machine_id: 2u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::Ordered {
+                lower: |lpir|::GuardSubject { local: req_local, field: 0u32, is_length: false },
+                upper: |lpir|::GuardSubject { local: whole_local, field: 2u32, is_length: false },
+                upper_prefix: 0u32
+            }
+        },
+        962u32
+    );
+
+    // Postcondition E1: EnsuresFieldBound depth-2 `result.taken.length == requested` (prefix [0, 1]).
+    mutable efb_e1: |lpir|::EnsuresFieldBound = |lpir|::EnsuresFieldBound {
+        owner: 1u64,
+        prefix_depth: 2u64,
+        value_param: req_local,
+        lower: true,
+        upper: true,
+        ..
+    };
+    efb_e1.prefix_offsets[0] = 0u32;
+    efb_e1.prefix_offsets[1] = 1u32;
+    require_ok(|lpir|::append_ensures_field_bound(program, efb_e1, 962u32));
+
+    // When mode != 1, also attach EmbedEquation postconditions E0, E4, E6.
+    // (Mode 1 specifically tests `proves_ensures_field_bound` when `embed_equation_count == 0`!)
+    match mode != 1u8 {
+        true -> {
+            // E0: result.taken.base == whole.base
+            let eq_e0: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+                machine_id: 2u32,
+                record_sym: 0u32,
+                is_ensures: true,
+                relation: |lpir|::EMBED_REL_EQ,
+                guard_kind: |lpir|::EMBED_GUARD_NONE,
+                ..
+            };
+            mutable e0_terms: [|lpir|::EmbedMonomial; 2];
+            e0_terms[0] = |lpir|::EmbedMonomial {
+                coeff: 1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_RESULT,
+                    local: 0u32,
+                    field: |lpir|::embed_field_encode_2(0u32, 0u32),
+                    type_id: 0u32
+                }
+            };
+            e0_terms[1] = |lpir|::EmbedMonomial {
+                coeff: -1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_PARAM,
+                    local: whole_local,
+                    field: |lpir|::embed_field_encode_1(0u32),
+                    type_id: 0u32
+                }
+            };
+            _ = |lpir|::append_embed_equation(program, eq_e0, @e0_terms[..], 962u32);
+
+            // E4: embed(result.taken.length) + embed(result.rest.length) == embed(whole.length)
+            let eq_e4: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+                machine_id: 2u32,
+                record_sym: 0u32,
+                is_ensures: true,
+                relation: |lpir|::EMBED_REL_EQ,
+                guard_kind: |lpir|::EMBED_GUARD_NONE,
+                ..
+            };
+            mutable e4_terms: [|lpir|::EmbedMonomial; 3];
+            e4_terms[0] = |lpir|::EmbedMonomial {
+                coeff: 1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_RESULT,
+                    local: 0u32,
+                    field: |lpir|::embed_field_encode_2(0u32, 1u32),
+                    type_id: 0u32
+                }
+            };
+            e4_terms[1] = |lpir|::EmbedMonomial {
+                coeff: 1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_RESULT,
+                    local: 0u32,
+                    field: |lpir|::embed_field_encode_2(1u32, 1u32),
+                    type_id: 0u32
+                }
+            };
+            e4_terms[2] = |lpir|::EmbedMonomial {
+                coeff: -1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_PARAM,
+                    local: whole_local,
+                    field: |lpir|::embed_field_encode_1(1u32),
+                    type_id: 0u32
+                }
+            };
+            _ = |lpir|::append_embed_equation(program, eq_e4, @e4_terms[..], 962u32);
+
+            // E6: result.rest.length == 0 || embed(result.rest.base) == embed(whole.base) + embed(requested)
+            let eq_e6: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+                machine_id: 2u32,
+                record_sym: 0u32,
+                is_ensures: true,
+                relation: |lpir|::EMBED_REL_EQ,
+                guard_kind: |lpir|::EMBED_GUARD_ATOM_ZERO,
+                guard_atom: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_RESULT,
+                    local: 0u32,
+                    field: |lpir|::embed_field_encode_2(1u32, 1u32),
+                    type_id: 0u32
+                },
+                ..
+            };
+            mutable e6_terms: [|lpir|::EmbedMonomial; 3];
+            e6_terms[0] = |lpir|::EmbedMonomial {
+                coeff: 1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_RESULT,
+                    local: 0u32,
+                    field: |lpir|::embed_field_encode_2(1u32, 0u32),
+                    type_id: 0u32
+                }
+            };
+            e6_terms[1] = |lpir|::EmbedMonomial {
+                coeff: -1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_PARAM,
+                    local: whole_local,
+                    field: |lpir|::embed_field_encode_1(0u32),
+                    type_id: 0u32
+                }
+            };
+            e6_terms[2] = |lpir|::EmbedMonomial {
+                coeff: -1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_PARAM,
+                    local: req_local,
+                    field: 0u32,
+                    type_id: 0u32
+                }
+            };
+            _ = |lpir|::append_embed_equation(program, eq_e6, @e6_terms[..], 962u32);
+        },
+        false -> {}
+    };
+
+    machine set_block_edge_count(
+        program: @mutable |lpir|::LoweredProgram,
+        block_id: u32,
+        count: u32
+    )
+        reaches |vm|::OsPageMemory
+    {
+        match block_id > 0u32 && ((block_id - 1u32) as u64) < program.blocks.length {
+            true -> {
+                let slot: u64 = (block_id - 1u32) as u64;
+                mutable row: |lpir|::LoweredBlock = |lpir|::blocks_at(program, slot);
+                row.edge_count = count;
+                _ = |lpir|::set_blocks_at(program, slot, row);
+            },
+            false -> {}
+        };
+    }
+}
+
+machine run_joined_return_with_call_and_nested_efb_twins()
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+
+    // Positive 1: 3-arm nested match with block.edge_count = 1 and E0/E1/E4/E6 -> ADMITTED.
+    build_split_joined_return_program(@mutable program, 0u8);
+    expect_admitted(@program);
+
+    // Positive 2: pure depth-2 EnsuresFieldBound with embed_equation_count == 0 and 2-level join -> ADMITTED.
+    build_split_joined_return_program(@mutable program, 1u8);
+    expect_admitted(@program);
+
+    // Negative 1: arm 3 writes rest_length to taken.length (violates E1 inside 2nd-level nested join) -> POSTCONDITION.
+    build_split_joined_return_program(@mutable program, 2u8);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Negative 2: arm 2 writes 0 to taken.base (violates E0 inside 2nd-level nested join) -> POSTCONDITION.
+    build_split_joined_return_program(@mutable program, 3u8);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Negative 3: direct TERM_BRANCH to outer join block (`bad_edge`) -> fails closed (POSTCONDITION).
+    build_split_joined_return_program(@mutable program, 4u8);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    |lpir|::lowered_program_release(move program);
+}
+
+// ============================================================================
+// 10. `merge_extents` joined `merged_base` (`OP_BLOCK_PARAM`) + caller 4-term
+//     `EMBED_REL_MERGE_ADJ` discharging BOTH `merge_vacant` (5-term MERGE_ADJ)
+//     AND `Extent` record `no_wrap(self.base, self.length)` (`OP_STRUCT_INIT`).
+// ============================================================================
+// Mode values:
+//   0 = positive: full merge_extents (merge_vacant call + Extent OP_STRUCT_INIT + ensures).
+//   1 = negative: missing caller 4-term EMBED_REL_MERGE_ADJ -> refuses PRECONDITION at merge_vacant.
+//   2 = negative: swapped merged_base arms (true -> left_base, false -> right_base) -> refuses PRECONDITION.
+//   3 = negative: unconditional merged_base = left_base (no left_length == 0 guard) -> refuses PRECONDITION.
+//   4 = negative: skip merge_vacant call, omit right's record no_wrap invariant (right is PlainRec)
+//                 -> refuses DOMAIN_RESTORATION at Extent OP_STRUCT_INIT.
+//   5 = negative: skip merge_vacant call, omit caller 4-term EMBED_REL_MERGE_ADJ
+//                 -> refuses DOMAIN_RESTORATION at Extent OP_STRUCT_INIT.
+machine build_merge_extents_program(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let empty_atom: |lpir|::EmbedAtom = |lpir|::EmbedAtom { .. };
+
+    // Record 1 (`ExtentRec`): field 0 = base (address), field 1 = length (u64), requires NoWrap(base, length).
+    // Record 2 (`PlainRec`):  field 0 = base (address), field 1 = length (u64), NO NoWrap invariant (used in mode 4).
+    let extent_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    let plain_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2u32, 0u32, 0u32);
+    |lpir|::set_record_at(program, 0u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    |lpir|::set_record_at(program, 1u64, |lpir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 10u32, type_id: |lowered_types|::TYPE_ADDRESS,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 11u32, type_id: |lowered_types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 2u64, |lpir|::SourceField { symbol: 12u32, type_id: |lowered_types|::TYPE_ADDRESS,.. });
+    _ = |lpir|::set_fields_at(program, 3u64, |lpir|::SourceField { symbol: 13u32, type_id: |lowered_types|::TYPE_U64,.. });
+    program.field_count = 4u64;
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 0u64, extent_type);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 1u64, plain_type);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 9u64, |lowered_types|::TYPE_ADDRESS);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 10u64, |lowered_types|::TYPE_U64);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 11u64, |lowered_types|::TYPE_ADDRESS);
+    _ = |lowered_types|::set_sym_type(@mutable program.types, 12u64, |lowered_types|::TYPE_U64);
+
+    // Record 1 (`ExtentRec`) invariant: ScalarGuard::NoWrap(self.base [1], self.length [2], strict=false).
+    let inv_guard_slot: u64 = program.guards.length;
+    _ = |lpir|::append_guard(
+        program,
+        |lpir|::EntryGuard {
+            machine_id: 0u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::NoWrap {
+                base: |lpir|::GuardSubject { local: 0u32, field: 1u32, is_length: false },
+                length: |lpir|::GuardSubject { local: 0u32, field: 2u32, is_length: false },
+                strict_u64: false
+            }
+        },
+        1u32
+    );
+    let fb_slot: u64 = program.field_bound_count;
+    match inv_guard_slot < 4294967294u64 && fb_slot < 4294967294u64 {
+        true -> {
+            _ = |lpir|::set_field_bounds_at(program, fb_slot, |lpir|::FieldBound { owner: 1u32, alternative: (inv_guard_slot + 1u64) as u32,.. });
+            program.field_bound_count = fb_slot + 1u64;
+        },
+        false -> {}
+    };
+
+    // Machine 1 (spec 971): merge_vacant_stub(l_base, l_len, r_base, r_len, m_base, m_len) -> unit
+    //   requires:
+    //     1) embed(l_len) + embed(r_len) == embed(m_len)
+    //     2) 5-term EMBED_REL_MERGE_ADJ(l_base, l_len, r_base, r_len, m_base)
+    let mv_lb: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_ADDRESS, true, false);
+    let mv_ll: u32 = |lpir|::append_local(program, 2u32, |lowered_types|::TYPE_U64, true, false);
+    let mv_rb: u32 = |lpir|::append_local(program, 3u32, |lowered_types|::TYPE_ADDRESS, true, false);
+    let mv_rl: u32 = |lpir|::append_local(program, 4u32, |lowered_types|::TYPE_U64, true, false);
+    let mv_mb: u32 = |lpir|::append_local(program, 5u32, |lowered_types|::TYPE_ADDRESS, true, false);
+    let mv_ml: u32 = |lpir|::append_local(program, 6u32, |lowered_types|::TYPE_U64, true, false);
+    let mv_blk: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, mv_blk);
+    _ = |lpir|::append_inst(program, mv_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_ADDRESS, mv_lb, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, mv_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, mv_ll, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, mv_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_ADDRESS, mv_rb, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, mv_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, mv_rl, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, mv_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_ADDRESS, mv_mb, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, mv_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, mv_ml, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, mv_blk, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        program,
+        |fixture|::row(971u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(0u32, 6u32), |fixture|::block_range(0u32, mv_blk, 1u32))
+    );
+
+    let mv_sum_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+        machine_id: 1u32,
+        record_sym: 0u32,
+        is_ensures: false,
+        relation: |lpir|::EMBED_REL_EQ,
+        guard_kind: |lpir|::EMBED_GUARD_NONE,
+        ..
+    };
+    mutable mv_sum_terms: [|lpir|::EmbedMonomial; 3];
+    mv_sum_terms[0] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty_atom,
+        second: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: mv_ll,
+            field: 0u32,
+            type_id: 0u32
+        }
+    };
+    mv_sum_terms[1] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty_atom,
+        second: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: mv_rl,
+            field: 0u32,
+            type_id: 0u32
+        }
+    };
+    mv_sum_terms[2] = |lpir|::EmbedMonomial {
+        coeff: -1i64,
+        first: empty_atom,
+        second: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: mv_ml,
+            field: 0u32,
+            type_id: 0u32
+        }
+    };
+    _ = |lpir|::append_embed_equation(program, mv_sum_eq, @mv_sum_terms[..], 971u32);
+
+    let mv_adj_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+        machine_id: 1u32,
+        record_sym: 0u32,
+        is_ensures: false,
+        relation: |lpir|::EMBED_REL_MERGE_ADJ,
+        guard_kind: |lpir|::EMBED_GUARD_NONE,
+        ..
+    };
+    mutable mv_adj_terms: [|lpir|::EmbedMonomial; 5];
+    mv_adj_terms[0] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty_atom,
+        second: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: mv_lb,
+            field: 0u32,
+            type_id: 0u32
+        }
+    };
+    mv_adj_terms[1] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty_atom,
+        second: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: mv_ll,
+            field: 0u32,
+            type_id: 0u32
+        }
+    };
+    mv_adj_terms[2] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty_atom,
+        second: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: mv_rb,
+            field: 0u32,
+            type_id: 0u32
+        }
+    };
+    mv_adj_terms[3] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty_atom,
+        second: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: mv_rl,
+            field: 0u32,
+            type_id: 0u32
+        }
+    };
+    mv_adj_terms[4] = |lpir|::EmbedMonomial {
+        coeff: 1i64,
+        first: empty_atom,
+        second: |lpir|::EmbedAtom {
+            kind: |lpir|::EMBED_ATOM_PARAM,
+            local: mv_mb,
+            field: 0u32,
+            type_id: 0u32
+        }
+    };
+    _ = |lpir|::append_embed_equation(program, mv_adj_eq, @mv_adj_terms[..], 971u32);
+
+    // Machine 2 (spec 972): merge_extents(left: ExtentRec, right: right_type) -> ExtentRec
+    let right_param_type: u32 = match mode == 4u8 {
+        true -> plain_type,
+        false -> extent_type
+    };
+    let left_local: u32 = |lpir|::append_local(program, 7u32, extent_type, true, false);
+    let right_local: u32 = |lpir|::append_local(program, 8u32, right_param_type, true, false);
+    let lb_local: u32 = |lpir|::append_local(program, 9u32, |lowered_types|::TYPE_ADDRESS, false, false);
+    let ll_local: u32 = |lpir|::append_local(program, 10u32, |lowered_types|::TYPE_U64, false, false);
+    let rb_local: u32 = |lpir|::append_local(program, 11u32, |lowered_types|::TYPE_ADDRESS, false, false);
+    let rl_local: u32 = |lpir|::append_local(program, 12u32, |lowered_types|::TYPE_U64, false, false);
+    let mbase_local: u32 = |lpir|::append_local(program, 13u32, |lowered_types|::TYPE_ADDRESS, false, false);
+    let mlen_local: u32 = |lpir|::append_local(program, 14u32, |lowered_types|::TYPE_U64, false, false);
+
+    let entry_blk: u32 = |lpir|::append_block(program);
+    let true_blk: u32 = |lpir|::append_block(program);
+    let false_blk: u32 = |lpir|::append_block(program);
+    let join_blk: u32 = |lpir|::append_block(program);
+
+    // Entry: unpack left/right fields; branch on left_length == 0 (unless mode == 3 skips join).
+    |lpir|::begin_block_insts(program, entry_blk);
+    let left_val: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_PARAM, extent_type, left_local, 0u32, 0u64);
+    let right_val: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_PARAM, right_param_type, right_local, 0u32, 0u64);
+    let lb_read: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_ADDRESS, left_val, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, entry_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_ADDRESS, lb_local, lb_read, 0u64);
+    let ll_read: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, left_val, 1u32, 0u64);
+    _ = |lpir|::append_inst(program, entry_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, ll_local, ll_read, 0u64);
+    let rb_read: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_ADDRESS, right_val, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, entry_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_ADDRESS, rb_local, rb_read, 0u64);
+    let rl_read: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, right_val, 1u32, 0u64);
+    _ = |lpir|::append_inst(program, entry_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, rl_local, rl_read, 0u64);
+    let ll_ld_entry: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, ll_local, 0u32, 0u64);
+    let zero_u64: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let is_zero_cond: u32 = |lpir|::append_inst(program, entry_blk, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, ll_ld_entry, zero_u64, 0u64);
+    |lpir|::set_block_terminator(program, entry_blk, |lpir|::TERM_BRANCH, is_zero_cond, 0u32, true_blk, false_blk);
+
+    // True arm (left_length == 0): right_base (or left_base when mode == 2 or 3).
+    |lpir|::begin_block_insts(program, true_blk);
+    let true_base_local: u32 = match mode == 2u8 || mode == 3u8 {
+        true -> lb_local,
+        false -> rb_local
+    };
+    let true_base_val: u32 = |lpir|::append_inst(program, true_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_ADDRESS, true_base_local, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, true_blk, |lpir|::TERM_JUMP, true_base_val, 0u32, join_blk, 0u32);
+
+    // False arm (left_length != 0): left_base (or right_base when mode == 2).
+    |lpir|::begin_block_insts(program, false_blk);
+    let false_base_local: u32 = match mode == 2u8 {
+        true -> rb_local,
+        false -> lb_local
+    };
+    let false_base_val: u32 = |lpir|::append_inst(program, false_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_ADDRESS, false_base_local, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, false_blk, |lpir|::TERM_JUMP, false_base_val, 0u32, join_blk, 0u32);
+
+    // Join: store merged_base, compute merged_length = left_length + right_length,
+    // optionally call merge_vacant_stub (modes 0..3), then build ExtentRec { merged_base, merged_length }.
+    |lpir|::begin_block_insts(program, join_blk);
+    let mbase_bp: u32 = |lpir|::append_inst(program, join_blk, |lpir|::OP_BLOCK_PARAM, |lowered_types|::TYPE_ADDRESS, 0u32, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, join_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_ADDRESS, mbase_local, mbase_bp, 0u64);
+    let ll_j: u32 = |lpir|::append_inst(program, join_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, ll_local, 0u32, 0u64);
+    let rl_j: u32 = |lpir|::append_inst(program, join_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, rl_local, 0u32, 0u64);
+    let mlen_add: u32 = |lpir|::append_inst(program, join_blk, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, ll_j, rl_j, 0u64);
+    _ = |lpir|::append_inst(program, join_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_U64, mlen_local, mlen_add, 0u64);
+    let lb_j: u32 = |lpir|::append_inst(program, join_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_ADDRESS, lb_local, 0u32, 0u64);
+    let rb_j: u32 = |lpir|::append_inst(program, join_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_ADDRESS, rb_local, 0u32, 0u64);
+    let mb_j: u32 = |lpir|::append_inst(program, join_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_ADDRESS, mbase_local, 0u32, 0u64);
+    let ml_j: u32 = |lpir|::append_inst(program, join_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, mlen_local, 0u32, 0u64);
+
+    match mode < 4u8 {
+        true -> {
+            let call_arg_base: u32 = program.arg_count;
+            require_ok(|lpir|::append_arg(program, lb_j));
+            require_ok(|lpir|::append_arg(program, ll_j));
+            require_ok(|lpir|::append_arg(program, rb_j));
+            require_ok(|lpir|::append_arg(program, rl_j));
+            require_ok(|lpir|::append_arg(program, mb_j));
+            require_ok(|lpir|::append_arg(program, ml_j));
+            _ = |lpir|::append_inst(program, join_blk, |lpir|::OP_CALL, |lowered_types|::TYPE_UNIT, 971u32, call_arg_base, 6u64);
+        },
+        false -> {}
+    };
+
+    let init_arg_base: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, mb_j));
+    require_ok(|lpir|::append_arg(program, ml_j));
+    let built_ext: u32 = |lpir|::append_inst(program, join_blk, |lpir|::OP_STRUCT_INIT, extent_type, init_arg_base, 2u32, 0u64);
+    |lpir|::set_block_terminator(program, join_blk, |lpir|::TERM_RETURN, built_ext, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_machine(program, |fixture|::row(972u32, extent_type, |fixture|::frame(6u32, 2u32, 8u32), |fixture|::block_range(1u32, entry_blk, 4u32)));
+
+    // Caller precondition 1: ScalarGuard::NoWrap(left.length, right.length, strict=true) so `left_length + right_length` fits u64.
+    _ = |lpir|::append_guard(
+        program,
+        |lpir|::EntryGuard {
+            machine_id: 2u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::NoWrap {
+                base: |lpir|::GuardSubject { local: left_local, field: 2u32, is_length: false },
+                length: |lpir|::GuardSubject { local: right_local, field: 2u32, is_length: false },
+                strict_u64: true
+            }
+        },
+        972u32
+    );
+
+    // Caller precondition 2: 4-term EMBED_REL_MERGE_ADJ(left.base, left.length, right.base, right.length)
+    // (omitted in negative modes 1 and 5!).
+    match mode != 1u8 && mode != 5u8 {
+        true -> {
+            let caller_adj_eq: |lpir|::EmbedEquation = |lpir|::EmbedEquation {
+                machine_id: 2u32,
+                record_sym: 0u32,
+                is_ensures: false,
+                relation: |lpir|::EMBED_REL_MERGE_ADJ,
+                guard_kind: |lpir|::EMBED_GUARD_NONE,
+                ..
+            };
+            mutable caller_adj_terms: [|lpir|::EmbedMonomial; 4];
+            caller_adj_terms[0] = |lpir|::EmbedMonomial {
+                coeff: 1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_PARAM,
+                    local: left_local,
+                    field: |lpir|::embed_field_encode_1(0u32),
+                    type_id: 0u32
+                }
+            };
+            caller_adj_terms[1] = |lpir|::EmbedMonomial {
+                coeff: 1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_PARAM,
+                    local: left_local,
+                    field: |lpir|::embed_field_encode_1(1u32),
+                    type_id: 0u32
+                }
+            };
+            caller_adj_terms[2] = |lpir|::EmbedMonomial {
+                coeff: 1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_PARAM,
+                    local: right_local,
+                    field: |lpir|::embed_field_encode_1(0u32),
+                    type_id: 0u32
+                }
+            };
+            caller_adj_terms[3] = |lpir|::EmbedMonomial {
+                coeff: 1i64,
+                first: empty_atom,
+                second: |lpir|::EmbedAtom {
+                    kind: |lpir|::EMBED_ATOM_PARAM,
+                    local: right_local,
+                    field: |lpir|::embed_field_encode_1(1u32),
+                    type_id: 0u32
+                }
+            };
+            _ = |lpir|::append_embed_equation(program, caller_adj_eq, @caller_adj_terms[..], 972u32);
+        },
+        false -> {}
+    };
+}
+
+public machine test_split_joined_return_and_merge_extents_twins()
+    satisfies PrecondEmbedProofTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    run_joined_return_with_call_and_nested_efb_twins();
+    mutable program: |lpir|::LoweredProgram = make_program();
+
+    // Positive: full merge_extents discharges both merge_vacant (5-term MERGE_ADJ) and Extent no_wrap -> ADMITTED.
+    build_merge_extents_program(@mutable program, 0u8);
+    expect_admitted(@program);
+
+    // Negative 1: missing caller 4-term EMBED_REL_MERGE_ADJ -> refuses PRECONDITION at merge_vacant.
+    build_merge_extents_program(@mutable program, 1u8);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative 2: swapped merged_base arms (true -> left.base, false -> right.base) -> refuses PRECONDITION.
+    build_merge_extents_program(@mutable program, 2u8);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative 3: unconditional merged_base = left.base in both arms -> refuses PRECONDITION.
+    build_merge_extents_program(@mutable program, 3u8);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative 4: right lacks Extent no_wrap invariant -> refuses DOMAIN_RESTORATION at Extent OP_STRUCT_INIT.
+    build_merge_extents_program(@mutable program, 4u8);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    // Negative 5: missing caller 4-term EMBED_REL_MERGE_ADJ on Extent OP_STRUCT_INIT -> refuses DOMAIN_RESTORATION.
+    build_merge_extents_program(@mutable program, 5u8);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    |lpir|::lowered_program_release(move program);
+}
