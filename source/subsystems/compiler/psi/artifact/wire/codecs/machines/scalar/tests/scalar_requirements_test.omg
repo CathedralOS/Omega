@@ -1646,11 +1646,11 @@ public machine test_borrowed_record_field_requirements_admit_record_loans_and_re
     |support|::require_true(direct_leaf.id == 102u64 && direct_leaf.storage == 0u64 && direct_leaf.first == 0u64);
 
     // Encode IntegerLessOrEqual(IntegerField(place=1, [SEG_FIELD(100), SEG_FIELD(102)], u64), IntegerConstant(u64, 7)).
-    mutable direct_wire: [u8; 68];
+    mutable direct_wire: [u8; 69];
     |support|::write_chunk(
         @mutable direct_wire[..],
         0,
-        "\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x64\0\0\0\0\0\0\0\x01\x66\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x02\0\0\0\x01\x64\0\0\0\0\0\0\0\x01\x66\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     mutable position: |cursor|::Cursor;
     let direct_claim: |conditions|::Comparison = |conditions|::read_entry(@direct_wire[..], @mutable locals, 1u64, @mutable position);
@@ -1664,11 +1664,11 @@ public machine test_borrowed_record_field_requirements_admit_record_loans_and_re
     let referent_leaf: |homes|::Member = |homes|::member_in_prefix(@locals, 1u64, @referent_path, 102u64, locals.parameter_fields);
     |support|::require_true(referent_leaf.id == 102u64 && referent_leaf.storage == 0u64 && referent_leaf.first == 0u64);
 
-    mutable referent_wire: [u8; 69];
+    mutable referent_wire: [u8; 70];
     |support|::write_chunk(
         @mutable referent_wire[..],
         0,
-        "\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x03\0\0\0\x04\x01\x64\0\0\0\0\0\0\0\x01\x66\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x06\x01\0\0\0\x23\x02\x01\0\0\0\0\0\0\0\x03\0\0\0\x04\x01\x64\0\0\0\0\0\0\0\x01\x66\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     position.offset = 0u64;
     let referent_claim: |conditions|::Comparison = |conditions|::read_entry(@referent_wire[..], @mutable locals, 1u64, @mutable position);
@@ -1679,11 +1679,11 @@ public machine test_borrowed_record_field_requirements_admit_record_loans_and_re
     let local_marker: |homes|::Member = |homes|::member_in_prefix(@locals, 2u64, @empty_path, 103u64, locals.total);
     |support|::require_true(local_marker.id == 103u64 && local_marker.storage == 0u64 && local_marker.first == 1u64);
 
-    mutable local_wire: [u8; 59];
+    mutable local_wire: [u8; 60];
     |support|::write_chunk(
         @mutable local_wire[..],
         0,
-        "\x01\0\0\0\x06\x01\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x67\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\x06\x01\0\0\0\x23\x02\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x67\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     mutable prop_reader: |wire|::WireReader;
     let local_statement: |proposition|::Statement = |tables|::read(@mutable prop_reader, @local_wire[..], |tables|::Mode::Framed);
@@ -1734,9 +1734,9 @@ public machine test_borrowed_record_field_requirements_admit_record_loans_and_re
     locals.slots[0].referent = 20u64;
 
     // Fail-closed negative twin 8: mismatched scalar carrier width (u32 instead of u64) refused.
-    mutable wrong_width_wire: [u8; 68] = direct_wire;
-    wrong_width_wire[41] = 32u8;
-    wrong_width_wire[49] = 32u8;
+    mutable wrong_width_wire: [u8; 69] = direct_wire;
+    wrong_width_wire[42] = 32u8;
+    wrong_width_wire[50] = 32u8;
     position.offset = 0u64;
     |support|::require_true(|conditions|::read_entry(@wrong_width_wire[..], @mutable locals, 1u64, @mutable position).relation == 0u8);
 }

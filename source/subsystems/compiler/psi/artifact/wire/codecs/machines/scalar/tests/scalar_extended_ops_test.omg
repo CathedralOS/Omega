@@ -1126,7 +1126,7 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
         @empty_produced,
         true
     ));
-    |support|::require_true(cursor_pos.offset == 23u64 && |leaf_checks|::valid_scalar_operation(@gdt_op, unknown_type, unknown_type));
+    |support|::require_true(cursor_pos.offset == 22u64 && |leaf_checks|::valid_scalar_operation(@gdt_op, unknown_type, unknown_type));
     // Negative: GDT Store with SharedBorrow or action 2 fails closed.
     write_empty_arg(@mutable gdt_wire[..], 9u64, 1u64, |tags|::ACCESS_SHARED_BORROW);
     |support|::require_operands_from_start(false, @gdt_wire[..], @mutable decode_store, @mutable gdt_op, empty_site, @mutable locals, @empty_produced, true);
