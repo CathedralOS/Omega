@@ -61,6 +61,8 @@ pub struct PackageBuildSession {
     next_occurrence: u64, // Monotonic suffix for per-activation empty staging directories.
     active: bool, // Cleared by `close`; checked before creating new directories and on `Drop`.
     source_completion_accounting: SourceCompletionAccounting,
+    pub(crate) bundled: crate::project::BundledStore,
+    pub(crate) nested_captures: package_compilation::NestedCaptureMemo,
 }
 
 impl std::fmt::Debug for PackageBuildSession {
@@ -118,6 +120,8 @@ impl PackageBuildSession {
                         next_occurrence: 0,
                         active: true,
                         source_completion_accounting: Default::default(),
+                        bundled: Default::default(),
+                        nested_captures: Default::default(),
                     });
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -207,6 +211,8 @@ impl PackageBuildSession {
                 )
                 .with_source_completion_accounting(self.source_completion_accounting.clone())
             })?;
+        self.bundled = Default::default();
+        self.nested_captures = Default::default();
         self.active = false;
         Ok(())
     }

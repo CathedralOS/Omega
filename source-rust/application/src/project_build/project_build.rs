@@ -728,7 +728,7 @@ fn execute_targets<Observer: BuildObserver>(
                            plans: Option<OpenedProduct>,
                            observer: &mut Observer|
      -> Result<(), Vec<Diagnostic>> {
-        package_manager::project::clear_in_process_bundled_records();
+        package_compilation::stdlib_bundle::clear_in_process_stdlib_ledgers();
         observer.on_subject_start(&subject_root);
         let subject_request = ProjectBuildRequest {
             root_path: subject_root,

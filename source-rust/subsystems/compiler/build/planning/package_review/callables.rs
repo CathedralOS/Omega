@@ -184,11 +184,14 @@ impl Inventory<'_> {
             .into_iter()
             .map(PackageReviewSynchronousInvocation::Service)
             .collect();
-        let declared_service_reach = header
-            .declared_service_reach
-            .as_deref()
-            .map(|row| reviewed_services(service_names, row))
-            .transpose()?;
+        // Omission requests inference at checking time. Retain the published
+        // ceiling in either case so reviewers never infer it from observations.
+        let ceiling = reviewed_services(service_names, &header.published_service_ceiling)?;
+        let declared_service_reach = if header.declared_service_reach.is_some() {
+            PackagePolicyServiceReach::Declared(ceiling)
+        } else {
+            PackagePolicyServiceReach::Inferred(ceiling)
+        };
         let declared_synchronous_invocations = header
             .declared_synchronous_entries
             .as_deref()
@@ -643,7 +646,11 @@ impl Inventory<'_> {
             operator_realizations: Vec::new(),
             requirement_realizations: Vec::new(),
             contracts,
-            declared_service_reach: Some(reaches.clone()),
+            declared_service_reach: if machine.service_reach_keyword_source_spans.is_empty() {
+                PackagePolicyServiceReach::Inferred(reaches.clone())
+            } else {
+                PackagePolicyServiceReach::Declared(reaches.clone())
+            },
             service_reach_dependency: PackagePolicyServiceReachDependency {
                 concrete: reaches.clone(),
                 parameters: Vec::new(),
@@ -1701,22 +1708,27 @@ pub(in crate::planning::package_review) fn body_effects(
     body: &terminal_psi::TerminalMachine,
     original: &terminal_psi::UnoptimizedMachineBehavior,
 ) -> Result<([Vec<ServiceId>; 2], [bool; 2]), Vec<Diagnostic>> {
-    // Instructions reach their service and its parents without making a
-    // synchronous entry. Keep the original checked effects through optimization.
-    let mut instruction_reach: Vec<ServiceId> = Vec::new();
+    // Native borrows lower to typed operations. The checker resolves their
+    // required services and all ancestors from the installed core declarations.
+    let mut direct_reach = arena::IdSet::<ServiceId>::new();
+    for operation in body.operations() {
+        let services =
+            terminal_semantics::storage::native_borrows::required_services(module, operation)
+                .map_err(unavailable)?;
+        for service in services {
+            direct_reach.insert(service);
+        }
+    }
+    // The original inventory also preserves instruction services that
+    // optimization removed. Neither kind of operation makes a synchronous entry.
     let mut pending: Vec<_> = instruction_services(original).collect();
     while let Some(service) = pending.pop() {
-        let Err(position) = instruction_reach.binary_search(&service) else {
+        if !direct_reach.insert(service) {
             continue;
-        };
+        }
         let declaration = module
             .service(service)
             .ok_or_else(|| unavailable("an instruction's exact service declaration"))?;
-        if position == instruction_reach.len() {
-            instruction_reach.push(service);
-        } else {
-            instruction_reach.insert(position, service);
-        }
         pending.extend_from_slice(&declaration.parents);
     }
     let calls_parameterized_helper = body
@@ -1743,7 +1755,7 @@ pub(in crate::planning::package_review) fn body_effects(
         && let Some(envelope) = module.execution.callables.machine_envelope(body.id)
     {
         let mut reach = envelope.service_reach.clone();
-        reach.extend(instruction_reach);
+        reach.extend(direct_reach.iter());
         let mut entries = envelope
             .invocations
             .iter()
@@ -1753,7 +1765,7 @@ pub(in crate::planning::package_review) fn body_effects(
         build_consent::sorted_slice::sort_and_dedup(&mut entries);
         return Ok(([reach, entries], [envelope.suspends, envelope.blocks]));
     }
-    let mut rows = [instruction_reach, Vec::new()];
+    let mut rows = [direct_reach.iter().collect::<Vec<_>>(), Vec::new()];
     let mut operational = [false; 2];
     for call in body.callable_invocations() {
         let envelope = &module

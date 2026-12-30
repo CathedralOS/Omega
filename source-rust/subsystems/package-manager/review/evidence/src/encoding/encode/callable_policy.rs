@@ -24,9 +24,9 @@ use crate::record::{
     PackagePolicyCallable, PackagePolicyCallableConformance, PackagePolicyCallableRole,
     PackagePolicyCallables, PackagePolicyCapabilityFlow, PackagePolicyCrash,
     PackagePolicyCrashGuard, PackagePolicyCrashRoute, PackagePolicyInferredCrash,
-    PackagePolicyMutation, PackagePolicyTermination, PackageReviewCheckedServiceReach,
-    PackageReviewCrashCause, PackageReviewCrashInterface, PackageReviewProgressSubject,
-    PackageReviewWriteFrameCompleteness,
+    PackagePolicyMutation, PackagePolicyServiceReach, PackagePolicyTermination,
+    PackageReviewCheckedServiceReach, PackageReviewCrashCause, PackageReviewCrashInterface,
+    PackageReviewProgressSubject, PackageReviewWriteFrameCompleteness,
 };
 
 impl PackagePolicyCallables {
@@ -175,9 +175,14 @@ pub(in crate::encoding) fn encode_callable(
     })?;
     encoder.sequence_field("contracts", &callable.contracts, encode_callable_contract)?;
     encoder.field("declared_service_reach", |encoder| {
-        encoder.option(
-            callable.declared_service_reach.as_deref(),
-            |encoder, row| encoder.sequence(row, encode_service),
+        match &callable.declared_service_reach {
+            PackagePolicyServiceReach::Declared(_) => encoder.tag("declared", 1),
+            PackagePolicyServiceReach::Inferred(_) => encoder.tag("inferred", 2),
+        }
+        encoder.sequence_field(
+            "services",
+            callable.published_service_reach(),
+            encode_service,
         )
     })?;
     encoder.field("service_reach_dependency", |encoder| {

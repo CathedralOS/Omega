@@ -174,12 +174,14 @@ published declarations (including unused exports), and selecting target
 providers. Consumers whose bindings change during discovery are rechecked with
 settled bindings ([review passes](review/candidate/candidate.rs)). On a second
 pass within the same review, a package reuses its first result if entry, inputs,
-Build observations, permissions, and target handoff still match; later
-invocations start fresh for local, Git, workspace, root, and grant-bearing
-packages, while immutable bundled toolchain dependencies may restore
-custody-verified compiler review records from `bundled-review-store/v1` keyed
-by exact compiler/library identity, target, and canonical Build/compilation
-inputs ([bundled review store](review/candidate/bundled_review_store.rs)). The
+Build observations, permissions, and target handoff still match.
+
+One [package session](review/build_session/build_session.rs) owns a
+[bundled store](project/bundled_store.rs) for immutable toolchain dependencies.
+Builds and [checked reviews](review/candidate/bundled.rs) use distinct BLAKE3
+domains in the same index. Reuse requires the same compiler, library, target,
+source custody and applicable Build or review inputs. Closing the session
+releases these records. Each new invocation starts with an empty store. The
 closure caps canonical policy data at 64 MiB
 ([occurrence review](review/candidate/occurrences.rs)).
 

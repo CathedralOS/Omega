@@ -6,6 +6,7 @@ use crate::record::PackagePolicyCallableRole;
 use crate::record::PackagePolicyCapabilityFlow;
 use crate::record::PackagePolicyCrash;
 use crate::record::PackagePolicyMutation;
+use crate::record::PackagePolicyServiceReach;
 use crate::record::PackagePolicyServiceReachDependency;
 use crate::record::PackagePolicyTermination;
 use crate::record::PackagePolicyTypeParameter;
@@ -46,8 +47,7 @@ impl PackagePolicyCallable {
     /// The exact services this callable exposes through published or observed behavior.
     pub fn exposed_services(&self) -> impl Iterator<Item = &PackageReviewServiceIdentity> {
         self.published_service_reach()
-            .into_iter()
-            .flatten()
+            .iter()
             .chain(
                 self.checked_service_reach()
                     .realized()
@@ -74,16 +74,19 @@ impl PackagePolicyCallable {
             )
     }
 
+    /// Only authored ceilings contribute to the declared-reach report and slack.
     pub fn declared_service_reach(&self) -> Option<&[PackageReviewServiceIdentity]> {
-        self.declared_service_reach.as_deref()
+        match &self.declared_service_reach {
+            PackagePolicyServiceReach::Declared(services) => Some(services),
+            PackagePolicyServiceReach::Inferred(_) => None,
+        }
     }
 
-    // Prefer the authored ceiling; fall back to the full checked realized reach
-    // (never attenuated to `concrete`) when a checked body requests inference.
-    // Bodyless supplies return `NoCheckedBody`, so they never gain an inferred fallback.
-    pub fn published_service_reach(&self) -> Option<&[PackageReviewServiceIdentity]> {
-        self.declared_service_reach()
-            .or_else(|| self.checked_service_reach().realized())
+    pub fn published_service_reach(&self) -> &[PackageReviewServiceIdentity] {
+        match &self.declared_service_reach {
+            PackagePolicyServiceReach::Declared(services)
+            | PackagePolicyServiceReach::Inferred(services) => services,
+        }
     }
 
     field_projection_accessors!(borrowed checked_service_reach: &PackageReviewCheckedServiceReach);

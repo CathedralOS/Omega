@@ -14,7 +14,6 @@
 mod encode;
 mod intrinsic_tags;
 mod limits;
-#[cfg(any(test, feature = "full-policy-recovery"))]
 mod recovery;
 pub use encode::membership::{
     MalformedIdentityExcerpt, PackagePolicyMembershipError, PackagePolicyMembershipFailure,
@@ -27,7 +26,6 @@ pub use encode::{
 };
 
 pub use limits::PackagePolicyRecoveryLimits;
-#[cfg(any(test, feature = "full-policy-recovery"))]
 pub(crate) use recovery::{PackagePolicyRecoveryError, PackagePolicyRecoveryUsage};
 
 // Version 82 retains executed boundary acceptances independently of provider plans.

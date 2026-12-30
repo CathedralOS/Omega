@@ -10,10 +10,12 @@ use crate::package::{
     PackageCompilationSourceRecord, PackageCompilationTargetInputs, PackageDependencyBinding,
     PackageSourceBinding, display_identity,
 };
+use build_consent::source_acquisition::capture::CapturedSourceTree;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
+use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 impl PackageCompilationInputs {
     pub fn new(
@@ -21,6 +23,24 @@ impl PackageCompilationInputs {
         root_role: BuildDeclarationKind,
         packages: Vec<PackageSourceBinding>,
         dependencies: Vec<PackageDependencyBinding>,
+    ) -> Result<Self, Vec<PackageCompilationInputError>> {
+        Self::new_with_nested_captures(
+            root,
+            root_role,
+            packages,
+            dependencies,
+            &mut NestedCaptureMemo::default(),
+        )
+    }
+
+    /// Construct another graph in the same invocation, reusing comparisons of
+    /// immutable acquisitions even when the selected package root changes.
+    pub fn new_with_nested_captures(
+        root: PackageKeyIdentity,
+        root_role: BuildDeclarationKind,
+        packages: Vec<PackageSourceBinding>,
+        dependencies: Vec<PackageDependencyBinding>,
+        nested: &mut NestedCaptureMemo,
     ) -> Result<Self, Vec<PackageCompilationInputError>> {
         let mut errors = Vec::new();
         if root_role == BuildDeclarationKind::Workspace {
@@ -162,7 +182,7 @@ impl PackageCompilationInputs {
                 .iter()
                 .all(|(_, record)| record.preparing_source.is_none())
         {
-            append_overlapping_source_root_refs(&roots, &canonical_packages, &mut errors);
+            append_overlapping_source_root_refs(&roots, &canonical_packages, nested, &mut errors);
         } else {
             let mut acquired_roots: Vec<(std::borrow::Cow<'_, Path>, PackageKeyIdentity, usize)> =
                 Vec::with_capacity(roots.len());
@@ -194,7 +214,12 @@ impl PackageCompilationInputs {
                     }
                 }
             }
-            append_overlapping_source_root_refs(&acquired_roots, &canonical_packages, &mut errors);
+            append_overlapping_source_root_refs(
+                &acquired_roots,
+                &canonical_packages,
+                nested,
+                &mut errors,
+            );
         }
 
         let root_index = crate::package::lookup_sorted_by(&canonical_packages, |(existing, _)| {
@@ -542,6 +567,7 @@ fn normalize_root_for_comparison(path: &Path) -> PathBuf {
 fn append_overlapping_source_root_refs(
     roots: &[(std::borrow::Cow<'_, Path>, PackageKeyIdentity, usize)],
     packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
+    nested: &mut NestedCaptureMemo,
     errors: &mut Vec<PackageCompilationInputError>,
 ) {
     // Path ordering compares components. Every descendant immediately follows
@@ -557,7 +583,7 @@ fn append_overlapping_source_root_refs(
             if let (Some(parent), Some(child)) = (
                 ancestor_pkg.and_then(acquired_tree),
                 child_pkg.and_then(acquired_tree),
-            ) && compatible_nested_capture_cached(parent, relative, child)
+            ) && nested.compatible(parent, relative, child)
             {
                 continue;
             }
@@ -586,12 +612,10 @@ pub(in crate::package) fn append_overlapping_source_roots(
             (std::borrow::Cow::Borrowed(root.as_path()), *identity, slot)
         })
         .collect();
-    append_overlapping_source_root_refs(&refs, packages, errors);
+    append_overlapping_source_root_refs(&refs, packages, &mut NestedCaptureMemo::default(), errors);
 }
 
-fn acquired_tree(
-    record: &PackageCompilationSourceRecord,
-) -> Option<&Arc<build_consent::source_acquisition::capture::CapturedSourceTree>> {
+fn acquired_tree(record: &PackageCompilationSourceRecord) -> Option<&Arc<CapturedSourceTree>> {
     record
         .preparing_source
         .as_ref()
@@ -599,112 +623,62 @@ fn acquired_tree(
         .or(record.captured_source.as_ref())
 }
 
-struct CompatibleNestedEntry {
-    parent_ptr: usize,
-    child_ptr: usize,
-    parent: std::sync::Weak<build_consent::source_acquisition::capture::CapturedSourceTree>,
-    child: std::sync::Weak<build_consent::source_acquisition::capture::CapturedSourceTree>,
-    relative: Box<Path>,
+/// Reuse exact nested inventory comparisons across graphs in one Build invocation.
+/// Weak handles keep allocation identities distinct without keeping source bytes alive.
+#[derive(Default)]
+pub struct NestedCaptureMemo {
+    entries: arena::InlineProbeTable<NestedCapture>,
+    mounts: Vec<u8>, // Lossless platform path bytes, packed once per comparison.
+}
+
+struct NestedCapture {
+    parent: Weak<CapturedSourceTree>,
+    child: Weak<CapturedSourceTree>,
+    mount: std::ops::Range<usize>,
     compatible: bool,
 }
 
-struct CompatibleNestedCache {
-    entries: Vec<CompatibleNestedEntry>,
-    sweep_threshold: usize,
-}
-
-impl CompatibleNestedCache {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            sweep_threshold: 64,
+impl NestedCaptureMemo {
+    fn compatible(
+        &mut self,
+        parent: &Arc<CapturedSourceTree>,
+        relative: &Path,
+        child: &Arc<CapturedSourceTree>,
+    ) -> bool {
+        // The probe hash only selects candidates. Compare the complete mount and
+        // both live allocation identities before reusing either verdict.
+        let parent_ptr = Arc::as_ptr(parent);
+        let child_ptr = Arc::as_ptr(child);
+        let mount = relative.as_os_str().as_encoded_bytes();
+        let hash = arena::BuildIndexHasher.hash_one((parent_ptr, mount, child_ptr));
+        if let Some(entry) = self.entries.get(hash, |entry| {
+            entry.parent.as_ptr() == parent_ptr
+                && entry.child.as_ptr() == child_ptr
+                && &self.mounts[entry.mount.clone()] == mount
+        }) {
+            return entry.compatible;
         }
-    }
 
-    fn sweep_dead_entries_if_needed(&mut self) {
-        if self.entries.len() >= self.sweep_threshold {
-            self.entries
-                .retain(|entry| entry.parent.strong_count() > 0 && entry.child.strong_count() > 0);
-            self.sweep_threshold = self.entries.len().saturating_mul(2).max(64);
-        }
-    }
-}
-
-/// Memoizes `compatible_nested_capture` across repeated `PackageCompilationInputs::new`
-/// calls within one process using ABA-free `Weak<CapturedSourceTree>` guards (a live
-/// `Weak` prevents the `ArcInner` allocation from being freed, so `(parent_ptr, child_ptr)`
-/// uniquely identifies the exact pair of immutable trees while both `strong_count() > 0`).
-static COMPATIBLE_NESTED_CACHE: std::sync::OnceLock<std::sync::RwLock<CompatibleNestedCache>> =
-    std::sync::OnceLock::new();
-
-pub(crate) fn clear_compatible_nested_cache() {
-    if let Some(cache) = COMPATIBLE_NESTED_CACHE.get() {
-        let mut guard = cache.write().unwrap_or_else(|error| error.into_inner());
-        guard.entries = Vec::new();
-        guard.sweep_threshold = 64;
-    }
-}
-
-fn compatible_nested_capture_cached(
-    parent: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
-    relative: &Path,
-    child: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
-) -> bool {
-    let cache = COMPATIBLE_NESTED_CACHE
-        .get_or_init(|| std::sync::RwLock::new(CompatibleNestedCache::new()));
-    let parent_ptr = Arc::as_ptr(parent) as usize;
-    let child_ptr = Arc::as_ptr(child) as usize;
-    {
-        let guard = cache.read().unwrap_or_else(|error| error.into_inner());
-        let start = guard
-            .entries
-            .partition_point(|entry| (entry.parent_ptr, entry.child_ptr) < (parent_ptr, child_ptr));
-        for entry in &guard.entries[start..] {
-            if entry.parent_ptr != parent_ptr || entry.child_ptr != child_ptr {
-                break;
-            }
-            if entry.parent.strong_count() > 0
-                && entry.child.strong_count() > 0
-                && entry.relative.as_ref() == relative
-            {
-                return entry.compatible;
-            }
-        }
-    }
-    let compatible = compatible_nested_capture(parent, relative, child);
-    let mut guard = cache.write().unwrap_or_else(|error| error.into_inner());
-    guard.sweep_dead_entries_if_needed();
-    let insert_at = guard
-        .entries
-        .partition_point(|entry| (entry.parent_ptr, entry.child_ptr) < (parent_ptr, child_ptr));
-    let already_present = guard.entries[insert_at..]
-        .iter()
-        .take_while(|entry| entry.parent_ptr == parent_ptr && entry.child_ptr == child_ptr)
-        .any(|entry| {
-            entry.parent.strong_count() > 0
-                && entry.child.strong_count() > 0
-                && entry.relative.as_ref() == relative
-        });
-    if !already_present {
-        guard.entries.insert(
-            insert_at,
-            CompatibleNestedEntry {
-                parent_ptr,
-                child_ptr,
+        let compatible = compatible_nested_capture(parent, relative, child);
+        let start = self.mounts.len();
+        self.mounts.extend_from_slice(mount);
+        self.entries.push_unchecked(
+            hash,
+            NestedCapture {
                 parent: Arc::downgrade(parent),
                 child: Arc::downgrade(child),
-                relative: Box::from(relative),
+                mount: start..self.mounts.len(),
                 compatible,
             },
         );
+        compatible
     }
-    compatible
 }
 
 fn compatible_nested_capture(
-    parent: &build_consent::source_acquisition::capture::CapturedSourceTree,
+    parent: &CapturedSourceTree,
     relative: &Path,
-    child: &build_consent::source_acquisition::capture::CapturedSourceTree,
+    child: &CapturedSourceTree,
 ) -> bool {
     // A scoped parent can omit the child's directory entirely. Its inventory then
     // owns no part of the child's capture. A file or symlink on the way to the
@@ -840,7 +814,7 @@ mod tests {
 
     #[test]
     fn nested_captures_accept_disjoint_inventories_and_require_matching_shared_contents() {
-        use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+        use build_consent::source_acquisition::capture::CapturedSourceNode;
 
         let capture = |rows: &[(&str, CapturedSourceNode)]| {
             CapturedSourceTree::new(
@@ -910,6 +884,45 @@ mod tests {
     }
 
     #[test]
+    fn nested_capture_memo_distinguishes_mounts_and_changed_inventories() {
+        use build_consent::source_acquisition::capture::{CapturedSourceNode, SlabBytes};
+
+        let directory = CapturedSourceNode::Directory;
+        let file = CapturedSourceNode::File {
+            bytes: SlabBytes::from(&b"source"[..]),
+            executable: false,
+        };
+        let parent = Arc::new(
+            CapturedSourceTree::new([
+                ("full".into(), directory.clone()),
+                ("full/api.omg".into(), file.clone()),
+                ("empty".into(), directory),
+            ])
+            .unwrap(),
+        );
+        let child = Arc::new(CapturedSourceTree::new([("api.omg".into(), file)]).unwrap());
+        let empty = Arc::new(CapturedSourceTree::default());
+        let mut memo = NestedCaptureMemo::default();
+        for _ in 0..2 {
+            assert!(memo.compatible(&parent, Path::new("full"), &child));
+            assert!(!memo.compatible(&parent, Path::new("empty"), &child));
+            assert!(!memo.compatible(&parent, Path::new("full"), &empty));
+            assert!(memo.compatible(&empty, Path::new("full"), &child));
+        }
+        assert_eq!(memo.entries.len(), 4);
+        for ordinal in 0..64 {
+            assert!(memo.compatible(&parent, Path::new(&format!("absent/{ordinal}")), &child));
+        }
+        let retained = memo.mounts.len();
+        assert!(memo.compatible(&parent, Path::new("full"), &child));
+        assert!(!memo.compatible(&parent, Path::new("empty"), &child));
+        assert_eq!(memo.mounts.len(), retained);
+        let released = Arc::downgrade(&child);
+        drop(child);
+        assert!(released.upgrade().is_none());
+    }
+
+    #[test]
     fn nested_generated_packages_compare_acquired_files_and_compile_selected_files() {
         let temp = TemporaryDirectory::create("generated-nested-package", false).unwrap();
         let child = temp.path().join("kit");
@@ -927,8 +940,9 @@ mod tests {
         let kit = PackageSourceBinding::new(kit_id, "kit", selected.canonical_live_root().into())
             .with_captured_source(selected.tree().clone())
             .unwrap();
-        let graph = |kit| {
-            PackageCompilationInputs::new(
+        let mut nested = NestedCaptureMemo::default();
+        let mut graph = |kit| {
+            PackageCompilationInputs::new_with_nested_captures(
                 root_id,
                 BuildDeclarationKind::Application,
                 vec![root.clone(), kit],
@@ -938,6 +952,7 @@ mod tests {
                     kit_id,
                     DependencyPurpose::Product,
                 )],
+                &mut nested,
             )
         };
         let errors = graph(kit.clone()).unwrap_err();
@@ -945,7 +960,10 @@ mod tests {
             error,
             PackageCompilationInputError::OverlappingSourceRoots { .. }
         )));
-        let accepted = graph(kit.with_preparing_source(Some(original))).unwrap();
+        let prepared = kit.clone().with_preparing_source(Some(original));
+        let accepted = graph(prepared.clone()).unwrap();
+        assert_eq!(graph(kit).unwrap_err(), errors);
+        assert_eq!(graph(prepared).unwrap(), accepted);
         assert_eq!(
             accepted
                 .source

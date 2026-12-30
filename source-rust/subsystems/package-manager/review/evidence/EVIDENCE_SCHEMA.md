@@ -99,6 +99,13 @@ envelopes or budget resets. Callables carry an optional `spelling` (closed
 operator-token tags) after `supply` to record public token binding independently
 of named-call identity and selected operator implementations.
 
+Each callable's `declared_service_reach` contains an origin tag followed by
+a counted, ordered sequence of service identities. Tag 1 records a declared
+ceiling. Tag 2 records the compiler's published ceiling for a checked body
+that omitted the clause. An empty sequence is valid in both cases. Recovery
+rejects the absent tag 0, unordered or duplicate services, checked reach
+outside the ceiling, and an inferred row that differs from the checked body.
+
 After `declared_service_reach`, each callable carries `service_reach_dependency`:
 duplicate-free ordered concrete nominal services, ordered `u32` parameter
 ordinals in its full static list (naming either a nominal machine contract or a

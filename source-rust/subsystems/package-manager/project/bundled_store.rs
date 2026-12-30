@@ -1,14 +1,15 @@
-// In-process deduplication store for immutable bundled Build and Product handoffs within one invocation.
+//! Reuse immutable bundled Builds, handoffs and checked reviews within a package session.
 
 use super::{
     AcquiredBuildSource, PackageCommandError, SettledRegistration, SettledSource, SourceHost,
 };
 use crate::resolution::graph::PackageRootSourceRequest;
+use crate::review::BundledReviewRecord;
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
 use package_compilation::{PackageBuildEntries, PackageBuildHandoff, PackageCompilationInputs};
 use project_build::build_evaluation_result::EvaluatedBuild;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use target::TargetProfile;
 use wire::digest_encoder::DomainDigestEncoder;
 
@@ -18,7 +19,7 @@ const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v3\0";
 pub(super) struct StoredBundledChild {
     pub(super) package_name: String,
     pub(super) purpose: DependencyPurpose,
-    pub(super) store_key: [u8; 32], // Domain-separated BLAKE3 key for in-process bundled retention.
+    pub(super) store_key: [u8; 32], // BLAKE3 key for the session's bundled Build.
 }
 
 /// Flat LIFO stack of active bundled-child frames reusing a single contiguous
@@ -150,87 +151,88 @@ pub(super) struct BundledStoreRecord {
     pub(super) transitive_children: Arc<[StoredBundledChild]>,
 }
 
-/// Flat sorted table of in-process retained bundled records keyed by store digest.
-///
-/// Replaces `BTreeMap<[u8; 32], Arc<BundledStoreRecord>>` with one contiguous
-/// allocation and binary-search lookup.
-struct RetainedEntries<V> {
-    entries: Vec<([u8; 32], V)>, // Kept strictly sorted by 32-byte store key.
+/// One open-addressed index for the invocation's domain-separated BLAKE3 keys.
+/// Slots hold only a typed digest and an index into the corresponding dense
+/// column. Growing the index never moves a Build or a checked review.
+#[derive(Default)]
+pub(crate) struct BundledStore {
+    slots: Vec<Option<(BundledKey, usize)>>,
+    builds: Vec<BundledStoreRecord>,
+    reviews: Vec<BundledReviewRecord>,
 }
 
-impl<V> RetainedEntries<V> {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-        }
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BundledKey {
+    Build([u8; 32]),
+    Review([u8; 32]),
+}
 
-    // Check the ends first before binary-searching the interior so monotonic
-    // appends and single-entry tables avoid binary search overhead.
-    fn lookup_slot(&self, key: &[u8; 32]) -> Result<usize, usize> {
-        let Some((last_key, _)) = self.entries.last() else {
-            return Err(0);
+impl BundledStore {
+    fn slot(&self, key: BundledKey) -> usize {
+        let mask = self.slots.len() - 1;
+        let digest = match &key {
+            BundledKey::Build(digest) | BundledKey::Review(digest) => digest,
         };
-        let last_index = self.entries.len() - 1;
-        match last_key.cmp(key) {
-            std::cmp::Ordering::Less => return Err(self.entries.len()),
-            std::cmp::Ordering::Equal => return Ok(last_index),
-            std::cmp::Ordering::Greater => {}
+        let mut slot = digest_bucket_seed(digest) & mask;
+        while self.slots[slot].is_some_and(|(stored, _)| stored != key) {
+            slot = (slot + 1) & mask;
         }
-        if last_index == 0 {
-            return Err(0);
-        }
-        match self.entries[0].0.cmp(key) {
-            std::cmp::Ordering::Greater => return Err(0),
-            std::cmp::Ordering::Equal => return Ok(0),
-            std::cmp::Ordering::Less => {}
-        }
-        if last_index == 1 {
-            return Err(1);
-        }
-        match self.entries[1..last_index].binary_search_by_key(key, |(entry_key, _)| *entry_key) {
-            Ok(offset) => Ok(offset + 1),
-            Err(offset) => Err(offset + 1),
-        }
+        slot
     }
 
-    fn get(&self, key: &[u8; 32]) -> Option<&V> {
-        let slot = self.lookup_slot(key).ok()?;
-        Some(&self.entries[slot].1)
+    fn row(&self, key: BundledKey) -> Option<usize> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        self.slots[self.slot(key)].map(|(_, row)| row)
     }
 
-    fn insert(&mut self, key: [u8; 32], value: V) {
-        match self.lookup_slot(&key) {
-            Ok(slot) => self.entries[slot].1 = value,
-            Err(slot) => {
-                if slot == self.entries.len() {
-                    self.entries.push((key, value));
-                } else {
-                    self.entries.insert(slot, (key, value));
-                }
+    // Rows never leave the invocation. Keeping half of the slots vacant
+    // ensures that probes always terminate without tombstones.
+    fn index(&mut self, key: BundledKey, row: usize) {
+        if self.builds.len() + self.reviews.len() >= self.slots.len() / 2 {
+            let capacity = (self.slots.len() * 2).max(16);
+            let prior = std::mem::replace(&mut self.slots, vec![None; capacity]);
+            for (stored, retained) in prior.into_iter().flatten() {
+                let slot = self.slot(stored);
+                self.slots[slot] = Some((stored, retained));
             }
         }
+        let slot = self.slot(key);
+        self.slots[slot] = Some((key, row));
     }
-}
 
-static RETAINED_BUNDLED_RECORDS: OnceLock<Mutex<RetainedEntries<Arc<BundledStoreRecord>>>> =
-    OnceLock::new();
-
-fn retained_records() -> &'static Mutex<RetainedEntries<Arc<BundledStoreRecord>>> {
-    RETAINED_BUNDLED_RECORDS.get_or_init(|| Mutex::new(RetainedEntries::new()))
-}
-
-/// Release process-local retained bundled Build/Product records once project
-/// opening has completed so their memory is reclaimed before Stage 06 checking.
-pub fn clear_in_process_bundled_records() {
-    if let Some(table) = RETAINED_BUNDLED_RECORDS.get()
-        && let Ok(mut guard) = table.lock()
-    {
-        guard.entries.clear();
-        guard.entries.shrink_to_fit();
+    pub(super) fn has_builds(&self) -> bool {
+        !self.builds.is_empty()
     }
-    crate::review::clear_in_process_bundled_reviews();
-    package_compilation::stdlib_bundle::clear_in_process_stdlib_ledgers();
+
+    pub(super) fn build(&self, digest: &[u8; 32]) -> Option<&BundledStoreRecord> {
+        self.builds.get(self.row(BundledKey::Build(*digest))?)
+    }
+
+    pub(super) fn retain_build(&mut self, digest: [u8; 32], build: BundledStoreRecord) {
+        let key = BundledKey::Build(digest);
+        if let Some(row) = self.row(key) {
+            self.builds[row] = build;
+        } else {
+            self.index(key, self.builds.len());
+            self.builds.push(build);
+        }
+    }
+
+    pub(crate) fn review(&self, digest: &[u8; 32]) -> Option<&BundledReviewRecord> {
+        self.reviews.get(self.row(BundledKey::Review(*digest))?)
+    }
+
+    pub(crate) fn retain_review(&mut self, digest: [u8; 32], review: BundledReviewRecord) {
+        let key = BundledKey::Review(digest);
+        if let Some(row) = self.row(key) {
+            self.reviews[row] = review;
+        } else {
+            self.index(key, self.reviews.len());
+            self.reviews.push(review);
+        }
+    }
 }
 
 pub(super) fn backing_is_empty(
@@ -265,14 +267,15 @@ pub(super) fn restore_bundled_into_host(
     purpose: DependencyPurpose,
     key: [u8; 32],
     backing: &project_build::build_execution::DependencyBacking,
+    toolchain_identity: &str,
+    toolchain_root: &std::path::Path,
 ) -> Result<Option<usize>, PackageCommandError> {
-    let Some(record) = load_record(key) else {
+    let Some(record) = host.session.bundled.build(&key) else {
         return Ok(None);
     };
     if record.evaluated.configuration.project_declaration.as_ref() != Some(&record.declaration) {
         return Ok(None);
     }
-    let (toolchain_identity, toolchain_root) = host.toolchain_identity()?;
     // Stage every transitive grandchild before mutating `host.settled` so any
     // validation mismatch falls back cleanly without leaving partial state.
     let mut pending_grandchildren: Vec<SettledSource> = Vec::new();
@@ -304,8 +307,8 @@ pub(super) fn restore_bundled_into_host(
             host.profile,
             &host.target_profiles,
             host.staged,
-            &toolchain_identity,
-            &toolchain_root,
+            toolchain_identity,
+            toolchain_root,
             &gc_backing,
         ) else {
             return Ok(None);
@@ -313,7 +316,7 @@ pub(super) fn restore_bundled_into_host(
         if expected_gc_key != grandchild.store_key {
             return Ok(None);
         }
-        let Some(gc_record) = load_record(grandchild.store_key) else {
+        let Some(gc_record) = host.session.bundled.build(&grandchild.store_key) else {
             return Ok(None);
         };
         if gc_record
@@ -366,14 +369,12 @@ pub(super) fn restore_bundled_into_host(
     if declared.identity() != record.inputs.root() {
         return Ok(None);
     }
-    for pending in pending_grandchildren {
-        host.remember_settled(pending)?;
-    }
     let settled = project_build::SettledDependency::from_restored_bundled(
         record.evaluated.clone(),
         record.inputs.clone(),
     );
-    let restored_source_index = host.remember_settled(SettledSource {
+    let transitive_children = Arc::clone(&record.transitive_children);
+    let restored = SettledSource {
         registrations: vec![SettledRegistration {
             network: backing.network.clone(),
             granted_programs: backing.programs.clone(),
@@ -387,8 +388,12 @@ pub(super) fn restore_bundled_into_host(
         graph: None,
         stored_handoffs: record.stored_handoffs.clone(),
         bundled_store_key: Some(key),
-        transitive_bundled_children: record.transitive_children.clone(),
-    })?;
+        transitive_bundled_children: Arc::clone(&transitive_children),
+    };
+    for pending in pending_grandchildren {
+        host.remember_settled(pending)?;
+    }
+    let restored_source_index = host.remember_settled(restored)?;
     if host.active_bundled_children.has_active_frame() {
         let child_name = if let PackageRootSourceRequest::Bundled { name } = child.root_request() {
             name.as_str().to_owned()
@@ -399,7 +404,7 @@ pub(super) fn restore_bundled_into_host(
                 .to_owned()
         };
         host.active_bundled_children.merge_into_top_frame(
-            &record.transitive_children,
+            &transitive_children,
             StoredBundledChild {
                 package_name: child_name,
                 purpose,
@@ -493,60 +498,9 @@ pub(super) fn compute_bundled_store_key(
     Some(hasher.finish())
 }
 
-pub(super) fn compilation_inputs_digest(
-    inputs: &PackageCompilationInputs,
-) -> Result<[u8; 32], String> {
-    Ok(inputs.structural_content_digest())
-}
-
-pub(super) fn has_retained_records() -> bool {
-    RETAINED_BUNDLED_RECORDS.get().is_some_and(|table| {
-        table
-            .lock()
-            .is_ok_and(|entries| !entries.entries.is_empty())
-    })
-}
-
-pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
-    let table = RETAINED_BUNDLED_RECORDS.get()?;
-    let entries = table.lock().ok()?;
-    entries.get(&key).map(Arc::clone)
-}
-
-pub(super) fn store_record(key: [u8; 32], record: Arc<BundledStoreRecord>) {
-    if let Ok(mut entries) = retained_records().lock() {
-        entries.insert(key, record);
-    }
-}
-
 #[cfg(test)]
-mod bundled_child_stack_tests {
+mod tests {
     use super::*;
-
-    #[test]
-    fn retained_entries_supports_insert_overwrite_lookup_and_clear() {
-        let mut table = RetainedEntries::new();
-        let key_alpha = [0x11; 32];
-        let key_beta = [0x22; 32];
-        let key_gamma = [0x33; 32];
-        assert_eq!(table.get(&key_alpha), None);
-
-        table.insert(key_beta, 2u32);
-        table.insert(key_alpha, 1u32);
-        table.insert(key_gamma, 3u32);
-        assert_eq!(table.get(&key_alpha), Some(&1));
-        assert_eq!(table.get(&key_beta), Some(&2));
-        assert_eq!(table.get(&key_gamma), Some(&3));
-        assert_eq!(table.get(&[0x44; 32]), None);
-
-        table.insert(key_beta, 20u32);
-        assert_eq!(table.get(&key_beta), Some(&20));
-
-        table.entries.clear();
-        assert_eq!(table.get(&key_alpha), None);
-        assert_eq!(table.get(&key_beta), None);
-        assert_eq!(table.get(&key_gamma), None);
-    }
 
     #[test]
     fn capture_commitment_distinguishes_contents_paths_modes_and_boundaries() {
@@ -629,7 +583,7 @@ mod product_tests {
 
     #[test]
     fn warm_window_products_replan_on_handoff_input_miss() {
-        // Isolate process-wide retained records for this test.
+        // Use a private source cache without changing other tests' environment.
         let workspace = TemporaryDirectory::create("window-handoffs", false).unwrap();
         if std::env::var_os("OMEGA_WINDOW_CACHE_TEST").is_none() {
             let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -648,34 +602,63 @@ mod product_tests {
         )
         .unwrap();
         let fixtures = manifest.join("../../application/tests/fixtures/linux_window/run");
-        let open = |case: &str| {
-            super::super::open_products(
+        let mut session = crate::PackageBuildSession::create(workspace.path()).unwrap();
+        let open = |session: &mut crate::PackageBuildSession, case: &str| {
+            let (product, _) = super::super::open_products_with_scoped(
                 super::super::ProjectInput::File(&fixtures.join(case).join("build.omg")),
                 &[TargetProfile::LinuxX64],
                 true,
                 false,
-                workspace.path(),
+                session,
                 Default::default(),
+                super::super::OpenPurpose::Product,
             )
+            .unwrap()
+            .into_product()
             .unwrap()
             .into_single()
             .unwrap();
+            product
+                .package_inputs()
+                .unwrap()
+                .dependency_build_handoffs()
+                .cloned()
+                .collect::<Vec<_>>()
         };
-        open("selection");
-        open("paste");
-        // A valid target slot can describe a different transitive input graph.
-        // Force that miss independently of the host and prior retained state.
-        let mut records = retained_records().lock().unwrap();
-        assert!(!records.entries.is_empty());
-        for (_, record) in &mut records.entries {
-            let record_mut = Arc::make_mut(record);
-            let mut handoffs = record_mut.stored_handoffs.to_vec();
-            for ((_, _, digest), _) in &mut handoffs {
-                digest[0] ^= 1;
-            }
-            record_mut.stored_handoffs = handoffs.into();
-        }
-        drop(records);
-        open("portable");
+        assert!(!open(&mut session, "selection").is_empty());
+        let handoffs = open(&mut session, "paste");
+        // Live Products need not precompute any handoffs. Seed a real target
+        // slot with a mismatched input digest and a different package's handoff.
+        // Accepting it by target alone would lose a required dependency.
+        let expected = handoffs
+            .iter()
+            .find(|handoff| handoff.purpose() == DependencyPurpose::Product)
+            .unwrap();
+        let other = handoffs
+            .iter()
+            .find(|handoff| handoff.package() != expected.package())
+            .unwrap();
+        let record = session
+            .bundled
+            .builds
+            .iter_mut()
+            .find(|record| record.inputs.root() == expected.package())
+            .unwrap();
+        let mut digest = record.inputs.structural_content_digest();
+        digest[0] ^= 1;
+        record.stored_handoffs = Arc::from([(
+            (expected.purpose(), expected.target(), digest),
+            other.clone(),
+        )]);
+        let replanned = open(&mut session, "portable");
+        assert!(
+            replanned
+                .iter()
+                .any(|handoff| handoff.package() == expected.package()
+                    && handoff.target() == expected.target()
+                    && handoff.purpose() == expected.purpose())
+        );
+        session.close().unwrap();
+        assert!(!session.bundled.has_builds());
     }
 }

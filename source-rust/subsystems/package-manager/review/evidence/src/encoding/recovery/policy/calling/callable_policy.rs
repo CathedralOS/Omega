@@ -11,8 +11,8 @@
 use crate::encoding::recovery::policy::identity::service;
 use crate::record::{
     PackagePolicyCallable, PackagePolicyCallableConformance, PackagePolicyCallableRole,
-    PackagePolicyCallables, PackagePolicyServiceReachDependency, PackageReviewCallableSupply,
-    PackageReviewCheckedServiceReach, PackageReviewInstallationReach,
+    PackagePolicyCallables, PackagePolicyServiceReach, PackagePolicyServiceReachDependency,
+    PackageReviewCallableSupply, PackageReviewCheckedServiceReach, PackageReviewInstallationReach,
     PackageReviewOperatorRealization,
 };
 pub(in crate::encoding::recovery) mod behavior;
@@ -86,7 +86,10 @@ pub(in crate::encoding::recovery) fn callable(
             })
         })?,
         contracts: reader.sequence(4, callable_contract)?,
-        declared_service_reach: reader.option(|reader| reader.sequence(41, service))?,
+        declared_service_reach: super::tag!(reader => {
+            1 => PackagePolicyServiceReach::Declared(reader.sequence(41, service)?),
+            2 => PackagePolicyServiceReach::Inferred(reader.sequence(41, service)?),
+        }),
         service_reach_dependency: PackagePolicyServiceReachDependency {
             concrete: reader.sequence(41, service)?,
             parameters: reader.sequence(4, |reader| reader.u32())?,

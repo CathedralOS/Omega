@@ -67,7 +67,6 @@ native-binding-admission = { path = "../psi-to-code/verification/native-bindings
 native-behavior-exclusions = { path = "../psi-to-code/verification/behavior-exclusions" }
 native-artifact = { path = "../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
 component-description = { path = "../psi-to-code/verification/component-description" }
-review-evidence = { path = "../../package-manager/review/evidence", features = ["full-policy-recovery"] }
 psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
 provider-realization = { package = "admitted-native-inputs-to-abstract-operations", path = "../psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations", features = ["test-support"] }
 package-manager = { path = "../../package-manager" }

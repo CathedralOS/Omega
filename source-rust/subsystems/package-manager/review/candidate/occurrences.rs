@@ -312,8 +312,9 @@ impl<'pass> PackageReviewRound<'pass> {
         builds: &crate::project::PackageReviewBuilds,
         mut prior: Option<(RetainedOccurrenceCompile, CompilerIssuedPackageReview)>,
     ) -> Result<(), CompileResolvedPackageReviewsError> {
-        let (inputs, build_snapshot) = self.assemble_occurrence_inputs(&occurrence)?;
-        let mut bundled_review_store_key: Option<[u8; 32]> = None;
+        let (inputs, build_snapshot) =
+            self.assemble_occurrence_inputs(&occurrence, &mut session.nested_captures)?;
+        let mut review_key = None;
         if occurrence.key != self.closure.graph().root()
             && let Some((bundled_store_key, evaluated)) = builds
                 .bundled_review_context(&inputs)
@@ -349,23 +350,21 @@ impl<'pass> PackageReviewRound<'pass> {
             }
             let execution_profile = self.execution_profile;
             if let Some((compiler_identity, toolchain_root)) = self.compiler_context() {
-                bundled_review_store_key = super::bundled_review_store::compute_review_store_key(
+                review_key = super::bundled::review_key(
                     compiler_identity,
                     toolchain_root,
                     bundled_store_key,
-                    occurrence.key,
-                    occurrence.resolution,
-                    occurrence.purpose,
-                    occurrence.checked_target,
+                    &occurrence,
                     execution_profile,
                     &build_snapshot,
                     &inputs,
                     &evaluated,
                 );
             }
-            if let Some(store_key) = bundled_review_store_key
-                && let Some(cached) = super::bundled_review_store::load_verified_occurrence(
-                    store_key,
+            if let Some(key) = review_key
+                && let Some(cached) = super::bundled::load_verified_occurrence(
+                    &session.bundled,
+                    key,
                     &occurrence,
                     &inputs,
                     &evaluated,
@@ -374,7 +373,7 @@ impl<'pass> PackageReviewRound<'pass> {
             {
                 crate::review::timings::note(|| {
                     format!(
-                        "bundled_review_store hit package={} purpose={:?}",
+                        "bundled review hit package={} purpose={:?}",
                         occurrence.key.name().as_str(),
                         occurrence.purpose
                     )
@@ -440,13 +439,14 @@ impl<'pass> PackageReviewRound<'pass> {
             build_snapshot,
             product,
             reusable_source,
-            bundled_review_store_key,
+            review_key.map(|key| (&mut session.bundled, key)),
         )
     }
 
     fn assemble_occurrence_inputs(
         &mut self,
         occurrence: &PackageReviewOccurrence<'_>,
+        nested: &mut package_compilation::NestedCaptureMemo,
     ) -> Result<(PackageCompilationInputs, BuildSnapshotRequest), CompileResolvedPackageReviewsError>
     {
         let PackageReviewOccurrence {
@@ -461,7 +461,7 @@ impl<'pass> PackageReviewRound<'pass> {
             CompileResolvedPackageReviewsError::compilation_inputs(key, errors)
         };
         let inputs = scope
-            .compilation_inputs_reusing(&mut self.source_bindings.root_bindings[position])
+            .compilation_inputs_reusing(&mut self.source_bindings.root_bindings[position], nested)
             .and_then(|inputs| inputs.with_compilation_purpose(purpose))
             .map_err(refused)?;
         let semantic_bindings =

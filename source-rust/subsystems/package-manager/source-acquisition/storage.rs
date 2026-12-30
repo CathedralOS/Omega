@@ -258,6 +258,47 @@ pub(super) fn absolute_path_from_environment(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+
+    #[test]
+    fn user_storage_base_honors_override_and_rejects_relative_paths() {
+        let temp = TemporaryDirectory::create("user-storage-base", false).unwrap();
+        let fallback_dir = temp.path().canonicalize().unwrap().join("default-storage");
+        let external_dir = temp.path().canonicalize().unwrap().join("external-volume");
+        assert_eq!(
+            resolve_user_storage_base(Some(external_dir.as_os_str().to_os_string()), || Ok(
+                fallback_dir.clone()
+            ),)
+            .unwrap(),
+            external_dir
+        );
+        assert_eq!(
+            resolve_user_storage_base(None, || Ok(fallback_dir.clone())).unwrap(),
+            fallback_dir
+        );
+        assert_eq!(
+            resolve_user_storage_base(
+                Some(std::ffi::OsString::new()),
+                || Ok(fallback_dir.clone()),
+            )
+            .unwrap(),
+            fallback_dir
+        );
+        assert!(
+            resolve_user_storage_base(
+                Some(std::ffi::OsString::from("relative/omega-storage")),
+                || Ok(fallback_dir.clone()),
+            )
+            .is_err()
+        );
+        assert!(
+            absolute_path_from_environment(
+                "OMEGA_ARTIFACT_STORE_BASE",
+                std::ffi::OsString::from("relative/storage"),
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn retain_child_rejects_non_direct_child_names_and_accepts_normal_names() {

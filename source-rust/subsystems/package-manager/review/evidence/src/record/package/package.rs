@@ -19,7 +19,8 @@ pub use boundary_policy::{
 };
 pub use callable_policy::{
     PackagePolicyCallable, PackagePolicyCallableConformance, PackagePolicyCallableRole,
-    PackagePolicyCallables, PackagePolicyReachMember, PackagePolicyServiceReachDependency,
+    PackagePolicyCallables, PackagePolicyReachMember, PackagePolicyServiceReach,
+    PackagePolicyServiceReachDependency,
 };
 pub use provider_policy::{
     PackagePolicyBoundaryGrant, PackagePolicyBoundaryGrantKind, PackagePolicyProviderBinding,
@@ -28,11 +29,9 @@ pub use provider_policy::{
     PackagePolicyServiceMethod, PackagePolicyServiceSignature,
 };
 pub(crate) use provider_policy::{
-    PackagePolicyProviderFamily, PackagePolicyServiceProgressRoute, validate_native_service_method,
-};
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use provider_policy::{
-    PackagePolicyProviderFamilyCoordinate, PackagePolicyServiceProgressPremise,
+    PackagePolicyProviderFamily, PackagePolicyProviderFamilyCoordinate,
+    PackagePolicyServiceProgressPremise, PackagePolicyServiceProgressRoute,
+    validate_native_service_method,
 };
 pub use providers::{
     PackageReviewBoundaryApplication, PackageReviewCompilerIntrinsicExecution,
@@ -53,7 +52,7 @@ mod terminal_permissions;
 pub enum PackageReviewCheckedServiceReach {
     NoCheckedBody,
     CheckedBody {
-        realized: Vec<PackageReviewServiceIdentity>, // Sorted superset of `concrete`; fallback when `declared_service_reach` is `None`.
+        realized: Vec<PackageReviewServiceIdentity>, // Observed reach, including all concrete services.
         concrete: Vec<PackageReviewServiceIdentity>, // Sorted subset of `realized`.
     },
 }

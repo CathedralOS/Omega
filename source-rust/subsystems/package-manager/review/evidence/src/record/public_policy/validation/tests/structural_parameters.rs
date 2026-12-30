@@ -965,7 +965,9 @@ fn checked_callable(
         operator_realizations: vec![],
         requirement_realizations: vec![],
         contracts: vec![],
-        declared_service_reach: Some(services.clone()),
+        declared_service_reach: crate::record::PackagePolicyServiceReach::Declared(
+            services.clone(),
+        ),
         service_reach_dependency: PackagePolicyServiceReachDependency {
             concrete: services.clone(),
             parameters: vec![],
@@ -1309,7 +1311,7 @@ fn boundary_callable_retains_and_validates_native_callback_parameters() {
         operator_realizations: vec![],
         requirement_realizations: vec![],
         contracts: vec![],
-        declared_service_reach: Some(vec![]),
+        declared_service_reach: crate::record::PackagePolicyServiceReach::Declared(vec![]),
         service_reach_dependency: PackagePolicyServiceReachDependency::default(),
         checked_service_reach: PackageReviewCheckedServiceReach::NoCheckedBody,
         unresolved_installation_reaches: vec![],
