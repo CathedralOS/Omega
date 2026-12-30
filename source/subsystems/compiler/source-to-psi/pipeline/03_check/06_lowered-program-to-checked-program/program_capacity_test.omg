@@ -551,6 +551,7 @@ public machine test_field_obligations_after_the_first_2048_instructions()
         }
     );
     program.field_bound_count = 1;
+    |lowered_program|::rebuild_field_bound_index(@mutable program);
     let block: u32 = |lowered_program|::append_block(@mutable program);
     let last: u32 = append_records(@mutable program, record, block, 1025);
     check(|lowered_program|::is_ok(@program) && program.arg_count == 1025 && program.inst_count == 2050 && last == 2050);

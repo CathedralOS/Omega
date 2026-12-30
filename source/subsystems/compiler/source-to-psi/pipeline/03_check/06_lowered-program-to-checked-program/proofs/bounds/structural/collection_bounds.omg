@@ -1,3 +1,4 @@
+use engine/contract_indices.omg;
 use {lowered_program_names}/call_facts.omg;
 use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 // A window is a view into the original elements. Its start and exclusive
@@ -1117,84 +1118,6 @@ machine record_ordered_field_stop_bounded(
         outcome
     }
 
-    machine walk_ordered_chain_linear(
-        program: @|lowered_program|::LoweredProgram,
-        owner: u32,
-        cur_off: u64,
-        mid_off: u64,
-        leaf_off: u64,
-        index: u64,
-        limit: u64,
-        pending: @mutable [u64; 16],
-        pending_len: u64,
-        hops: u64,
-        budget: u64
-    ) -> bool8
-        requires index <= limit && limit <= program.field_bounds.length && pending_len <= 16u64
-        terminates by budget
-    {
-        let outcome: bool8 = match budget == 0u64 {
-            true -> false,
-            false -> {
-                match index >= limit {
-                    true ->
-                        match pending_len > 0u64 && hops > 0u64 {
-                            true -> {
-                                let next_length: u64 = pending_len - 1u64;
-                                let next_offset: u64 = pending[next_length];
-                                walk_ordered_chain_linear(
-                                    program,
-                                    owner,
-                                    next_offset,
-                                    mid_off,
-                                    leaf_off,
-                                    0u64,
-                                    limit,
-                                    pending,
-                                    next_length,
-                                    hops - 1u64,
-                                    budget - 1u64
-                                )
-                            },
-                            false -> false
-                        },
-                    false -> {
-                        let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, index);
-                        let matched: bool8 = ordered_bound_matches(bound, owner, cur_off);
-                        let root_offset: u64 = (bound.ordered_field & 65535u64) -| 1u64;
-                        let child_raw: u64 = (bound.ordered_field >> 16u64) & 65535u64;
-                        let done: bool8 = matched && child_raw != 0u64 && root_offset == mid_off && (child_raw -| 1u64) == leaf_off;
-                        let next_length: u64 = match matched && child_raw == 0u64 && pending_len < 16u64 {
-                            true -> {
-                                pending[pending_len] = root_offset;
-                                pending_len + 1u64
-                            },
-                            false -> pending_len
-                        };
-                        match done {
-                            true -> true,
-                            false ->
-                                walk_ordered_chain_linear(
-                                    program,
-                                    owner,
-                                    cur_off,
-                                    mid_off,
-                                    leaf_off,
-                                    index + 1u64,
-                                    limit,
-                                    pending,
-                                    next_length,
-                                    hops,
-                                    budget - 1u64
-                                )
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
     machine match_identity(
         program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -1271,7 +1194,7 @@ machine record_ordered_field_stop_bounded(
                                                             true -> false,
                                                             false -> {
                                                                 mutable pending: [u64; 16];
-                                                                match |lowered_program|::field_bound_index_ready(program) {
+                                                                match |contract_indices|::field_bound_index_ready(program) {
                                                                     true ->
                                                                         walk_ordered_chain_indexed(
                                                                             program,
@@ -1285,20 +1208,7 @@ machine record_ordered_field_stop_bounded(
                                                                             4u64,
                                                                             256u64
                                                                         ),
-                                                                    false ->
-                                                                        walk_ordered_chain_linear(
-                                                                            program,
-                                                                            owner,
-                                                                            stop_inst.arg_b as u64,
-                                                                            mid_offset,
-                                                                            leaf_offset,
-                                                                            0u64,
-                                                                            fb_limit,
-                                                                            @mutable pending,
-                                                                            0u64,
-                                                                            4u64,
-                                                                            512u64
-                                                                        )
+                                                                    false -> false
                                                                 }
                                                             }
                                                         }
@@ -4610,14 +4520,14 @@ machine guard_bounds_stop_length(
     let first: u64 = |lowered_program|::first_guard_for_machine(program, machine_idx);
     let budget: u64 = program.guards.length;
     let owner: u64 = (machine_idx as u64) -| 1u64;
-    let pfb_indexed: bool8 = |lowered_program|::param_field_bound_index_ready(program);
+    let pfb_indexed: bool8 = |contract_indices|::param_field_bound_index_ready(program);
     let pfb_first: u64 = match pfb_indexed {
         true -> |lowered_program|::first_param_field_bound_for_owner(program, owner),
-        false -> program.param_field_bound_count
+        false -> 0u64
     };
     let pfb_budget: u64 = program.param_field_bound_count;
     let via_parameter_field_constant_extent: bool8 = !direct_or_transitive && machine_idx != 0u32 && s_subj.local != 0u32 && extent.known && extent.minimum >= 0i128
-        && scan_pfb_extent(program, machine_idx, owner, s_subj, extent.minimum, pfb_indexed, pfb_first, pfb_budget);
+        && scan_pfb_extent(program, machine_idx, owner, s_subj, extent.minimum, pfb_first, pfb_budget);
     direct_or_transitive || via_parameter_field_constant_extent || (machine_idx != 0u32 && s_subj.local != 0u32 && collection_local != 0u32 && scan(
         program,
         machine_idx,
@@ -4633,7 +4543,6 @@ machine guard_bounds_stop_length(
         owner: u64,
         s_subj: |lowered_program|::GuardSubject,
         extent_min: i128,
-        indexed: bool8,
         slot: u64,
         remaining: u64
     ) -> bool8
@@ -4654,13 +4563,10 @@ machine guard_bounds_stop_length(
                         is_length: pfb.is_length
                     }
                 );
-                let next_slot: u64 = match indexed {
-                    true -> |lowered_program|::next_param_field_bound_for_owner(program, slot),
-                    false -> slot - 1u64
-                };
+                let next_slot: u64 = |lowered_program|::next_param_field_bound_for_owner(program, slot);
                 match held {
                     true -> true,
-                    false -> scan_pfb_extent(program, machine_idx, owner, s_subj, extent_min, indexed, next_slot, remaining - 1u64)
+                    false -> scan_pfb_extent(program, machine_idx, owner, s_subj, extent_min, next_slot, remaining - 1u64)
                 }
             }
         };

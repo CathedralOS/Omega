@@ -1,3 +1,4 @@
+use engine/contract_indices.omg;
 use engine/compound_proof.omg;
 use bounds/field_bounds.omg;
 use bounds/embed_equations.omg;
@@ -315,7 +316,7 @@ machine record_alternative(
     right_max: u64,
     remaining: u64
 ) -> bool8 {
-    let outcome: bool8 = match remaining == program.field_bound_count && |lowered_program|::field_bound_index_ready(program) {
+    let outcome: bool8 = match remaining == program.field_bound_count && |contract_indices|::field_bound_index_ready(program) {
         true ->
             scan_indexed(
                 program,
@@ -328,7 +329,7 @@ machine record_alternative(
                 |lowered_program|::first_field_bound_for_owner(program, owner),
                 program.field_bound_count
             ),
-        false -> scan_linear(program, owner, carrier, left, right, left_max, right_max, remaining)
+        false -> false
     };
     outcome
 
@@ -396,31 +397,6 @@ machine record_alternative(
                             |lowered_program|::next_field_bound_for_owner(program, slot_one_based),
                             budget - 1u64
                         )
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_linear(
-        program: @|lowered_program|::LoweredProgram,
-        owner: u32,
-        carrier: u32,
-        left: u32,
-        right: u32,
-        left_max: u64,
-        right_max: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match remaining > 0 && remaining <= program.field_bounds.length {
-            false -> false,
-            true -> {
-                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1);
-                match matches_bound(program, bound, owner, carrier, left, right, left_max, right_max) {
-                    true -> true,
-                    false -> scan_linear(program, owner, carrier, left, right, left_max, right_max, remaining - 1)
                 }
             }
         };
@@ -2877,7 +2853,7 @@ public machine payload_equal(
             false,
         _ -> {
             let owner: u32 = |types|::variant_owner_at(facts, variant - 1);
-            match |lowered_program|::field_bound_index_ready(program) {
+            match |contract_indices|::field_bound_index_ready(program) {
                 true ->
                     find_indexed(
                         program,
@@ -2888,7 +2864,7 @@ public machine payload_equal(
                         |lowered_program|::first_field_bound_for_owner(program, owner),
                         program.field_bound_count
                     ),
-                false -> find(program, owner, variant, left.arg_b, right.arg_b, program.field_bound_count)
+                false -> false
             }
         }
     };
@@ -2922,30 +2898,6 @@ public machine payload_equal(
                             |lowered_program|::next_field_bound_for_owner(program, slot_one_based),
                             budget - 1u64
                         )
-                }
-            }
-        };
-        outcome
-    }
-
-    machine find(
-        program: @|lowered_program|::LoweredProgram,
-        owner: u32,
-        variant: u64,
-        first: u32,
-        second: u32,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match remaining > 0 && remaining <= program.field_bounds.length {
-            false -> false,
-            true -> {
-                let bound: |lowered_program|::FieldBound = |lowered_program|::field_bounds_at(program, remaining - 1);
-                match bound.owner == owner && (bound.sufficient_case as u64) == variant && bound.depth == 1 && ((bound.offsets[0] == first && bound.equal_field == (second as u64) + 1)
-                        || (bound.offsets[0] == second && bound.equal_field == (first as u64) + 1)) {
-                    true -> true,
-                    false -> find(program, owner, variant, first, second, remaining - 1)
                 }
             }
         };

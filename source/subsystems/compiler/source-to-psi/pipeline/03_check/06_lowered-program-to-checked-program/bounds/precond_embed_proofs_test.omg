@@ -1899,6 +1899,7 @@ machine build_boundary_retire_plain_program(
                 true -> {
                     _ = |lpir|::set_field_bounds_at(program, nw_slot, |lpir|::FieldBound { owner: 1u32, alternative: (guard_slot + 1u64) as u32,.. });
                     program.field_bound_count = nw_slot + 1u64;
+                    |lpir|::rebuild_field_bound_index(program);
                 },
                 false -> {}
             };
@@ -2614,6 +2615,7 @@ machine build_split_joined_return_program(
         true -> {
             _ = |lpir|::set_field_bounds_at(program, fb_slot, |lpir|::FieldBound { owner: 1u32, alternative: (inv_guard_slot + 1u64) as u32,.. });
             program.field_bound_count = fb_slot + 1u64;
+            |lpir|::rebuild_field_bound_index(program);
         },
         false -> {}
     };
@@ -3034,6 +3036,7 @@ machine build_merge_extents_program(
         true -> {
             _ = |lpir|::set_field_bounds_at(program, fb_slot, |lpir|::FieldBound { owner: 1u32, alternative: (inv_guard_slot + 1u64) as u32,.. });
             program.field_bound_count = fb_slot + 1u64;
+            |lpir|::rebuild_field_bound_index(program);
         },
         false -> {}
     };
