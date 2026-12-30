@@ -1,8 +1,15 @@
 // Port of Stage 06 `effects/fx_control.rs`: forward CFG verifier enforcing
 // canonical x87/MXCSR floating-point control restoration after `fxrstor64`.
-// Replaces per-block `BTreeSet<CanonicalImageKey>` with a single `u64`
-// canonical-image bitmask per block (O(1) bitwise intersection on CFG joins
-// and O(1) bit clear on storage writes).
+// Preserves the zero-allocation inline `u64` fast path for `<= 64` canonical
+// images and adds full `resolve_storage_location` / `resolve_root_place` /
+// `is_exclusive_root` / `invalidated_roots` + unbounded `DynamicBuffer`
+// `>64` canonical-image spill (`validate_fx_control_dynamic`) attached to
+// `WaveCheckTables`.
+
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const FX_UNVISITED: u8 = 0u8;
 public const FX_CANONICAL: u8 = 1u8;
@@ -1119,7 +1126,9 @@ public machine classify_fx_terminator(
 // Fails closed on slices shorter than 28 bytes.
 public machine is_canonical_fxsave_control_bytes(
     bytes: @[u8]
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     let outcome: bool8 = match bytes.length < 28u64 {
         true -> false,
         false -> {
@@ -1127,6 +1136,1242 @@ public machine is_canonical_fxsave_control_bytes(
             let mxcsr: u32 = (bytes[24u64] as u32) | ((bytes[25u64] as u32) << 8u32) | ((bytes[26u64] as u32) << 16u32) | ((bytes[27u64] as u32) << 24u32);
             fcw == FX_CANONICAL_X87_FCW && (mxcsr & FX_MXCSR_CONTROL_MASK) == FX_CANONICAL_MXCSR
         }
+    };
+    outcome
+}
+
+// =========================================================================
+// Full Rust `fx_control.rs` storage resolution, root invalidation, and
+// unbounded `>64` canonical-image spill attached to `WaveCheckTables`.
+// =========================================================================
+
+public const FX_PROD_OTHER: u8 = 0u8;
+public const FX_PROD_MOVE_STRUCTURAL: u8 = 1u8;
+public const FX_PROD_ESTABLISH_REF_NO_STORAGE: u8 = 2u8;
+public const FX_PROD_ESTABLISH_LOCAL: u8 = 3u8;
+public const FX_PROD_ESTABLISH_ZEROED: u8 = 4u8;
+public const FX_PROD_ESTABLISH_RECORD: u8 = 5u8;
+public const FX_PROD_ESTABLISH_ARRAY: u8 = 6u8;
+
+public const FX_PLACE_OPERATION_RESULT: u8 = 0u8;
+public const FX_PLACE_PARAMETER: u8 = 1u8;
+public const FX_PLACE_OTHER: u8 = 2u8;
+
+public const FX_ACCESS_SHARED: u8 = 0u8;
+public const FX_ACCESS_MUTABLE_BORROW: u8 = 1u8;
+public const FX_ACCESS_OWNED: u8 = 2u8;
+
+// One storage use recorded on a lowered operation (`StructuralStorageUse`).
+public data FxStorageUseRow [copy] {
+    operation_id: u32;
+    root_place_id: u32;
+    is_pure_read: bool8;
+}
+
+// Producing operation metadata for a structural place.
+public data FxPlaceInfoRow [copy] {
+    place_id: u32;
+    place_kind: u8;
+    producer_op_id: u32;
+    producer_kind: u8;
+    source_place_id: u32;
+    source_path_start: u32;
+    source_path_len: u32;
+    param_access: u8;
+}
+
+// Operation result metadata for immutability & root invalidation.
+public data FxOpMetaRow [copy] {
+    operation_id: u32;
+    has_structural_result: bool8;
+    result_place_id: u32;
+    use_start: u32;
+    use_len: u32;
+}
+
+public data ResolvedLocationOutcome [copy] {
+    resolved: bool8;
+    root_place_id: u32;
+    path_len: u64;
+}
+
+machine find_place_info_loop(
+    places: @[FxPlaceInfoRow],
+    place_id: u32,
+    index: u64
+) -> u64
+    requires index <= places.length
+    terminates by places.length - index
+    reaches none
+{
+    let outcome: u64 = match index < places.length {
+        false -> places.length,
+        true ->
+            match places[index].place_id == place_id {
+                true -> index,
+                false -> find_place_info_loop(places, place_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_place_info(
+    places: @[FxPlaceInfoRow],
+    place_id: u32
+) -> u64
+    reaches none
+{
+    let dense: u64 = match place_id > 0u32 && ((place_id - 1u32) as u64) < places.length {
+        true ->
+            match places[(place_id - 1u32) as u64].place_id == place_id {
+                true -> (place_id - 1u32) as u64,
+                false -> places.length
+            },
+        false -> places.length
+    };
+    let outcome: u64 = match dense < places.length {
+        true -> dense,
+        false -> find_place_info_loop(places, place_id, 0u64)
+    };
+    outcome
+}
+
+machine uses_mutate_place_loop(
+    uses: @[FxStorageUseRow],
+    start: u64,
+    len: u64,
+    offset: u64,
+    place_id: u32
+) -> bool8
+    requires start <= uses.length && len <= uses.length - start && offset <= len
+    terminates by len - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < len {
+        false -> false,
+        true -> {
+            let u: FxStorageUseRow = uses[start + offset];
+            match !u.is_pure_read && u.root_place_id == place_id {
+                true -> true,
+                false -> uses_mutate_place_loop(uses, start, len, offset + 1u64, place_id)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_place_immutable_ops_loop(
+    ops: @[FxOpMetaRow],
+    uses: @[FxStorageUseRow],
+    place_id: u32,
+    producer_op_id: u32,
+    index: u64
+) -> bool8
+    requires index <= ops.length
+    terminates by ops.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < ops.length {
+        false -> true,
+        true -> {
+            let op: FxOpMetaRow = ops[index];
+            match op.operation_id == producer_op_id {
+                true -> check_place_immutable_ops_loop(ops, uses, place_id, producer_op_id, index + 1u64),
+                false -> {
+                    let writes_res: bool8 = op.has_structural_result && op.result_place_id == place_id;
+                    let u_start: u64 = op.use_start as u64;
+                    let u_len: u64 = op.use_len as u64;
+                    let writes_use: bool8 = match u_start <= uses.length && u_len <= uses.length - u_start {
+                        false -> true,
+                        true -> uses_mutate_place_loop(uses, u_start, u_len, 0u64, place_id)
+                    };
+                    match writes_res || writes_use {
+                        true -> false,
+                        false -> check_place_immutable_ops_loop(ops, uses, place_id, producer_op_id, index + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `fx_control.rs::descriptor_place_is_immutable`.
+public machine descriptor_place_is_immutable(
+    ops: @[FxOpMetaRow],
+    uses: @[FxStorageUseRow],
+    place_id: u32,
+    producer_op_id: u32
+) -> bool8
+    reaches none
+{
+    check_place_immutable_ops_loop(ops, uses, place_id, producer_op_id, 0u64)
+}
+
+// Mirrors `fx_control.rs::resolve_root_place` (up to 16 immutable Move/EstablishReference hops).
+machine resolve_root_place_loop(
+    places: @[FxPlaceInfoRow],
+    ops: @[FxOpMetaRow],
+    uses: @[FxStorageUseRow],
+    current_place: u32,
+    remaining_hops: u64
+) -> u32
+    terminates by remaining_hops
+    reaches none
+{
+    let outcome: u32 = match remaining_hops == 0u64 {
+        true -> current_place,
+        false -> {
+            let slot: u64 = find_place_info(places, current_place);
+            match slot >= places.length {
+                true -> current_place,
+                false -> {
+                    let info: FxPlaceInfoRow = places[slot];
+                    let can_step: bool8 = info.place_kind == FX_PLACE_OPERATION_RESULT && (info.producer_kind == FX_PROD_MOVE_STRUCTURAL || info.producer_kind == FX_PROD_ESTABLISH_REF_NO_STORAGE)
+                        && descriptor_place_is_immutable(ops, uses, current_place, info.producer_op_id);
+                    match !can_step {
+                        true -> current_place,
+                        false -> resolve_root_place_loop(places, ops, uses, info.source_place_id, remaining_hops - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine resolve_root_place(
+    places: @[FxPlaceInfoRow],
+    ops: @[FxOpMetaRow],
+    uses: @[FxStorageUseRow],
+    place_id: u32
+) -> u32
+    reaches none
+{
+    resolve_root_place_loop(places, ops, uses, place_id, 16u64)
+}
+
+// Mirrors `fx_control.rs::is_exclusive_root`.
+public machine is_exclusive_root(
+    places: @[FxPlaceInfoRow],
+    place_id: u32
+) -> bool8
+    reaches none
+{
+    let slot: u64 = find_place_info(places, place_id);
+    let outcome: bool8 = match slot >= places.length {
+        true -> false,
+        false -> {
+            let info: FxPlaceInfoRow = places[slot];
+            match {
+                info.place_kind == FX_PLACE_OPERATION_RESULT ->
+                    info.producer_kind == FX_PROD_ESTABLISH_LOCAL || info.producer_kind == FX_PROD_ESTABLISH_ZEROED || info.producer_kind == FX_PROD_ESTABLISH_RECORD
+                        || info.producer_kind == FX_PROD_ESTABLISH_ARRAY,
+                info.place_kind == FX_PLACE_PARAMETER -> info.param_access == FX_ACCESS_OWNED || info.param_access == FX_ACCESS_MUTABLE_BORROW,
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `fx_control.rs::resolve_storage_location`: follows up to 16 immutable
+// `MoveStructuralValue` / `EstablishReference(storage: None)` chains (stripping a
+// leading `SEG_REFERENT` across `EstablishReference`), then verifies every
+// segment is static (`SEG_FIELD`, `SEG_CASE`, `SEG_FIXED_INDEX`, `SEG_REFERENT`).
+machine all_segments_static_loop(
+    path: @[|lp_bind|::PlaceSegment],
+    index: u64
+) -> bool8
+    requires index <= path.length
+    terminates by path.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < path.length {
+        false -> true,
+        true -> {
+            let k: u8 = path[index].kind;
+            let static_ok: bool8 = k == |lp_bind|::SEG_FIELD || k == |lp_bind|::SEG_CASE || k == |lp_bind|::SEG_FIXED_INDEX || k == |lp_bind|::SEG_REFERENT;
+            match static_ok {
+                false -> false,
+                true -> all_segments_static_loop(path, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_segments_range_loop(
+    src: @[|lp_bind|::PlaceSegment],
+    start: u64,
+    len: u64,
+    offset: u64,
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<|lp_bind|::PlaceSegment>
+) -> bool8
+    requires start <= src.length && len <= src.length - start && offset <= len
+    terminates by len - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset < len {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<|lp_bind|::PlaceSegment>(dst, src[start + offset]) {
+                false -> false,
+                true -> copy_segments_range_loop(src, start, len, offset + 1u64, dst)
+            }
+    };
+    outcome
+}
+
+machine resolve_storage_location_loop(
+    places: @[FxPlaceInfoRow],
+    path_pool: @[|lp_bind|::PlaceSegment],
+    ops: @[FxOpMetaRow],
+    uses: @[FxStorageUseRow],
+    current_place: u32,
+    remaining_hops: u64,
+    out_path: @mutable |dynamic_buffer|::DynamicBuffer<|lp_bind|::PlaceSegment>,
+    scratch_path: @mutable |dynamic_buffer|::DynamicBuffer<|lp_bind|::PlaceSegment>
+) -> ResolvedLocationOutcome
+    terminates by remaining_hops
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ResolvedLocationOutcome = match remaining_hops == 0u64 {
+        true -> {
+            let cur_s: @[|lp_bind|::PlaceSegment] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceSegment>(@$out_path);
+            ResolvedLocationOutcome {
+                resolved: all_segments_static_loop(cur_s, 0u64),
+                root_place_id: current_place,
+                path_len: cur_s.length
+            }
+        },
+        false -> {
+            let slot: u64 = find_place_info(places, current_place);
+            let can_step: bool8 = slot < places.length && places[slot].place_kind == FX_PLACE_OPERATION_RESULT && (places[slot].producer_kind == FX_PROD_MOVE_STRUCTURAL
+                || places[slot].producer_kind == FX_PROD_ESTABLISH_REF_NO_STORAGE) && descriptor_place_is_immutable(
+                ops,
+                uses,
+                current_place,
+                places[slot].producer_op_id
+            );
+            match !can_step {
+                true -> {
+                    let cur_s: @[|lp_bind|::PlaceSegment] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceSegment>(@$out_path);
+                    ResolvedLocationOutcome {
+                        resolved: all_segments_static_loop(cur_s, 0u64),
+                        root_place_id: current_place,
+                        path_len: cur_s.length
+                    }
+                },
+                false -> {
+                    let info: FxPlaceInfoRow = places[slot];
+                    let sp_start: u64 = info.source_path_start as u64;
+                    let sp_len: u64 = info.source_path_len as u64;
+                    match sp_start > path_pool.length || sp_len > path_pool.length - sp_start {
+                        true -> ResolvedLocationOutcome { resolved: false, root_place_id: 0u32, path_len: 0u64 },
+                        false -> {
+                            |dynamic_buffer|::clear::<|lp_bind|::PlaceSegment>(scratch_path);
+                            let cur_slice: @[|lp_bind|::PlaceSegment] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceSegment>(@$out_path);
+                            let strip_referent: bool8 = info.producer_kind == FX_PROD_ESTABLISH_REF_NO_STORAGE && cur_slice.length > 0u64 && cur_slice[0u64].kind == |lp_bind|::SEG_REFERENT;
+                            let tail_start: u64 = match strip_referent {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            let tail_len: u64 = cur_slice.length - tail_start;
+                            let built_ok: bool8 = copy_segments_range_loop(path_pool, sp_start, sp_len, 0u64, scratch_path) && copy_segments_range_loop(
+                                cur_slice,
+                                tail_start,
+                                tail_len,
+                                0u64,
+                                scratch_path
+                            );
+                            match !built_ok {
+                                true -> ResolvedLocationOutcome { resolved: false, root_place_id: 0u32, path_len: 0u64 },
+                                false -> {
+                                    |dynamic_buffer|::clear::<|lp_bind|::PlaceSegment>(out_path);
+                                    let next_s: @[|lp_bind|::PlaceSegment] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceSegment>(@$scratch_path);
+                                    match !copy_segments_range_loop(next_s, 0u64, next_s.length, 0u64, out_path) {
+                                        true -> ResolvedLocationOutcome { resolved: false, root_place_id: 0u32, path_len: 0u64 },
+                                        false ->
+                                            resolve_storage_location_loop(
+                                                places,
+                                                path_pool,
+                                                ops,
+                                                uses,
+                                                info.source_place_id,
+                                                remaining_hops - 1u64,
+                                                out_path,
+                                                scratch_path
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine resolve_storage_location(
+    places: @[FxPlaceInfoRow],
+    path_pool: @[|lp_bind|::PlaceSegment],
+    ops: @[FxOpMetaRow],
+    uses: @[FxStorageUseRow],
+    place_id: u32,
+    initial_path: @[|lp_bind|::PlaceSegment],
+    out_path: @mutable |dynamic_buffer|::DynamicBuffer<|lp_bind|::PlaceSegment>,
+    scratch_path: @mutable |dynamic_buffer|::DynamicBuffer<|lp_bind|::PlaceSegment>
+) -> ResolvedLocationOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|lp_bind|::PlaceSegment>(out_path);
+    let copied: bool8 = copy_segments_range_loop(initial_path, 0u64, initial_path.length, 0u64, out_path);
+    let outcome: ResolvedLocationOutcome = match !copied {
+        true -> ResolvedLocationOutcome { resolved: false, root_place_id: 0u32, path_len: 0u64 },
+        false -> resolve_storage_location_loop(places, path_pool, ops, uses, place_id, 16u64, out_path, scratch_path)
+    };
+    outcome
+}
+
+// Mirrors `fx_control.rs::invalidated_roots`.
+machine collect_invalidated_uses_loop(
+    places: @[FxPlaceInfoRow],
+    ops: @[FxOpMetaRow],
+    uses: @[FxStorageUseRow],
+    start: u64,
+    len: u64,
+    offset: u64,
+    out_roots: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    requires start <= uses.length && len <= uses.length - start && offset <= len
+    terminates by len - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset < len {
+        false -> true,
+        true -> {
+            let u: FxStorageUseRow = uses[start + offset];
+            match u.is_pure_read {
+                true -> collect_invalidated_uses_loop(places, ops, uses, start, len, offset + 1u64, out_roots),
+                false -> {
+                    let resolved_root: u32 = resolve_root_place(places, ops, uses, u.root_place_id);
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(out_roots, u.root_place_id) && |dynamic_buffer|::push_in_place::<u32>(
+                        out_roots,
+                        resolved_root
+                    );
+                    match !pushed {
+                        true -> false,
+                        false -> collect_invalidated_uses_loop(places, ops, uses, start, len, offset + 1u64, out_roots)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine invalidated_roots(
+    places: @[FxPlaceInfoRow],
+    ops: @[FxOpMetaRow],
+    uses: @[FxStorageUseRow],
+    op_index: u64,
+    out_roots: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(out_roots);
+    let outcome: bool8 = match op_index >= ops.length {
+        true -> false,
+        false -> {
+            let op: FxOpMetaRow = ops[op_index];
+            let res_ok: bool8 = match !op.has_structural_result {
+                true -> true,
+                false -> {
+                    let r_root: u32 = resolve_root_place(places, ops, uses, op.result_place_id);
+                    |dynamic_buffer|::push_in_place::<u32>(out_roots, op.result_place_id) && |dynamic_buffer|::push_in_place::<u32>(out_roots, r_root)
+                }
+            };
+            let u_start: u64 = op.use_start as u64;
+            let u_len: u64 = op.use_len as u64;
+            match !res_ok || u_start > uses.length || u_len > uses.length - u_start {
+                true -> false,
+                false -> collect_invalidated_uses_loop(places, ops, uses, u_start, u_len, 0u64, out_roots)
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// Unbounded `>64` canonical-image spill CFG validator (`validate_fx_control_dynamic`):
+// Tracks image slots `0..63` in an O(1) inline `u64` mask AND spills every
+// slot `>= 64` into flat `DynamicBuffer<u64>` spill words (`spill_words_per_block`),
+// supporting arbitrary canonical-image counts (e.g. 75, 100, 512+) and arbitrary
+// block counts with exact root invalidation and CFG join intersection.
+// =========================================================================
+
+public data FxDynOp [copy] {
+    kind: u8;
+    op_id: u32;
+    image_slot: u32;
+    root_place_id: u32;
+    resolved_root_place_id: u32;
+    is_exclusive_static: bool8;
+    invalidated_root_start: u32;
+    invalidated_root_len: u32;
+}
+
+public data FxDynStatePool [linear] {
+    control: |dynamic_buffer|::DynamicBuffer<u8>;
+    arbitrary_op: |dynamic_buffer|::DynamicBuffer<u32>;
+    inline_images: |dynamic_buffer|::DynamicBuffer<u64>;
+    spill_images: |dynamic_buffer|::DynamicBuffer<u64>;
+    working_spill: |dynamic_buffer|::DynamicBuffer<u64>;
+    worklist: |dynamic_buffer|::DynamicBuffer<u32>;
+    in_worklist: |dynamic_buffer|::DynamicBuffer<u8>;
+    spill_words_per_block: u64;
+}
+
+public data FxDynStatePoolCreateOutcome {
+    case Ok(pool: FxDynStatePool);
+    case Failed;
+}
+
+public machine fx_dyn_state_pool_create(
+) -> FxDynStatePoolCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FxDynStatePoolCreateOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> FxDynStatePoolCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as control } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move control);
+                    FxDynStatePoolCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as arbitrary_op } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move arbitrary_op);
+                            |dynamic_buffer|::release::<u8>(move control);
+                            FxDynStatePoolCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as inline_images } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move inline_images);
+                                    |dynamic_buffer|::release::<u32>(move arbitrary_op);
+                                    |dynamic_buffer|::release::<u8>(move control);
+                                    FxDynStatePoolCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as spill_images } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move spill_images);
+                                            |dynamic_buffer|::release::<u64>(move inline_images);
+                                            |dynamic_buffer|::release::<u32>(move arbitrary_op);
+                                            |dynamic_buffer|::release::<u8>(move control);
+                                            FxDynStatePoolCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as working_spill } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move working_spill);
+                                                    |dynamic_buffer|::release::<u64>(move spill_images);
+                                                    |dynamic_buffer|::release::<u64>(move inline_images);
+                                                    |dynamic_buffer|::release::<u32>(move arbitrary_op);
+                                                    |dynamic_buffer|::release::<u8>(move control);
+                                                    FxDynStatePoolCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as worklist } ->
+                                                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move worklist);
+                                                            |dynamic_buffer|::release::<u64>(move working_spill);
+                                                            |dynamic_buffer|::release::<u64>(move spill_images);
+                                                            |dynamic_buffer|::release::<u64>(move inline_images);
+                                                            |dynamic_buffer|::release::<u32>(move arbitrary_op);
+                                                            |dynamic_buffer|::release::<u8>(move control);
+                                                            FxDynStatePoolCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as in_worklist } ->
+                                                            FxDynStatePoolCreateOutcome::Ok {
+                                                                pool: FxDynStatePool {
+                                                                    control: move control,
+                                                                    arbitrary_op: move arbitrary_op,
+                                                                    inline_images: move inline_images,
+                                                                    spill_images: move spill_images,
+                                                                    working_spill: move working_spill,
+                                                                    worklist: move worklist,
+                                                                    in_worklist: move in_worklist,
+                                                                    spill_words_per_block: 0u64
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine fx_dyn_state_pool_release(
+    pool: FxDynStatePool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        control,
+        arbitrary_op,
+        inline_images,
+        spill_images,
+        working_spill,
+        worklist,
+        in_worklist,
+        spill_words_per_block as _
+    } = move pool;
+    |dynamic_buffer|::release::<u8>(move in_worklist);
+    |dynamic_buffer|::release::<u32>(move worklist);
+    |dynamic_buffer|::release::<u64>(move working_spill);
+    |dynamic_buffer|::release::<u64>(move spill_images);
+    |dynamic_buffer|::release::<u64>(move inline_images);
+    |dynamic_buffer|::release::<u32>(move arbitrary_op);
+    |dynamic_buffer|::release::<u8>(move control);
+}
+
+machine dyn_has_fxrstor_loop(
+    ops: @[FxDynOp],
+    index: u64
+) -> bool8
+    requires index <= ops.length
+    terminates by ops.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < ops.length {
+        false -> false,
+        true ->
+            match ops[index].kind == FX_OP_FXRSTOR {
+                true -> true,
+                false -> dyn_has_fxrstor_loop(ops, index + 1u64)
+            }
+    };
+    outcome
+}
+
+// Clear every canonical image bit (both inline `< 64` and spill `>= 64`) owned by `root_place`.
+machine dyn_invalidate_root_loop(
+    image_slot_roots: @[u32],
+    root_place: u32,
+    slot_idx: u64,
+    inline_mask: u64,
+    working_spill: @mutable [u64]
+) -> u64
+    requires slot_idx <= image_slot_roots.length
+    terminates by image_slot_roots.length - slot_idx
+    reaches none
+{
+    let outcome: u64 = match slot_idx >= image_slot_roots.length {
+        true -> inline_mask,
+        false -> {
+            let matches_root: bool8 = root_place != 0u32 && image_slot_roots[slot_idx] == root_place;
+            let next_inline: u64 = match matches_root {
+                false -> inline_mask,
+                true ->
+                    match slot_idx < 64u64 {
+                        true -> inline_mask & (18446744073709551615u64 ^ (1u64 << slot_idx)),
+                        false -> {
+                            let extra: u64 = slot_idx - 64u64;
+                            let word_idx: u64 = extra >> 6u64;
+                            let bit_off: u64 = extra & 63u64;
+                            match word_idx < working_spill.length {
+                                true -> {
+                                    working_spill[word_idx] = working_spill[word_idx] & (18446744073709551615u64 ^ (1u64 << bit_off));
+                                },
+                                false -> {}
+                            };
+                            inline_mask
+                        }
+                    }
+            };
+            dyn_invalidate_root_loop(image_slot_roots, root_place, slot_idx + 1u64, next_inline, working_spill)
+        }
+    };
+    outcome
+}
+
+machine dyn_invalidate_root_span_loop(
+    image_slot_roots: @[u32],
+    inv_roots: @[u32],
+    start: u64,
+    len: u64,
+    offset: u64,
+    inline_mask: u64,
+    working_spill: @mutable [u64]
+) -> u64
+    requires start <= inv_roots.length && len <= inv_roots.length - start && offset <= len
+    terminates by len - offset
+    reaches none
+{
+    let outcome: u64 = match offset < len {
+        false -> inline_mask,
+        true -> {
+            let next_inline: u64 = dyn_invalidate_root_loop(image_slot_roots, inv_roots[start + offset], 0u64, inline_mask, working_spill);
+            dyn_invalidate_root_span_loop(image_slot_roots, inv_roots, start, len, offset + 1u64, next_inline, working_spill)
+        }
+    };
+    outcome
+}
+
+machine dyn_test_image_slot(
+    slot: u32,
+    inline_mask: u64,
+    working_spill: @[u64]
+) -> bool8
+    reaches none
+{
+    let s: u64 = slot as u64;
+    let outcome: bool8 = match s < 64u64 {
+        true -> (inline_mask & (1u64 << s)) != 0u64,
+        false -> {
+            let extra: u64 = s - 64u64;
+            let word_idx: u64 = extra >> 6u64;
+            let bit_off: u64 = extra & 63u64;
+            word_idx < working_spill.length && (working_spill[word_idx] & (1u64 << bit_off)) != 0u64
+        }
+    };
+    outcome
+}
+
+machine dyn_set_image_slot(
+    slot: u32,
+    inline_mask: u64,
+    working_spill: @mutable [u64]
+) -> u64
+    reaches none
+{
+    let s: u64 = slot as u64;
+    let outcome: u64 = match s < 64u64 {
+        true -> inline_mask | (1u64 << s),
+        false -> {
+            let extra: u64 = s - 64u64;
+            let word_idx: u64 = extra >> 6u64;
+            let bit_off: u64 = extra & 63u64;
+            match word_idx < working_spill.length {
+                true -> {
+                    working_spill[word_idx] = working_spill[word_idx] | (1u64 << bit_off);
+                },
+                false -> {}
+            };
+            inline_mask
+        }
+    };
+    outcome
+}
+
+machine dyn_walk_fx_ops_loop(
+    op_idx: u64,
+    op_end: u64,
+    ops: @[FxDynOp],
+    image_slot_roots: @[u32],
+    inv_roots_pool: @[u32],
+    st: FxState,
+    working_spill: @mutable [u64]
+) -> FxOpsResult
+    requires op_end <= ops.length && op_idx <= op_end
+    terminates by op_end - op_idx
+    reaches none
+{
+    let outcome: FxOpsResult = match op_idx == op_end {
+        true -> FxOpsResult { state: st, halted: false, error_code: FX_OK, site_id: 0u32 },
+        false -> {
+            let op: FxDynOp = ops[op_idx];
+            match {
+                op.kind == FX_OP_FXSAVE -> {
+                    let cleared1: u64 = dyn_invalidate_root_loop(image_slot_roots, op.root_place_id, 0u64, st.canonical_images, working_spill);
+                    let cleared2: u64 = dyn_invalidate_root_loop(image_slot_roots, op.resolved_root_place_id, 0u64, cleared1, working_spill);
+                    let next_imgs: u64 = match st.control == FX_CANONICAL && op.is_exclusive_static {
+                        true -> dyn_set_image_slot(op.image_slot, cleared2, working_spill),
+                        false -> cleared2
+                    };
+                    dyn_walk_fx_ops_loop(
+                        op_idx + 1u64,
+                        op_end,
+                        ops,
+                        image_slot_roots,
+                        inv_roots_pool,
+                        FxState {
+                            control: st.control,
+                            arbitrary_op: st.arbitrary_op,
+                            canonical_images: next_imgs
+                        },
+                        working_spill
+                    )
+                },
+                op.kind == FX_OP_FXRSTOR -> {
+                    let is_canon: bool8 = op.is_exclusive_static && dyn_test_image_slot(op.image_slot, st.canonical_images, @$working_spill);
+                    let next_st: FxState = match is_canon {
+                        true -> FxState {
+                                control: FX_CANONICAL,
+                                arbitrary_op: 0u32,
+                                canonical_images: st.canonical_images
+                            },
+                        false -> FxState {
+                                control: FX_ARBITRARY,
+                                arbitrary_op: op.op_id,
+                                canonical_images: st.canonical_images
+                            }
+                    };
+                    dyn_walk_fx_ops_loop(op_idx + 1u64, op_end, ops, image_slot_roots, inv_roots_pool, next_st, working_spill)
+                },
+                op.kind == FX_OP_WRITE_STORAGE -> {
+                    let r_start: u64 = op.invalidated_root_start as u64;
+                    let r_len: u64 = op.invalidated_root_len as u64;
+                    let cleared: u64 = match r_start <= inv_roots_pool.length && r_len <= inv_roots_pool.length - r_start {
+                        true -> dyn_invalidate_root_span_loop(image_slot_roots, inv_roots_pool, r_start, r_len, 0u64, st.canonical_images, working_spill),
+                        false -> dyn_invalidate_root_loop(image_slot_roots, op.root_place_id, 0u64, st.canonical_images, working_spill)
+                    };
+                    dyn_walk_fx_ops_loop(
+                        op_idx + 1u64,
+                        op_end,
+                        ops,
+                        image_slot_roots,
+                        inv_roots_pool,
+                        FxState {
+                            control: st.control,
+                            arbitrary_op: st.arbitrary_op,
+                            canonical_images: cleared
+                        },
+                        working_spill
+                    )
+                },
+                op.kind == FX_OP_FLOAT_OR_CALL ->
+                    match st.control == FX_ARBITRARY {
+                        true -> FxOpsResult {
+                                state: st,
+                                halted: false,
+                                error_code: FX_ERR_FLOAT_OR_CALL,
+                                site_id: op.op_id
+                            },
+                        false -> {
+                            let r_start: u64 = op.invalidated_root_start as u64;
+                            let r_len: u64 = op.invalidated_root_len as u64;
+                            let cleared: u64 = match r_start <= inv_roots_pool.length && r_len <= inv_roots_pool.length - r_start {
+                                true ->
+                                    dyn_invalidate_root_span_loop(image_slot_roots, inv_roots_pool, r_start, r_len, 0u64, st.canonical_images, working_spill),
+                                false -> st.canonical_images
+                            };
+                            dyn_walk_fx_ops_loop(
+                                op_idx + 1u64,
+                                op_end,
+                                ops,
+                                image_slot_roots,
+                                inv_roots_pool,
+                                FxState {
+                                    control: st.control,
+                                    arbitrary_op: st.arbitrary_op,
+                                    canonical_images: cleared
+                                },
+                                working_spill
+                            )
+                        }
+                    },
+                op.kind == FX_OP_OTHER -> dyn_walk_fx_ops_loop(op_idx + 1u64, op_end, ops, image_slot_roots, inv_roots_pool, st, working_spill),
+                op.kind == FX_OP_HALT -> FxOpsResult { state: st, halted: true, error_code: FX_OK, site_id: 0u32 },
+                _ -> FxOpsResult {
+                        state: st,
+                        halted: false,
+                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                        site_id: op.op_id
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_spill_block_to_working_loop(
+    spill_images: @[u64],
+    base: u64,
+    words: u64,
+    offset: u64,
+    working: @mutable [u64]
+) -> bool8
+    requires base <= spill_images.length && words <= spill_images.length - base
+    requires words <= working.length && offset <= words
+    terminates by words - offset
+    reaches none
+{
+    let done: bool8 = match offset < words {
+        false -> true,
+        true -> {
+            working[offset] = spill_images[base + offset];
+            copy_spill_block_to_working_loop(spill_images, base, words, offset + 1u64, working)
+        }
+    };
+    done
+}
+
+machine copy_working_to_spill_block_loop(
+    working: @[u64],
+    words: u64,
+    offset: u64,
+    spill_images: @mutable [u64],
+    base: u64
+) -> bool8
+    requires words <= working.length && base <= spill_images.length && words <= spill_images.length - base && offset <= words
+    terminates by words - offset
+    reaches none
+{
+    let done: bool8 = match offset < words {
+        false -> true,
+        true -> {
+            spill_images[base + offset] = working[offset];
+            copy_working_to_spill_block_loop(working, words, offset + 1u64, spill_images, base)
+        }
+    };
+    done
+}
+
+machine intersect_working_into_spill_block_loop(
+    working: @[u64],
+    words: u64,
+    offset: u64,
+    spill_images: @mutable [u64],
+    base: u64,
+    changed: bool8
+) -> bool8
+    requires words <= working.length && base <= spill_images.length && words <= spill_images.length - base && offset <= words
+    terminates by words - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < words {
+        false -> changed,
+        true -> {
+            let prev: u64 = spill_images[base + offset];
+            let next: u64 = prev & working[offset];
+            let next_changed: bool8 = match next != prev {
+                true -> {
+                    spill_images[base + offset] = next;
+                    true
+                },
+                false -> changed
+            };
+            intersect_working_into_spill_block_loop(working, words, offset + 1u64, spill_images, base, next_changed)
+        }
+    };
+    outcome
+}
+
+machine dyn_propagate_succs_loop(
+    s_idx: u64,
+    s_end: u64,
+    block_count: u64,
+    incoming: FxState,
+    succs: @[u32],
+    pool: @mutable FxDynStatePool
+) -> bool8
+    requires s_end <= succs.length && s_idx <= s_end
+    terminates by s_end - s_idx
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match s_idx == s_end {
+        true -> true,
+        false -> {
+            let target: u64 = succs[s_idx] as u64;
+            let words: u64 = pool.spill_words_per_block;
+            let base: u64 = target *| words;
+            let ctrl_s: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pool.control);
+            let arb_s: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable pool.arbitrary_op);
+            let inl_s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable pool.inline_images);
+            let sp_s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable pool.spill_images);
+            let wk_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@pool.working_spill);
+            let valid: bool8 = target < block_count && target < ctrl_s.length && target < arb_s.length && target < inl_s.length && target <= 4294967295u64
+                && words <= wk_s.length && base <= sp_s.length && words <= sp_s.length - base;
+            match !valid {
+                true -> false,
+                false -> {
+                    let changed: bool8 = match ctrl_s[target] == FX_UNVISITED {
+                        true -> {
+                            ctrl_s[target] = incoming.control;
+                            arb_s[target] = incoming.arbitrary_op;
+                            inl_s[target] = incoming.canonical_images;
+                            _ = copy_working_to_spill_block_loop(wk_s, words, 0u64, sp_s, base);
+                            true
+                        },
+                        false -> {
+                            let c_changed: bool8 = match incoming.control == FX_ARBITRARY && ctrl_s[target] == FX_CANONICAL {
+                                true -> {
+                                    ctrl_s[target] = FX_ARBITRARY;
+                                    arb_s[target] = incoming.arbitrary_op;
+                                    true
+                                },
+                                false -> false
+                            };
+                            let prev_inl: u64 = inl_s[target];
+                            let next_inl: u64 = prev_inl & incoming.canonical_images;
+                            let i_changed: bool8 = match next_inl != prev_inl {
+                                true -> {
+                                    inl_s[target] = next_inl;
+                                    true
+                                },
+                                false -> false
+                            };
+                            let s_changed: bool8 = intersect_working_into_spill_block_loop(wk_s, words, 0u64, sp_s, base, false);
+                            c_changed || i_changed || s_changed
+                        }
+                    };
+                    let push_ok: bool8 = match !changed {
+                        true -> true,
+                        false -> {
+                            let in_wl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pool.in_worklist);
+                            match target < in_wl.length {
+                                false -> false,
+                                true ->
+                                    match in_wl[target] != 0u8 {
+                                        true -> true,
+                                        false -> {
+                                            in_wl[target] = 1u8;
+                                            |dynamic_buffer|::push_in_place::<u32>(@mutable pool.worklist, target as u32)
+                                        }
+                                    }
+                            }
+                        }
+                    };
+                    match !push_ok {
+                        true -> false,
+                        false -> dyn_propagate_succs_loop(s_idx + 1u64, s_end, block_count, incoming, succs, pool)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine dyn_fx_worklist_loop(
+    fuel: u64,
+    block_count: u64,
+    blocks: @[FxBlock],
+    ops: @[FxDynOp],
+    succs: @[u32],
+    image_slot_roots: @[u32],
+    inv_roots_pool: @[u32],
+    pool: @mutable FxDynStatePool
+) -> FxCheckResult
+    requires block_count <=
+    blocks.length
+    terminates by fuel
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FxCheckResult = match pool.worklist.length == 0u64 {
+        true -> FxCheckResult { error_code: FX_OK, site_id: 0u32, source_fxrstor_op: 0u32 },
+        false ->
+            match fuel == 0u64 {
+                true -> FxCheckResult {
+                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                        site_id: 0u32,
+                        source_fxrstor_op: 0u32
+                    },
+                false -> {
+                    let top: u64 = pool.worklist.length - 1u64;
+                    let block_idx: u64 = |dynamic_buffer|::as_slice::<u32>(@pool.worklist)[top] as u64;
+                    |dynamic_buffer|::truncate::<u32>(@mutable pool.worklist, top);
+                    let in_wl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pool.in_worklist);
+                    match block_idx < in_wl.length {
+                        true -> {
+                            in_wl[block_idx] = 0u8;
+                        },
+                        false -> {}
+                    };
+                    let words: u64 = pool.spill_words_per_block;
+                    let base: u64 = block_idx *| words;
+                    let ctrl_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool.control);
+                    let arb_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.arbitrary_op);
+                    let inl_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@pool.inline_images);
+                    let sp_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@pool.spill_images);
+                    let wk_s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable pool.working_spill);
+                    let valid: bool8 = block_idx < block_count && block_idx < ctrl_s.length && block_idx < arb_s.length && block_idx < inl_s.length
+                        && words <= wk_s.length && base <= sp_s.length && words <= sp_s.length - base;
+                    match !valid {
+                        true -> FxCheckResult {
+                                error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                                site_id: 0u32,
+                                source_fxrstor_op: 0u32
+                            },
+                        false -> {
+                            let init_ctrl: u8 = ctrl_s[block_idx];
+                            match init_ctrl == FX_UNVISITED {
+                                true -> dyn_fx_worklist_loop(fuel - 1u64, block_count, blocks, ops, succs, image_slot_roots, inv_roots_pool, pool),
+                                false -> {
+                                    let init_st: FxState = FxState {
+                                        control: init_ctrl,
+                                        arbitrary_op: arb_s[block_idx],
+                                        canonical_images: inl_s[block_idx]
+                                    };
+                                    _ = copy_spill_block_to_working_loop(sp_s, base, words, 0u64, wk_s);
+                                    let blk: FxBlock = blocks[block_idx];
+                                    let op_s: u64 = blk.op_start as u64;
+                                    let op_e: u64 = blk.op_end as u64;
+                                    match op_s > op_e || op_e > ops.length {
+                                        true ->
+                                            FxCheckResult {
+                                                error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                                                site_id: blk.edge_id,
+                                                source_fxrstor_op: init_st.arbitrary_op
+                                            },
+                                        false -> {
+                                            let walk: FxOpsResult = dyn_walk_fx_ops_loop(op_s, op_e, ops, image_slot_roots, inv_roots_pool, init_st, wk_s);
+                                            match {
+                                                walk.error_code != FX_OK ->
+                                                    FxCheckResult {
+                                                        error_code: walk.error_code,
+                                                        site_id: walk.site_id,
+                                                        source_fxrstor_op: walk.state.arbitrary_op
+                                                    },
+                                                walk.halted ->
+                                                    dyn_fx_worklist_loop(fuel - 1u64, block_count, blocks, ops, succs, image_slot_roots, inv_roots_pool, pool),
+                                                blk.term_kind == FX_TERM_RETURN && walk.state.control == FX_ARBITRARY ->
+                                                    FxCheckResult {
+                                                        error_code: FX_ERR_RETURN,
+                                                        site_id: blk.edge_id,
+                                                        source_fxrstor_op: walk.state.arbitrary_op
+                                                    },
+                                                blk.term_kind == FX_TERM_RETURN || blk.term_kind == FX_TERM_NON_RETURN ->
+                                                    dyn_fx_worklist_loop(fuel - 1u64, block_count, blocks, ops, succs, image_slot_roots, inv_roots_pool, pool),
+                                                blk.term_kind == FX_TERM_BRANCH -> {
+                                                    let ss: u64 = blk.succ_start as u64;
+                                                    let se: u64 = blk.succ_end as u64;
+                                                    match ss > se || se > succs.length {
+                                                        true ->
+                                                            FxCheckResult {
+                                                                error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                                                                site_id: blk.edge_id,
+                                                                source_fxrstor_op: walk.state.arbitrary_op
+                                                            },
+                                                        false ->
+                                                            match dyn_propagate_succs_loop(ss, se, block_count, walk.state, succs, pool) {
+                                                                false ->
+                                                                    FxCheckResult {
+                                                                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                                                                        site_id: blk.edge_id,
+                                                                        source_fxrstor_op: walk.state.arbitrary_op
+                                                                    },
+                                                                true ->
+                                                                    dyn_fx_worklist_loop(
+                                                                        fuel - 1u64,
+                                                                        block_count,
+                                                                        blocks,
+                                                                        ops,
+                                                                        succs,
+                                                                        image_slot_roots,
+                                                                        inv_roots_pool,
+                                                                        pool
+                                                                    )
+                                                            }
+                                                    }
+                                                },
+                                                _ ->
+                                                    FxCheckResult {
+                                                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                                                        site_id: blk.edge_id,
+                                                        source_fxrstor_op: walk.state.arbitrary_op
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Unbounded dynamic FX control validator supporting `>64` canonical image slots
+// (inline `u64` + `DynamicBuffer<u64>` spill words) and arbitrary block counts,
+// wired to `WaveCheckTables`.
+public machine validate_fx_control_dynamic(
+    tables: @|sym_tables|::WaveCheckTables,
+    entry_idx: u64,
+    blocks: @[FxBlock],
+    ops: @[FxDynOp],
+    succs: @[u32],
+    image_slot_roots: @[u32],
+    inv_roots_pool: @[u32],
+    pool: @mutable FxDynStatePool
+) -> FxCheckResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let block_count: u64 = blocks.length;
+    let _tables_places: u64 = tables.places.nodes.length;
+    let outcome: FxCheckResult = match !dyn_has_fxrstor_loop(ops, 0u64) {
+        true -> FxCheckResult { error_code: FX_OK, site_id: 0u32, source_fxrstor_op: 0u32 },
+        false ->
+            match entry_idx >= block_count || entry_idx > 4294967295u64 {
+                true -> FxCheckResult {
+                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                        site_id: 0u32,
+                        source_fxrstor_op: 0u32
+                    },
+                false -> {
+                    let total_slots: u64 = image_slot_roots.length;
+                    let spill_words: u64 = match total_slots > 64u64 {
+                        false -> 0u64,
+                        true -> ((total_slots - 64u64) +| 63u64) >> 6u64
+                    };
+                    pool.spill_words_per_block = spill_words;
+                    |dynamic_buffer|::clear::<u8>(@mutable pool.control);
+                    |dynamic_buffer|::clear::<u32>(@mutable pool.arbitrary_op);
+                    |dynamic_buffer|::clear::<u64>(@mutable pool.inline_images);
+                    |dynamic_buffer|::clear::<u64>(@mutable pool.spill_images);
+                    |dynamic_buffer|::clear::<u64>(@mutable pool.working_spill);
+                    |dynamic_buffer|::clear::<u32>(@mutable pool.worklist);
+                    |dynamic_buffer|::clear::<u8>(@mutable pool.in_worklist);
+                    let total_spill: u64 = block_count *| spill_words;
+                    let ok: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable pool.control, block_count) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+                        @mutable pool.arbitrary_op,
+                        block_count
+                    ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable pool.inline_images, block_count) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                        @mutable pool.spill_images,
+                        total_spill
+                    ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable pool.working_spill, spill_words) && |dynamic_buffer|::resize_zeroed_in_place::<u8>(
+                        @mutable pool.in_worklist,
+                        block_count
+                    ) && |dynamic_buffer|::push_in_place::<u32>(@mutable pool.worklist, entry_idx as u32);
+                    match !ok {
+                        true -> FxCheckResult {
+                                error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                                site_id: 0u32,
+                                source_fxrstor_op: 0u32
+                            },
+                        false -> {
+                            let ctrl_s: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pool.control);
+                            let in_wl: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pool.in_worklist);
+                            match entry_idx < ctrl_s.length && entry_idx < in_wl.length {
+                                false -> FxCheckResult {
+                                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
+                                        site_id: 0u32,
+                                        source_fxrstor_op: 0u32
+                                    },
+                                true -> {
+                                    ctrl_s[entry_idx] = FX_CANONICAL;
+                                    in_wl[entry_idx] = 1u8;
+                                    let per_block_states: u64 = total_slots +| 3u64;
+                                    let fuel: u64 = (block_count *| per_block_states) +| 1u64;
+                                    dyn_fx_worklist_loop(fuel, block_count, blocks, ops, succs, image_slot_roots, inv_roots_pool, pool)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
     };
     outcome
 }

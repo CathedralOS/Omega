@@ -1,0 +1,1605 @@
+// Port of Stage 06 `calls/call_contracts.rs`:
+// Resolves the single public contract (`PublicContract`) for every lowered
+// invocation, tail call, and boundary call over W1-1 `SymbolicPropArena`,
+// `SymbolicCatalog`, and `WaveCheckTables` without inspecting callee bodies.
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Call contract status codes.
+public const CALL_CONTRACT_OK: u8 = 0u8;
+public const CALL_CONTRACT_ERR_FOREIGN_IDENTITY: u8 = 1u8;
+public const CALL_CONTRACT_ERR_VIOLATION: u8 = 2u8;
+public const CALL_CONTRACT_ERR_UNSUPPORTED: u8 = 3u8;
+public const CALL_CONTRACT_ERR_ALLOC_FAILED: u8 = 4u8;
+
+// Invocation site kinds (matching `semantic_vocabulary::InvocationSite`).
+public const INVOCATION_SITE_NONE: u8 = 0u8;
+public const INVOCATION_SITE_OPERATION: u8 = 1u8;
+public const INVOCATION_SITE_INVOKE_NO_NORMAL: u8 = 2u8;
+public const INVOCATION_SITE_EXTERNAL_COMPLETION: u8 = 3u8;
+public const INVOCATION_SITE_CLEANUP: u8 = 4u8;
+
+// Terminator kinds (exhaustive match for `terminator_site`).
+public const TERM_KIND_JUMP: u8 = 0u8;
+public const TERM_KIND_CONDITIONAL: u8 = 1u8;
+public const TERM_KIND_STRUCTURAL_CASE: u8 = 2u8;
+public const TERM_KIND_ELIMINATE_EMPTY: u8 = 3u8;
+public const TERM_KIND_RETURN: u8 = 4u8;
+public const TERM_KIND_RETURN_UNIT: u8 = 5u8;
+public const TERM_KIND_RETURN_STRUCTURAL: u8 = 6u8;
+public const TERM_KIND_CRASH: u8 = 7u8;
+public const TERM_KIND_PRIVILEGE_EXIT: u8 = 8u8;
+public const TERM_KIND_INVOKE_NO_NORMAL: u8 = 9u8;
+public const TERM_KIND_EXTERNAL_COMPLETION: u8 = 10u8;
+
+// Callee kinds.
+public const TARGET_CALLEE_MACHINE: u8 = 0u8;
+public const TARGET_CALLEE_BOUNDARY: u8 = 1u8;
+public const TARGET_CALLEE_SELECTED: u8 = 2u8;
+
+// Scalar type tag for callable values in `ValueRow.scalar_type`.
+public const SCALAR_TYPE_TAG_CALLABLE: u8 = 4u8;
+
+// Boundary completion kinds.
+public const COMPLETION_NORMAL_RETURN: u8 = 0u8;
+public const COMPLETION_EXTERNAL: u8 = 1u8;
+
+// Boundary declaration roles.
+public const BOUNDARY_ROLE_CALLABLE: u8 = 0u8;
+public const BOUNDARY_ROLE_OTHER: u8 = 1u8;
+
+// ScalarParameters representation tag.
+public const SCALAR_PARAMS_VALUES: u8 = 0u8;
+public const SCALAR_PARAMS_TYPES: u8 = 1u8;
+
+// ResultFormal representation tag.
+public const RESULT_FORMAL_UNIT: u8 = 0u8;
+public const RESULT_FORMAL_SCALAR: u8 = 1u8;
+public const RESULT_FORMAL_STRUCTURAL: u8 = 2u8;
+
+public data InvocationSiteKey [copy] {
+    kind: u8;
+    primary_id: u32;
+    action_ordinal: u32;
+}
+
+public data CallInputs [copy] {
+    callee_kind: u8;
+    callee_id: u32;
+    callable_value_id: u32;
+    has_contract: bool8;
+    contract_id: u32;
+    has_required_contract: bool8;
+    required_contract_id: u32;
+    argument_start: u32;
+    argument_len: u32;
+    structural_arg_start: u32;
+    structural_arg_len: u32;
+    erased_arg_start: u32;
+    erased_arg_len: u32;
+    erased_proof_start: u32;
+    erased_proof_len: u32;
+    requirement_start: u32;
+    requirement_len: u32;
+    claim_transfer_start: u32;
+    claim_transfer_len: u32;
+    completion_receipt_start: u32;
+    completion_receipt_len: u32;
+    has_crash_continuations: bool8;
+    crash_continuation_start: u32;
+    crash_continuation_len: u32;
+}
+
+public data GuaranteesSpan [copy] {
+    clause_start: u32;
+    clause_len: u32;
+    prop_start: u32;
+    prop_len: u32;
+}
+
+public data ScalarParametersSpan [copy] {
+    kind: u8;
+    start: u32;
+    len: u32;
+}
+
+public data ResultFormalSpec [copy] {
+    kind: u8;
+    scalar_value_id: u32;
+    structural_place_id: u32;
+    structural_type_id: u32;
+}
+
+public data PublicContractSpec [copy] {
+    requires_start: u32;
+    requires_len: u32;
+    ensures: GuaranteesSpan;
+    structural_param_start: u32;
+    structural_param_len: u32;
+    scalar_parameters: ScalarParametersSpan;
+    parameter_order_start: u32;
+    parameter_order_len: u32;
+    result: ResultFormalSpec;
+    crash_route_start: u32;
+    crash_route_len: u32;
+    erased_scalar_start: u32;
+    erased_scalar_len: u32;
+    erased_proof_start: u32;
+    erased_proof_len: u32;
+}
+
+public data ResolvedInvocation [copy] {
+    status: u8;
+    inputs: CallInputs;
+    contract: PublicContractSpec;
+}
+
+public data StructuralInputsOwner [copy] {
+    structural_param_start: u32;
+    structural_param_len: u32;
+    has_owner_machine: bool8;
+    owner_machine_id: u32;
+}
+
+public data CallableContractRow [copy] {
+    contract_id: u32;
+    contract: PublicContractSpec;
+}
+
+public data MachineContractRow [copy] {
+    machine_id: u32;
+    contract_id: u32;
+    is_default_contract: bool8;
+    contract: PublicContractSpec;
+}
+
+public data BoundaryCallHeaderRow [copy] {
+    boundary_id: u32;
+    has_declaration: bool8;
+    is_generated_accessor: bool8;
+    role: u8;
+    completion: u8;
+    has_envelope: bool8;
+    envelope_suspends: bool8;
+    envelope_blocks: bool8;
+    declared_may_suspend: bool8;
+    declared_may_block: bool8;
+    has_additional_input_quals: bool8;
+    has_unadmitted_result_quals: bool8;
+    has_content_guarantees: bool8;
+    content_compositions_match: bool8;
+    formal_domains_cover_reqs: bool8;
+    has_normal_qualifications: bool8;
+    has_non_conservation_content: bool8;
+    has_result_reference_regions: bool8;
+    has_local_root_introductions: bool8;
+    has_valid_result_contract_id: bool8;
+    contract: PublicContractSpec;
+}
+
+// Exhaustive terminator-to-invocation-site classification (zero wildcards).
+public machine terminator_site(
+    terminator_kind: u8,
+    edge_id: u32
+) -> InvocationSiteKey
+    reaches none
+{
+    let outcome: InvocationSiteKey = match {
+        terminator_kind == TERM_KIND_INVOKE_NO_NORMAL -> InvocationSiteKey {
+                kind: INVOCATION_SITE_INVOKE_NO_NORMAL,
+                primary_id: edge_id,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_EXTERNAL_COMPLETION ->
+            InvocationSiteKey {
+                kind: INVOCATION_SITE_EXTERNAL_COMPLETION,
+                primary_id: edge_id,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_JUMP -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_CONDITIONAL -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_STRUCTURAL_CASE -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_ELIMINATE_EMPTY -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_RETURN -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_RETURN_UNIT -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_RETURN_STRUCTURAL -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_CRASH -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            },
+        terminator_kind == TERM_KIND_PRIVILEGE_EXIT -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            },
+        _ -> InvocationSiteKey {
+                kind: INVOCATION_SITE_NONE,
+                primary_id: 0u32,
+                action_ordinal: 0u32
+            }
+    };
+    outcome
+}
+
+// Total order on InvocationSiteKey: 0 (<), 1 (==), 2 (>).
+public machine invocation_site_cmp(
+    left: InvocationSiteKey,
+    right: InvocationSiteKey
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        left.kind < right.kind -> 0u8,
+        left.kind > right.kind -> 2u8,
+        left.primary_id < right.primary_id -> 0u8,
+        left.primary_id > right.primary_id -> 2u8,
+        left.action_ordinal < right.action_ordinal -> 0u8,
+        left.action_ordinal > right.action_ordinal -> 2u8,
+        _ -> 1u8
+    };
+    outcome
+}
+
+public machine public_contract_empty(
+) -> PublicContractSpec
+    reaches none
+{
+    PublicContractSpec {
+        requires_start: 0u32,
+        requires_len: 0u32,
+        ensures: GuaranteesSpan {
+            clause_start: 0u32,
+            clause_len: 0u32,
+            prop_start: 0u32,
+            prop_len: 0u32
+        },
+        structural_param_start: 0u32,
+        structural_param_len: 0u32,
+        scalar_parameters: ScalarParametersSpan { kind: SCALAR_PARAMS_VALUES, start: 0u32, len: 0u32 },
+        parameter_order_start: 0u32,
+        parameter_order_len: 0u32,
+        result: ResultFormalSpec {
+            kind: RESULT_FORMAL_UNIT,
+            scalar_value_id: 0u32,
+            structural_place_id: 0u32,
+            structural_type_id: 0u32
+        },
+        crash_route_start: 0u32,
+        crash_route_len: 0u32,
+        erased_scalar_start: 0u32,
+        erased_scalar_len: 0u32,
+        erased_proof_start: 0u32,
+        erased_proof_len: 0u32
+    }
+}
+
+public machine invocation_structural_inputs(
+    resolved: @ResolvedInvocation
+) -> StructuralInputsOwner
+    reaches none
+{
+    let direct_machine: bool8 = resolved.inputs.callee_kind == TARGET_CALLEE_MACHINE && !resolved.inputs.has_required_contract;
+    StructuralInputsOwner {
+        structural_param_start: resolved.contract.structural_param_start,
+        structural_param_len: resolved.contract.structural_param_len,
+        has_owner_machine: direct_machine,
+        owner_machine_id: match direct_machine {
+            true -> resolved.inputs.callee_id,
+            false -> 0u32
+        }
+    }
+}
+
+// Filters `Guarantees` propositions over `SymbolicPropArena` so scalar knowledge
+// keeps every non-`ContentConservation` clause with its original ordinal.
+public data ScalarGuaranteeEntry [copy] {
+    ordinal: u32;
+    prop_id: u32;
+}
+
+machine collect_scalar_prop_slice_loop(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    start: u64,
+    count: u64,
+    offset: u64,
+    ordinal_base: u64,
+    out: @mutable |dynamic_buffer|::DynamicBuffer<ScalarGuaranteeEntry>
+) -> bool8
+    requires start <= prop_ids.length
+    requires count <= prop_ids.length - start
+    requires offset <= count
+    terminates by count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true -> {
+            let prop_id: u32 = prop_ids[start + offset];
+            let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+            let keep: bool8 = lookup.found && lookup.node.kind != |sa|::PROP_NODE_CONTENT;
+            let ord_u64: u64 = ordinal_base +| offset;
+            let step_ok: bool8 = match keep {
+                false -> true,
+                true ->
+                    match ord_u64 <= 4294967295u64 {
+                        false -> false,
+                        true -> |dynamic_buffer|::push_in_place::<ScalarGuaranteeEntry>(out, ScalarGuaranteeEntry { ordinal: ord_u64 as u32, prop_id: prop_id })
+                    }
+            };
+            match step_ok {
+                false -> false,
+                true -> collect_scalar_prop_slice_loop(arena, prop_ids, start, count, offset + 1u64, ordinal_base, out)
+            }
+        }
+    };
+    outcome
+}
+
+public machine guarantees_collect_scalar_clauses_into(
+    arena: @|sa|::SymbolicPropArena,
+    ensures: GuaranteesSpan,
+    clause_prop_ids: @[u32],
+    direct_prop_ids: @[u32],
+    out: @mutable |dynamic_buffer|::DynamicBuffer<ScalarGuaranteeEntry>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<ScalarGuaranteeEntry>(out);
+    let c_start: u64 = ensures.clause_start as u64;
+    let c_len: u64 = ensures.clause_len as u64;
+    let p_start: u64 = ensures.prop_start as u64;
+    let p_len: u64 = ensures.prop_len as u64;
+    let bounds_ok: bool8 = c_start <= clause_prop_ids.length && c_len <= clause_prop_ids.length - c_start && p_start <= direct_prop_ids.length
+        && p_len <= direct_prop_ids.length - p_start;
+    let outcome: bool8 = match bounds_ok {
+        false -> false,
+        true -> {
+            let first_ok: bool8 = collect_scalar_prop_slice_loop(arena, clause_prop_ids, c_start, c_len, 0u64, 0u64, out);
+            match first_ok {
+                false -> false,
+                true -> collect_scalar_prop_slice_loop(arena, direct_prop_ids, p_start, p_len, 0u64, c_len, out)
+            }
+        }
+    };
+    outcome
+}
+
+// `selected_contract`: authenticates an indirect callable descriptor operand
+// against `WaveCheckTables.values` and the retained callable contract catalog.
+public data SelectedContractOutcome [copy] {
+    status: u8;
+    contract: PublicContractSpec;
+}
+
+machine find_callable_contract_loop(
+    contracts: @[CallableContractRow],
+    contract_id: u32,
+    entry_index: u64
+) -> u64
+    requires entry_index <= contracts.length
+    terminates by contracts.length - entry_index
+    reaches none
+{
+    let outcome: u64 = match entry_index < contracts.length {
+        false -> contracts.length,
+        true ->
+            match contracts[entry_index].contract_id == contract_id {
+                true -> entry_index,
+                false -> find_callable_contract_loop(contracts, contract_id, entry_index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine selected_contract(
+    inputs: @CallInputs,
+    tables: @|sym_tables|::WaveCheckTables,
+    value_contract_ids: @[u32],
+    callable_contracts: @[CallableContractRow],
+    callable_value_id: u32
+) -> SelectedContractOutcome
+    reaches none
+{
+    let values: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values);
+    let slot_valid: bool8 = callable_value_id != 0u32 && ((callable_value_id - 1u32) as u64) < values.length && ((callable_value_id - 1u32) as u64) < value_contract_ids.length;
+    let outcome: SelectedContractOutcome = match inputs.has_required_contract || !slot_valid || !inputs.has_contract {
+        true -> SelectedContractOutcome {
+                status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                contract: public_contract_empty()
+            },
+        false -> {
+            let slot: u64 = (callable_value_id - 1u32) as u64;
+            let row: |lp_val|::ValueRow = values[slot];
+            let declared_contract: u32 = value_contract_ids[slot];
+            let operand_ok: bool8 = row.scalar_type == SCALAR_TYPE_TAG_CALLABLE && !row.is_rigid && declared_contract != 0u32 && declared_contract == inputs.contract_id;
+            match !operand_ok {
+                true -> SelectedContractOutcome {
+                        status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                        contract: public_contract_empty()
+                    },
+                false -> {
+                    let found: u64 = find_callable_contract_loop(callable_contracts, declared_contract, 0u64);
+                    match found < callable_contracts.length {
+                        false -> SelectedContractOutcome {
+                                status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                                contract: public_contract_empty()
+                            },
+                        true -> SelectedContractOutcome {
+                                status: CALL_CONTRACT_OK,
+                                contract: callable_contracts[found].contract
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// `TailCallSites` & `tail_call` (mirrors `call_contracts.rs::TailCallSites`)
+// ---------------------------------------------------------------------------
+
+public data BlockHeaderRow [copy] {
+    block_id: u32;
+    has_jump: bool8;
+    jump_edge_id: u32;
+    jump_target_block: u32;
+    jump_arg_start: u32;
+    jump_arg_len: u32;
+    jump_structural_start: u32;
+    jump_structural_len: u32;
+    jump_erased_len: u32;
+    jump_erased_proof_len: u32;
+    param_start: u32;
+    param_len: u32;
+    structural_param_start: u32;
+    structural_param_len: u32;
+    erased_scalar_start: u32;
+    erased_scalar_len: u32;
+}
+
+public data StructuralFormalKey [copy] {
+    position: u32;
+    structural_type: u32;
+    multiplicity: u8;
+    access: u8;
+    qualifications_hash: u64;
+    projected_quals_hash: u64;
+    additional_input_quals_hash: u64;
+}
+
+public data TailCalleeHeaderRow [copy] {
+    machine_id: u32;
+    param_order_valid: bool8;
+    param_start: u32;
+    param_len: u32;
+    structural_param_start: u32;
+    structural_param_len: u32;
+    erased_scalar_start: u32;
+    erased_scalar_len: u32;
+}
+
+public data BlockIdSlot [copy] {
+    block_id: u32;
+    block_index: u32;
+}
+
+public data JumpEdgeSlot [copy] {
+    edge_id: u32;
+    block_index: u32;
+}
+
+public data TailCallSites [linear] {
+    blocks_dense: bool8;
+    blocks_strictly_ordered: bool8;
+    sorted_blocks: |dynamic_buffer|::DynamicBuffer<BlockIdSlot>;
+    jumps: |dynamic_buffer|::DynamicBuffer<JumpEdgeSlot>;
+}
+
+public data TailCallSitesCreateOutcome {
+    case Ok(sites: TailCallSites);
+    case Failed;
+}
+
+public data TailCallOutcome [copy] {
+    status: u8;
+    callee_index: u64;
+    block_index: u64;
+    arg_start: u32;
+    arg_len: u32;
+    structural_arg_start: u32;
+    structural_arg_len: u32;
+}
+
+public machine tail_call_sites_create(
+) -> TailCallSitesCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: TailCallSitesCreateOutcome = match |dynamic_buffer|::allocate::<BlockIdSlot>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TailCallSitesCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as sorted_blocks } ->
+            match |dynamic_buffer|::allocate::<JumpEdgeSlot>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<BlockIdSlot>(move sorted_blocks);
+                    TailCallSitesCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as jumps } ->
+                    TailCallSitesCreateOutcome::Ok {
+                        sites: TailCallSites {
+                            blocks_dense: true,
+                            blocks_strictly_ordered: true,
+                            sorted_blocks: move sorted_blocks,
+                            jumps: move jumps
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine tail_call_sites_release(
+    sites: TailCallSites
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        blocks_dense as _,
+        blocks_strictly_ordered as _,
+        sorted_blocks,
+        jumps
+    } = move sites;
+    |dynamic_buffer|::release::<JumpEdgeSlot>(move jumps);
+    |dynamic_buffer|::release::<BlockIdSlot>(move sorted_blocks);
+}
+
+machine insert_block_slot_loop(
+    slots: @mutable [BlockIdSlot],
+    position: u64
+) -> bool8
+    requires position < slots.length
+    terminates by position
+    reaches none
+{
+    let done: bool8 = match position == 0u64 {
+        true -> true,
+        false -> {
+            let left: BlockIdSlot = slots[position - 1u64];
+            let right: BlockIdSlot = slots[position];
+            match left.block_id > right.block_id {
+                false -> true,
+                true -> {
+                    slots[position - 1u64] = right;
+                    slots[position] = left;
+                    insert_block_slot_loop(slots, position - 1u64)
+                }
+            }
+        }
+    };
+    done
+}
+
+machine sort_block_slots_loop(
+    slots: @mutable [BlockIdSlot],
+    index: u64
+) -> bool8
+    requires index <= slots.length
+    terminates by slots.length - index
+    reaches none
+{
+    let done: bool8 = match index < slots.length {
+        false -> true,
+        true -> {
+            _ = insert_block_slot_loop(slots, index);
+            sort_block_slots_loop(slots, index + 1u64)
+        }
+    };
+    done
+}
+
+machine insert_jump_slot_loop(
+    slots: @mutable [JumpEdgeSlot],
+    position: u64
+) -> bool8
+    requires position < slots.length
+    terminates by position
+    reaches none
+{
+    let done: bool8 = match position == 0u64 {
+        true -> true,
+        false -> {
+            let left: JumpEdgeSlot = slots[position - 1u64];
+            let right: JumpEdgeSlot = slots[position];
+            match left.edge_id > right.edge_id {
+                false -> true,
+                true -> {
+                    slots[position - 1u64] = right;
+                    slots[position] = left;
+                    insert_jump_slot_loop(slots, position - 1u64)
+                }
+            }
+        }
+    };
+    done
+}
+
+machine sort_jump_slots_loop(
+    slots: @mutable [JumpEdgeSlot],
+    index: u64
+) -> bool8
+    requires index <= slots.length
+    terminates by slots.length - index
+    reaches none
+{
+    let done: bool8 = match index < slots.length {
+        false -> true,
+        true -> {
+            _ = insert_jump_slot_loop(slots, index);
+            sort_jump_slots_loop(slots, index + 1u64)
+        }
+    };
+    done
+}
+
+machine scan_tail_blocks_loop(
+    blocks: @[BlockHeaderRow],
+    block_index: u64,
+    has_prev: bool8,
+    prev_id: u32,
+    strict_ordered: bool8,
+    dense: bool8,
+    sites: @mutable TailCallSites
+) -> bool8
+    requires block_index <=
+    blocks.length
+    terminates by
+    blocks.length - block_index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match block_index < blocks.length {
+        false -> {
+            sites.blocks_strictly_ordered = strict_ordered;
+            sites.blocks_dense = strict_ordered && dense;
+            true
+        },
+        true -> {
+            let block: BlockHeaderRow = blocks[block_index];
+            let next_strict: bool8 = strict_ordered && (!has_prev || prev_id < block.block_id);
+            let next_dense: bool8 = dense && (block.block_id as u64 == block_index +| 1u64);
+            match block_index <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    let block_index_u32: u32 = block_index as u32;
+                    let pushed_block: bool8 = |dynamic_buffer|::push_in_place::<BlockIdSlot>(
+                        @mutable sites.sorted_blocks,
+                        BlockIdSlot { block_id: block.block_id, block_index: block_index_u32 }
+                    );
+                    let pushed_jump: bool8 = match pushed_block {
+                        false -> false,
+                        true ->
+                            match block.has_jump {
+                                false -> true,
+                                true ->
+                                    |dynamic_buffer|::push_in_place::<JumpEdgeSlot>(
+                                        @mutable sites.jumps,
+                                        JumpEdgeSlot { edge_id: block.jump_edge_id, block_index: block_index_u32 }
+                                    )
+                            }
+                    };
+                    match pushed_jump {
+                        false -> false,
+                        true -> scan_tail_blocks_loop(blocks, block_index + 1u64, true, block.block_id, next_strict, next_dense, sites)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine tail_call_sites_prepare(
+    blocks: @[BlockHeaderRow],
+    sites: @mutable TailCallSites
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<BlockIdSlot>(@mutable sites.sorted_blocks);
+    |dynamic_buffer|::clear::<JumpEdgeSlot>(@mutable sites.jumps);
+    sites.blocks_dense = true;
+    sites.blocks_strictly_ordered = true;
+    let scanned: bool8 = scan_tail_blocks_loop(blocks, 0u64, false, 0u32, true, true, sites);
+    let outcome: bool8 = match scanned {
+        false -> false,
+        true -> {
+            let block_slice: @mutable [BlockIdSlot] = |dynamic_buffer|::as_mut_slice::<BlockIdSlot>(@mutable sites.sorted_blocks);
+            match !sites.blocks_strictly_ordered && block_slice.length > 1u64 {
+                true -> {
+                    _ = sort_block_slots_loop(block_slice, 1u64);
+                },
+                false -> {}
+            };
+            let jump_slice: @mutable [JumpEdgeSlot] = |dynamic_buffer|::as_mut_slice::<JumpEdgeSlot>(@mutable sites.jumps);
+            match jump_slice.length > 1u64 {
+                true -> {
+                    _ = sort_jump_slots_loop(jump_slice, 1u64);
+                },
+                false -> {}
+            };
+            true
+        }
+    };
+    outcome
+}
+
+machine bsearch_block_slot_loop(
+    slots: @[BlockIdSlot],
+    lo: u64,
+    hi: u64,
+    target_block: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= slots.length
+    terminates by hi - lo
+    reaches none
+{
+    let outcome: u64 = match lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match slots[mid].block_id < target_block {
+                true -> bsearch_block_slot_loop(slots, mid + 1u64, hi, target_block),
+                false -> bsearch_block_slot_loop(slots, lo, mid, target_block)
+            }
+        }
+    };
+    outcome
+}
+
+machine bsearch_jump_slot_loop(
+    jumps: @[JumpEdgeSlot],
+    lo: u64,
+    hi: u64,
+    target_edge: u32
+) -> u64
+    requires lo <= hi
+    requires hi <= jumps.length
+    terminates by hi - lo
+    reaches none
+{
+    let outcome: u64 = match lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match jumps[mid].edge_id < target_edge {
+                true -> bsearch_jump_slot_loop(jumps, mid + 1u64, hi, target_edge),
+                false -> bsearch_jump_slot_loop(jumps, lo, mid, target_edge)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_unique_block_index(
+    blocks: @[BlockHeaderRow],
+    sites: @TailCallSites,
+    target_block: u32
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match target_block == 0u32 {
+        true -> blocks.length,
+        false ->
+            match sites.blocks_dense {
+                true -> {
+                    let slot: u64 = (target_block - 1u32) as u64;
+                    match slot < blocks.length {
+                        true -> slot,
+                        false -> blocks.length
+                    }
+                },
+                false -> {
+                    let sorted: @[BlockIdSlot] = |dynamic_buffer|::as_slice::<BlockIdSlot>(@sites.sorted_blocks);
+                    let pos: u64 = bsearch_block_slot_loop(sorted, 0u64, sorted.length, target_block);
+                    match pos < sorted.length && sorted[pos].block_id == target_block {
+                        false -> blocks.length,
+                        true -> {
+                            let duplicate: bool8 = pos + 1u64 < sorted.length && sorted[pos + 1u64].block_id == target_block;
+                            match duplicate {
+                                true -> blocks.length,
+                                false -> sorted[pos].block_index as u64
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine find_tail_callee_loop(
+    callees: @[TailCalleeHeaderRow],
+    callee_id: u32,
+    index: u64
+) -> u64
+    requires index <= callees.length
+    terminates by callees.length - index
+    reaches none
+{
+    let outcome: u64 = match index < callees.length {
+        false -> callees.length,
+        true ->
+            match callees[index].machine_id == callee_id {
+                true -> index,
+                false -> find_tail_callee_loop(callees, callee_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine scalar_types_equal_loop(
+    head_types: @[u32],
+    head_start: u64,
+    callee_types: @[u32],
+    callee_start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires head_start <= head_types.length
+    requires count <= head_types.length - head_start
+    requires callee_start <= callee_types.length
+    requires count <= callee_types.length - callee_start
+    requires offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true ->
+            match head_types[head_start + offset] == callee_types[callee_start + offset] {
+                false -> false,
+                true -> scalar_types_equal_loop(head_types, head_start, callee_types, callee_start, count, offset + 1u64)
+            }
+    };
+    outcome
+}
+
+machine structural_formals_match_loop(
+    head_formals: @[StructuralFormalKey],
+    head_start: u64,
+    callee_formals: @[StructuralFormalKey],
+    callee_start: u64,
+    nominal_or_extent_ok: @[bool8],
+    count: u64,
+    offset: u64
+) -> bool8
+    requires head_start <= head_formals.length
+    requires count <= head_formals.length - head_start
+    requires callee_start <= callee_formals.length
+    requires count <= callee_formals.length - callee_start
+    requires offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true -> {
+            let actual: StructuralFormalKey = head_formals[head_start + offset];
+            let formal: StructuralFormalKey = callee_formals[callee_start + offset];
+            let type_ok: bool8 = actual.structural_type == formal.structural_type || (offset < nominal_or_extent_ok.length && nominal_or_extent_ok[offset]);
+            let row_ok: bool8 = actual.position == formal.position && type_ok && actual.multiplicity == formal.multiplicity && actual.access == formal.access
+                && actual.qualifications_hash == formal.qualifications_hash && actual.projected_quals_hash == formal.projected_quals_hash && actual.additional_input_quals_hash == formal.additional_input_quals_hash;
+            match row_ok {
+                false -> false,
+                true -> structural_formals_match_loop(head_formals, head_start, callee_formals, callee_start, nominal_or_extent_ok, count, offset + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine tail_call_err(
+) -> TailCallOutcome
+    reaches none
+{
+    TailCallOutcome {
+        status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+        callee_index: 0u64,
+        block_index: 0u64,
+        arg_start: 0u32,
+        arg_len: 0u32,
+        structural_arg_start: 0u32,
+        structural_arg_len: 0u32
+    }
+}
+
+public machine tail_call(
+    blocks: @[BlockHeaderRow],
+    sites: @TailCallSites,
+    callees: @[TailCalleeHeaderRow],
+    head_scalar_types: @[u32],
+    callee_scalar_types: @[u32],
+    head_erased_types: @[u32],
+    callee_erased_types: @[u32],
+    head_structural_formals: @[StructuralFormalKey],
+    callee_structural_formals: @[StructuralFormalKey],
+    nominal_or_extent_ok: @[bool8],
+    callee_machine_id: u32,
+    edge_id: u32
+) -> TailCallOutcome
+    reaches none
+{
+    let callee_idx: u64 = find_tail_callee_loop(callees, callee_machine_id, 0u64);
+    let jumps: @[JumpEdgeSlot] = |dynamic_buffer|::as_slice::<JumpEdgeSlot>(@sites.jumps);
+    let jump_pos: u64 = bsearch_jump_slot_loop(jumps, 0u64, jumps.length, edge_id);
+    let unique_jump: bool8 = jump_pos < jumps.length && jumps[jump_pos].edge_id == edge_id && !(jump_pos + 1u64 < jumps.length && jumps[jump_pos + 1u64].edge_id == edge_id);
+    let outcome: TailCallOutcome = match callee_idx >= callees.length || !unique_jump {
+        true -> tail_call_err(),
+        false -> {
+            let block_idx: u64 = jumps[jump_pos].block_index as u64;
+            match block_idx >= blocks.length {
+                true -> tail_call_err(),
+                false -> {
+                    let jump_block: BlockHeaderRow = blocks[block_idx];
+                    let head_idx: u64 = find_unique_block_index(blocks, sites, jump_block.jump_target_block);
+                    match !jump_block.has_jump || head_idx >= blocks.length {
+                        true -> tail_call_err(),
+                        false -> {
+                            let head: BlockHeaderRow = blocks[head_idx];
+                            let callee: TailCalleeHeaderRow = callees[callee_idx];
+                            let arity_ok: bool8 = jump_block.jump_erased_proof_len == 0u32 && head.erased_scalar_len == jump_block.jump_erased_len
+                                && head.erased_scalar_len == callee.erased_scalar_len && head.param_len == jump_block.jump_arg_len && head.param_len == callee.param_len
+                                && head.structural_param_len == jump_block.jump_structural_len && head.structural_param_len == callee.structural_param_len
+                                && callee.param_order_valid;
+                            let h_e_start: u64 = head.erased_scalar_start as u64;
+                            let c_e_start: u64 = callee.erased_scalar_start as u64;
+                            let e_len: u64 = head.erased_scalar_len as u64;
+                            let h_p_start: u64 = head.param_start as u64;
+                            let c_p_start: u64 = callee.param_start as u64;
+                            let p_len: u64 = head.param_len as u64;
+                            let h_s_start: u64 = head.structural_param_start as u64;
+                            let c_s_start: u64 = callee.structural_param_start as u64;
+                            let s_len: u64 = head.structural_param_len as u64;
+                            let slices_ok: bool8 = arity_ok && h_e_start <= head_erased_types.length && e_len <= head_erased_types.length - h_e_start
+                                && c_e_start <= callee_erased_types.length && e_len <= callee_erased_types.length - c_e_start && h_p_start <= head_scalar_types.length
+                                && p_len <= head_scalar_types.length - h_p_start && c_p_start <= callee_scalar_types.length && p_len <= callee_scalar_types.length - c_p_start
+                                && h_s_start <= head_structural_formals.length && s_len <= head_structural_formals.length - h_s_start && c_s_start <= callee_structural_formals.length
+                                && s_len <= callee_structural_formals.length - c_s_start;
+                            match !slices_ok {
+                                true -> tail_call_err(),
+                                false -> {
+                                    let erased_ok: bool8 = scalar_types_equal_loop(head_erased_types, h_e_start, callee_erased_types, c_e_start, e_len, 0u64);
+                                    let scalar_ok: bool8 = scalar_types_equal_loop(head_scalar_types, h_p_start, callee_scalar_types, c_p_start, p_len, 0u64);
+                                    let struct_ok: bool8 = structural_formals_match_loop(
+                                        head_structural_formals,
+                                        h_s_start,
+                                        callee_structural_formals,
+                                        c_s_start,
+                                        nominal_or_extent_ok,
+                                        s_len,
+                                        0u64
+                                    );
+                                    match erased_ok && scalar_ok && struct_ok {
+                                        false -> tail_call_err(),
+                                        true ->
+                                            TailCallOutcome {
+                                                status: CALL_CONTRACT_OK,
+                                                callee_index: callee_idx,
+                                                block_index: block_idx,
+                                                arg_start: jump_block.jump_arg_start,
+                                                arg_len: jump_block.jump_arg_len,
+                                                structural_arg_start: jump_block.jump_structural_start,
+                                                structural_arg_len: jump_block.jump_structural_len
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// `MachineCalls` (1:1 join of lowered call sites with `WaveCheckTables.invocations`)
+// ---------------------------------------------------------------------------
+
+public data LoweredCallSiteRow [copy] {
+    site: InvocationSiteKey;
+    inputs: CallInputs;
+}
+
+public data MachineCallEntry [copy] {
+    site: InvocationSiteKey;
+    invocation_id: u32;
+    inputs: CallInputs;
+}
+
+public data MachineCalls [linear] {
+    entries: |dynamic_buffer|::DynamicBuffer<MachineCallEntry>;
+    table_sites: |dynamic_buffer|::DynamicBuffer<MachineCallEntry>;
+}
+
+public data MachineCallsCreateOutcome {
+    case Ok(calls: MachineCalls);
+    case Failed;
+}
+
+public data MachineCallLookup [copy] {
+    found: bool8;
+    invocation_id: u32;
+    inputs: CallInputs;
+}
+
+public machine machine_calls_create(
+) -> MachineCallsCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MachineCallsCreateOutcome = match |dynamic_buffer|::allocate::<MachineCallEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MachineCallsCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+            match |dynamic_buffer|::allocate::<MachineCallEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<MachineCallEntry>(move entries);
+                    MachineCallsCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as table_sites } ->
+                    MachineCallsCreateOutcome::Ok {
+                        calls: MachineCalls { entries: move entries, table_sites: move table_sites }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine machine_calls_release(
+    calls: MachineCalls
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { entries, table_sites } = move calls;
+    |dynamic_buffer|::release::<MachineCallEntry>(move table_sites);
+    |dynamic_buffer|::release::<MachineCallEntry>(move entries);
+}
+
+machine insert_call_entry_loop(
+    rows: @mutable [MachineCallEntry],
+    position: u64
+) -> bool8
+    requires position < rows.length
+    terminates by position
+    reaches none
+{
+    let done: bool8 = match position == 0u64 {
+        true -> true,
+        false -> {
+            let left: MachineCallEntry = rows[position - 1u64];
+            let right: MachineCallEntry = rows[position];
+            match invocation_site_cmp(left.site, right.site) == 2u8 {
+                false -> true,
+                true -> {
+                    rows[position - 1u64] = right;
+                    rows[position] = left;
+                    insert_call_entry_loop(rows, position - 1u64)
+                }
+            }
+        }
+    };
+    done
+}
+
+machine sort_call_entries_loop(
+    rows: @mutable [MachineCallEntry],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+    reaches none
+{
+    let done: bool8 = match index < rows.length {
+        false -> true,
+        true -> {
+            _ = insert_call_entry_loop(rows, index);
+            sort_call_entries_loop(rows, index + 1u64)
+        }
+    };
+    done
+}
+
+machine has_duplicate_call_site_loop(
+    rows: @[MachineCallEntry],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+    reaches none
+{
+    let outcome: bool8 = match rows.length >= 2u64 && index < rows.length - 1u64 {
+        false -> false,
+        true ->
+            match invocation_site_cmp(rows[index].site, rows[index + 1u64].site) == 1u8 {
+                true -> true,
+                false -> has_duplicate_call_site_loop(rows, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine push_lowered_sites_loop(
+    lowered: @[LoweredCallSiteRow],
+    index: u64,
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<MachineCallEntry>
+) -> bool8
+    requires index <= lowered.length
+    terminates by lowered.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < lowered.length {
+        false -> true,
+        true -> {
+            let row: LoweredCallSiteRow = lowered[index];
+            match |dynamic_buffer|::push_in_place::<MachineCallEntry>(destination, MachineCallEntry { site: row.site, invocation_id: 0u32, inputs: row.inputs }) {
+                false -> false,
+                true -> push_lowered_sites_loop(lowered, index + 1u64, destination)
+            }
+        }
+    };
+    outcome
+}
+
+machine empty_call_inputs(
+) -> CallInputs
+    reaches none
+{
+    CallInputs {
+        callee_kind: TARGET_CALLEE_MACHINE,
+        callee_id: 0u32,
+        callable_value_id: 0u32,
+        has_contract: false,
+        contract_id: 0u32,
+        has_required_contract: false,
+        required_contract_id: 0u32,
+        argument_start: 0u32,
+        argument_len: 0u32,
+        structural_arg_start: 0u32,
+        structural_arg_len: 0u32,
+        erased_arg_start: 0u32,
+        erased_arg_len: 0u32,
+        erased_proof_start: 0u32,
+        erased_proof_len: 0u32,
+        requirement_start: 0u32,
+        requirement_len: 0u32,
+        claim_transfer_start: 0u32,
+        claim_transfer_len: 0u32,
+        completion_receipt_start: 0u32,
+        completion_receipt_len: 0u32,
+        has_crash_continuations: false,
+        crash_continuation_start: 0u32,
+        crash_continuation_len: 0u32
+    }
+}
+
+machine push_table_sites_loop(
+    inv_rows: @[|lp_edges|::InvocationRow],
+    inv_start: u64,
+    inv_len: u64,
+    offset: u64,
+    site_kinds: @[u8],
+    site_ordinals: @[u32],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<MachineCallEntry>
+) -> bool8
+    requires inv_start <= inv_rows.length
+    requires inv_len <= inv_rows.length - inv_start
+    requires offset <= inv_len
+    terminates by inv_len - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset < inv_len {
+        false -> true,
+        true -> {
+            let row: |lp_edges|::InvocationRow = inv_rows[inv_start + offset];
+            let kind: u8 = match offset < site_kinds.length {
+                true -> site_kinds[offset],
+                false -> INVOCATION_SITE_OPERATION
+            };
+            let ordinal: u32 = match offset < site_ordinals.length {
+                true -> site_ordinals[offset],
+                false -> 0u32
+            };
+            let site: InvocationSiteKey = InvocationSiteKey {
+                kind: kind,
+                primary_id: row.site_operation,
+                action_ordinal: ordinal
+            };
+            let inv_id_u64: u64 = inv_start +| offset +| 1u64;
+            match inv_id_u64 <= 4294967295u64 {
+                false -> false,
+                true ->
+                    match |dynamic_buffer|::push_in_place::<MachineCallEntry>(
+                            destination,
+                            MachineCallEntry {
+                                site: site,
+                                invocation_id: inv_id_u64 as u32,
+                                inputs: empty_call_inputs()
+                            }
+                        ) {
+                        false -> false,
+                        true -> push_table_sites_loop(inv_rows, inv_start, inv_len, offset + 1u64, site_kinds, site_ordinals, destination)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_sorted_call_sites_loop(
+    entries: @mutable [MachineCallEntry],
+    table_sites: @[MachineCallEntry],
+    index: u64
+) -> bool8
+    requires entries.length == table_sites.length
+    requires index <= entries.length
+    terminates by entries.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < entries.length {
+        false -> true,
+        true ->
+            match invocation_site_cmp(entries[index].site, table_sites[index].site) == 1u8 {
+                false -> false,
+                true -> {
+                    entries[index].invocation_id = table_sites[index].invocation_id;
+                    join_sorted_call_sites_loop(entries, table_sites, index + 1u64)
+                }
+            }
+    };
+    outcome
+}
+
+public machine machine_calls_build(
+    lowered_sites: @[LoweredCallSiteRow],
+    tables: @|sym_tables|::WaveCheckTables,
+    inv_start: u64,
+    inv_len: u64,
+    table_site_kinds: @[u8],
+    table_site_ordinals: @[u32],
+    calls: @mutable MachineCalls
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<MachineCallEntry>(@mutable calls.entries);
+    |dynamic_buffer|::clear::<MachineCallEntry>(@mutable calls.table_sites);
+    let inv_rows: @[|lp_edges|::InvocationRow] = |dynamic_buffer|::as_slice::<|lp_edges|::InvocationRow>(@tables.invocations.rows);
+    let span_ok: bool8 = inv_start <= inv_rows.length && inv_len <= inv_rows.length - inv_start;
+    let outcome: u8 = match !span_ok {
+        true -> CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+        false ->
+            match lowered_sites.length != inv_len {
+                true -> CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                false ->
+                    match lowered_sites.length == 0u64 {
+                        true -> CALL_CONTRACT_OK,
+                        false -> {
+                            let pushed_lowered: bool8 = push_lowered_sites_loop(lowered_sites, 0u64, @mutable calls.entries);
+                            let pushed_tables: bool8 = match pushed_lowered {
+                                false -> false,
+                                true ->
+                                    push_table_sites_loop(inv_rows, inv_start, inv_len, 0u64, table_site_kinds, table_site_ordinals, @mutable calls.table_sites)
+                            };
+                            match !pushed_tables {
+                                true -> CALL_CONTRACT_ERR_ALLOC_FAILED,
+                                false -> {
+                                    let entry_mut: @mutable [MachineCallEntry] = |dynamic_buffer|::as_mut_slice::<MachineCallEntry>(@mutable calls.entries);
+                                    match entry_mut.length > 1u64 {
+                                        true -> {
+                                            _ = sort_call_entries_loop(entry_mut, 1u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    let table_mut: @mutable [MachineCallEntry] = |dynamic_buffer|::as_mut_slice::<MachineCallEntry>(@mutable calls.table_sites);
+                                    match table_mut.length > 1u64 {
+                                        true -> {
+                                            _ = sort_call_entries_loop(table_mut, 1u64);
+                                        },
+                                        false -> {}
+                                    };
+                                    let dup_lowered: bool8 = has_duplicate_call_site_loop(|dynamic_buffer|::as_slice::<MachineCallEntry>(@calls.entries), 0u64);
+                                    let dup_tables: bool8 = has_duplicate_call_site_loop(
+                                        |dynamic_buffer|::as_slice::<MachineCallEntry>(@calls.table_sites),
+                                        0u64
+                                    );
+                                    match dup_lowered || dup_tables {
+                                        true -> CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                                        false -> {
+                                            let entry_slice: @mutable [MachineCallEntry] = |dynamic_buffer|::as_mut_slice::<MachineCallEntry>(@mutable calls.entries);
+                                            let table_slice: @[MachineCallEntry] = |dynamic_buffer|::as_slice::<MachineCallEntry>(@calls.table_sites);
+                                            match entry_slice.length == table_slice.length {
+                                                false -> CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                                                true ->
+                                                    match join_sorted_call_sites_loop(entry_slice, table_slice, 0u64) {
+                                                        true -> CALL_CONTRACT_OK,
+                                                        false -> CALL_CONTRACT_ERR_FOREIGN_IDENTITY
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine bsearch_call_entry_loop(
+    entries: @[MachineCallEntry],
+    lo: u64,
+    hi: u64,
+    site: InvocationSiteKey
+) -> u64
+    requires lo <= hi
+    requires hi <= entries.length
+    terminates by hi - lo
+    reaches none
+{
+    let outcome: u64 = match lo >= hi {
+        true -> entries.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match invocation_site_cmp(entries[mid].site, site) {
+                1u8 -> mid,
+                0u8 -> bsearch_call_entry_loop(entries, mid + 1u64, hi, site),
+                _ -> bsearch_call_entry_loop(entries, lo, mid, site)
+            }
+        }
+    };
+    outcome
+}
+
+public machine machine_calls_get(
+    calls: @MachineCalls,
+    site: InvocationSiteKey
+) -> MachineCallLookup
+    reaches none
+{
+    let entries: @[MachineCallEntry] = |dynamic_buffer|::as_slice::<MachineCallEntry>(@calls.entries);
+    let found: u64 = bsearch_call_entry_loop(entries, 0u64, entries.length, site);
+    let outcome: MachineCallLookup = match found < entries.length {
+        false -> MachineCallLookup {
+                found: false,
+                invocation_id: 0u32,
+                inputs: empty_call_inputs()
+            },
+        true -> MachineCallLookup {
+                found: true,
+                invocation_id: entries[found].invocation_id,
+                inputs: entries[found].inputs
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// `invocation_with_inputs` (mirrors `call_contracts.rs::invocation_with_inputs`)
+// ---------------------------------------------------------------------------
+
+machine find_machine_contract_loop(
+    contracts: @[MachineContractRow],
+    machine_id: u32,
+    has_required_contract: bool8,
+    required_contract_id: u32,
+    index: u64
+) -> u64
+    requires index <= contracts.length
+    terminates by contracts.length - index
+    reaches none
+{
+    let outcome: u64 = match index < contracts.length {
+        false -> contracts.length,
+        true -> {
+            let row: MachineContractRow = contracts[index];
+            let matched: bool8 = row.machine_id == machine_id && match has_required_contract {
+                true -> row.contract_id == required_contract_id,
+                false -> row.is_default_contract
+            };
+            match matched {
+                true -> index,
+                false -> find_machine_contract_loop(contracts, machine_id, has_required_contract, required_contract_id, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_boundary_header_loop(
+    boundaries: @[BoundaryCallHeaderRow],
+    boundary_id: u32,
+    index: u64
+) -> u64
+    requires index <= boundaries.length
+    terminates by boundaries.length - index
+    reaches none
+{
+    let outcome: u64 = match index < boundaries.length {
+        false -> boundaries.length,
+        true ->
+            match boundaries[index].boundary_id == boundary_id {
+                true -> index,
+                false -> find_boundary_header_loop(boundaries, boundary_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine resolve_boundary_invocation(
+    inputs: CallInputs,
+    site: InvocationSiteKey,
+    boundaries: @[BoundaryCallHeaderRow]
+) -> ResolvedInvocation
+    reaches none
+{
+    let found: u64 = find_boundary_header_loop(boundaries, inputs.callee_id, 0u64);
+    let outcome: ResolvedInvocation = match inputs.has_required_contract || found >= boundaries.length {
+        true -> ResolvedInvocation {
+                status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                inputs: inputs,
+                contract: public_contract_empty()
+            },
+        false -> {
+            let header: BoundaryCallHeaderRow = boundaries[found];
+            let callable_ok: bool8 = (header.has_declaration || header.is_generated_accessor) && header.role == BOUNDARY_ROLE_CALLABLE;
+            let completion_status: u8 = match {
+                header.completion == COMPLETION_NORMAL_RETURN && site.kind == INVOCATION_SITE_OPERATION -> CALL_CONTRACT_OK,
+                header.completion == COMPLETION_EXTERNAL && site.kind == INVOCATION_SITE_EXTERNAL_COMPLETION ->
+                    match header.contract.crash_route_len > 0u32 {
+                        true -> CALL_CONTRACT_ERR_VIOLATION,
+                        false -> CALL_CONTRACT_OK
+                    },
+                _ -> CALL_CONTRACT_ERR_FOREIGN_IDENTITY
+            };
+            let envelope_ok: bool8 = header.has_envelope && (!header.has_declaration || (header.declared_may_suspend == header.envelope_suspends
+                && header.declared_may_block == header.envelope_blocks));
+            let content_ok: bool8 = !header.has_content_guarantees || (site.kind == INVOCATION_SITE_OPERATION && header.content_compositions_match);
+            let unsupported_structural: bool8 = header.has_additional_input_quals || header.has_unadmitted_result_quals || !header.formal_domains_cover_reqs
+                || header.has_normal_qualifications || header.has_non_conservation_content || header.has_result_reference_regions || header.has_local_root_introductions;
+            match {
+                !callable_ok -> ResolvedInvocation {
+                        status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                        inputs: inputs,
+                        contract: public_contract_empty()
+                    },
+                completion_status != CALL_CONTRACT_OK -> ResolvedInvocation {
+                        status: completion_status,
+                        inputs: inputs,
+                        contract: public_contract_empty()
+                    },
+                !envelope_ok -> ResolvedInvocation {
+                        status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                        inputs: inputs,
+                        contract: public_contract_empty()
+                    },
+                !content_ok -> ResolvedInvocation {
+                        status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                        inputs: inputs,
+                        contract: public_contract_empty()
+                    },
+                unsupported_structural -> ResolvedInvocation {
+                        status: CALL_CONTRACT_ERR_UNSUPPORTED,
+                        inputs: inputs,
+                        contract: public_contract_empty()
+                    },
+                !header.has_valid_result_contract_id ->
+                    ResolvedInvocation {
+                        status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                        inputs: inputs,
+                        contract: public_contract_empty()
+                    },
+                _ -> ResolvedInvocation {
+                        status: CALL_CONTRACT_OK,
+                        inputs: inputs,
+                        contract: header.contract
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine invocation_with_inputs(
+    tables: @|sym_tables|::WaveCheckTables,
+    row_callee_kind: u8,
+    row_callee_id: u32,
+    row_has_required_contract: bool8,
+    row_required_contract_id: u32,
+    site: InvocationSiteKey,
+    inputs: CallInputs,
+    value_contract_ids: @[u32],
+    machine_contracts: @[MachineContractRow],
+    callable_contracts: @[CallableContractRow],
+    boundary_headers: @[BoundaryCallHeaderRow]
+) -> ResolvedInvocation
+    reaches none
+{
+    let target_matches: bool8 = row_callee_kind == inputs.callee_kind && row_callee_id == inputs.callee_id && row_has_required_contract == inputs.has_required_contract
+        && (!row_has_required_contract || row_required_contract_id == inputs.required_contract_id);
+    let outcome: ResolvedInvocation = match !target_matches {
+        true -> ResolvedInvocation {
+                status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                inputs: inputs,
+                contract: public_contract_empty()
+            },
+        false ->
+            match {
+                inputs.callee_kind == TARGET_CALLEE_MACHINE -> {
+                    let found: u64 = find_machine_contract_loop(
+                        machine_contracts,
+                        inputs.callee_id,
+                        inputs.has_required_contract,
+                        inputs.required_contract_id,
+                        0u64
+                    );
+                    match found < machine_contracts.length {
+                        false -> ResolvedInvocation {
+                                status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                                inputs: inputs,
+                                contract: public_contract_empty()
+                            },
+                        true -> ResolvedInvocation {
+                                status: CALL_CONTRACT_OK,
+                                inputs: inputs,
+                                contract: machine_contracts[found].contract
+                            }
+                    }
+                },
+                inputs.callee_kind == TARGET_CALLEE_SELECTED -> {
+                    let sel: SelectedContractOutcome = selected_contract(@inputs, tables, value_contract_ids, callable_contracts, inputs.callable_value_id);
+                    ResolvedInvocation { status: sel.status, inputs: inputs, contract: sel.contract }
+                },
+                inputs.callee_kind == TARGET_CALLEE_BOUNDARY -> resolve_boundary_invocation(inputs, site, boundary_headers),
+                _ -> ResolvedInvocation {
+                        status: CALL_CONTRACT_ERR_FOREIGN_IDENTITY,
+                        inputs: inputs,
+                        contract: public_contract_empty()
+                    }
+            }
+    };
+    outcome
+}

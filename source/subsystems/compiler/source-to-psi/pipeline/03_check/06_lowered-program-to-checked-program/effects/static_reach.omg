@@ -3,7 +3,14 @@
 //
 // Adopts an O(1) fast path for non-generic modules (avoiding requirement cloning
 // and sorting completely), a single reusable pending stack across application
-// validation loops, and O(1) dense machine probes before binary search.
+// validation loops, O(1) dense machine probes before binary search, and unbounded
+// `DynamicBuffer` symbolic validation/resolution attached to `SymbolicCatalog` +
+// `WaveCheckTables`.
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const STATIC_REACH_OK: u64 = 0u64;
 public const STATIC_REACH_UNSORTED_GENERIC_DECLS: u64 = 1u64;
@@ -1226,6 +1233,321 @@ public machine resolve_call_reach_into(
                             }
                         }
                     }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// Unbounded `DynamicBuffer` attachment to `SymbolicCatalog` + `WaveCheckTables`
+// (lifts fixed caller-owned pending/visited/output caps and checks generic
+// termination promises against concrete non-terminating callees).
+// ============================================================================
+
+public const STATIC_REACH_TERMINATION_ON_NON_TERMINATING: u64 = 7u64;
+public const STATIC_REACH_ALLOC_FAILED: u64 = 8u64;
+public const STATIC_REACH_MISSING_SYMBOLIC_SPAN: u64 = 9u64;
+
+public data GenericTerminationCheckRow [copy] {
+    machine_id: u64;
+    declares_terminates: bool8;
+    termination_depends_on_concrete_non_terminating: bool8;
+}
+
+public data StaticReachSymbolicScratch [linear] {
+    pending: |dynamic_buffer|::DynamicBuffer<u64>;
+    visited_words: |dynamic_buffer|::DynamicBuffer<u64>;
+    call_services: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+public data StaticReachSymbolicScratchCreateOutcome {
+    case Ok(scratch: StaticReachSymbolicScratch);
+    case Failed;
+}
+
+public machine static_reach_symbolic_scratch_create(
+) -> StaticReachSymbolicScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StaticReachSymbolicScratchCreateOutcome = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> StaticReachSymbolicScratchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move pending);
+                    StaticReachSymbolicScratchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as visited_words } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move visited_words);
+                            |dynamic_buffer|::release::<u64>(move pending);
+                            StaticReachSymbolicScratchCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as call_services } ->
+                            StaticReachSymbolicScratchCreateOutcome::Ok {
+                                scratch: StaticReachSymbolicScratch {
+                                    pending: move pending,
+                                    visited_words: move visited_words,
+                                    call_services: move call_services
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine static_reach_symbolic_scratch_release(
+    scratch: StaticReachSymbolicScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { pending, visited_words, call_services } = move scratch;
+    |dynamic_buffer|::release::<u64>(move call_services);
+    |dynamic_buffer|::release::<u64>(move visited_words);
+    |dynamic_buffer|::release::<u64>(move pending);
+}
+
+machine catalog_contains_u64_machine_loop(
+    spans: @[|sym_tables|::MachineContractSpan],
+    machine_id: u64,
+    index: u64
+) -> bool8
+    requires index <= spans.length
+    terminates by spans.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < spans.length {
+        false -> false,
+        true ->
+            match (spans[index].machine_id as u64) == machine_id {
+                true -> true,
+                false -> catalog_contains_u64_machine_loop(spans, machine_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine wave_contains_u64_machine_loop(
+    spans: @[|sym_tables|::MachineWaveSpan],
+    machine_id: u64,
+    index: u64
+) -> bool8
+    requires index <= spans.length
+    terminates by spans.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < spans.length {
+        false -> false,
+        true ->
+            match (spans[index].machine_id as u64) == machine_id {
+                true -> true,
+                false -> wave_contains_u64_machine_loop(spans, machine_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine verify_static_reach_spans_loop(
+    catalog_spans: @[|sym_tables|::MachineContractSpan],
+    wave_spans: @[|sym_tables|::MachineWaveSpan],
+    machines: @[MachineMetaRow],
+    index: u64
+) -> bool8
+    requires index <= machines.length
+    terminates by machines.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < machines.length {
+        false -> true,
+        true -> {
+            let m: MachineMetaRow = machines[index];
+            let cat_ok: bool8 = catalog_spans.length == 0u64 || catalog_contains_u64_machine_loop(catalog_spans, m.id, 0u64);
+            let wave_ok: bool8 = wave_spans.length == 0u64 || !m.has_blocks || wave_contains_u64_machine_loop(wave_spans, m.id, 0u64);
+            match cat_ok && wave_ok {
+                false -> false,
+                true -> verify_static_reach_spans_loop(catalog_spans, wave_spans, machines, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_generic_termination_promises_loop(
+    checks: @[GenericTerminationCheckRow],
+    index: u64
+) -> u64
+    requires index <= checks.length
+    terminates by checks.length - index
+    reaches none
+{
+    let outcome: u64 = match index < checks.length {
+        false -> STATIC_REACH_OK,
+        true -> {
+            let row: GenericTerminationCheckRow = checks[index];
+            match row.declares_terminates && row.termination_depends_on_concrete_non_terminating {
+                true -> STATIC_REACH_TERMINATION_ON_NON_TERMINATING,
+                false -> check_generic_termination_promises_loop(checks, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Unbounded `DynamicBuffer`-backed static reach validation attached to
+// `SymbolicCatalog` + `WaveCheckTables`.
+public machine validate_static_reach_symbolic(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    tables: @|sym_tables|::WaveCheckTables,
+    machines: @[MachineMetaRow],
+    sorted_requirements: @[u64],
+    sorted_undeclared: @[u64],
+    has_generic_binders: bool8,
+    params: @[StaticReachParamRow],
+    app_roots: @[u64],
+    app_args: @[StaticAppArgRow],
+    conformances: @[StaticConformanceRow],
+    generic_decls: @[GenericCallableDeclRow],
+    termination_checks: @[GenericTerminationCheckRow],
+    scratch: @mutable StaticReachSymbolicScratch
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let spans_ok: bool8 = verify_static_reach_spans_loop(
+        |dynamic_buffer|::as_slice::<|sym_tables|::MachineContractSpan>(@catalog.machine_spans),
+        |dynamic_buffer|::as_slice::<|sym_tables|::MachineWaveSpan>(@tables.machine_spans),
+        machines,
+        0u64
+    );
+    let outcome: u64 = match !spans_ok {
+        true -> STATIC_REACH_MISSING_SYMBOLIC_SPAN,
+        false -> {
+            let pending_need: u64 = app_args.length +| 1u64;
+            let words_need: u64 = (app_args.length >> 6u64) +| 1u64;
+            let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.pending, pending_need) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+                @mutable scratch.visited_words,
+                words_need
+            );
+            match !resized {
+                true -> STATIC_REACH_ALLOC_FAILED,
+                false -> {
+                    let base_status: u64 = validate_static_reach_module_into(
+                        machines,
+                        machines.length,
+                        sorted_requirements,
+                        sorted_requirements.length,
+                        sorted_undeclared,
+                        sorted_undeclared.length,
+                        has_generic_binders,
+                        params,
+                        params.length,
+                        app_roots,
+                        app_roots.length,
+                        app_args,
+                        app_args.length,
+                        conformances,
+                        conformances.length,
+                        generic_decls,
+                        generic_decls.length,
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.pending),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.visited_words)
+                    );
+                    match base_status != STATIC_REACH_OK {
+                        true -> base_status,
+                        false -> check_generic_termination_promises_loop(termination_checks, 0u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Verify that `(site_block, site_inst, callee)` matches an invocation row in `WaveCheckTables.invocations`
+// (when `verify_wave_invocation` is true) and resolve call reach into an unbounded `DynamicBuffer<u64>`.
+machine has_matching_wave_invocation_loop(
+    inv_rows: @[|lp_edges|::InvocationRow],
+    site_block: u64,
+    site_inst: u64,
+    callee: u64,
+    index: u64
+) -> bool8
+    requires index <= inv_rows.length
+    terminates by inv_rows.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < inv_rows.length {
+        false -> false,
+        true -> {
+            let row: |lp_edges|::InvocationRow = inv_rows[index];
+            match (row.site_block as u64) == site_block && (row.site_operation as u64) == site_inst && row.callee.kind == |lp_edges|::CALLEE_DECLARED
+                    && row.callee.id == callee {
+                true -> true,
+                false -> has_matching_wave_invocation_loop(inv_rows, site_block, site_inst, callee, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine resolve_call_reach_symbolic(
+    tables: @|sym_tables|::WaveCheckTables,
+    verify_wave_invocation: bool8,
+    caller: u64,
+    site_block: u64,
+    site_inst: u64,
+    callee: u64,
+    has_required_contract: bool8,
+    summaries: @[StaticReachSummaryRow],
+    summary_concrete_pool: @[u64],
+    summary_param_pool: @[u64],
+    applications: @[StaticReachCallAppRow],
+    arguments: @[StaticReachCallArgRow],
+    arg_service_pool: @[u64],
+    arg_forwarded_pool: @[u64],
+    ceilings: @[RequirementReachCeilingRow],
+    ceiling_service_pool: @[u64],
+    scratch: @mutable StaticReachSymbolicScratch
+) -> CallReachOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let refused_out: CallReachOutcome = CallReachOutcome { status: CALL_REACH_REFUSED, service_count: 0u64, open: false };
+    let inv_ok: bool8 = !verify_wave_invocation || has_matching_wave_invocation_loop(
+        |dynamic_buffer|::as_slice::<|lp_edges|::InvocationRow>(@tables.invocations.rows),
+        site_block,
+        site_inst,
+        callee,
+        0u64
+    );
+    let outcome: CallReachOutcome = match !inv_ok {
+        true -> refused_out,
+        false -> {
+            let upper_bound: u64 = summary_concrete_pool.length +| arg_service_pool.length +| ceiling_service_pool.length +| 1u64;
+            match !|dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.call_services, upper_bound) {
+                true -> refused_out,
+                false -> {
+                    let res: CallReachOutcome = resolve_call_reach_into(
+                        caller,
+                        site_block,
+                        site_inst,
+                        callee,
+                        has_required_contract,
+                        summaries,
+                        summary_concrete_pool,
+                        summary_param_pool,
+                        applications,
+                        arguments,
+                        arg_service_pool,
+                        arg_forwarded_pool,
+                        ceilings,
+                        ceiling_service_pool,
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.call_services)
+                    );
+                    |dynamic_buffer|::truncate::<u64>(@mutable scratch.call_services, res.service_count);
+                    res
                 }
             }
         }
