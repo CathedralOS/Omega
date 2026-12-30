@@ -1528,6 +1528,93 @@ data BuildPlan<'storage> {
     }
 
     #[test]
+    fn float_and_stripped_preludes_match_full_build_psi() {
+        let (_dir, path, captured) = write_and_capture_temp_build(
+            "float-prelude",
+            "build.omg",
+            r#"machine build(builder: @mutable BuildPlan) {
+                builder.product = BuildProduct::Package { name: "example" };
+            }"#,
+        );
+        let preparation = SourcePreparation::default();
+        let mut core = Default::default();
+        let assembled = assemble_dependency(&path, &captured, &preparation, &mut core);
+        let source = || assembled.0.assembled.build_stage_source().unwrap();
+        let catalog = source().implicit_build_catalog().unwrap();
+        assert!(!catalog.is_empty());
+        // Build execution admits Invocation publications only. Use a separate
+        // frontend for the portable byte comparison so each starts cold.
+        let portable = source_compiler::SourceFrontends::default();
+        let [with_floats, stripped_key] = [false, true].map(|stripped| {
+            let stage_source = || {
+                let mut stage = source();
+                if stripped {
+                    stage.reuse_build_catalog(&catalog);
+                }
+                stage
+            };
+            let key = stage_source().build_prelude_key().unwrap();
+            let compile = |shared: Option<&source_compiler::SourceFrontends>, publication| {
+                let stage = stage_source();
+                let providers = &assembled.0.execution.interpreter_providers;
+                let timings = &mut CompileTimings::default();
+                let interval = match shared {
+                    Some(frontends) => stage.prepare_in_project(frontends, providers, timings),
+                    None => stage.prepare_side_table_with_frontends(
+                        &Default::default(),
+                        providers,
+                        timings,
+                    ),
+                }
+                .unwrap();
+                interval
+                    .judge_and_publish(source_compiler::BuildEntry::Selected, publication, timings)
+                    .unwrap()
+            };
+            let psi = || {
+                compile(
+                    Some(&portable),
+                    terminal_codec::TerminalPublication::Portable,
+                )
+                .invocation
+                .produced
+                .artifact()
+                .unwrap()
+                .to_bytes()
+            };
+            assert!(!stage_source().has_warm_build_prelude(&portable, key));
+            let cold_psi = psi();
+            assert!(stage_source().has_warm_build_prelude(&portable, key));
+            assert_eq!(psi(), cold_psi);
+
+            // Full resolution and prefix append allocate internal symbols in
+            // different orders. Compare the executed plan and all observations.
+            let execute = |shared| {
+                crate::build_execution::run_self_contained(compile(
+                    shared,
+                    terminal_codec::TerminalPublication::Invocation,
+                ))
+                .unwrap()
+            };
+            let full = execute(None);
+            assert!(matches!(
+                &full.configuration.project_declaration,
+                Some(package_compilation::build_declarations::BuildDeclaration::Package(package))
+                    if package.name.as_str() == "example"
+            ));
+            let frontends = &core.build_frontend;
+            assert!(!stage_source().has_warm_build_prelude(frontends, key));
+            let cold = execute(Some(frontends));
+            assert!(stage_source().has_warm_build_prelude(frontends, key));
+            let warm = execute(Some(frontends));
+            assert!(full.same_product_and_observations(&cold));
+            assert!(full.same_product_and_observations(&warm));
+            key
+        });
+        assert_ne!(with_floats, stripped_key);
+    }
+
+    #[test]
     fn dependency_wave_reuses_checked_catalog_and_returns_serial_declarations() {
         let (_first_dir, first, first_source) = write_and_capture_temp_build(
             "wave-first",
@@ -1549,14 +1636,25 @@ machine build(builder: @mutable BuildPlan) {
             assemble_dependency(path, source, &preparation, core)
         };
         let initial = assemble(&first, &first_source, &mut core);
-        assert!(cold_prelude_key(&initial).is_none());
+        let full_key = cold_prelude_key(&initial).expect("cold float prelude");
         let serial =
             crate::interpret(finish_assembled_in_project(initial).unwrap(), &mut ()).unwrap();
         assert!(preparation.build_catalog.get().is_some());
         let left = assemble(&first, &first_source, &mut core);
         let right = assemble(&second, &second_source, &mut core);
         let key = cold_prelude_key(&left).expect("reuse removes private float operations");
+        assert_ne!(full_key, key);
         assert_eq!(cold_prelude_key(&right), Some(key));
+        let isolated = assemble_dependency(
+            &second,
+            &second_source,
+            &preparation.with_shared_parsed_table(),
+            &mut core.clone(),
+        );
+        let probe = isolated.0.assembled.build_stage_source().unwrap();
+        assert_eq!(probe.build_prelude_key(), Some(full_key));
+        assert!(probe.has_warm_build_prelude(&core.build_frontend, full_key));
+        assert_eq!(cold_prelude_key(&isolated), None);
         let jobs = vec![
             (0, None::<()>, Ok::<_, CompileFailure>(left)),
             (1, None, Ok(right)),
