@@ -1,0 +1,406 @@
+// Positive + fail-closed negative twins for Batch 3 `proofs/equality/` B1 parity
+// (`LawScopeView`/`check_identity_table_slice`, `absurd`/`injective`/`normal_children`,
+// `IdElim`/`associativity`/`commutativity`/`next_rearrangement`/`path_to`/`exchange`/`paired`,
+// `discharge_equality_identity`) and `SymbolicPropArena` + `MathematicalSignatureArena` adapters.
+
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as stbl;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use abstraction.omg as abs;
+use declarations.omg as decl;
+use equality.omg as eq;
+use rearrangement.omg as rr;
+use symbolic_adapter.omg as adapter;
+
+public trait SymbolicEqualityTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    ensures ok
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine alloc_buf<T [copy]>(
+) -> |db|::DynamicBuffer<T>
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let col: |db|::DynamicBuffer<T> = match |db|::allocate_zeroed::<T>(0u64) {
+        |db|::CreateOutcome::<T>::Failed -> {
+            crash Trap;
+        },
+        |db|::CreateOutcome::<T>::Ok { buffer } -> move buffer
+    };
+    col
+}
+
+machine make_term_scratch(
+    arena_len: u64
+) -> |decl|::TermScratch
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable ws: |decl|::TermScratch = |decl|::TermScratch {
+        pairs: alloc_buf::<|abs|::EqPair>(),
+        depths: alloc_buf::<|abs|::DepthNode>(),
+        visited: alloc_buf::<bool8>(),
+        shifts: alloc_buf::<|abs|::WalkFrame>(),
+        results: alloc_buf::<u64>(),
+        flatten: alloc_buf::<|rr|::FlattenFrame>(),
+        order: alloc_buf::<|decl|::OrderPair>()
+    };
+    require_true(|decl|::reserve_term_scratch(@mutable ws, arena_len));
+    ws
+}
+
+machine release_term_scratch(
+    ws: |decl|::TermScratch
+)
+    reaches |vm|::OsPageMemory
+{
+    |db|::release::<|abs|::EqPair>(move ws.pairs);
+    |db|::release::<|abs|::DepthNode>(move ws.depths);
+    |db|::release::<bool8>(move ws.visited);
+    |db|::release::<|abs|::WalkFrame>(move ws.shifts);
+    |db|::release::<u64>(move ws.results);
+    |db|::release::<|rr|::FlattenFrame>(move ws.flatten);
+    |db|::release::<|decl|::OrderPair>(move ws.order);
+}
+
+public machine test_normalization_absurd_injective_and_normal_children_twins()
+    satisfies SymbolicEqualityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // Term arena:
+    // 0: C0 (ctor 0, arity 1), 1: C1 (ctor 1, arity 1), 2: Alias -> 3, 3: ValA, 4: ValB
+    // 5: C0(ValA), 6: C1(ValA), 7: C0(ValB), 8: C0(Alias)
+    mutable nodes: [|abs|::TermNode; 16];
+    nodes[0u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 100u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[1u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 101u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[2u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 200u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[3u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 300u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[4u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 301u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[5u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 3u64
+    };
+    nodes[6u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 1u64,
+        right: 3u64
+    };
+    nodes[7u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 4u64
+    };
+    nodes[8u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 2u64
+    };
+
+    let defs: [|abs|::DefinitionEntry; 3] = [
+        |abs|::DefinitionEntry {
+            decl_id: 100u64,
+            kind: |abs|::DEF_KIND_CONSTRUCTOR,
+            abbreviated_term: 0u64,
+            data_decl_id: 77u64,
+            constructor_index: 0u64,
+            arity: 1u64,
+            is_plain_data: true
+        },
+        |abs|::DefinitionEntry {
+            decl_id: 101u64,
+            kind: |abs|::DEF_KIND_CONSTRUCTOR,
+            abbreviated_term: 0u64,
+            data_decl_id: 77u64,
+            constructor_index: 1u64,
+            arity: 1u64,
+            is_plain_data: true
+        },
+        |abs|::DefinitionEntry {
+            decl_id: 200u64,
+            kind: |abs|::DEF_KIND_ALIAS,
+            abbreviated_term: 3u64,
+            data_decl_id: 0u64,
+            constructor_index: 0u64,
+            arity: 0u64,
+            is_plain_data: false
+        }
+    ];
+    mutable la: [u64; 4];
+    mutable ra: [u64; 4];
+    // Absurd positive twin: C0(ValA) == C1(ValA) is absurd!
+    require_true(|abs|::derive_constructor_absurd(@nodes[..], 9u64, @defs[..], 3u64, 5u64, 6u64, @mutable la[..], @mutable ra[..]));
+    // Absurd negative twin: C0(ValA) == C0(ValB) is NOT absurd!
+    require_true(!|abs|::derive_constructor_absurd(@nodes[..], 9u64, @defs[..], 3u64, 5u64, 7u64, @mutable la[..], @mutable ra[..]));
+
+    // Injective positive twin: C0(ValA) == C0(ValB) yields (ValA, ValB)!
+    mutable pairs: [|abs|::TermPair; 4];
+    let inj_ok: |abs|::InjectivePairResult = |abs|::derive_constructor_injective(
+        @nodes[..],
+        9u64,
+        @defs[..],
+        3u64,
+        5u64,
+        7u64,
+        @mutable la[..],
+        @mutable ra[..],
+        @mutable pairs[..]
+    );
+    require_true(inj_ok.ok && inj_ok.pair_count == 1u64 && pairs[0u64].left == 3u64 && pairs[0u64].right == 4u64);
+    // Injective negative twin: distinct constructors fail closed!
+    let inj_bad: |abs|::InjectivePairResult = |abs|::derive_constructor_injective(
+        @nodes[..],
+        9u64,
+        @defs[..],
+        3u64,
+        5u64,
+        6u64,
+        @mutable la[..],
+        @mutable ra[..],
+        @mutable pairs[..]
+    );
+    require_true(!inj_bad.ok);
+
+    // `normal_children` positive + unchanged twin: C0(Alias) -> C0(ValA)!
+    let nc: |abs|::NormalChildrenResult = |abs|::normalize_children_step(@mutable nodes[..], 9u64, @defs[..], 3u64, 8u64, 4u64);
+    require_true(nc.ok && nc.changed && nc.result_term == 9u64 && nodes[9u64].right == 3u64);
+    let nc_id: |abs|::NormalChildrenResult = |abs|::normalize_children_step(@mutable nodes[..], nc.next_len, @defs[..], 3u64, 5u64, 4u64);
+    require_true(nc_id.ok && !nc_id.changed && nc_id.result_term == 5u64);
+}
+
+public machine test_rearrangement_id_elim_scope_and_discharge_twins()
+    satisfies SymbolicEqualityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // Build `op(a, op(b, c))` where 0=op, 1=a, 2=b, 3=c
+    mutable nodes: [|abs|::TermNode; 32];
+    nodes[0u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 10u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[1u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 11u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[2u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 12u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[3u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 13u64,
+        left: 0u64,
+        right: 0u64
+    };
+    // 4: op(b), 5: op(b, c), 6: op(a), 7: op(a, op(b, c))
+    nodes[4u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 2u64
+    };
+    nodes[5u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 4u64,
+        right: 3u64
+    };
+    nodes[6u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 1u64
+    };
+    nodes[7u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 6u64,
+        right: 5u64
+    };
+
+    // 1. `exchange` (`op(a, op(b, c)) -> op(b, op(a, c))`):
+    mutable steps: [|rr|::RearrangementStep; 4];
+    let ex: |rr|::ExchangePlanResult = |rr|::plan_exchange_rewrites(@mutable nodes[..], 8u64, 0u64, 50u64, 51u64, 7u64, @mutable steps[..]);
+    require_true(ex.ok && ex.step_count == 3u64 && ex.final_term < ex.next_len);
+    // `paired` positive & negative twin:
+    let paired_ok: |rr|::PairedEqualityResult = |rr|::derive_pair_component_equalities(@nodes[..], ex.next_len, 0u64, 7u64, ex.final_term);
+    require_true(paired_ok.ok && paired_ok.first_left == 1u64 && paired_ok.first_right == 2u64);
+    let paired_bad: |rr|::PairedEqualityResult = |rr|::derive_pair_component_equalities(@nodes[..], ex.next_len, 99u64, 7u64, ex.final_term);
+    require_true(!paired_bad.ok);
+
+    // 2. `path_to` + `emit_equality_reversed` + `next_rearrangement`:
+    mutable pslots: [u8; 8];
+    let pr: |rr|::PathSlotResult = |rr|::build_path_to_slots(@nodes[..], ex.next_len, 7u64, 5u64, @mutable pslots[..]);
+    require_true(pr.found && pr.slot_count == 1u64 && pslots[0u64] == 1u8);
+    let rev: |rr|::IdElimRecord = |rr|::emit_equality_reversed(@nodes[..], ex.next_len, 9u64, 7u64, ex.final_term);
+    require_true(rev.ok && rev.lhs_term == ex.final_term && rev.rhs_term == 7u64);
+    let nr: |rr|::RearrangementStep = |rr|::find_next_rearrangement_step(@mutable nodes[..], ex.next_len, 0u64, true, 50u64, true, 51u64, 5u64);
+    require_true(nr.ok && nr.step_kind == |rr|::EQ_STEP_COMMUTE);
+
+    // 3. `LawScopeView` + `check_identity_table_slice` + `discharge_equality_identity` positive + foreign negative twin:
+    let sup_ok: |decl|::SupplierId = |decl|::SupplierId { has_supplier: true, arena_index: 1u64, generation: 1u64 };
+    let sup_bad: |decl|::SupplierId = |decl|::SupplierId { has_supplier: true, arena_index: 9u64, generation: 1u64 };
+    let allowed: [|decl|::SupplierId; 1] = [sup_ok];
+    let scope: |decl|::LawScopeView = |decl|::LawScopeView {
+        table_form_index: 0u64,
+        allowed_supplier_start: 0u64,
+        allowed_supplier_count: 1u64,
+        require_same_carrier: true,
+        expected_carrier: 5u64
+    };
+    let good_laws: [|decl|::IdentityTableLawSpec; 1] = [|decl|::IdentityTableLawSpec { law_term: 51u64, carrier: 5u64, formal_count: 2u64, supplier: sup_ok, shape: |decl|::OPERAND_LAW_COMMUTES, operation_term: 0u64, operation_supplier: sup_ok, inner_operation_term: 0u64, inner_operation_supplier: sup_ok, left_nested_first: true, from_left: true, product_first: true }];
+    let bad_laws: [|decl|::IdentityTableLawSpec; 1] = [|decl|::IdentityTableLawSpec { law_term: 51u64, carrier: 5u64, formal_count: 2u64, supplier: sup_bad, shape: |decl|::OPERAND_LAW_COMMUTES, operation_term: 0u64, operation_supplier: sup_ok, inner_operation_term: 0u64, inner_operation_supplier: sup_ok, left_nested_first: true, from_left: true, product_first: true }];
+    mutable lics: [|decl|::OperationLicense; 2];
+    mutable dists: [|rr|::DistributionLaw; 2];
+    mutable units: [u64; 2];
+    mutable ts: |decl|::TermScratch = make_term_scratch(32u64);
+    let d_ok: |eq|::EqualityDischargeOutcome = |eq|::discharge_equality_identity(
+        @nodes[..],
+        nr.next_len,
+        @good_laws[..],
+        1u64,
+        scope,
+        @allowed[..],
+        7u64,
+        ex.final_term,
+        7u64,
+        9u64,
+        true,
+        @mutable lics[..],
+        @mutable dists[..],
+        @mutable units[..],
+        @mutable ts
+    );
+    require_true(d_ok.proved && d_ok.emitted_id_elim && d_ok.id_elim.ok);
+    let d_foreign: |eq|::EqualityDischargeOutcome = |eq|::discharge_equality_identity(
+        @nodes[..],
+        nr.next_len,
+        @bad_laws[..],
+        1u64,
+        scope,
+        @allowed[..],
+        7u64,
+        ex.final_term,
+        7u64,
+        9u64,
+        true,
+        @mutable lics[..],
+        @mutable dists[..],
+        @mutable units[..],
+        @mutable ts
+    );
+    require_true(!d_foreign.proved && d_foreign.error_code == |decl|::DECL_ERR_LAW_NOT_IN_TABLE);
+    release_term_scratch(move ts);
+}
+
+public machine test_symbolic_arena_and_signature_equality_adapters()
+    satisfies SymbolicEqualityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as a_in } -> {
+            mutable arena: |sa|::SymbolicPropArena = move a_in;
+            let empty_u32: [u32; 1] = [0u32];
+            let op_a: u32 = |sa|::symbolic_arena_intern_identity_operand(@mutable arena, |sa|::IDENTITY_OP_FORMAL, 1u64, @empty_u32[0u64..0u64]);
+            let op_b: u32 = |sa|::symbolic_arena_intern_identity_operand(@mutable arena, |sa|::IDENTITY_OP_FORMAL, 2u64, @empty_u32[0u64..0u64]);
+            let args_lr: [u32; 2] = [op_a, op_b];
+            let args_rl: [u32; 2] = [op_b, op_a];
+            let lhs: u32 = |sa|::symbolic_arena_intern_identity_operand(@mutable arena, |sa|::IDENTITY_OP_APPLY, 42u64, @args_lr[..]);
+            let rhs: u32 = |sa|::symbolic_arena_intern_identity_operand(@mutable arena, |sa|::IDENTITY_OP_APPLY, 42u64, @args_rl[..]);
+            let prop_id: u32 = |sa|::symbolic_arena_intern_identity(@mutable arena, 7u64, lhs, rhs);
+
+            mutable wl: [|adapter|::IdentityOperandFrame; 16];
+            mutable terms: [|abs|::TermNode; 16];
+            let res: |adapter|::IdentityGoalLowerResult = |adapter|::symbolic_extract_identity_goal(@arena, prop_id, @mutable wl[..], @mutable terms[..], 0u64);
+            require_true(res.ok && res.carrier_id == 7u64 && res.left_term < res.next_node_count && res.right_term < res.next_node_count);
+            // Fail-closed negative twin: non-identity proposition (Truth) refused!
+            let truth_id: u32 = |sa|::symbolic_arena_intern_truth(@mutable arena);
+            let bad: |adapter|::IdentityGoalLowerResult = |adapter|::symbolic_extract_identity_goal(@arena, truth_id, @mutable wl[..], @mutable terms[..], 0u64);
+            require_true(!bad.ok);
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+
+    match |stbl|::math_signature_create() {
+        |stbl|::MathematicalSignatureCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |stbl|::MathematicalSignatureCreateOutcome::Ok { signature as s_in } -> {
+            mutable sig: |stbl|::MathematicalSignatureArena = move s_in;
+            _ = |db|::push_in_place::<|stbl|::MathLicenseRow>(
+                @mutable sig.licenses,
+                |stbl|::MathLicenseRow {
+                    operation_entry: 3u32,
+                    statement_entry: 9u32,
+                    over_entry: 0u32,
+                    law_kind: 0u8,
+                    from_left: true,
+                    product_first: true
+                }
+            );
+            mutable out_laws: [|decl|::IdentityTableLawSpec; 4];
+            let sup: |decl|::SupplierId = |decl|::SupplierId { has_supplier: true, arena_index: 1u64, generation: 1u64 };
+            let ext: |adapter|::IdentityTableExtractResult = |adapter|::symbolic_project_signature_licenses(@sig, 7u64, sup, @mutable out_laws[..]);
+            require_true(ext.ok && ext.law_count == 1u64 && out_laws[0u64].shape == |decl|::OPERAND_LAW_COMMUTES);
+            |stbl|::math_signature_release(move sig);
+        }
+    };
+}

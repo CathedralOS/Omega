@@ -3778,3 +3778,482 @@ public machine small_distance_relax(
     };
     outcome
 }
+
+// ============================================================================
+// Proof evidence construction, cycle refutation, math equality substitution,
+// and inconsistent-order ex-falso parity
+// (Rust `proofs/prove/ordering/premise_order/{proof_evidence.rs, premise_order.rs}`).
+// ============================================================================
+
+public const ORDER_EVIDENCE_NONE: u8 = 0u8;
+public const ORDER_EVIDENCE_DIRECT_CHAIN: u8 = 1u8;
+public const ORDER_EVIDENCE_DIRECT_WEAKENED: u8 = 2u8;
+public const ORDER_EVIDENCE_SHIFTED_SPAN: u8 = 3u8;
+public const ORDER_EVIDENCE_CYCLE_REFUTATION: u8 = 4u8;
+public const ORDER_EVIDENCE_EQUALITY_SUBST: u8 = 5u8;
+public const ORDER_EVIDENCE_EX_FALSO: u8 = 6u8;
+
+public const MATH_PROP_LESS_THAN: u8 = 8u8;
+public const MATH_PROP_LESS_OR_EQUAL: u8 = 9u8;
+
+public data MathOrderView [copy] {
+    is_order: bool8;
+    strict: bool8;
+    left_term: u32;
+    right_term: u32;
+}
+
+public data OrderEvidencePlan [copy] {
+    ok: bool8;
+    rule_kind: u8;
+    step_count: u64;
+    span_distance: i64;
+    requires_weakening: bool8;
+    requires_front_bridge: bool8;
+    front_strict: bool8;
+}
+
+public data ChainAccum [copy] {
+    ok: bool8;
+    current_subject: u64;
+    total_weight: i64;
+    has_strict_edge: bool8;
+}
+
+// Mirrors Rust `premise_order.rs::math_order`: classifies `IntegerMathLessThan` (strict)
+// vs `IntegerMathLessOrEqual` (weak), failing closed on every other proposition kind.
+public machine math_order_kind(
+    prop_kind: u8,
+    left_term: u32,
+    right_term: u32
+) -> MathOrderView {
+    transition {
+        prop_kind == MATH_PROP_LESS_THAN -> MathOrderView {
+                is_order: true,
+                strict: true,
+                left_term: left_term,
+                right_term: right_term
+            },
+        prop_kind == MATH_PROP_LESS_OR_EQUAL -> MathOrderView {
+                is_order: true,
+                strict: false,
+                left_term: left_term,
+                right_term: right_term
+            },
+        _ -> MathOrderView {
+                is_order: false,
+                strict: false,
+                left_term: 0u32,
+                right_term: 0u32
+            }
+    }
+}
+
+machine verify_step_chain_loop(
+    index: u64,
+    step_count: u64,
+    steps: @[Step],
+    edges: @[OrderEdge],
+    carriers: @[u64],
+    node_count: u64,
+    acc: ChainAccum
+) -> ChainAccum
+    requires index <= step_count
+    requires step_count <= steps.length
+    requires node_count <= carriers.length
+    terminates by step_count - index
+{
+    let outcome: ChainAccum = match index < step_count && acc.ok {
+        false -> acc,
+        true -> {
+            let st_row: Step = steps[index];
+            match {
+                st_row.premise_kind == PREMISE_FACT ->
+                    match st_row.fact_or_subject < edges.length {
+                        false ->
+                            ChainAccum {
+                                ok: false,
+                                current_subject: acc.current_subject,
+                                total_weight: acc.total_weight,
+                                has_strict_edge: acc.has_strict_edge
+                            },
+                        true -> {
+                            let e: OrderEdge = edges[st_row.fact_or_subject];
+                            let req: OptI64 = edge_required(e);
+                            match !req.present || (st_row.reverse && e.relation != REL_EQUAL) {
+                                true ->
+                                    ChainAccum {
+                                        ok: false,
+                                        current_subject: acc.current_subject,
+                                        total_weight: acc.total_weight,
+                                        has_strict_edge: acc.has_strict_edge
+                                    },
+                                false -> {
+                                    let from_s: u64 = match st_row.reverse {
+                                        true -> e.right.subject,
+                                        false -> e.left.subject
+                                    };
+                                    let to_s: u64 = match st_row.reverse {
+                                        true -> e.left.subject,
+                                        false -> e.right.subject
+                                    };
+                                    let step_w_opt: OptI64 = match st_row.reverse {
+                                        true -> checked_neg_i64(req.value),
+                                        false -> req
+                                    };
+                                    match !step_w_opt.present || from_s != acc.current_subject {
+                                        true ->
+                                            ChainAccum {
+                                                ok: false,
+                                                current_subject: acc.current_subject,
+                                                total_weight: acc.total_weight,
+                                                has_strict_edge: acc.has_strict_edge
+                                            },
+                                        false -> {
+                                            let next_w: OptI64 = checked_add_i64(acc.total_weight, step_w_opt.value);
+                                            match next_w.present {
+                                                false ->
+                                                    ChainAccum {
+                                                        ok: false,
+                                                        current_subject: acc.current_subject,
+                                                        total_weight: acc.total_weight,
+                                                        has_strict_edge: acc.has_strict_edge
+                                                    },
+                                                true ->
+                                                    verify_step_chain_loop(
+                                                        index + 1u64,
+                                                        step_count,
+                                                        steps,
+                                                        edges,
+                                                        carriers,
+                                                        node_count,
+                                                        ChainAccum {
+                                                            ok: true,
+                                                            current_subject: to_s,
+                                                            total_weight: next_w.value,
+                                                            has_strict_edge: acc.has_strict_edge || (e.relation == REL_LESS_THAN)
+                                                        }
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                st_row.premise_kind == PREMISE_CARRIER_LOWER ->
+                    match st_row.fact_or_subject < node_count && acc.current_subject == SUBJECT_ZERO {
+                        false ->
+                            ChainAccum {
+                                ok: false,
+                                current_subject: acc.current_subject,
+                                total_weight: acc.total_weight,
+                                has_strict_edge: acc.has_strict_edge
+                            },
+                        true -> {
+                            let w: OptI64 = carrier_lower_weight(carriers[st_row.fact_or_subject]);
+                            let next_w: OptI64 = match w.present {
+                                true -> checked_add_i64(acc.total_weight, w.value),
+                                false -> OptI64 { present: false, value: 0i64 }
+                            };
+                            match next_w.present {
+                                false ->
+                                    ChainAccum {
+                                        ok: false,
+                                        current_subject: acc.current_subject,
+                                        total_weight: acc.total_weight,
+                                        has_strict_edge: acc.has_strict_edge
+                                    },
+                                true ->
+                                    verify_step_chain_loop(
+                                        index + 1u64,
+                                        step_count,
+                                        steps,
+                                        edges,
+                                        carriers,
+                                        node_count,
+                                        ChainAccum {
+                                            ok: true,
+                                            current_subject: st_row.fact_or_subject,
+                                            total_weight: next_w.value,
+                                            has_strict_edge: acc.has_strict_edge
+                                        }
+                                    )
+                            }
+                        }
+                    },
+                st_row.premise_kind == PREMISE_CARRIER_UPPER ->
+                    match st_row.fact_or_subject < node_count && acc.current_subject == st_row.fact_or_subject {
+                        false ->
+                            ChainAccum {
+                                ok: false,
+                                current_subject: acc.current_subject,
+                                total_weight: acc.total_weight,
+                                has_strict_edge: acc.has_strict_edge
+                            },
+                        true -> {
+                            let w: OptI64 = carrier_upper_weight(carriers[st_row.fact_or_subject]);
+                            let next_w: OptI64 = match w.present {
+                                true -> checked_add_i64(acc.total_weight, w.value),
+                                false -> OptI64 { present: false, value: 0i64 }
+                            };
+                            match next_w.present {
+                                false ->
+                                    ChainAccum {
+                                        ok: false,
+                                        current_subject: acc.current_subject,
+                                        total_weight: acc.total_weight,
+                                        has_strict_edge: acc.has_strict_edge
+                                    },
+                                true ->
+                                    verify_step_chain_loop(
+                                        index + 1u64,
+                                        step_count,
+                                        steps,
+                                        edges,
+                                        carriers,
+                                        node_count,
+                                        ChainAccum {
+                                            ok: true,
+                                            current_subject: SUBJECT_ZERO,
+                                            total_weight: next_w.value,
+                                            has_strict_edge: acc.has_strict_edge
+                                        }
+                                    )
+                            }
+                        }
+                    },
+                _ -> ChainAccum {
+                        ok: false,
+                        current_subject: acc.current_subject,
+                        total_weight: acc.total_weight,
+                        has_strict_edge: acc.has_strict_edge
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `proof_evidence.rs::order_proof_evidence`: verifies that `selected`
+// forms a sound continuous difference-constraint chain discharging `goal` (`left + required <= right`).
+public machine build_order_proof_evidence(
+    goal: OrderEdge,
+    edges: @[OrderEdge],
+    carriers: @[u64],
+    node_count: u64,
+    selected: @[Step],
+    step_count: u64
+) -> OrderEvidencePlan
+    requires node_count <= carriers.length
+    requires step_count <= selected.length
+{
+    let none_plan: OrderEvidencePlan = OrderEvidencePlan {
+        ok: false,
+        rule_kind: ORDER_EVIDENCE_NONE,
+        step_count: 0u64,
+        span_distance: 0i64,
+        requires_weakening: false,
+        requires_front_bridge: false,
+        front_strict: false
+    };
+    let req: OptI64 = edge_required(goal);
+    let outcome: OrderEvidencePlan = match !req.present || step_count == 0u64 || goal.relation == REL_EQUAL {
+        true -> none_plan,
+        false -> {
+            let init: ChainAccum = ChainAccum {
+                ok: true,
+                current_subject: goal.left.subject,
+                total_weight: 0i64,
+                has_strict_edge: false
+            };
+            let acc: ChainAccum = verify_step_chain_loop(0u64, step_count, selected, edges, carriers, node_count, init);
+            match acc.ok && acc.current_subject == goal.right.subject && acc.total_weight >= req.value {
+                false -> none_plan,
+                true -> {
+                    let is_goal_weak: bool8 = goal.relation == REL_LESS_OR_EQUAL;
+                    let exact_match: bool8 = acc.total_weight == req.value && goal.left.offset == 0i64 && goal.right.offset == 0i64;
+                    let needs_weakening: bool8 = exact_match && is_goal_weak && acc.has_strict_edge;
+                    let kind: u8 = match {
+                        exact_match && needs_weakening -> ORDER_EVIDENCE_DIRECT_WEAKENED,
+                        exact_match -> ORDER_EVIDENCE_DIRECT_CHAIN,
+                        _ -> ORDER_EVIDENCE_SHIFTED_SPAN
+                    };
+                    OrderEvidencePlan {
+                        ok: true,
+                        rule_kind: kind,
+                        step_count: step_count,
+                        span_distance: acc.total_weight,
+                        requires_weakening: needs_weakening,
+                        requires_front_bridge: acc.total_weight > req.value,
+                        front_strict: goal.relation == REL_LESS_THAN
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `proof_evidence.rs::order_cycle`: verifies a closed positive-weight
+// cycle `x + d <= x` (`d > 0`), discharging `Falsehood` via subject cancellation.
+public machine build_order_cycle_evidence(
+    edges: @[OrderEdge],
+    carriers: @[u64],
+    node_count: u64,
+    cycle_steps: @[Step],
+    step_count: u64
+) -> OrderEvidencePlan
+    requires node_count <= carriers.length
+    requires step_count <= cycle_steps.length
+{
+    let none_plan: OrderEvidencePlan = OrderEvidencePlan {
+        ok: false,
+        rule_kind: ORDER_EVIDENCE_NONE,
+        step_count: 0u64,
+        span_distance: 0i64,
+        requires_weakening: false,
+        requires_front_bridge: false,
+        front_strict: false
+    };
+    let outcome: OrderEvidencePlan = match step_count == 0u64 {
+        true -> none_plan,
+        false -> {
+            let start_subject: u64 = cycle_steps[0u64].from;
+            let init: ChainAccum = ChainAccum {
+                ok: true,
+                current_subject: start_subject,
+                total_weight: 0i64,
+                has_strict_edge: false
+            };
+            let acc: ChainAccum = verify_step_chain_loop(0u64, step_count, cycle_steps, edges, carriers, node_count, init);
+            match acc.ok && acc.current_subject == start_subject && acc.total_weight > 0i64 {
+                false -> none_plan,
+                true ->
+                    OrderEvidencePlan {
+                        ok: true,
+                        rule_kind: ORDER_EVIDENCE_CYCLE_REFUTATION,
+                        step_count: step_count,
+                        span_distance: acc.total_weight,
+                        requires_weakening: false,
+                        requires_front_bridge: false,
+                        front_strict: false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `proof_evidence.rs::order_from_math_equality`: derives `from <= to`
+// from reflexive `from <= from` + `IntegerOrderSubstitution` on `eq_left == eq_right`.
+public machine build_order_from_math_equality(
+    eq_left_term: u32,
+    eq_right_term: u32,
+    from_term: u32,
+    to_term: u32
+) -> OrderEvidencePlan {
+    let valid: bool8 = eq_left_term != 0u32 && eq_left_term == from_term && eq_right_term == to_term;
+    transition valid {
+        true ->
+            OrderEvidencePlan {
+                ok: true,
+                rule_kind: ORDER_EVIDENCE_EQUALITY_SUBST,
+                step_count: 1u64,
+                span_distance: 0i64,
+                requires_weakening: false,
+                requires_front_bridge: false,
+                front_strict: false
+            },
+        false ->
+            OrderEvidencePlan {
+                ok: false,
+                rule_kind: ORDER_EVIDENCE_NONE,
+                step_count: 0u64,
+                span_distance: 0i64,
+                requires_weakening: false,
+                requires_front_bridge: false,
+                front_strict: false
+            }
+    }
+}
+
+// Mirrors Rust `premise_order.rs::inconsistent_orders`: detects a positive-weight
+// contradiction cycle in the order graph and certifies `ex_falso` for any goal.
+public machine prove_inconsistent_orders(
+    edges: @[OrderEdge],
+    out_offsets: @[u64],
+    out_edges: @[DirEdge],
+    carriers: @[u64],
+    pos_starts: @[u64],
+    pos_start_count: u64,
+    active_subjects: @[u64],
+    active_count: u64,
+    node_count: u64,
+    frontier: @mutable [FrontierEntry],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    has_best: @mutable [bool8],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    out_steps: @mutable [Step],
+    cycle_scratch: @mutable [u64]
+) -> OrderEvidencePlan
+    requires node_count < out_offsets.length
+    requires node_count <= carriers.length
+    requires pos_start_count <= pos_starts.length
+    requires active_count <= active_subjects.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires node_count <= cycle_scratch.length
+    requires frontier.length == next_frontier.length
+{
+    let none_plan: OrderEvidencePlan = OrderEvidencePlan {
+        ok: false,
+        rule_kind: ORDER_EVIDENCE_NONE,
+        step_count: 0u64,
+        span_distance: 0i64,
+        requires_weakening: false,
+        requires_front_bridge: false,
+        front_strict: false
+    };
+    let search: SearchResult = contradiction_search(
+        out_offsets,
+        out_edges,
+        carriers,
+        pos_starts,
+        pos_start_count,
+        active_subjects,
+        active_count,
+        node_count,
+        frontier,
+        next_frontier,
+        next_slot,
+        has_best,
+        best_dist,
+        steps,
+        out_steps,
+        cycle_scratch
+    );
+    let outcome: OrderEvidencePlan = match search.kind == SEARCH_CYCLE && search.step_count <= out_steps.length {
+        false -> none_plan,
+        true -> {
+            let cyc: OrderEvidencePlan = build_order_cycle_evidence(edges, carriers, node_count, @out_steps[..], search.step_count);
+            match cyc.ok {
+                false -> none_plan,
+                true ->
+                    OrderEvidencePlan {
+                        ok: true,
+                        rule_kind: ORDER_EVIDENCE_EX_FALSO,
+                        step_count: cyc.step_count,
+                        span_distance: cyc.span_distance,
+                        requires_weakening: false,
+                        requires_front_bridge: false,
+                        front_strict: false
+                    }
+            }
+        }
+    };
+    outcome
+}

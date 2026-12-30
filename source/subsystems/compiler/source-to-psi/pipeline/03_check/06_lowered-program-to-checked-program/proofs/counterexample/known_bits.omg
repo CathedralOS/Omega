@@ -1248,3 +1248,1331 @@ public machine propagate_equalities_worklist(
     };
     outcome
 }
+
+// ============================================================================
+// 128-bit known-bit propagation & disjunction-arm witness parity
+// (Rust `proofs/prove/counterexample/known_bits.rs`: 1..=128 bits,
+// `known_bit_conflict`, `has_bitwise_arm_witness`, `boolean_input_equality`).
+// ============================================================================
+
+public data KnownBits128 [copy] {
+    mask_lo: u64;
+    mask_hi: u64;
+    value_lo: u64;
+    value_hi: u64;
+    width: u32;
+}
+
+public data MergeBits128Result [copy] {
+    ok: bool8;
+    changed: bool8;
+    bits: KnownBits128;
+}
+
+public data BitTermNode128 [copy] {
+    kind: u8;
+    width: u32;
+    const_lo: u64;
+    const_hi: u64;
+    value_slot: u64;
+    left_node: u64;
+    right_node: u64;
+}
+
+public data Eval128Result [copy] {
+    valid: bool8;
+    bits: KnownBits128;
+}
+
+public data BooleanInputEqResult [copy] {
+    matched: bool8;
+    value_id: u32;
+    bool_value: bool8;
+}
+
+public data ArmEqualitySpan [copy] {
+    eq_start: u64;
+    eq_count: u64;
+    has_bool_guard: bool8;
+    guard_value_slot: u64;
+    guard_bool: bool8;
+    arm_supported: bool8;
+}
+
+public machine all_bits_128_lo(
+    width: u32
+) -> u64 {
+    transition {
+        width == 0u32 -> 0u64,
+        width >= 64u32 -> MAX_U64,
+        _ -> (1u64 << (width as u64)) - 1u64
+    }
+}
+
+public machine all_bits_128_hi(
+    width: u32
+) -> u64 {
+    transition {
+        width <= 64u32 -> 0u64,
+        width >= 128u32 -> MAX_U64,
+        _ -> (1u64 << ((width - 64u32) as u64)) - 1u64
+    }
+}
+
+public machine kb128_unknown(
+    width: u32
+) -> KnownBits128 {
+    KnownBits128 {
+        mask_lo: 0u64,
+        mask_hi: 0u64,
+        value_lo: 0u64,
+        value_hi: 0u64,
+        width: width
+    }
+}
+
+public machine kb128_constant(
+    width: u32,
+    lo: u64,
+    hi: u64
+) -> KnownBits128 {
+    let m_lo: u64 = all_bits_128_lo(width);
+    let m_hi: u64 = all_bits_128_hi(width);
+    KnownBits128 {
+        mask_lo: m_lo,
+        mask_hi: m_hi,
+        value_lo: lo & m_lo,
+        value_hi: hi & m_hi,
+        width: width
+    }
+}
+
+public machine kb128_known_zeros_lo(
+    bits: KnownBits128
+) -> u64 {
+    bits.mask_lo & bit_not_u64(bits.value_lo)
+}
+
+public machine kb128_known_zeros_hi(
+    bits: KnownBits128
+) -> u64 {
+    bits.mask_hi & bit_not_u64(bits.value_hi)
+}
+
+public machine kb128_known_ones_lo(
+    bits: KnownBits128
+) -> u64 {
+    bits.mask_lo & bits.value_lo
+}
+
+public machine kb128_known_ones_hi(
+    bits: KnownBits128
+) -> u64 {
+    bits.mask_hi & bits.value_hi
+}
+
+public machine kb128_widen(
+    bits: KnownBits128,
+    target_width: u32,
+    signed_extend: bool8
+) -> KnownBits128 {
+    let outcome: KnownBits128 = match target_width <= bits.width || bits.width == 0u32 || target_width > 128u32 {
+        true -> bits,
+        false -> {
+            let old_lo: u64 = all_bits_128_lo(bits.width);
+            let old_hi: u64 = all_bits_128_hi(bits.width);
+            let new_lo: u64 = all_bits_128_lo(target_width);
+            let new_hi: u64 = all_bits_128_hi(target_width);
+            let added_lo: u64 = new_lo & bit_not_u64(old_lo);
+            let added_hi: u64 = new_hi & bit_not_u64(old_hi);
+            match signed_extend {
+                false ->
+                    KnownBits128 {
+                        mask_lo: (bits.mask_lo & old_lo) | added_lo,
+                        mask_hi: (bits.mask_hi & old_hi) | added_hi,
+                        value_lo: bits.value_lo & old_lo,
+                        value_hi: bits.value_hi & old_hi,
+                        width: target_width
+                    },
+                true -> {
+                    let sign_known: bool8 = match bits.width <= 64u32 {
+                        true -> (bits.mask_lo & wrap_shl_u64(1u64, bits.width - 1u32)) != 0u64,
+                        false -> (bits.mask_hi & wrap_shl_u64(1u64, bits.width - 65u32)) != 0u64
+                    };
+                    let sign_one: bool8 = match bits.width <= 64u32 {
+                        true -> (bits.value_lo & wrap_shl_u64(1u64, bits.width - 1u32)) != 0u64,
+                        false -> (bits.value_hi & wrap_shl_u64(1u64, bits.width - 65u32)) != 0u64
+                    };
+                    match sign_known {
+                        false ->
+                            KnownBits128 {
+                                mask_lo: bits.mask_lo & old_lo,
+                                mask_hi: bits.mask_hi & old_hi,
+                                value_lo: bits.value_lo & old_lo,
+                                value_hi: bits.value_hi & old_hi,
+                                width: target_width
+                            },
+                        true ->
+                            KnownBits128 {
+                                mask_lo: (bits.mask_lo & old_lo) | added_lo,
+                                mask_hi: (bits.mask_hi & old_hi) | added_hi,
+                                value_lo: (bits.value_lo & old_lo) | match sign_one {
+                                    true -> added_lo,
+                                    false -> 0u64
+                                },
+                                value_hi: (bits.value_hi & old_hi) | match sign_one {
+                                    true -> added_hi,
+                                    false -> 0u64
+                                },
+                                width: target_width
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine kb128_merge(
+    current: KnownBits128,
+    incoming: KnownBits128
+) -> MergeBits128Result {
+    let outcome: MergeBits128Result = match current.width != incoming.width {
+        true -> MergeBits128Result { ok: false, changed: false, bits: current },
+        false -> {
+            let m_lo: u64 = all_bits_128_lo(current.width);
+            let m_hi: u64 = all_bits_128_hi(current.width);
+            let c_ml: u64 = current.mask_lo & m_lo;
+            let c_mh: u64 = current.mask_hi & m_hi;
+            let c_vl: u64 = current.value_lo & c_ml;
+            let c_vh: u64 = current.value_hi & c_mh;
+            let i_ml: u64 = incoming.mask_lo & m_lo;
+            let i_mh: u64 = incoming.mask_hi & m_hi;
+            let i_vl: u64 = incoming.value_lo & i_ml;
+            let i_vh: u64 = incoming.value_hi & i_mh;
+            let conflict_lo: u64 = (c_ml & i_ml) & (c_vl ^ i_vl);
+            let conflict_hi: u64 = (c_mh & i_mh) & (c_vh ^ i_vh);
+            match conflict_lo != 0u64 || conflict_hi != 0u64 {
+                true -> MergeBits128Result { ok: false, changed: false, bits: current },
+                false -> {
+                    let n_ml: u64 = c_ml | i_ml;
+                    let n_mh: u64 = c_mh | i_mh;
+                    let n_vl: u64 = c_vl | i_vl;
+                    let n_vh: u64 = c_vh | i_vh;
+                    let changed: bool8 = n_ml != c_ml || n_mh != c_mh;
+                    MergeBits128Result {
+                        ok: true,
+                        changed: changed,
+                        bits: KnownBits128 {
+                            mask_lo: n_ml,
+                            mask_hi: n_mh,
+                            value_lo: n_vl,
+                            value_hi: n_vh,
+                            width: current.width
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine kb128_bit_and(
+    left: KnownBits128,
+    right: KnownBits128
+) -> KnownBits128 {
+    let m_lo: u64 = all_bits_128_lo(left.width);
+    let m_hi: u64 = all_bits_128_hi(left.width);
+    let z_lo: u64 = kb128_known_zeros_lo(left) | kb128_known_zeros_lo(right);
+    let z_hi: u64 = kb128_known_zeros_hi(left) | kb128_known_zeros_hi(right);
+    let o_lo: u64 = kb128_known_ones_lo(left) & kb128_known_ones_lo(right);
+    let o_hi: u64 = kb128_known_ones_hi(left) & kb128_known_ones_hi(right);
+    KnownBits128 {
+        mask_lo: (z_lo | o_lo) & m_lo,
+        mask_hi: (z_hi | o_hi) & m_hi,
+        value_lo: o_lo & m_lo,
+        value_hi: o_hi & m_hi,
+        width: left.width
+    }
+}
+
+public machine kb128_bit_or(
+    left: KnownBits128,
+    right: KnownBits128
+) -> KnownBits128 {
+    let m_lo: u64 = all_bits_128_lo(left.width);
+    let m_hi: u64 = all_bits_128_hi(left.width);
+    let o_lo: u64 = kb128_known_ones_lo(left) | kb128_known_ones_lo(right);
+    let o_hi: u64 = kb128_known_ones_hi(left) | kb128_known_ones_hi(right);
+    let z_lo: u64 = kb128_known_zeros_lo(left) & kb128_known_zeros_lo(right);
+    let z_hi: u64 = kb128_known_zeros_hi(left) & kb128_known_zeros_hi(right);
+    KnownBits128 {
+        mask_lo: (z_lo | o_lo) & m_lo,
+        mask_hi: (z_hi | o_hi) & m_hi,
+        value_lo: o_lo & m_lo,
+        value_hi: o_hi & m_hi,
+        width: left.width
+    }
+}
+
+public machine kb128_bit_xor(
+    left: KnownBits128,
+    right: KnownBits128
+) -> KnownBits128 {
+    let m_lo: u64 = all_bits_128_lo(left.width);
+    let m_hi: u64 = all_bits_128_hi(left.width);
+    let mask_lo: u64 = (left.mask_lo & right.mask_lo) & m_lo;
+    let mask_hi: u64 = (left.mask_hi & right.mask_hi) & m_hi;
+    KnownBits128 {
+        mask_lo: mask_lo,
+        mask_hi: mask_hi,
+        value_lo: (left.value_lo ^ right.value_lo) & mask_lo,
+        value_hi: (left.value_hi ^ right.value_hi) & mask_hi,
+        width: left.width
+    }
+}
+
+public machine kb128_bit_not(
+    bits: KnownBits128
+) -> KnownBits128 {
+    let m_lo: u64 = all_bits_128_lo(bits.width);
+    let m_hi: u64 = all_bits_128_hi(bits.width);
+    let ml: u64 = bits.mask_lo & m_lo;
+    let mh: u64 = bits.mask_hi & m_hi;
+    KnownBits128 {
+        mask_lo: ml,
+        mask_hi: mh,
+        value_lo: bit_not_u64(bits.value_lo) & ml,
+        value_hi: bit_not_u64(bits.value_hi) & mh,
+        width: bits.width
+    }
+}
+
+machine shl_128_lo(
+    lo: u64,
+    amount: u32
+) -> u64 {
+    let outcome: u64 = match {
+        amount == 0u32 -> lo,
+        amount >= 64u32 -> 0u64,
+        _ -> wrap_shl_u64(lo, amount)
+    };
+    outcome
+}
+
+machine shl_128_hi(
+    lo: u64,
+    hi: u64,
+    amount: u32
+) -> u64 {
+    let outcome: u64 = match {
+        amount == 0u32 -> hi,
+        amount >= 128u32 -> 0u64,
+        amount >= 64u32 -> wrap_shl_u64(lo, amount - 64u32),
+        _ -> wrap_shl_u64(hi, amount) | (lo >>((64u32 - amount) as u64))
+    };
+    outcome
+}
+
+machine shr_128_lo(
+    lo: u64,
+    hi: u64,
+    amount: u32
+) -> u64 {
+    let outcome: u64 = match {
+        amount == 0u32 -> lo,
+        amount >= 128u32 -> 0u64,
+        amount >= 64u32 -> hi >>((amount - 64u32) as u64),
+        _ -> (lo >>(amount as u64)) | wrap_shl_u64(hi, 64u32 - amount)
+    };
+    outcome
+}
+
+machine shr_128_hi(
+    hi: u64,
+    amount: u32
+) -> u64 {
+    transition {
+        amount == 0u32 -> hi,
+        amount >= 64u32 -> 0u64,
+        _ -> hi >>(amount as u64)
+    }
+}
+
+public machine kb128_shl(
+    bits: KnownBits128,
+    amount: u32
+) -> KnownBits128 {
+    let outcome: KnownBits128 = match amount >= bits.width {
+        true -> kb128_unknown(bits.width),
+        false -> {
+            let m_lo: u64 = all_bits_128_lo(bits.width);
+            let m_hi: u64 = all_bits_128_hi(bits.width);
+            let low_zero_lo: u64 = all_bits_128_lo(amount);
+            let low_zero_hi: u64 = all_bits_128_hi(amount);
+            let s_ml: u64 = (shl_128_lo(bits.mask_lo, amount) | low_zero_lo) & m_lo;
+            let s_mh: u64 = (shl_128_hi(bits.mask_lo, bits.mask_hi, amount) | low_zero_hi) & m_hi;
+            let s_vl: u64 = shl_128_lo(bits.value_lo, amount) & m_lo;
+            let s_vh: u64 = shl_128_hi(bits.value_lo, bits.value_hi, amount) & m_hi;
+            KnownBits128 {
+                mask_lo: s_ml,
+                mask_hi: s_mh,
+                value_lo: s_vl,
+                value_hi: s_vh,
+                width: bits.width
+            }
+        }
+    };
+    outcome
+}
+
+public machine kb128_shr(
+    bits: KnownBits128,
+    amount: u32,
+    arithmetic_shift: bool8
+) -> KnownBits128 {
+    let outcome: KnownBits128 = match amount >= bits.width || bits.width == 0u32 || bits.width > 128u32 {
+        true -> kb128_unknown(bits.width),
+        false -> {
+            let m_lo: u64 = all_bits_128_lo(bits.width);
+            let m_hi: u64 = all_bits_128_hi(bits.width);
+            let rem_bits: u32 = bits.width - amount;
+            let rem_lo: u64 = all_bits_128_lo(rem_bits);
+            let rem_hi: u64 = all_bits_128_hi(rem_bits);
+            let top_lo: u64 = m_lo & bit_not_u64(rem_lo);
+            let top_hi: u64 = m_hi & bit_not_u64(rem_hi);
+            let base_ml: u64 = shr_128_lo(bits.mask_lo, bits.mask_hi, amount) & rem_lo;
+            let base_mh: u64 = shr_128_hi(bits.mask_hi, amount) & rem_hi;
+            let base_vl: u64 = shr_128_lo(bits.value_lo, bits.value_hi, amount) & rem_lo;
+            let base_vh: u64 = shr_128_hi(bits.value_hi, amount) & rem_hi;
+            match arithmetic_shift {
+                false -> KnownBits128 {
+                        mask_lo: base_ml | top_lo,
+                        mask_hi: base_mh | top_hi,
+                        value_lo: base_vl,
+                        value_hi: base_vh,
+                        width: bits.width
+                    },
+                true -> {
+                    let sign_known: bool8 = match bits.width <= 64u32 {
+                        true -> (bits.mask_lo & wrap_shl_u64(1u64, bits.width - 1u32)) != 0u64,
+                        false -> (bits.mask_hi & wrap_shl_u64(1u64, bits.width - 65u32)) != 0u64
+                    };
+                    let sign_one: bool8 = match bits.width <= 64u32 {
+                        true -> (bits.value_lo & wrap_shl_u64(1u64, bits.width - 1u32)) != 0u64,
+                        false -> (bits.value_hi & wrap_shl_u64(1u64, bits.width - 65u32)) != 0u64
+                    };
+                    match sign_known {
+                        false -> KnownBits128 {
+                                mask_lo: base_ml,
+                                mask_hi: base_mh,
+                                value_lo: base_vl,
+                                value_hi: base_vh,
+                                width: bits.width
+                            },
+                        true ->
+                            KnownBits128 {
+                                mask_lo: base_ml | top_lo,
+                                mask_hi: base_mh | top_hi,
+                                value_lo: base_vl | match sign_one {
+                                    true -> top_lo,
+                                    false -> 0u64
+                                },
+                                value_hi: base_vh | match sign_one {
+                                    true -> top_hi,
+                                    false -> 0u64
+                                },
+                                width: bits.width
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine kb128_conflicting_bit(
+    left: KnownBits128,
+    right: KnownBits128
+) -> BitConflict {
+    let outcome: BitConflict = match left.width != right.width || left.width == 0u32 || left.width > 128u32 {
+        true -> BitConflict {
+                found: false,
+                bit_index: 0u32,
+                has_required: false,
+                required_bit: false
+            },
+        false -> {
+            let m_lo: u64 = all_bits_128_lo(left.width);
+            let m_hi: u64 = all_bits_128_hi(left.width);
+            let diff_lo: u64 = (left.mask_lo & right.mask_lo) & (left.value_lo ^ right.value_lo) & m_lo;
+            let diff_hi: u64 = (left.mask_hi & right.mask_hi) & (left.value_hi ^ right.value_hi) & m_hi;
+            match diff_lo != 0u64 {
+                true -> {
+                    let bit_idx: u32 = trailing_zeros_u64(diff_lo);
+                    let req: bool8 = (right.value_lo & wrap_shl_u64(1u64, bit_idx)) != 0u64;
+                    BitConflict {
+                        found: true,
+                        bit_index: bit_idx,
+                        has_required: true,
+                        required_bit: req
+                    }
+                },
+                false ->
+                    match diff_hi != 0u64 {
+                        true -> {
+                            let hi_idx: u32 = trailing_zeros_u64(diff_hi);
+                            let req: bool8 = (right.value_hi & wrap_shl_u64(1u64, hi_idx)) != 0u64;
+                            BitConflict {
+                                found: true,
+                                bit_index: hi_idx + 64u32,
+                                has_required: true,
+                                required_bit: req
+                            }
+                        },
+                        false -> BitConflict {
+                                found: false,
+                                bit_index: 0u32,
+                                has_required: false,
+                                required_bit: false
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine kb128_eval_node(
+    node: BitTermNode128,
+    values: @[KnownBits128],
+    node_bits: @[KnownBits128]
+) -> KnownBits128 {
+    let outcome: KnownBits128 = match {
+        node.kind == TERM_CONST -> kb128_constant(node.width, node.const_lo, node.const_hi),
+        node.kind == TERM_VALUE ->
+            match node.value_slot < values.length {
+                true -> values[node.value_slot],
+                false -> kb128_unknown(node.width)
+            },
+        node.kind == TERM_AND ->
+            match node.left_node < node_bits.length && node.right_node < node_bits.length {
+                true -> kb128_bit_and(node_bits[node.left_node], node_bits[node.right_node]),
+                false -> kb128_unknown(node.width)
+            },
+        node.kind == TERM_OR ->
+            match node.left_node < node_bits.length && node.right_node < node_bits.length {
+                true -> kb128_bit_or(node_bits[node.left_node], node_bits[node.right_node]),
+                false -> kb128_unknown(node.width)
+            },
+        node.kind == TERM_XOR ->
+            match node.left_node < node_bits.length && node.right_node < node_bits.length {
+                true -> kb128_bit_xor(node_bits[node.left_node], node_bits[node.right_node]),
+                false -> kb128_unknown(node.width)
+            },
+        node.kind == TERM_NOT ->
+            match node.left_node < node_bits.length {
+                true -> kb128_bit_not(node_bits[node.left_node]),
+                false -> kb128_unknown(node.width)
+            },
+        node.kind == TERM_SHL ->
+            match node.left_node < node_bits.length && node.right_node < node_bits.length {
+                true -> {
+                    let shift_bits: KnownBits128 = node_bits[node.right_node];
+                    let full_shift_lo: bool8 = shift_bits.width > 0u32 && shift_bits.width <= 64u32 && shift_bits.mask_lo == all_bits_128_lo(shift_bits.width);
+                    match full_shift_lo && shift_bits.value_lo < 128u64 {
+                        true -> kb128_shl(node_bits[node.left_node], shift_bits.value_lo as u32),
+                        false -> kb128_unknown(node.width)
+                    }
+                },
+                false -> kb128_unknown(node.width)
+            },
+        node.kind == TERM_SHR_LOGICAL ->
+            match node.left_node < node_bits.length && node.right_node < node_bits.length {
+                true -> {
+                    let shift_bits: KnownBits128 = node_bits[node.right_node];
+                    let full_shift_lo: bool8 = shift_bits.width > 0u32 && shift_bits.width <= 64u32 && shift_bits.mask_lo == all_bits_128_lo(shift_bits.width);
+                    match full_shift_lo && shift_bits.value_lo < 128u64 {
+                        true -> kb128_shr(node_bits[node.left_node], shift_bits.value_lo as u32, false),
+                        false -> kb128_unknown(node.width)
+                    }
+                },
+                false -> kb128_unknown(node.width)
+            },
+        node.kind == TERM_SHR_ARITH ->
+            match node.left_node < node_bits.length && node.right_node < node_bits.length {
+                true -> {
+                    let shift_bits: KnownBits128 = node_bits[node.right_node];
+                    let full_shift_lo: bool8 = shift_bits.width > 0u32 && shift_bits.width <= 64u32 && shift_bits.mask_lo == all_bits_128_lo(shift_bits.width);
+                    match full_shift_lo && shift_bits.value_lo < 128u64 {
+                        true -> kb128_shr(node_bits[node.left_node], shift_bits.value_lo as u32, true),
+                        false -> kb128_unknown(node.width)
+                    }
+                },
+                false -> kb128_unknown(node.width)
+            },
+        _ -> kb128_unknown(node.width)
+    };
+    outcome
+}
+
+public machine kb128_eval_all_nodes(
+    index: u64,
+    node_count: u64,
+    nodes: @[BitTermNode128],
+    values: @[KnownBits128],
+    node_bits: @mutable [KnownBits128]
+)
+    requires index <= node_count
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    terminates by node_count - index
+{
+    match index < node_count {
+        false -> {},
+        true -> {
+            node_bits[index] = kb128_eval_node(nodes[index], values, @node_bits[..]);
+            kb128_eval_all_nodes(index + 1u64, node_count, nodes, values, node_bits)
+        }
+    };
+}
+
+machine kb128_backward_constrain(
+    node_index: u64,
+    target: KnownBits128,
+    nodes: @[BitTermNode128],
+    values: @mutable [KnownBits128],
+    node_bits: @[KnownBits128],
+    changed: @mutable bool8
+) -> bool8 {
+    let outcome: bool8 = match node_index < nodes.length {
+        false -> true,
+        true -> {
+            let node: BitTermNode128 = nodes[node_index];
+            match {
+                node.kind == TERM_CONST -> kb128_merge(kb128_constant(node.width, node.const_lo, node.const_hi), target).ok,
+                node.kind == TERM_VALUE ->
+                    match node.value_slot < values.length {
+                        false -> true,
+                        true -> {
+                            let m: MergeBits128Result = kb128_merge(values[node.value_slot], target);
+                            match m.ok {
+                                false -> false,
+                                true -> {
+                                    values[node.value_slot] = m.bits;
+                                    match m.changed {
+                                        true -> {
+                                            $changed = true;
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
+                        }
+                    },
+                node.kind == TERM_AND ->
+                    match node.left_node < nodes.length && node.right_node < nodes.length && node.left_node < node_bits.length && node.right_node < node_bits.length {
+                        false -> true,
+                        true -> {
+                            // Bits known 1 in (a & b) must be 1 in both a and b; bits known 0 in (a & b) where right is 1 must be 0 in a.
+                            let t_ones_lo: u64 = kb128_known_ones_lo(target);
+                            let t_ones_hi: u64 = kb128_known_ones_hi(target);
+                            let t_zeros_lo: u64 = kb128_known_zeros_lo(target);
+                            let t_zeros_hi: u64 = kb128_known_zeros_hi(target);
+                            let rb: KnownBits128 = node_bits[node.right_node];
+                            let lb: KnownBits128 = node_bits[node.left_node];
+                            let l_zero_lo: u64 = t_zeros_lo & kb128_known_ones_lo(rb);
+                            let l_zero_hi: u64 = t_zeros_hi & kb128_known_ones_hi(rb);
+                            let r_zero_lo: u64 = t_zeros_lo & kb128_known_ones_lo(lb);
+                            let r_zero_hi: u64 = t_zeros_hi & kb128_known_ones_hi(lb);
+                            let lt: KnownBits128 = KnownBits128 {
+                                mask_lo: t_ones_lo | l_zero_lo,
+                                mask_hi: t_ones_hi | l_zero_hi,
+                                value_lo: t_ones_lo,
+                                value_hi: t_ones_hi,
+                                width: node.width
+                            };
+                            let rt: KnownBits128 = KnownBits128 {
+                                mask_lo: t_ones_lo | r_zero_lo,
+                                mask_hi: t_ones_hi | r_zero_hi,
+                                value_lo: t_ones_lo,
+                                value_hi: t_ones_hi,
+                                width: node.width
+                            };
+                            let ok_l: bool8 = match nodes[node.left_node].kind == TERM_VALUE && nodes[node.left_node].value_slot < values.length {
+                                true -> {
+                                    let ml: MergeBits128Result = kb128_merge(values[nodes[node.left_node].value_slot], lt);
+                                    match ml.ok {
+                                        true -> {
+                                            values[nodes[node.left_node].value_slot] = ml.bits;
+                                            match ml.changed {
+                                                true -> {
+                                                    $changed = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> true
+                            };
+                            match ok_l {
+                                false -> false,
+                                true ->
+                                    match nodes[node.right_node].kind == TERM_VALUE && nodes[node.right_node].value_slot < values.length {
+                                        true -> {
+                                            let mr: MergeBits128Result = kb128_merge(values[nodes[node.right_node].value_slot], rt);
+                                            match mr.ok {
+                                                true -> {
+                                                    values[nodes[node.right_node].value_slot] = mr.bits;
+                                                    match mr.changed {
+                                                        true -> {
+                                                            $changed = true;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    true
+                                                },
+                                                false -> false
+                                            }
+                                        },
+                                        false -> true
+                                    }
+                            }
+                        }
+                    },
+                node.kind == TERM_OR ->
+                    match node.left_node < nodes.length && node.right_node < nodes.length && node.left_node < node_bits.length && node.right_node < node_bits.length {
+                        false -> true,
+                        true -> {
+                            let t_zeros_lo: u64 = kb128_known_zeros_lo(target);
+                            let t_zeros_hi: u64 = kb128_known_zeros_hi(target);
+                            let t_ones_lo: u64 = kb128_known_ones_lo(target);
+                            let t_ones_hi: u64 = kb128_known_ones_hi(target);
+                            let rb: KnownBits128 = node_bits[node.right_node];
+                            let lb: KnownBits128 = node_bits[node.left_node];
+                            let l_one_lo: u64 = t_ones_lo & kb128_known_zeros_lo(rb);
+                            let l_one_hi: u64 = t_ones_hi & kb128_known_zeros_hi(rb);
+                            let r_one_lo: u64 = t_ones_lo & kb128_known_zeros_lo(lb);
+                            let r_one_hi: u64 = t_ones_hi & kb128_known_zeros_hi(lb);
+                            let lt: KnownBits128 = KnownBits128 {
+                                mask_lo: t_zeros_lo | l_one_lo,
+                                mask_hi: t_zeros_hi | l_one_hi,
+                                value_lo: l_one_lo,
+                                value_hi: l_one_hi,
+                                width: node.width
+                            };
+                            let rt: KnownBits128 = KnownBits128 {
+                                mask_lo: t_zeros_lo | r_one_lo,
+                                mask_hi: t_zeros_hi | r_one_hi,
+                                value_lo: r_one_lo,
+                                value_hi: r_one_hi,
+                                width: node.width
+                            };
+                            let ok_l: bool8 = match nodes[node.left_node].kind == TERM_VALUE && nodes[node.left_node].value_slot < values.length {
+                                true -> {
+                                    let ml: MergeBits128Result = kb128_merge(values[nodes[node.left_node].value_slot], lt);
+                                    match ml.ok {
+                                        true -> {
+                                            values[nodes[node.left_node].value_slot] = ml.bits;
+                                            match ml.changed {
+                                                true -> {
+                                                    $changed = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> true
+                            };
+                            match ok_l {
+                                false -> false,
+                                true ->
+                                    match nodes[node.right_node].kind == TERM_VALUE && nodes[node.right_node].value_slot < values.length {
+                                        true -> {
+                                            let mr: MergeBits128Result = kb128_merge(values[nodes[node.right_node].value_slot], rt);
+                                            match mr.ok {
+                                                true -> {
+                                                    values[nodes[node.right_node].value_slot] = mr.bits;
+                                                    match mr.changed {
+                                                        true -> {
+                                                            $changed = true;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    true
+                                                },
+                                                false -> false
+                                            }
+                                        },
+                                        false -> true
+                                    }
+                            }
+                        }
+                    },
+                node.kind == TERM_XOR ->
+                    match node.left_node < nodes.length && node.right_node < nodes.length && node.left_node < node_bits.length && node.right_node < node_bits.length {
+                        false -> true,
+                        true -> {
+                            let lt: KnownBits128 = kb128_bit_xor(target, node_bits[node.right_node]);
+                            let rt: KnownBits128 = kb128_bit_xor(target, node_bits[node.left_node]);
+                            let ok_l: bool8 = match nodes[node.left_node].kind == TERM_VALUE && nodes[node.left_node].value_slot < values.length {
+                                true -> {
+                                    let ml: MergeBits128Result = kb128_merge(values[nodes[node.left_node].value_slot], lt);
+                                    match ml.ok {
+                                        true -> {
+                                            values[nodes[node.left_node].value_slot] = ml.bits;
+                                            match ml.changed {
+                                                true -> {
+                                                    $changed = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> true
+                            };
+                            match ok_l {
+                                false -> false,
+                                true ->
+                                    match nodes[node.right_node].kind == TERM_VALUE && nodes[node.right_node].value_slot < values.length {
+                                        true -> {
+                                            let mr: MergeBits128Result = kb128_merge(values[nodes[node.right_node].value_slot], rt);
+                                            match mr.ok {
+                                                true -> {
+                                                    values[nodes[node.right_node].value_slot] = mr.bits;
+                                                    match mr.changed {
+                                                        true -> {
+                                                            $changed = true;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    true
+                                                },
+                                                false -> false
+                                            }
+                                        },
+                                        false -> true
+                                    }
+                            }
+                        }
+                    },
+                node.kind == TERM_NOT ->
+                    match node.left_node < nodes.length && nodes[node.left_node].kind == TERM_VALUE && nodes[node.left_node].value_slot < values.length {
+                        false -> true,
+                        true -> {
+                            let m: MergeBits128Result = kb128_merge(values[nodes[node.left_node].value_slot], kb128_bit_not(target));
+                            match m.ok {
+                                true -> {
+                                    values[nodes[node.left_node].value_slot] = m.bits;
+                                    match m.changed {
+                                        true -> {
+                                            $changed = true;
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    },
+                node.kind == TERM_CONST || node.kind == TERM_SHL || node.kind == TERM_SHR_LOGICAL || node.kind == TERM_SHR_ARITH -> true,
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine kb128_propagate_eqs_pass(
+    index: u64,
+    eq_count: u64,
+    eqs: @[BitEquality],
+    nodes: @[BitTermNode128],
+    values: @mutable [KnownBits128],
+    node_bits: @[KnownBits128],
+    changed: @mutable bool8
+) -> bool8
+    requires index <= eq_count
+    requires eq_count <= eqs.length
+    terminates by eq_count - index
+{
+    let outcome: bool8 = match index < eq_count {
+        false -> true,
+        true -> {
+            let eq: BitEquality = eqs[index];
+            match eq.left_node < node_bits.length && eq.right_node < node_bits.length {
+                false -> kb128_propagate_eqs_pass(index + 1u64, eq_count, eqs, nodes, values, node_bits, changed),
+                true -> {
+                    let merged: MergeBits128Result = kb128_merge(node_bits[eq.left_node], node_bits[eq.right_node]);
+                    match merged.ok {
+                        false -> false,
+                        true -> {
+                            let ok_l: bool8 = kb128_backward_constrain(eq.left_node, merged.bits, nodes, values, node_bits, changed);
+                            let ok_r: bool8 = match ok_l {
+                                true -> kb128_backward_constrain(eq.right_node, merged.bits, nodes, values, node_bits, changed),
+                                false -> false
+                            };
+                            match ok_r {
+                                false -> false,
+                                true -> kb128_propagate_eqs_pass(index + 1u64, eq_count, eqs, nodes, values, node_bits, changed)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine kb128_propagate_rounds(
+    remaining_rounds: u64,
+    eq_count: u64,
+    node_count: u64,
+    eqs: @[BitEquality],
+    nodes: @[BitTermNode128],
+    values: @mutable [KnownBits128],
+    node_bits: @mutable [KnownBits128]
+) -> bool8
+    requires eq_count <= eqs.length
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    terminates by remaining_rounds
+{
+    let outcome: bool8 = match remaining_rounds == 0u64 {
+        true -> true,
+        false -> {
+            kb128_eval_all_nodes(0u64, node_count, nodes, @values[..], node_bits);
+            mutable changed: bool8 = false;
+            let ok: bool8 = kb128_propagate_eqs_pass(0u64, eq_count, eqs, nodes, values, @node_bits[..], @mutable changed);
+            match ok {
+                false -> false,
+                true ->
+                    match changed {
+                        false -> {
+                            kb128_eval_all_nodes(0u64, node_count, nodes, @values[..], node_bits);
+                            true
+                        },
+                        true -> kb128_propagate_rounds(remaining_rounds - 1u64, eq_count, node_count, eqs, nodes, values, node_bits)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `known_bits.rs::propagate_equalities` over 128-bit values.
+// Returns `false` if premises are mutually contradictory (caller must decline refutation!).
+public machine kb128_propagate_equalities(
+    eq_count: u64,
+    node_count: u64,
+    eqs: @[BitEquality],
+    nodes: @[BitTermNode128],
+    values: @mutable [KnownBits128],
+    node_bits: @mutable [KnownBits128]
+) -> bool8
+    requires eq_count <= eqs.length
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+{
+    let budget: u64 = eq_count +| 4u64;
+    kb128_propagate_rounds(budget, eq_count, node_count, eqs, nodes, values, node_bits)
+}
+
+// Mirrors Rust `known_bits.rs::boolean_input_equality`: matches `(Value(bool_byte), Boolean(b))`
+// in either orientation when the value is a scalar input.
+public machine boolean_input_equality(
+    left_is_bool_input: bool8,
+    left_value_id: u32,
+    left_is_bool_lit: bool8,
+    left_bool_val: bool8,
+    right_is_bool_input: bool8,
+    right_value_id: u32,
+    right_is_bool_lit: bool8,
+    right_bool_val: bool8
+) -> BooleanInputEqResult {
+    transition {
+        left_is_bool_input && right_is_bool_lit -> BooleanInputEqResult {
+                matched: true,
+                value_id: left_value_id,
+                bool_value: right_bool_val
+            },
+        right_is_bool_input && left_is_bool_lit -> BooleanInputEqResult {
+                matched: true,
+                value_id: right_value_id,
+                bool_value: left_bool_val
+            },
+        _ -> BooleanInputEqResult { matched: false, value_id: 0u32, bool_value: false }
+    }
+}
+
+machine kb128_copy_values(
+    index: u64,
+    count: u64,
+    src: @[KnownBits128],
+    dst: @mutable [KnownBits128]
+)
+    requires index <= count
+    requires count <= src.length
+    requires count <= dst.length
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            dst[index] = src[index];
+            kb128_copy_values(index + 1u64, count, src, dst)
+        }
+    };
+}
+
+machine kb128_complete_bits(
+    bits: KnownBits128,
+    fill_upper: bool8
+) -> KnownBits128 {
+    let m_lo: u64 = all_bits_128_lo(bits.width);
+    let m_hi: u64 = all_bits_128_hi(bits.width);
+    let unk_lo: u64 = m_lo & bit_not_u64(bits.mask_lo);
+    let unk_hi: u64 = m_hi & bit_not_u64(bits.mask_hi);
+    KnownBits128 {
+        mask_lo: m_lo,
+        mask_hi: m_hi,
+        value_lo: (bits.value_lo & bits.mask_lo) | match fill_upper {
+            true -> unk_lo,
+            false -> 0u64
+        },
+        value_hi: (bits.value_hi & bits.mask_hi) | match fill_upper {
+            true -> unk_hi,
+            false -> 0u64
+        },
+        width: bits.width
+    }
+}
+
+machine kb128_fill_concrete_values(
+    index: u64,
+    count: u64,
+    src: @[KnownBits128],
+    fill_upper: bool8,
+    dst: @mutable [KnownBits128]
+)
+    requires index <= count
+    requires count <= src.length
+    requires count <= dst.length
+    terminates by count - index
+{
+    match index < count {
+        false -> {},
+        true -> {
+            dst[index] = kb128_complete_bits(src[index], fill_upper);
+            kb128_fill_concrete_values(index + 1u64, count, src, fill_upper, dst)
+        }
+    };
+}
+
+machine kb128_all_eqs_hold_concrete(
+    index: u64,
+    eq_count: u64,
+    eqs: @[BitEquality],
+    node_bits: @[KnownBits128]
+) -> bool8
+    requires index <= eq_count
+    requires eq_count <= eqs.length
+    terminates by eq_count - index
+{
+    let outcome: bool8 = match index < eq_count {
+        false -> true,
+        true -> {
+            let eq: BitEquality = eqs[index];
+            match eq.left_node < node_bits.length && eq.right_node < node_bits.length {
+                false -> false,
+                true -> {
+                    let lb: KnownBits128 = node_bits[eq.left_node];
+                    let rb: KnownBits128 = node_bits[eq.right_node];
+                    match lb.width == rb.width && lb.value_lo == rb.value_lo && lb.value_hi == rb.value_hi {
+                        true -> kb128_all_eqs_hold_concrete(index + 1u64, eq_count, eqs, node_bits),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `known_bits.rs::has_bitwise_arm_witness`: verifies at least one
+// concrete bit completion (`fill_upper = false` or `true`) satisfies all premise + arm
+// equalities AND falsifies `goal` before attributing a refutation to a disjunction arm.
+public machine has_bitwise_arm_witness_128(
+    node_count: u64,
+    value_count: u64,
+    premise_eq_count: u64,
+    premise_eqs: @[BitEquality],
+    arm_eq_start: u64,
+    arm_eq_count: u64,
+    arm_eqs: @[BitEquality],
+    goal: BitEquality,
+    nodes: @[BitTermNode128],
+    arm_values: @[KnownBits128],
+    replay_values: @mutable [KnownBits128],
+    replay_node_bits: @mutable [KnownBits128]
+) -> bool8
+    requires node_count <= nodes.length
+    requires node_count <= replay_node_bits.length
+    requires value_count <= arm_values.length
+    requires value_count <= replay_values.length
+    requires premise_eq_count <= premise_eqs.length
+    requires arm_eq_start <= arm_eqs.length
+    requires arm_eq_count <= arm_eqs.length - arm_eq_start
+{
+    kb128_fill_concrete_values(0u64, value_count, arm_values, false, replay_values);
+    kb128_eval_all_nodes(0u64, node_count, nodes, @replay_values[..], replay_node_bits);
+    let low_ok: bool8 = goal.left_node < node_count && goal.right_node < node_count && kb128_all_eqs_hold_concrete(
+        0u64,
+        premise_eq_count,
+        premise_eqs,
+        @replay_node_bits[..]
+    ) && kb128_all_eqs_hold_concrete(arm_eq_start, arm_eq_start + arm_eq_count, arm_eqs, @replay_node_bits[..]) && (replay_node_bits[goal.left_node].value_lo != replay_node_bits[goal.right_node].value_lo
+        || replay_node_bits[goal.left_node].value_hi != replay_node_bits[goal.right_node].value_hi);
+    let outcome: bool8 = match low_ok {
+        true -> true,
+        false -> {
+            kb128_fill_concrete_values(0u64, value_count, arm_values, true, replay_values);
+            kb128_eval_all_nodes(0u64, node_count, nodes, @replay_values[..], replay_node_bits);
+            goal.left_node < node_count && goal.right_node < node_count && kb128_all_eqs_hold_concrete(
+                0u64,
+                premise_eq_count,
+                premise_eqs,
+                @replay_node_bits[..]
+            ) && kb128_all_eqs_hold_concrete(arm_eq_start, arm_eq_start + arm_eq_count, arm_eqs, @replay_node_bits[..]) && (replay_node_bits[goal.left_node].value_lo != replay_node_bits[goal.right_node].value_lo
+                || replay_node_bits[goal.left_node].value_hi != replay_node_bits[goal.right_node].value_hi)
+        }
+    };
+    outcome
+}
+
+machine kb128_check_arms_step(
+    arm_index: u64,
+    arm_count: u64,
+    arms: @[ArmEqualitySpan],
+    node_count: u64,
+    value_count: u64,
+    premise_eq_count: u64,
+    premise_eqs: @[BitEquality],
+    arm_eqs: @[BitEquality],
+    goal: BitEquality,
+    nodes: @[BitTermNode128],
+    base_values: @[KnownBits128],
+    arm_values: @mutable [KnownBits128],
+    node_bits: @mutable [KnownBits128],
+    replay_values: @mutable [KnownBits128],
+    replay_node_bits: @mutable [KnownBits128]
+) -> BitConflict
+    requires arm_index <= arm_count
+    requires arm_count <= arms.length
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    requires node_count <= replay_node_bits.length
+    requires value_count <= base_values.length
+    requires value_count <= arm_values.length
+    requires value_count <= replay_values.length
+    requires premise_eq_count <= premise_eqs.length
+    terminates by arm_count - arm_index
+{
+    let none_conflict: BitConflict = BitConflict {
+        found: false,
+        bit_index: 0u32,
+        has_required: false,
+        required_bit: false
+    };
+    let outcome: BitConflict = match arm_index < arm_count {
+        false -> none_conflict,
+        true -> {
+            let arm: ArmEqualitySpan = arms[arm_index];
+            let valid_arm: bool8 = arm.arm_supported && arm.has_bool_guard && arm.guard_value_slot < value_count && arm.eq_start <= arm_eqs.length
+                && arm.eq_count <= arm_eqs.length - arm.eq_start && base_values[arm.guard_value_slot].mask_lo == 0u64;
+            match valid_arm {
+                false ->
+                    kb128_check_arms_step(
+                        arm_index + 1u64,
+                        arm_count,
+                        arms,
+                        node_count,
+                        value_count,
+                        premise_eq_count,
+                        premise_eqs,
+                        arm_eqs,
+                        goal,
+                        nodes,
+                        base_values,
+                        arm_values,
+                        node_bits,
+                        replay_values,
+                        replay_node_bits
+                    ),
+                true -> {
+                    kb128_copy_values(0u64, value_count, base_values, arm_values);
+                    let guard_val: u64 = match arm.guard_bool {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    arm_values[arm.guard_value_slot] = kb128_constant(8u32, guard_val, 0u64);
+                    let arm_ok: bool8 = kb128_propagate_equalities(
+                        arm.eq_count,
+                        node_count,
+                        @arm_eqs[arm.eq_start..arm.eq_start + arm.eq_count],
+                        nodes,
+                        arm_values,
+                        node_bits
+                    );
+                    let prem_re_ok: bool8 = match arm_ok {
+                        true -> kb128_propagate_equalities(premise_eq_count, node_count, premise_eqs, nodes, arm_values, node_bits),
+                        false -> false
+                    };
+                    match prem_re_ok && goal.left_node < node_count && goal.right_node < node_count {
+                        false ->
+                            kb128_check_arms_step(
+                                arm_index + 1u64,
+                                arm_count,
+                                arms,
+                                node_count,
+                                value_count,
+                                premise_eq_count,
+                                premise_eqs,
+                                arm_eqs,
+                                goal,
+                                nodes,
+                                base_values,
+                                arm_values,
+                                node_bits,
+                                replay_values,
+                                replay_node_bits
+                            ),
+                        true -> {
+                            let conflict: BitConflict = kb128_conflicting_bit(node_bits[goal.left_node], node_bits[goal.right_node]);
+                            let witnessed: bool8 = match conflict.found {
+                                true ->
+                                    has_bitwise_arm_witness_128(
+                                        node_count,
+                                        value_count,
+                                        premise_eq_count,
+                                        premise_eqs,
+                                        arm.eq_start,
+                                        arm.eq_count,
+                                        arm_eqs,
+                                        goal,
+                                        nodes,
+                                        @arm_values[..],
+                                        replay_values,
+                                        replay_node_bits
+                                    ),
+                                false -> false
+                            };
+                            match witnessed {
+                                true -> conflict,
+                                false ->
+                                    kb128_check_arms_step(
+                                        arm_index + 1u64,
+                                        arm_count,
+                                        arms,
+                                        node_count,
+                                        value_count,
+                                        premise_eq_count,
+                                        premise_eqs,
+                                        arm_eqs,
+                                        goal,
+                                        nodes,
+                                        base_values,
+                                        arm_values,
+                                        node_bits,
+                                        replay_values,
+                                        replay_node_bits
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Top-level 128-bit known-bit refutation mirroring Rust `known_bits.rs::known_bit_conflict`.
+// Fails closed (`found: false`) when premises themselves contradict (unreachable branch)
+// or when a disjunction arm lacks a concrete replay witness.
+public machine known_bit_conflict_128(
+    node_count: u64,
+    value_count: u64,
+    premise_eq_count: u64,
+    premise_eqs: @[BitEquality],
+    arm_count: u64,
+    arms: @[ArmEqualitySpan],
+    arm_eqs: @[BitEquality],
+    goal: BitEquality,
+    nodes: @[BitTermNode128],
+    values: @mutable [KnownBits128],
+    node_bits: @mutable [KnownBits128],
+    arm_values: @mutable [KnownBits128],
+    replay_values: @mutable [KnownBits128],
+    replay_node_bits: @mutable [KnownBits128]
+) -> BitConflict
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    requires node_count <= replay_node_bits.length
+    requires value_count <= values.length
+    requires value_count <= arm_values.length
+    requires value_count <= replay_values.length
+    requires premise_eq_count <= premise_eqs.length
+    requires arm_count <= arms.length
+{
+    let none_conflict: BitConflict = BitConflict {
+        found: false,
+        bit_index: 0u32,
+        has_required: false,
+        required_bit: false
+    };
+    let consistent: bool8 = kb128_propagate_equalities(premise_eq_count, node_count, premise_eqs, nodes, values, node_bits);
+    let outcome: BitConflict = match consistent && goal.left_node < node_count && goal.right_node < node_count {
+        false -> none_conflict,
+        true -> {
+            let direct: BitConflict = kb128_conflicting_bit(node_bits[goal.left_node], node_bits[goal.right_node]);
+            match direct.found {
+                true -> direct,
+                false ->
+                    kb128_check_arms_step(
+                        0u64,
+                        arm_count,
+                        arms,
+                        node_count,
+                        value_count,
+                        premise_eq_count,
+                        premise_eqs,
+                        arm_eqs,
+                        goal,
+                        nodes,
+                        @values[..],
+                        arm_values,
+                        node_bits,
+                        replay_values,
+                        replay_node_bits
+                    )
+            }
+        }
+    };
+    outcome
+}

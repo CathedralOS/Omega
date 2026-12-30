@@ -1050,3 +1050,561 @@ public machine canonicalize_ac_operands_with_scratch(
     };
     outcome
 }
+
+// ============================================================================
+// `IdElim` proof emission and algebraic rearrangement step constructors
+// (`associativity`, `commutativity`, `next_rearrangement`, `path_to`,
+// `exchange`, `paired`) (Rust `proofs/equality/{equality,rearrangement}.rs`).
+// ============================================================================
+
+public const EQ_STEP_REFL: u8 = 0u8;
+public const EQ_STEP_SYMMETRY: u8 = 1u8;
+public const EQ_STEP_TRANSITIVITY: u8 = 2u8;
+public const EQ_STEP_ID_ELIM: u8 = 3u8;
+public const EQ_STEP_ASSOCIATE_LEFT: u8 = 4u8;
+public const EQ_STEP_ASSOCIATE_RIGHT: u8 = 5u8;
+public const EQ_STEP_COMMUTE: u8 = 6u8;
+public const EQ_STEP_EXCHANGE: u8 = 7u8;
+public const EQ_STEP_PAIRED: u8 = 8u8;
+
+public data IdElimRecord [copy] {
+    ok: bool8;
+    step_kind: u8;
+    motive_term: u64;
+    base_proof_id: u64;
+    eq_proof_id: u64;
+    lhs_term: u64;
+    rhs_term: u64;
+    result_term: u64;
+}
+
+public data RearrangementStep [copy] {
+    ok: bool8;
+    step_kind: u8;
+    law_term: u64;
+    before_term: u64;
+    after_term: u64;
+    next_len: u64;
+}
+
+public data PathSlotResult [copy] {
+    found: bool8;
+    slot_count: u64;
+}
+
+public data ExchangePlanResult [copy] {
+    ok: bool8;
+    step_count: u64;
+    final_term: u64;
+    next_len: u64;
+}
+
+public data PairedEqualityResult [copy] {
+    ok: bool8;
+    first_left: u64;
+    first_right: u64;
+    second_left: u64;
+    second_right: u64;
+}
+
+// Mirrors Rust `equality.rs::Equality::eliminate`: emits an `IdElim` step substituting
+// `lhs_term` -> `rhs_term` inside `motive_term` via equality proof `eq_proof_id`.
+public machine emit_id_elim(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    motive_term: u64,
+    base_proof_id: u64,
+    eq_proof_id: u64,
+    lhs_term: u64,
+    rhs_term: u64,
+    result_term: u64
+) -> IdElimRecord
+    requires node_count <= nodes.length
+{
+    let valid: bool8 = motive_term < node_count && lhs_term < node_count && rhs_term < node_count && result_term < node_count;
+    transition valid {
+        true ->
+            IdElimRecord {
+                ok: true,
+                step_kind: EQ_STEP_ID_ELIM,
+                motive_term: motive_term,
+                base_proof_id: base_proof_id,
+                eq_proof_id: eq_proof_id,
+                lhs_term: lhs_term,
+                rhs_term: rhs_term,
+                result_term: result_term
+            },
+        false ->
+            IdElimRecord {
+                ok: false,
+                step_kind: EQ_STEP_ID_ELIM,
+                motive_term: |abstraction|::NO_TERM,
+                base_proof_id: 0u64,
+                eq_proof_id: 0u64,
+                lhs_term: |abstraction|::NO_TERM,
+                rhs_term: |abstraction|::NO_TERM,
+                result_term: |abstraction|::NO_TERM
+            }
+    }
+}
+
+// Mirrors Rust `equality.rs::Equality::reversed`: reverses an equality via `IdElim` symmetry.
+public machine emit_equality_reversed(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    eq_proof_id: u64,
+    lhs_term: u64,
+    rhs_term: u64
+) -> IdElimRecord
+    requires node_count <= nodes.length
+{
+    let valid: bool8 = lhs_term < node_count && rhs_term < node_count;
+    transition valid {
+        true ->
+            IdElimRecord {
+                ok: true,
+                step_kind: EQ_STEP_SYMMETRY,
+                motive_term: lhs_term,
+                base_proof_id: eq_proof_id,
+                eq_proof_id: eq_proof_id,
+                lhs_term: rhs_term,
+                rhs_term: lhs_term,
+                result_term: rhs_term
+            },
+        false ->
+            IdElimRecord {
+                ok: false,
+                step_kind: EQ_STEP_SYMMETRY,
+                motive_term: |abstraction|::NO_TERM,
+                base_proof_id: 0u64,
+                eq_proof_id: 0u64,
+                lhs_term: |abstraction|::NO_TERM,
+                rhs_term: |abstraction|::NO_TERM,
+                result_term: |abstraction|::NO_TERM
+            }
+    }
+}
+
+machine push_binary_term_checked(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    op_term: u64,
+    first: u64,
+    second: u64
+) -> |abstraction|::ArenaWriteResult
+    requires node_count <= nodes.length
+    ensures result.next_len <= nodes.length
+{
+    let outcome: |abstraction|::ArenaWriteResult = match op_term < node_count && first < node_count && second < node_count && nodes.length - node_count >= 2u64 {
+        false -> |abstraction|::ArenaWriteResult {
+                ok: false,
+                handle: |abstraction|::NO_TERM,
+                next_len: node_count
+            },
+        true -> {
+            let partial: u64 = node_count;
+            let full: u64 = node_count + 1u64;
+            nodes[partial] = |abstraction|::TermNode {
+                kind: |abstraction|::TERM_APPLY,
+                payload: 0u64,
+                left: op_term,
+                right: first
+            };
+            nodes[full] = |abstraction|::TermNode {
+                kind: |abstraction|::TERM_APPLY,
+                payload: 0u64,
+                left: partial,
+                right: second
+            };
+            |abstraction|::ArenaWriteResult { ok: true, handle: full, next_len: node_count + 2u64 }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `rearrangement.rs::associativity`:
+// re-associates `op(op(a, b), c) -> op(a, op(b, c))` (`to_right = true`)
+// or `op(a, op(b, c)) -> op(op(a, b), c)` (`to_right = false`).
+public machine build_associativity_step(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    op_term: u64,
+    law_term: u64,
+    term: u64,
+    to_right: bool8
+) -> RearrangementStep
+    requires node_count <= nodes.length
+    ensures result.next_len <= nodes.length
+{
+    let fail: RearrangementStep = RearrangementStep {
+        ok: false,
+        step_kind: EQ_STEP_ASSOCIATE_RIGHT,
+        law_term: law_term,
+        before_term: term,
+        after_term: term,
+        next_len: node_count
+    };
+    let outer: |abstraction|::BinaryApp = |abstraction|::binary_app(@nodes[..], node_count, term);
+    let outcome: RearrangementStep = match !outer.found || outer.op != op_term {
+        true -> fail,
+        false ->
+            match to_right {
+                true -> {
+                    let inner: |abstraction|::BinaryApp = |abstraction|::binary_app(@nodes[..], node_count, outer.first);
+                    match !inner.found || inner.op != op_term {
+                        true -> fail,
+                        false -> {
+                            let r1: |abstraction|::ArenaWriteResult = push_binary_term_checked(nodes, node_count, op_term, inner.second, outer.second);
+                            match !r1.ok {
+                                true -> fail,
+                                false -> {
+                                    let r2: |abstraction|::ArenaWriteResult = push_binary_term_checked(nodes, r1.next_len, op_term, inner.first, r1.handle);
+                                    match !r2.ok {
+                                        true ->
+                                            RearrangementStep {
+                                                ok: false,
+                                                step_kind: EQ_STEP_ASSOCIATE_RIGHT,
+                                                law_term: law_term,
+                                                before_term: term,
+                                                after_term: term,
+                                                next_len: r1.next_len
+                                            },
+                                        false ->
+                                            RearrangementStep {
+                                                ok: true,
+                                                step_kind: EQ_STEP_ASSOCIATE_RIGHT,
+                                                law_term: law_term,
+                                                before_term: term,
+                                                after_term: r2.handle,
+                                                next_len: r2.next_len
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let inner: |abstraction|::BinaryApp = |abstraction|::binary_app(@nodes[..], node_count, outer.second);
+                    match !inner.found || inner.op != op_term {
+                        true -> fail,
+                        false -> {
+                            let r1: |abstraction|::ArenaWriteResult = push_binary_term_checked(nodes, node_count, op_term, outer.first, inner.first);
+                            match !r1.ok {
+                                true -> fail,
+                                false -> {
+                                    let r2: |abstraction|::ArenaWriteResult = push_binary_term_checked(nodes, r1.next_len, op_term, r1.handle, inner.second);
+                                    match !r2.ok {
+                                        true ->
+                                            RearrangementStep {
+                                                ok: false,
+                                                step_kind: EQ_STEP_ASSOCIATE_LEFT,
+                                                law_term: law_term,
+                                                before_term: term,
+                                                after_term: term,
+                                                next_len: r1.next_len
+                                            },
+                                        false ->
+                                            RearrangementStep {
+                                                ok: true,
+                                                step_kind: EQ_STEP_ASSOCIATE_LEFT,
+                                                law_term: law_term,
+                                                before_term: term,
+                                                after_term: r2.handle,
+                                                next_len: r2.next_len
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Mirrors Rust `rearrangement.rs::commutativity`: swaps `op(a, b) -> op(b, a)`.
+public machine build_commutativity_step(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    op_term: u64,
+    law_term: u64,
+    term: u64
+) -> RearrangementStep
+    requires node_count <= nodes.length
+    ensures result.next_len <= nodes.length
+{
+    let fail: RearrangementStep = RearrangementStep {
+        ok: false,
+        step_kind: EQ_STEP_COMMUTE,
+        law_term: law_term,
+        before_term: term,
+        after_term: term,
+        next_len: node_count
+    };
+    let app: |abstraction|::BinaryApp = |abstraction|::binary_app(@nodes[..], node_count, term);
+    let outcome: RearrangementStep = match !app.found || app.op != op_term {
+        true -> fail,
+        false -> {
+            let built: |abstraction|::ArenaWriteResult = push_binary_term_checked(nodes, node_count, op_term, app.second, app.first);
+            match built.ok {
+                true ->
+                    RearrangementStep {
+                        ok: true,
+                        step_kind: EQ_STEP_COMMUTE,
+                        law_term: law_term,
+                        before_term: term,
+                        after_term: built.handle,
+                        next_len: built.next_len
+                    },
+                false -> fail
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `rearrangement.rs::next_rearrangement`: prioritizes right-association
+// normalization before adjacent-operand commutation under licensed AC laws.
+public machine find_next_rearrangement_step(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    op_term: u64,
+    has_assoc: bool8,
+    assoc_law: u64,
+    has_comm: bool8,
+    comm_law: u64,
+    term: u64
+) -> RearrangementStep
+    requires node_count <= nodes.length
+    ensures result.next_len <= nodes.length
+{
+    let fail: RearrangementStep = RearrangementStep {
+        ok: false,
+        step_kind: EQ_STEP_REFL,
+        law_term: |abstraction|::NO_TERM,
+        before_term: term,
+        after_term: term,
+        next_len: node_count
+    };
+    let assoc_try: RearrangementStep = match has_assoc {
+        true -> build_associativity_step(nodes, node_count, op_term, assoc_law, term, true),
+        false -> fail
+    };
+    let outcome: RearrangementStep = match assoc_try.ok {
+        true -> assoc_try,
+        false ->
+            match has_comm {
+                true -> build_commutativity_step(nodes, assoc_try.next_len, op_term, comm_law, term),
+                false ->
+                    RearrangementStep {
+                        ok: false,
+                        step_kind: EQ_STEP_REFL,
+                        law_term: |abstraction|::NO_TERM,
+                        before_term: term,
+                        after_term: term,
+                        next_len: assoc_try.next_len
+                    }
+            }
+    };
+    outcome
+}
+
+machine path_to_dfs_loop(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    cur: u64,
+    target: u64,
+    fuel: u64,
+    out_slots: @mutable [u8],
+    depth: u64
+) -> PathSlotResult
+    requires node_count <= nodes.length
+    requires depth <= out_slots.length
+    ensures result.slot_count <= out_slots.length
+    terminates by fuel
+{
+    let not_found: PathSlotResult = PathSlotResult { found: false, slot_count: 0u64 };
+    let outcome: PathSlotResult = match cur == target {
+        true -> PathSlotResult { found: true, slot_count: depth },
+        false ->
+            match fuel == 0u64 || cur >= node_count || depth >= out_slots.length {
+                true -> not_found,
+                false -> {
+                    let n: |abstraction|::TermNode = nodes[cur];
+                    match n.kind == |abstraction|::TERM_APPLY {
+                        false -> not_found,
+                        true -> {
+                            // Prefer right-spine descent first (canonical right-nested AC chain).
+                            out_slots[depth] = 1u8;
+                            let r_hit: PathSlotResult = match n.right == target {
+                                true -> PathSlotResult { found: true, slot_count: depth + 1u64 },
+                                false -> not_found
+                            };
+                            match r_hit.found {
+                                true -> r_hit,
+                                false -> {
+                                    out_slots[depth] = 0u8;
+                                    path_to_dfs_loop(nodes, node_count, n.left, target, fuel - 1u64, out_slots, depth + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Mirrors Rust `rearrangement.rs::path_to`: locates left/right spine path to `target`.
+public machine build_path_to_slots(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    root: u64,
+    target: u64,
+    out_slots: @mutable [u8]
+) -> PathSlotResult
+    requires node_count <= nodes.length
+    ensures result.slot_count <= out_slots.length
+{
+    path_to_dfs_loop(nodes, node_count, root, target, node_count +| 1u64, out_slots, 0u64)
+}
+
+// Mirrors Rust `rearrangement.rs::exchange`: exchanges the inner adjacent operands
+// `op(a, op(b, c)) -> op(b, op(a, c))` via assoc-left -> commute(a,b) -> assoc-right.
+public machine plan_exchange_rewrites(
+    nodes: @mutable [|abstraction|::TermNode],
+    node_count: u64,
+    op_term: u64,
+    assoc_law: u64,
+    comm_law: u64,
+    term: u64,
+    out_steps: @mutable [RearrangementStep]
+) -> ExchangePlanResult
+    requires node_count <= nodes.length
+    ensures result.next_len <= nodes.length
+{
+    let fail: ExchangePlanResult = ExchangePlanResult {
+        ok: false,
+        step_count: 0u64,
+        final_term: term,
+        next_len: node_count
+    };
+    let outcome: ExchangePlanResult = match out_steps.length < 3u64 {
+        true -> fail,
+        false -> {
+            let s0: RearrangementStep = build_associativity_step(nodes, node_count, op_term, assoc_law, term, false);
+            match !s0.ok {
+                true -> ExchangePlanResult {
+                        ok: false,
+                        step_count: 0u64,
+                        final_term: term,
+                        next_len: s0.next_len
+                    },
+                false -> {
+                    let outer_l: |abstraction|::BinaryApp = |abstraction|::binary_app(@nodes[..], s0.next_len, s0.after_term);
+                    match !outer_l.found {
+                        true -> ExchangePlanResult {
+                                ok: false,
+                                step_count: 0u64,
+                                final_term: term,
+                                next_len: s0.next_len
+                            },
+                        false -> {
+                            let s1: RearrangementStep = build_commutativity_step(nodes, s0.next_len, op_term, comm_law, outer_l.first);
+                            match !s1.ok {
+                                true -> ExchangePlanResult {
+                                        ok: false,
+                                        step_count: 0u64,
+                                        final_term: term,
+                                        next_len: s1.next_len
+                                    },
+                                false -> {
+                                    let rebuilt: |abstraction|::ArenaWriteResult = push_binary_term_checked(
+                                        nodes,
+                                        s1.next_len,
+                                        op_term,
+                                        s1.after_term,
+                                        outer_l.second
+                                    );
+                                    match !rebuilt.ok {
+                                        true -> ExchangePlanResult {
+                                                ok: false,
+                                                step_count: 0u64,
+                                                final_term: term,
+                                                next_len: rebuilt.next_len
+                                            },
+                                        false -> {
+                                            let s2: RearrangementStep = build_associativity_step(
+                                                nodes,
+                                                rebuilt.next_len,
+                                                op_term,
+                                                assoc_law,
+                                                rebuilt.handle,
+                                                true
+                                            );
+                                            match !s2.ok {
+                                                true -> ExchangePlanResult {
+                                                        ok: false,
+                                                        step_count: 0u64,
+                                                        final_term: term,
+                                                        next_len: s2.next_len
+                                                    },
+                                                false -> {
+                                                    out_steps[0u64] = s0;
+                                                    out_steps[1u64] = s1;
+                                                    out_steps[2u64] = s2;
+                                                    ExchangePlanResult {
+                                                        ok: true,
+                                                        step_count: 3u64,
+                                                        final_term: s2.after_term,
+                                                        next_len: s2.next_len
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `rearrangement.rs::paired`: extracts paired binary operands from
+// two applications of the SAME binary operator `op(a1, b1)` and `op(a2, b2)`.
+public machine derive_pair_component_equalities(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    op_term: u64,
+    left_term: u64,
+    right_term: u64
+) -> PairedEqualityResult
+    requires node_count <= nodes.length
+{
+    let la: |abstraction|::BinaryApp = |abstraction|::binary_app(nodes, node_count, left_term);
+    let ra: |abstraction|::BinaryApp = |abstraction|::binary_app(nodes, node_count, right_term);
+    let ok: bool8 = la.found && ra.found && la.op == op_term && ra.op == op_term;
+    transition ok {
+        true -> PairedEqualityResult {
+                ok: true,
+                first_left: la.first,
+                first_right: ra.first,
+                second_left: la.second,
+                second_right: ra.second
+            },
+        false ->
+            PairedEqualityResult {
+                ok: false,
+                first_left: |abstraction|::NO_TERM,
+                first_right: |abstraction|::NO_TERM,
+                second_left: |abstraction|::NO_TERM,
+                second_right: |abstraction|::NO_TERM
+            }
+    }
+}

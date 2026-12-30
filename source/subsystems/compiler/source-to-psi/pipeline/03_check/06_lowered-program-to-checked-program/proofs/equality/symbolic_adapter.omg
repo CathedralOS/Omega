@@ -1,0 +1,302 @@
+// Zero-copy `SymbolicPropArena` + `MathematicalSignatureArena` IR adapter
+// for Stage 06 `proofs/equality`.
+//
+// Strictly `reaches none`, tail-recursive explicit worklist stacks, fail-closed
+// on invalid handles or unknown tags.
+
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as stbl;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use abstraction.omg as abs;
+use declarations.omg as decl;
+
+public data IdentityOperandFrame [copy] {
+    operand_id: u32;
+    stage: u8;
+    arg_cursor: u32;
+    arg_end: u32;
+    acc_term: u64;
+}
+
+public data IdentityGoalLowerResult [copy] {
+    ok: bool8;
+    carrier_id: u64;
+    left_term: u64;
+    right_term: u64;
+    next_node_count: u64;
+}
+
+public data IdentityTableExtractResult [copy] {
+    ok: bool8;
+    law_count: u64;
+    supplier_count: u64;
+}
+
+machine lower_identity_operand_step(
+    arena: @|sa|::SymbolicPropArena,
+    fuel: u64,
+    stack: @mutable [IdentityOperandFrame],
+    sp: u64,
+    last_term: u64,
+    out_nodes: @mutable [|abs|::TermNode],
+    node_count: u64
+) -> |abs|::ArenaWriteResult
+    requires sp <= stack.length
+    requires node_count <= out_nodes.length
+    ensures result.next_len <= out_nodes.length
+    terminates by fuel
+    reaches none
+{
+    let fail: |abs|::ArenaWriteResult = |abs|::ArenaWriteResult { ok: false, handle: |abs|::NO_TERM, next_len: node_count };
+    let outcome: |abs|::ArenaWriteResult = match sp == 0u64 {
+        true -> |abs|::ArenaWriteResult { ok: true, handle: last_term, next_len: node_count },
+        false ->
+            match fuel == 0u64 {
+                true -> fail,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let frame: IdentityOperandFrame = stack[top_idx];
+                    let op_lk: |sa|::IdentityOperandLookup = |sa|::symbolic_arena_get_identity_operand(arena, frame.operand_id);
+                    match !op_lk.found {
+                        true -> fail,
+                        false ->
+                            match frame.stage {
+                                0u8 ->
+                                    match {
+                                        op_lk.row.kind == |sa|::IDENTITY_OP_FORMAL || op_lk.row.kind == |sa|::IDENTITY_OP_SCALAR || op_lk.row.kind == |sa|::IDENTITY_OP_PLACE ->
+                                            match node_count >= out_nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    // Encode tag namespace cleanly into TermNode.payload without collisions:
+                                                    let ns: u64 = match {
+                                                        op_lk.row.kind == |sa|::IDENTITY_OP_FORMAL -> 1000000000000u64,
+                                                        op_lk.row.kind == |sa|::IDENTITY_OP_SCALAR -> 2000000000000u64,
+                                                        _ -> 3000000000000u64
+                                                    };
+                                                    out_nodes[node_count] = |abs|::TermNode {
+                                                        kind: |abs|::TERM_CONST,
+                                                        payload: ns +| op_lk.row.primary_id,
+                                                        left: 0u64,
+                                                        right: 0u64
+                                                    };
+                                                    lower_identity_operand_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
+                                                }
+                                            },
+                                        op_lk.row.kind == |sa|::IDENTITY_OP_APPLY ->
+                                            match node_count >= out_nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    // Emit head const node, then iterate arguments via `stage = 1u8`.
+                                                    let head_idx: u64 = node_count;
+                                                    out_nodes[head_idx] = |abs|::TermNode {
+                                                        kind: |abs|::TERM_CONST,
+                                                        payload: op_lk.row.primary_id,
+                                                        left: 0u64,
+                                                        right: 0u64
+                                                    };
+                                                    let arg_end: u32 = op_lk.row.arg_start +| op_lk.row.arg_len;
+                                                    stack[top_idx] = IdentityOperandFrame {
+                                                        operand_id: frame.operand_id,
+                                                        stage: 1u8,
+                                                        arg_cursor: op_lk.row.arg_start,
+                                                        arg_end: arg_end,
+                                                        acc_term: head_idx
+                                                    };
+                                                    lower_identity_operand_step(arena, fuel - 1u64, stack, sp, head_idx, out_nodes, node_count + 1u64)
+                                                }
+                                            },
+                                        _ -> fail
+                                    },
+                                1u8 ->
+                                    match frame.arg_cursor < frame.arg_end {
+                                        false -> lower_identity_operand_step(arena, fuel - 1u64, stack, top_idx, frame.acc_term, out_nodes, node_count),
+                                        true -> {
+                                            let kids: @[u32] = |db|::as_slice::<u32>(@arena.cold.identity_children);
+                                            let c_idx: u64 = frame.arg_cursor as u64;
+                                            match c_idx >= kids.length || sp >= stack.length {
+                                                true -> fail,
+                                                false -> {
+                                                    stack[top_idx] = IdentityOperandFrame {
+                                                        operand_id: frame.operand_id,
+                                                        stage: 2u8,
+                                                        arg_cursor: frame.arg_cursor +| 1u32,
+                                                        arg_end: frame.arg_end,
+                                                        acc_term: frame.acc_term
+                                                    };
+                                                    stack[sp] = IdentityOperandFrame {
+                                                        operand_id: kids[c_idx],
+                                                        stage: 0u8,
+                                                        arg_cursor: 0u32,
+                                                        arg_end: 0u32,
+                                                        acc_term: 0u64
+                                                    };
+                                                    lower_identity_operand_step(arena, fuel - 1u64, stack, sp + 1u64, last_term, out_nodes, node_count)
+                                                }
+                                            }
+                                        }
+                                    },
+                                _ ->
+                                    match node_count >= out_nodes.length {
+                                        true -> fail,
+                                        false -> {
+                                            out_nodes[node_count] = |abs|::TermNode {
+                                                kind: |abs|::TERM_APPLY,
+                                                payload: 0u64,
+                                                left: frame.acc_term,
+                                                right: last_term
+                                            };
+                                            stack[top_idx] = IdentityOperandFrame {
+                                                operand_id: frame.operand_id,
+                                                stage: 1u8,
+                                                arg_cursor: frame.arg_cursor,
+                                                arg_end: frame.arg_end,
+                                                acc_term: node_count
+                                            };
+                                            lower_identity_operand_step(arena, fuel - 1u64, stack, sp, node_count, out_nodes, node_count + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Lowers a `SymbolicPropArena` `PROP_NODE_IDENTITY` proposition directly into
+// `equality/abstraction::TermNode`s via an explicit tail-recursive worklist.
+public machine symbolic_extract_identity_goal(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32,
+    worklist: @mutable [IdentityOperandFrame],
+    out_nodes: @mutable [|abs|::TermNode],
+    node_count: u64
+) -> IdentityGoalLowerResult
+    requires node_count <= out_nodes.length
+    ensures result.next_node_count <= out_nodes.length
+    reaches none
+{
+    let fail: IdentityGoalLowerResult = IdentityGoalLowerResult {
+        ok: false,
+        carrier_id: 0u64,
+        left_term: |abs|::NO_TERM,
+        right_term: |abs|::NO_TERM,
+        next_node_count: node_count
+    };
+    let p_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let outcome: IdentityGoalLowerResult = match !p_lk.found || p_lk.node.kind != |sa|::PROP_NODE_IDENTITY || worklist.length == 0u64 {
+        true -> fail,
+        false -> {
+            let id_lk: |sa|::IdentityLookup = |sa|::symbolic_arena_get_identity(arena, p_lk.node.a);
+            match !id_lk.found {
+                true -> fail,
+                false -> {
+                    let fuel: u64 = (out_nodes.length *| 4u64) +| 16u64;
+                    worklist[0u64] = IdentityOperandFrame {
+                        operand_id: id_lk.row.left_operand_id,
+                        stage: 0u8,
+                        arg_cursor: 0u32,
+                        arg_end: 0u32,
+                        acc_term: 0u64
+                    };
+                    let lr: |abs|::ArenaWriteResult = lower_identity_operand_step(arena, fuel, worklist, 1u64, 0u64, out_nodes, node_count);
+                    match !lr.ok {
+                        true -> fail,
+                        false -> {
+                            worklist[0u64] = IdentityOperandFrame {
+                                operand_id: id_lk.row.right_operand_id,
+                                stage: 0u8,
+                                arg_cursor: 0u32,
+                                arg_end: 0u32,
+                                acc_term: 0u64
+                            };
+                            let rr: |abs|::ArenaWriteResult = lower_identity_operand_step(arena, fuel, worklist, 1u64, 0u64, out_nodes, lr.next_len);
+                            match !rr.ok {
+                                true ->
+                                    IdentityGoalLowerResult {
+                                        ok: false,
+                                        carrier_id: 0u64,
+                                        left_term: |abs|::NO_TERM,
+                                        right_term: |abs|::NO_TERM,
+                                        next_node_count: rr.next_len
+                                    },
+                                false ->
+                                    IdentityGoalLowerResult {
+                                        ok: true,
+                                        carrier_id: id_lk.row.carrier_id,
+                                        left_term: lr.handle,
+                                        right_term: rr.handle,
+                                        next_node_count: rr.next_len
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine project_math_licenses_to_table_laws_loop(
+    licenses: @[|stbl|::MathLicenseRow],
+    index: u64,
+    count: u64,
+    carrier_id: u64,
+    supplier: |decl|::SupplierId,
+    out_laws: @mutable [|decl|::IdentityTableLawSpec]
+)
+    requires index <= count
+    requires count <= licenses.length
+    requires count <= out_laws.length
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        true -> {
+            let row: |stbl|::MathLicenseRow = licenses[index];
+            let shape: u8 = match {
+                row.law_kind == 0u8 -> |decl|::OPERAND_LAW_COMMUTES,
+                row.law_kind == 1u8 -> |decl|::OPERAND_LAW_ASSOCIATES,
+                row.law_kind == 2u8 -> |decl|::OPERAND_LAW_DISTRIBUTES,
+                _ -> |decl|::OPERAND_LAW_NONE
+            };
+            out_laws[index] = |decl|::IdentityTableLawSpec {
+                law_term: row.statement_entry as u64,
+                carrier: carrier_id,
+                formal_count: 2u64,
+                supplier: supplier,
+                shape: shape,
+                operation_term: row.operation_entry as u64,
+                operation_supplier: supplier,
+                inner_operation_term: row.over_entry as u64,
+                inner_operation_supplier: supplier,
+                left_nested_first: true,
+                from_left: row.from_left,
+                product_first: row.product_first
+            };
+            project_math_licenses_to_table_laws_loop(licenses, index + 1u64, count, carrier_id, supplier, out_laws)
+        },
+        false -> {}
+    };
+}
+
+// Projects `MathematicalSignatureArena` license rows zero-copy into `IdentityTableLawSpec` rows.
+public machine symbolic_project_signature_licenses(
+    sig: @|stbl|::MathematicalSignatureArena,
+    carrier_id: u64,
+    supplier: |decl|::SupplierId,
+    out_laws: @mutable [|decl|::IdentityTableLawSpec]
+) -> IdentityTableExtractResult
+    reaches none
+{
+    let lics: @[|stbl|::MathLicenseRow] = |db|::as_slice::<|stbl|::MathLicenseRow>(@sig.licenses);
+    let outcome: IdentityTableExtractResult = match lics.length > out_laws.length {
+        true -> IdentityTableExtractResult { ok: false, law_count: 0u64, supplier_count: 0u64 },
+        false -> {
+            project_math_licenses_to_table_laws_loop(lics, 0u64, lics.length, carrier_id, supplier, out_laws);
+            IdentityTableExtractResult { ok: true, law_count: lics.length, supplier_count: 1u64 }
+        }
+    };
+    outcome
+}

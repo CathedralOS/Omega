@@ -1430,3 +1430,499 @@ public machine lower_endpoint_spfa_csr(
     };
     outcome
 }
+
+// ============================================================================
+// Exact `i128` counterexample witness evaluation and closed-comparison floor guard
+// (Rust `proofs/prove/ordering/premise_order/counterexample.rs`:
+// `floor_allows_closed_comparison`, `eval_math_term`, `eval_scalar_as_math`, `eval_proposition`).
+// ============================================================================
+
+public const EVAL_UNKNOWN: u8 = 0u8;
+public const EVAL_FALSE: u8 = 1u8;
+public const EVAL_TRUE: u8 = 2u8;
+
+public const EVAL_TERM_LITERAL: u8 = 0u8;
+public const EVAL_TERM_VALUE: u8 = 1u8;
+public const EVAL_TERM_EMBED: u8 = 2u8;
+public const EVAL_TERM_ADD: u8 = 3u8;
+public const EVAL_TERM_SUB: u8 = 4u8;
+public const EVAL_TERM_MUL: u8 = 5u8;
+public const EVAL_TERM_SHL: u8 = 6u8;
+public const EVAL_TERM_QUOT: u8 = 7u8;
+public const EVAL_TERM_REM: u8 = 8u8;
+public const EVAL_TERM_READ: u8 = 9u8;
+public const EVAL_TERM_CAST: u8 = 10u8;
+public const EVAL_TERM_UNSUPPORTED: u8 = 11u8;
+
+public const EVAL_PROP_TRUTH: u8 = 0u8;
+public const EVAL_PROP_FALSEHOOD: u8 = 1u8;
+public const EVAL_PROP_CONJ: u8 = 2u8;
+public const EVAL_PROP_DISJ: u8 = 3u8;
+public const EVAL_PROP_IMP: u8 = 4u8;
+public const EVAL_PROP_MATH_LT: u8 = 5u8;
+public const EVAL_PROP_MATH_LE: u8 = 6u8;
+public const EVAL_PROP_MATH_EQ: u8 = 7u8;
+public const EVAL_PROP_SCALAR_LT: u8 = 8u8;
+public const EVAL_PROP_SCALAR_LE: u8 = 9u8;
+public const EVAL_PROP_SCALAR_EQ: u8 = 10u8;
+public const EVAL_PROP_OTHER: u8 = 11u8;
+
+public data EvalI128Result [copy] {
+    known: bool8;
+    value: i128;
+}
+
+public data EvalTermNode [copy] {
+    kind: u8;
+    is_math: bool8;
+    is_fixed_non_address: bool8;
+    literal: i128;
+    slot: u64;
+    left: u64;
+    right: u64;
+}
+
+public data EvalPropNode [copy] {
+    kind: u8;
+    left: u64;
+    right: u64;
+    member_start: u64;
+    member_count: u64;
+}
+
+machine pow2_u64_loop(
+    rem: u64,
+    acc: u64
+) -> u64
+    terminates by rem
+{
+    let outcome: u64 = match rem == 0u64 {
+        true -> acc,
+        false -> pow2_u64_loop(rem - 1u64, acc *| 2u64)
+    };
+    outcome
+}
+
+machine eval_term_node_topological(
+    node: EvalTermNode,
+    value_known: @[bool8],
+    value_bindings: @[i128],
+    read_known: @[bool8],
+    read_bindings: @[i128],
+    evaluated: @[EvalI128Result]
+) -> EvalI128Result {
+    let unk: EvalI128Result = EvalI128Result { known: false, value: 0i128 };
+    let outcome: EvalI128Result = match {
+        node.kind == EVAL_TERM_LITERAL -> EvalI128Result { known: true, value: node.literal },
+        node.kind == EVAL_TERM_VALUE ->
+            match node.slot < value_known.length && node.slot < value_bindings.length && value_known[node.slot] {
+                true -> EvalI128Result { known: true, value: value_bindings[node.slot] },
+                false -> unk
+            },
+        node.kind == EVAL_TERM_READ ->
+            match node.slot < read_known.length && node.slot < read_bindings.length && read_known[node.slot] {
+                true -> EvalI128Result { known: true, value: read_bindings[node.slot] },
+                false -> unk
+            },
+        node.kind == EVAL_TERM_EMBED ->
+            match node.left < evaluated.length {
+                true -> evaluated[node.left],
+                false -> unk
+            },
+        node.kind == EVAL_TERM_CAST ->
+            match node.left < evaluated.length {
+                true -> evaluated[node.left],
+                false -> unk
+            },
+        node.kind == EVAL_TERM_ADD ->
+            match node.left < evaluated.length && node.right < evaluated.length {
+                false -> unk,
+                true -> {
+                    let lv: EvalI128Result = evaluated[node.left];
+                    let rv: EvalI128Result = evaluated[node.right];
+                    match lv.known && rv.known {
+                        true -> EvalI128Result { known: true, value: lv.value +| rv.value },
+                        false -> unk
+                    }
+                }
+            },
+        node.kind == EVAL_TERM_SUB ->
+            match node.left < evaluated.length && node.right < evaluated.length {
+                false -> unk,
+                true -> {
+                    let lv: EvalI128Result = evaluated[node.left];
+                    let rv: EvalI128Result = evaluated[node.right];
+                    match lv.known && rv.known {
+                        true -> EvalI128Result { known: true, value: lv.value -| rv.value },
+                        false -> unk
+                    }
+                }
+            },
+        node.kind == EVAL_TERM_MUL ->
+            match node.left < evaluated.length && node.right < evaluated.length {
+                false -> unk,
+                true -> {
+                    let lv: EvalI128Result = evaluated[node.left];
+                    let rv: EvalI128Result = evaluated[node.right];
+                    match lv.known && rv.known {
+                        true -> EvalI128Result { known: true, value: lv.value *| rv.value },
+                        false -> unk
+                    }
+                }
+            },
+        node.kind == EVAL_TERM_SHL ->
+            match node.is_math && node.left < evaluated.length && node.right < evaluated.length {
+                false -> unk,
+                true -> {
+                    let lv: EvalI128Result = evaluated[node.left];
+                    let rv: EvalI128Result = evaluated[node.right];
+                    match lv.known && rv.known && rv.value >= 0i128 && rv.value <= 62i128 {
+                        true -> {
+                            let scale: i128 = pow2_u64_loop(rv.value as u64, 1u64) as i128;
+                            EvalI128Result { known: true, value: lv.value *| scale }
+                        },
+                        false -> unk
+                    }
+                }
+            },
+        node.kind == EVAL_TERM_QUOT ->
+            match node.is_math && node.left < evaluated.length && node.right < evaluated.length {
+                false -> unk,
+                true -> {
+                    let lv: EvalI128Result = evaluated[node.left];
+                    let rv: EvalI128Result = evaluated[node.right];
+                    match lv.known && rv.known && rv.value != 0i128 {
+                        true -> EvalI128Result { known: true, value: lv.value /| rv.value },
+                        false -> unk
+                    }
+                }
+            },
+        node.kind == EVAL_TERM_REM ->
+            match node.is_math && node.left < evaluated.length && node.right < evaluated.length {
+                false -> unk,
+                true -> {
+                    let lv: EvalI128Result = evaluated[node.left];
+                    let rv: EvalI128Result = evaluated[node.right];
+                    match lv.known && rv.known && rv.value != 0i128 {
+                        true -> EvalI128Result { known: true, value: lv.value %| rv.value },
+                        false -> unk
+                    }
+                }
+            },
+        _ -> unk
+    };
+    outcome
+}
+
+machine eval_all_terms_loop(
+    index: u64,
+    term_count: u64,
+    terms: @[EvalTermNode],
+    value_known: @[bool8],
+    value_bindings: @[i128],
+    read_known: @[bool8],
+    read_bindings: @[i128],
+    out_values: @mutable [EvalI128Result]
+)
+    requires index <= term_count
+    requires term_count <= terms.length
+    requires term_count <= out_values.length
+    terminates by term_count - index
+{
+    match index < term_count {
+        false -> {},
+        true -> {
+            out_values[index] = eval_term_node_topological(terms[index], value_known, value_bindings, read_known, read_bindings, @out_values[..]);
+            eval_all_terms_loop(index + 1u64, term_count, terms, value_known, value_bindings, read_known, read_bindings, out_values)
+        }
+    };
+}
+
+// Evaluates topological math/scalar term nodes into `out_values` (`i128`), returning `out_values[root]`.
+public machine eval_math_or_scalar_terms(
+    term_count: u64,
+    root_term: u64,
+    terms: @[EvalTermNode],
+    value_known: @[bool8],
+    value_bindings: @[i128],
+    read_known: @[bool8],
+    read_bindings: @[i128],
+    out_values: @mutable [EvalI128Result]
+) -> EvalI128Result
+    requires term_count <= terms.length
+    requires term_count <= out_values.length
+{
+    eval_all_terms_loop(0u64, term_count, terms, value_known, value_bindings, read_known, read_bindings, out_values);
+    let outcome: EvalI128Result = match root_term < term_count {
+        true -> out_values[root_term],
+        false -> EvalI128Result { known: false, value: 0i128 }
+    };
+    outcome
+}
+
+machine eval_conj_members(
+    index: u64,
+    end: u64,
+    members: @[u64],
+    prop_evals: @[u8],
+    all_true: bool8
+) -> u8
+    requires index <= end
+    requires end <= members.length
+    terminates by end - index
+{
+    let outcome: u8 = match index < end {
+        false ->
+            match all_true {
+                true -> EVAL_TRUE,
+                false -> EVAL_UNKNOWN
+            },
+        true -> {
+            let child: u64 = members[index];
+            let cv: u8 = match child < prop_evals.length {
+                true -> prop_evals[child],
+                false -> EVAL_UNKNOWN
+            };
+            match {
+                cv == EVAL_FALSE -> EVAL_FALSE,
+                cv == EVAL_TRUE -> eval_conj_members(index + 1u64, end, members, prop_evals, all_true),
+                _ -> eval_conj_members(index + 1u64, end, members, prop_evals, false)
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_disj_members(
+    index: u64,
+    end: u64,
+    members: @[u64],
+    prop_evals: @[u8],
+    all_false: bool8
+) -> u8
+    requires index <= end
+    requires end <= members.length
+    terminates by end - index
+{
+    let outcome: u8 = match index < end {
+        false ->
+            match all_false {
+                true -> EVAL_FALSE,
+                false -> EVAL_UNKNOWN
+            },
+        true -> {
+            let child: u64 = members[index];
+            let cv: u8 = match child < prop_evals.length {
+                true -> prop_evals[child],
+                false -> EVAL_UNKNOWN
+            };
+            match {
+                cv == EVAL_TRUE -> EVAL_TRUE,
+                cv == EVAL_FALSE -> eval_disj_members(index + 1u64, end, members, prop_evals, all_false),
+                _ -> eval_disj_members(index + 1u64, end, members, prop_evals, false)
+            }
+        }
+    };
+    outcome
+}
+
+machine eval_all_props_loop(
+    index: u64,
+    prop_count: u64,
+    props: @[EvalPropNode],
+    members: @[u64],
+    term_evals: @[EvalI128Result],
+    prop_evals: @mutable [u8]
+)
+    requires index <= prop_count
+    requires prop_count <= props.length
+    requires prop_count <= prop_evals.length
+    terminates by prop_count - index
+{
+    match index < prop_count {
+        false -> {},
+        true -> {
+            let p: EvalPropNode = props[index];
+            let val: u8 = match {
+                p.kind == EVAL_PROP_TRUTH -> EVAL_TRUE,
+                p.kind == EVAL_PROP_FALSEHOOD -> EVAL_FALSE,
+                p.kind == EVAL_PROP_CONJ ->
+                    match p.member_start <= members.length && p.member_count <= members.length - p.member_start {
+                        true -> eval_conj_members(p.member_start, p.member_start + p.member_count, members, @prop_evals[..], true),
+                        false -> EVAL_UNKNOWN
+                    },
+                p.kind == EVAL_PROP_DISJ ->
+                    match p.member_start <= members.length && p.member_count <= members.length - p.member_start {
+                        true -> eval_disj_members(p.member_start, p.member_start + p.member_count, members, @prop_evals[..], true),
+                        false -> EVAL_UNKNOWN
+                    },
+                p.kind == EVAL_PROP_IMP ->
+                    match p.left < index && p.right < index {
+                        false -> EVAL_UNKNOWN,
+                        true -> {
+                            let pv: u8 = prop_evals[p.left];
+                            let cv: u8 = prop_evals[p.right];
+                            match {
+                                pv == EVAL_FALSE -> EVAL_TRUE,
+                                pv == EVAL_TRUE -> cv,
+                                _ ->
+                                    match cv == EVAL_TRUE {
+                                        true -> EVAL_TRUE,
+                                        false -> EVAL_UNKNOWN
+                                    }
+                            }
+                        }
+                    },
+                p.kind == EVAL_PROP_MATH_LT ->
+                    match p.left < term_evals.length && p.right < term_evals.length && term_evals[p.left].known && term_evals[p.right].known {
+                        true ->
+                            match term_evals[p.left].value < term_evals[p.right].value {
+                                true -> EVAL_TRUE,
+                                false -> EVAL_FALSE
+                            },
+                        false -> EVAL_UNKNOWN
+                    },
+                p.kind == EVAL_PROP_MATH_LE ->
+                    match p.left < term_evals.length && p.right < term_evals.length && term_evals[p.left].known && term_evals[p.right].known {
+                        true ->
+                            match term_evals[p.left].value <= term_evals[p.right].value {
+                                true -> EVAL_TRUE,
+                                false -> EVAL_FALSE
+                            },
+                        false -> EVAL_UNKNOWN
+                    },
+                p.kind == EVAL_PROP_MATH_EQ ->
+                    match p.left < term_evals.length && p.right < term_evals.length && term_evals[p.left].known && term_evals[p.right].known {
+                        true ->
+                            match term_evals[p.left].value == term_evals[p.right].value {
+                                true -> EVAL_TRUE,
+                                false -> EVAL_FALSE
+                            },
+                        false -> EVAL_UNKNOWN
+                    },
+                p.kind == EVAL_PROP_SCALAR_LT ->
+                    match p.left < term_evals.length && p.right < term_evals.length && term_evals[p.left].known && term_evals[p.right].known {
+                        true ->
+                            match term_evals[p.left].value < term_evals[p.right].value {
+                                true -> EVAL_TRUE,
+                                false -> EVAL_FALSE
+                            },
+                        false -> EVAL_UNKNOWN
+                    },
+                p.kind == EVAL_PROP_SCALAR_LE ->
+                    match p.left < term_evals.length && p.right < term_evals.length && term_evals[p.left].known && term_evals[p.right].known {
+                        true ->
+                            match term_evals[p.left].value <= term_evals[p.right].value {
+                                true -> EVAL_TRUE,
+                                false -> EVAL_FALSE
+                            },
+                        false -> EVAL_UNKNOWN
+                    },
+                p.kind == EVAL_PROP_SCALAR_EQ ->
+                    match p.left < term_evals.length && p.right < term_evals.length && term_evals[p.left].known && term_evals[p.right].known {
+                        true ->
+                            match term_evals[p.left].value == term_evals[p.right].value {
+                                true -> EVAL_TRUE,
+                                false -> EVAL_FALSE
+                            },
+                        false -> EVAL_UNKNOWN
+                    },
+                _ -> EVAL_UNKNOWN
+            };
+            prop_evals[index] = val;
+            eval_all_props_loop(index + 1u64, prop_count, props, members, term_evals, prop_evals)
+        }
+    };
+}
+
+// Mirrors Rust `counterexample.rs::eval_proposition`: 3-valued Kleene evaluation
+// over a topological `EvalPropNode` slice against evaluated `i128` terms.
+public machine eval_proposition_slice(
+    prop_count: u64,
+    root_prop: u64,
+    props: @[EvalPropNode],
+    members: @[u64],
+    term_evals: @[EvalI128Result],
+    prop_evals: @mutable [u8]
+) -> u8
+    requires prop_count <= props.length
+    requires prop_count <= prop_evals.length
+{
+    eval_all_props_loop(0u64, prop_count, props, members, term_evals, prop_evals);
+    transition root_prop < prop_count {
+        true -> prop_evals[root_prop],
+        false -> EVAL_UNKNOWN
+    }
+}
+
+machine mark_closed_or_parseable_terms_loop(
+    index: u64,
+    term_count: u64,
+    terms: @[EvalTermNode],
+    ok_flags: @mutable [bool8]
+)
+    requires index <= term_count
+    requires term_count <= terms.length
+    requires term_count <= ok_flags.length
+    terminates by term_count - index
+{
+    match index < term_count {
+        false -> {},
+        true -> {
+            let t: EvalTermNode = terms[index];
+            ok_flags[index] = match {
+                t.kind == EVAL_TERM_LITERAL -> true,
+                t.kind == EVAL_TERM_VALUE -> t.is_fixed_non_address,
+                t.kind == EVAL_TERM_READ -> t.is_fixed_non_address,
+                t.kind == EVAL_TERM_EMBED -> t.left < index && ok_flags[t.left],
+                t.kind == EVAL_TERM_CAST -> t.left < index && ok_flags[t.left],
+                t.kind == EVAL_TERM_ADD -> t.left < index && t.right < index && ok_flags[t.left] && ok_flags[t.right],
+                t.kind == EVAL_TERM_SUB -> t.left < index && t.right < index && ok_flags[t.left] && ok_flags[t.right],
+                _ -> false
+            };
+            mark_closed_or_parseable_terms_loop(index + 1u64, term_count, terms, ok_flags)
+        }
+    };
+}
+
+// Mirrors Rust `counterexample.rs::floor_allows_closed_comparison`: unwraps
+// `Implication(premise, Falsehood)` and checks whether math/scalar comparisons
+// lie within closed or fixed-non-address difference-constraint terms (topological).
+public machine floor_allows_closed_comparison(
+    prop_idx: u64,
+    props: @[EvalPropNode],
+    term_count: u64,
+    terms: @[EvalTermNode],
+    term_ok_scratch: @mutable [bool8],
+    depth_budget: u64
+) -> bool8
+    requires term_count <= terms.length
+    requires term_count <= term_ok_scratch.length
+    terminates by depth_budget
+{
+    let outcome: bool8 = match depth_budget == 0u64 || prop_idx >= props.length {
+        true -> false,
+        false -> {
+            let p: EvalPropNode = props[prop_idx];
+            match {
+                p.kind == EVAL_PROP_IMP ->
+                    match p.right < props.length && props[p.right].kind == EVAL_PROP_FALSEHOOD {
+                        true -> floor_allows_closed_comparison(p.left, props, term_count, terms, term_ok_scratch, depth_budget - 1u64),
+                        false -> true
+                    },
+                _ -> {
+                    let is_cmp: bool8 = p.kind == EVAL_PROP_MATH_LT || p.kind == EVAL_PROP_MATH_LE || p.kind == EVAL_PROP_MATH_EQ || p.kind == EVAL_PROP_SCALAR_LT
+                        || p.kind == EVAL_PROP_SCALAR_LE || p.kind == EVAL_PROP_SCALAR_EQ;
+                    match !is_cmp || p.left == p.right {
+                        true -> true,
+                        false -> {
+                            mark_closed_or_parseable_terms_loop(0u64, term_count, terms, term_ok_scratch);
+                            p.left < term_count && p.right < term_count && term_ok_scratch[p.left] && term_ok_scratch[p.right]
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

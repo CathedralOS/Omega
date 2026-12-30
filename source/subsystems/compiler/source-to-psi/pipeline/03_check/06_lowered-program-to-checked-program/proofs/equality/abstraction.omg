@@ -1031,3 +1031,412 @@ public machine abstracted_with_scratch(
     };
     outcome
 }
+
+// ============================================================================
+// Normalization definitions, constructor absurdity (`absurd`), constructor
+// injectivity (`injective`), and iterative child normalization (`normal_children`)
+// (Rust `proofs/equality/normalization.rs`).
+// ============================================================================
+
+public const DEF_KIND_OPAQUE: u8 = 0u8;
+public const DEF_KIND_ALIAS: u8 = 1u8;
+public const DEF_KIND_DATA: u8 = 2u8;
+public const DEF_KIND_CONSTRUCTOR: u8 = 3u8;
+public const DEF_KIND_CASE_TEST: u8 = 4u8;
+
+public data DefinitionEntry [copy] {
+    decl_id: u64;
+    kind: u8;
+    abbreviated_term: u64;
+    data_decl_id: u64;
+    constructor_index: u64;
+    arity: u64;
+    is_plain_data: bool8;
+}
+
+public data SpineUnwindResult [copy] {
+    ok: bool8;
+    head_term: u64;
+    arg_count: u64;
+}
+
+public data ConstructorMatchResult [copy] {
+    matched: bool8;
+    data_decl_id: u64;
+    constructor_index: u64;
+    arg_count: u64;
+}
+
+public data InjectivePairResult [copy] {
+    ok: bool8;
+    pair_count: u64;
+}
+
+public data TermPair [copy] {
+    left: u64;
+    right: u64;
+}
+
+public data NormalChildrenResult [copy] {
+    ok: bool8;
+    changed: bool8;
+    result_term: u64;
+    next_len: u64;
+}
+
+machine find_definition_loop(
+    defs: @[DefinitionEntry],
+    index: u64,
+    def_count: u64,
+    decl_id: u64
+) -> u64
+    requires index <= def_count
+    requires def_count <= defs.length
+    ensures result <= def_count
+    terminates by def_count - index
+{
+    let outcome: u64 = match index < def_count {
+        false -> def_count,
+        true ->
+            match defs[index].decl_id == decl_id {
+                true -> index,
+                false -> find_definition_loop(defs, index + 1u64, def_count, decl_id)
+            }
+    };
+    outcome
+}
+
+machine reverse_u64_slice_loop(
+    buf: @mutable [u64],
+    left: u64,
+    right: u64
+)
+    requires left <= right
+    requires right <= buf.length
+    terminates by right - left
+{
+    match right - left > 1u64 {
+        true -> {
+            let tmp: u64 = buf[left];
+            buf[left] = buf[right - 1u64];
+            buf[right - 1u64] = tmp;
+            reverse_u64_slice_loop(buf, left + 1u64, right - 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine unwind_spine_loop(
+    nodes: @[TermNode],
+    node_count: u64,
+    cur: u64,
+    fuel: u64,
+    out_args: @mutable [u64],
+    arg_count: u64
+) -> SpineUnwindResult
+    requires node_count <= nodes.length
+    requires arg_count <= out_args.length
+    ensures result.arg_count <= out_args.length
+    terminates by fuel
+{
+    let fail: SpineUnwindResult = SpineUnwindResult { ok: false, head_term: NO_TERM, arg_count: arg_count };
+    let outcome: SpineUnwindResult = match cur >= node_count {
+        true -> fail,
+        false -> {
+            let n: TermNode = nodes[cur];
+            match n.kind == TERM_APPLY {
+                false -> SpineUnwindResult { ok: true, head_term: cur, arg_count: arg_count },
+                true ->
+                    match fuel == 0u64 || arg_count >= out_args.length {
+                        true -> fail,
+                        false -> {
+                            out_args[arg_count] = n.right;
+                            unwind_spine_loop(nodes, node_count, n.left, fuel - 1u64, out_args, arg_count + 1u64)
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Unwinds `f(a_0, ..., a_{k-1})` into `(head = f, out_args[0..k] = [a_0, ..., a_{k-1}])`.
+public machine unwind_term_spine(
+    nodes: @[TermNode],
+    node_count: u64,
+    term: u64,
+    out_args: @mutable [u64]
+) -> SpineUnwindResult
+    requires node_count <= nodes.length
+    ensures result.arg_count <= out_args.length
+{
+    let fuel: u64 = node_count +| 1u64;
+    let raw: SpineUnwindResult = unwind_spine_loop(nodes, node_count, term, fuel, out_args, 0u64);
+    let outcome: SpineUnwindResult = match raw.ok {
+        false -> raw,
+        true -> {
+            reverse_u64_slice_loop(out_args, 0u64, raw.arg_count);
+            raw
+        }
+    };
+    outcome
+}
+
+// Identifies a plain-data constructor application `C_i(a_0, ..., a_{k-1})` under `defs`.
+public machine match_plain_constructor_term(
+    nodes: @[TermNode],
+    node_count: u64,
+    defs: @[DefinitionEntry],
+    def_count: u64,
+    term: u64,
+    out_args: @mutable [u64]
+) -> ConstructorMatchResult
+    requires node_count <= nodes.length
+    requires def_count <= defs.length
+    ensures result.arg_count <= out_args.length
+{
+    let none: ConstructorMatchResult = ConstructorMatchResult {
+        matched: false,
+        data_decl_id: 0u64,
+        constructor_index: 0u64,
+        arg_count: 0u64
+    };
+    let sp: SpineUnwindResult = unwind_term_spine(nodes, node_count, term, out_args);
+    let outcome: ConstructorMatchResult = match !sp.ok || sp.head_term >= node_count {
+        true -> none,
+        false -> {
+            let head: TermNode = nodes[sp.head_term];
+            match head.kind != TERM_CONST {
+                true -> none,
+                false -> {
+                    let def_idx: u64 = find_definition_loop(defs, 0u64, def_count, head.payload);
+                    match def_idx >= def_count {
+                        true -> none,
+                        false -> {
+                            let d: DefinitionEntry = defs[def_idx];
+                            match d.kind == DEF_KIND_CONSTRUCTOR && d.is_plain_data && d.arity == sp.arg_count {
+                                true ->
+                                    ConstructorMatchResult {
+                                        matched: true,
+                                        data_decl_id: d.data_decl_id,
+                                        constructor_index: d.constructor_index,
+                                        arg_count: sp.arg_count
+                                    },
+                                false -> none
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `normalization.rs::Definitions::absurd`:
+// returns `true` iff `left_term` and `right_term` are fully applied distinct
+// constructors of the SAME plain inductive data declaration.
+public machine derive_constructor_absurd(
+    nodes: @[TermNode],
+    node_count: u64,
+    defs: @[DefinitionEntry],
+    def_count: u64,
+    left_term: u64,
+    right_term: u64,
+    scratch_left_args: @mutable [u64],
+    scratch_right_args: @mutable [u64]
+) -> bool8
+    requires node_count <= nodes.length
+    requires def_count <= defs.length
+{
+    let lm: ConstructorMatchResult = match_plain_constructor_term(nodes, node_count, defs, def_count, left_term, scratch_left_args);
+    let rm: ConstructorMatchResult = match_plain_constructor_term(nodes, node_count, defs, def_count, right_term, scratch_right_args);
+    lm.matched && rm.matched && lm.data_decl_id == rm.data_decl_id && lm.constructor_index != rm.constructor_index
+}
+
+machine pack_injective_pairs_loop(
+    index: u64,
+    count: u64,
+    left_args: @[u64],
+    right_args: @[u64],
+    out_pairs: @mutable [TermPair]
+)
+    requires index <= count
+    requires count <= left_args.length
+    requires count <= right_args.length
+    requires count <= out_pairs.length
+    terminates by count - index
+{
+    match index < count {
+        true -> {
+            out_pairs[index] = TermPair { left: left_args[index], right: right_args[index] };
+            pack_injective_pairs_loop(index + 1u64, count, left_args, right_args, out_pairs)
+        },
+        false -> {}
+    };
+}
+
+// Mirrors Rust `normalization.rs::Definitions::injective`:
+// given `C_i(a_0, ..., a_{k-1}) == C_i(b_0, ..., b_{k-1})` for the same plain
+// constructor `C_i`, emits the `k` projected argument equality pairs `(a_pos, b_pos)`.
+public machine derive_constructor_injective(
+    nodes: @[TermNode],
+    node_count: u64,
+    defs: @[DefinitionEntry],
+    def_count: u64,
+    left_term: u64,
+    right_term: u64,
+    scratch_left_args: @mutable [u64],
+    scratch_right_args: @mutable [u64],
+    out_pairs: @mutable [TermPair]
+) -> InjectivePairResult
+    requires node_count <= nodes.length
+    requires def_count <= defs.length
+    ensures result.pair_count <= out_pairs.length
+{
+    let fail: InjectivePairResult = InjectivePairResult { ok: false, pair_count: 0u64 };
+    let lm: ConstructorMatchResult = match_plain_constructor_term(nodes, node_count, defs, def_count, left_term, scratch_left_args);
+    let rm: ConstructorMatchResult = match_plain_constructor_term(nodes, node_count, defs, def_count, right_term, scratch_right_args);
+    let ok: bool8 = lm.matched && rm.matched && lm.data_decl_id == rm.data_decl_id && lm.constructor_index == rm.constructor_index && lm.arg_count == rm.arg_count
+        && lm.arg_count <= out_pairs.length;
+    let outcome: InjectivePairResult = match ok {
+        false -> fail,
+        true -> {
+            pack_injective_pairs_loop(0u64, lm.arg_count, @scratch_left_args[..], @scratch_right_args[..], out_pairs);
+            InjectivePairResult { ok: true, pair_count: lm.arg_count }
+        }
+    };
+    outcome
+}
+
+machine unfold_alias_head_loop(
+    nodes: @[TermNode],
+    node_count: u64,
+    defs: @[DefinitionEntry],
+    def_count: u64,
+    term: u64,
+    fuel: u64
+) -> u64
+    requires node_count <= nodes.length
+    requires def_count <= defs.length
+    terminates by fuel
+{
+    let outcome: u64 = match fuel == 0u64 || term >= node_count {
+        true -> term,
+        false -> {
+            let n: TermNode = nodes[term];
+            match n.kind != TERM_CONST {
+                true -> term,
+                false -> {
+                    let idx: u64 = find_definition_loop(defs, 0u64, def_count, n.payload);
+                    match idx < def_count && defs[idx].kind == DEF_KIND_ALIAS && defs[idx].abbreviated_term < node_count && defs[idx].abbreviated_term != term {
+                        true -> unfold_alias_head_loop(nodes, node_count, defs, def_count, defs[idx].abbreviated_term, fuel - 1u64),
+                        false -> term
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `normalization.rs::normal_children`:
+// single-level definition unfolding of an `Apply`/`Lambda`/`Const` term's direct children
+// under `defs`, returning a newly interned `TermNode` if any child changed, bounded by `unfold_fuel`.
+public machine normalize_children_step(
+    nodes: @mutable [TermNode],
+    node_count: u64,
+    defs: @[DefinitionEntry],
+    def_count: u64,
+    term: u64,
+    unfold_fuel: u64
+) -> NormalChildrenResult
+    requires node_count <= nodes.length
+    requires def_count <= defs.length
+    ensures result.next_len <= nodes.length
+{
+    let fail: NormalChildrenResult = NormalChildrenResult {
+        ok: false,
+        changed: false,
+        result_term: term,
+        next_len: node_count
+    };
+    let outcome: NormalChildrenResult = match term >= node_count {
+        true -> fail,
+        false -> {
+            let n: TermNode = nodes[term];
+            match {
+                n.kind == TERM_CONST -> {
+                    let unfolded: u64 = unfold_alias_head_loop(@nodes[..], node_count, defs, def_count, term, unfold_fuel);
+                    NormalChildrenResult {
+                        ok: true,
+                        changed: unfolded != term,
+                        result_term: unfolded,
+                        next_len: node_count
+                    }
+                },
+                n.kind == TERM_APPLY -> {
+                    let nl: u64 = unfold_alias_head_loop(@nodes[..], node_count, defs, def_count, n.left, unfold_fuel);
+                    let nr: u64 = unfold_alias_head_loop(@nodes[..], node_count, defs, def_count, n.right, unfold_fuel);
+                    match nl == n.left && nr == n.right {
+                        true -> NormalChildrenResult {
+                                ok: true,
+                                changed: false,
+                                result_term: term,
+                                next_len: node_count
+                            },
+                        false ->
+                            match node_count < nodes.length {
+                                false -> fail,
+                                true -> {
+                                    nodes[node_count] = TermNode { kind: TERM_APPLY, payload: 0u64, left: nl, right: nr };
+                                    NormalChildrenResult {
+                                        ok: true,
+                                        changed: true,
+                                        result_term: node_count,
+                                        next_len: node_count + 1u64
+                                    }
+                                }
+                            }
+                    }
+                },
+                n.kind == TERM_LAMBDA -> {
+                    let nb: u64 = unfold_alias_head_loop(@nodes[..], node_count, defs, def_count, n.right, unfold_fuel);
+                    match nb == n.right {
+                        true -> NormalChildrenResult {
+                                ok: true,
+                                changed: false,
+                                result_term: term,
+                                next_len: node_count
+                            },
+                        false ->
+                            match node_count < nodes.length {
+                                false -> fail,
+                                true -> {
+                                    nodes[node_count] = TermNode {
+                                        kind: TERM_LAMBDA,
+                                        payload: n.payload,
+                                        left: n.left,
+                                        right: nb
+                                    };
+                                    NormalChildrenResult {
+                                        ok: true,
+                                        changed: true,
+                                        result_term: node_count,
+                                        next_len: node_count + 1u64
+                                    }
+                                }
+                            }
+                    }
+                },
+                _ -> NormalChildrenResult {
+                        ok: true,
+                        changed: false,
+                        result_term: term,
+                        next_len: node_count
+                    }
+            }
+        }
+    };
+    outcome
+}

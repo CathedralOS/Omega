@@ -3219,3 +3219,378 @@ public machine prove_math_remainder_zero(
     };
     outcome
 }
+
+// ============================================================================
+// Guarded saturating cancellation, offset rooms / remaining-capacity image,
+// exact shift image, and widen/exact-cast bound propagation
+// (Rust `proofs/prove/arithmetic/ranges.rs:955,1324,1395,1494,1616`).
+// ============================================================================
+
+public const SAT_CANCEL_NONE: u8 = 0u8;
+public const SAT_CANCEL_SUB_THEN_ADD: u8 = 1u8;
+public const SAT_CANCEL_ADD_THEN_SUB: u8 = 2u8;
+
+public data SaturatingCancelResult [copy] {
+    proved: bool8;
+    rule_kind: u8;
+}
+
+public data OffsetRoomRow [copy] {
+    origin_value_id: u32;
+    offset_term_id: u32;
+    gap_fact_index: u64;
+    end_term_id: u32;
+}
+
+public data OffsetRoomCollectResult [copy] {
+    count: u64;
+}
+
+public data RemainingCapacityResult [copy] {
+    proved: bool8;
+    matched_room_index: u64;
+    chained_to_end_cap: bool8;
+    upper_bound: i128;
+}
+
+public data ShiftImageResult [copy] {
+    valid: bool8;
+    low: i128;
+    high: i128;
+}
+
+public data CastBoundResult [copy] {
+    valid: bool8;
+    low: i128;
+    high: i128;
+}
+
+machine pow2_u64_ranges(
+    rem: u64,
+    acc: u64
+) -> u64
+    terminates by rem
+{
+    let outcome: u64 = match rem == 0u64 {
+        true -> acc,
+        false -> pow2_u64_ranges(rem - 1u64, acc *| 2u64)
+    };
+    outcome
+}
+
+public machine carrier_min_i128(
+    bit_width: u32,
+    is_signed: bool8
+) -> i128 {
+    let outcome: i128 = match {
+        bit_width == 0u32 || bit_width > 64u32 -> 0i128,
+        !is_signed -> 0i128,
+        bit_width == 64u32 -> -9223372036854775808i128,
+        _ -> 0i128 -| (pow2_u64_ranges((bit_width - 1u32) as u64, 1u64) as i128)
+    };
+    outcome
+}
+
+public machine carrier_max_i128(
+    bit_width: u32,
+    is_signed: bool8
+) -> i128 {
+    let outcome: i128 = match {
+        bit_width == 0u32 || bit_width > 64u32 -> 0i128,
+        !is_signed && bit_width == 64u32 -> 18446744073709551615i128,
+        !is_signed -> (pow2_u64_ranges(bit_width as u64, 1u64) -| 1u64) as i128,
+        bit_width == 64u32 -> 9223372036854775807i128,
+        _ -> (pow2_u64_ranges((bit_width - 1u32) as u64, 1u64) -| 1u64) as i128
+    };
+    outcome
+}
+
+// Mirrors Rust `ranges.rs::guarded_saturating_subtract_then_add`:
+// proves `(x -| y) +| y == x` (or `<= x`) on unsigned/nonnegative integer carriers
+// when `y <= x` and `x` fits inside the unsigned carrier `[0, max]`.
+public machine prove_guarded_saturating_subtract_then_add(
+    outer_is_sat_add: bool8,
+    inner_is_sat_sub: bool8,
+    carrier_is_unsigned: bool8,
+    target_matches_x: bool8,
+    addend_matches_subtrahend: bool8,
+    guard_y_le_x_proved: bool8,
+    x_in_unsigned_range: bool8
+) -> SaturatingCancelResult {
+    let ok: bool8 = outer_is_sat_add && inner_is_sat_sub && carrier_is_unsigned && target_matches_x && addend_matches_subtrahend && guard_y_le_x_proved
+        && x_in_unsigned_range;
+    transition ok {
+        true -> SaturatingCancelResult { proved: true, rule_kind: SAT_CANCEL_SUB_THEN_ADD },
+        false -> SaturatingCancelResult { proved: false, rule_kind: SAT_CANCEL_NONE }
+    }
+}
+
+// Mirrors Rust `ranges.rs::guarded_saturating_add_then_subtract`:
+// proves `(x +| y) -| y == x` (or `<= x`) on unsigned/nonnegative integer carriers
+// when `x + y <= carrier_max` (no saturation on the inner add).
+public machine prove_guarded_saturating_add_then_subtract(
+    outer_is_sat_sub: bool8,
+    inner_is_sat_add: bool8,
+    carrier_is_unsigned: bool8,
+    target_matches_x: bool8,
+    subtrahend_matches_addend: bool8,
+    guard_sum_le_max_proved: bool8,
+    x_in_unsigned_range: bool8
+) -> SaturatingCancelResult {
+    let ok: bool8 = outer_is_sat_sub && inner_is_sat_add && carrier_is_unsigned && target_matches_x && subtrahend_matches_addend && guard_sum_le_max_proved
+        && x_in_unsigned_range;
+    transition ok {
+        true -> SaturatingCancelResult { proved: true, rule_kind: SAT_CANCEL_ADD_THEN_SUB },
+        false -> SaturatingCancelResult { proved: false, rule_kind: SAT_CANCEL_NONE }
+    }
+}
+
+public data SatCancelQuery [copy] {
+    goal_is_eq_or_le: bool8;
+    carrier_is_unsigned: bool8;
+    outer_is_sat_add: bool8;
+    outer_is_sat_sub: bool8;
+    inner_is_sat_add: bool8;
+    inner_is_sat_sub: bool8;
+    target_matches_x: bool8;
+    operand_matches_inner: bool8;
+    guard_y_le_x_proved: bool8;
+    guard_sum_le_max_proved: bool8;
+    x_in_unsigned_range: bool8;
+}
+
+// Mirrors Rust `ranges.rs::guarded_saturating_cancellation`.
+public machine prove_guarded_saturating_cancellation(
+    query: SatCancelQuery
+) -> SaturatingCancelResult {
+    let none: SaturatingCancelResult = SaturatingCancelResult { proved: false, rule_kind: SAT_CANCEL_NONE };
+    let outcome: SaturatingCancelResult = match query.goal_is_eq_or_le {
+        false -> none,
+        true -> {
+            let sub_add: SaturatingCancelResult = prove_guarded_saturating_subtract_then_add(
+                query.outer_is_sat_add,
+                query.inner_is_sat_sub,
+                query.carrier_is_unsigned,
+                query.target_matches_x,
+                query.operand_matches_inner,
+                query.guard_y_le_x_proved,
+                query.x_in_unsigned_range
+            );
+            match sub_add.proved {
+                true -> sub_add,
+                false ->
+                    prove_guarded_saturating_add_then_subtract(
+                        query.outer_is_sat_sub,
+                        query.inner_is_sat_add,
+                        query.carrier_is_unsigned,
+                        query.target_matches_x,
+                        query.operand_matches_inner,
+                        query.guard_sum_le_max_proved,
+                        query.x_in_unsigned_range
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+public data GapFactInput [copy] {
+    fact_index: u64;
+    is_order_or_eq: bool8;
+    lhs_term_id: u32;
+    gap_is_exact_sub: bool8;
+    gap_end_term_id: u32;
+    gap_base_value_id: u32;
+}
+
+machine collect_offset_rooms_loop(
+    index: u64,
+    fact_count: u64,
+    facts: @[GapFactInput],
+    origin_value_id: u32,
+    offset_term_id: u32,
+    out_rooms: @mutable [OffsetRoomRow],
+    room_count: u64
+) -> u64
+    requires index <= fact_count
+    requires fact_count <= facts.length
+    requires room_count <= out_rooms.length
+    ensures result <= out_rooms.length
+    terminates by fact_count - index
+{
+    let outcome: u64 = match index < fact_count {
+        false -> room_count,
+        true -> {
+            let f: GapFactInput = facts[index];
+            let matches_room: bool8 = f.is_order_or_eq && f.gap_is_exact_sub && f.gap_base_value_id == origin_value_id && room_count < out_rooms.length;
+            match matches_room {
+                true -> {
+                    out_rooms[room_count] = OffsetRoomRow {
+                        origin_value_id: origin_value_id,
+                        offset_term_id: offset_term_id,
+                        gap_fact_index: f.fact_index,
+                        end_term_id: f.gap_end_term_id
+                    };
+                    collect_offset_rooms_loop(index + 1u64, fact_count, facts, origin_value_id, offset_term_id, out_rooms, room_count + 1u64)
+                },
+                false -> collect_offset_rooms_loop(index + 1u64, fact_count, facts, origin_value_id, offset_term_id, out_rooms, room_count)
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `ranges.rs::offset_rooms`: scans `ExactAdd(left, right)` in both
+// operand orientations for `... <= (end - origin)` gap facts.
+public machine collect_offset_rooms_slice(
+    left_is_value: bool8,
+    left_value_id: u32,
+    left_term_id: u32,
+    right_is_value: bool8,
+    right_value_id: u32,
+    right_term_id: u32,
+    facts: @[GapFactInput],
+    fact_count: u64,
+    out_rooms: @mutable [OffsetRoomRow]
+) -> OffsetRoomCollectResult
+    requires fact_count <= facts.length
+    ensures result.count <= out_rooms.length
+{
+    let after_left: u64 = match left_is_value {
+        true -> collect_offset_rooms_loop(0u64, fact_count, facts, left_value_id, right_term_id, out_rooms, 0u64),
+        false -> 0u64
+    };
+    let after_right: u64 = match right_is_value {
+        true -> collect_offset_rooms_loop(0u64, fact_count, facts, right_value_id, left_term_id, out_rooms, after_left),
+        false -> after_left
+    };
+    OffsetRoomCollectResult { count: after_right }
+}
+
+// Mirrors Rust `ranges.rs::remaining_capacity_image`: given a collected offset room
+// `offset <= end - origin`, certifies `embed(origin + offset) <= embed(end)` (or `<= end_cap`).
+public machine prove_remaining_capacity_image(
+    room_index: u64,
+    offset_le_gap_proved: bool8,
+    end_is_literal: bool8,
+    end_literal_value: i128,
+    has_end_upper_cap: bool8,
+    end_upper_cap: i128
+) -> RemainingCapacityResult {
+    let outcome: RemainingCapacityResult = match !offset_le_gap_proved {
+        true -> RemainingCapacityResult {
+                proved: false,
+                matched_room_index: 0u64,
+                chained_to_end_cap: false,
+                upper_bound: 0i128
+            },
+        false ->
+            match end_is_literal {
+                true -> RemainingCapacityResult {
+                        proved: true,
+                        matched_room_index: room_index,
+                        chained_to_end_cap: false,
+                        upper_bound: end_literal_value
+                    },
+                false ->
+                    match has_end_upper_cap {
+                        true -> RemainingCapacityResult {
+                                proved: true,
+                                matched_room_index: room_index,
+                                chained_to_end_cap: true,
+                                upper_bound: end_upper_cap
+                            },
+                        false -> RemainingCapacityResult {
+                                proved: false,
+                                matched_room_index: 0u64,
+                                chained_to_end_cap: false,
+                                upper_bound: 0i128
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Mirrors Rust `ranges.rs::shift_image`: computes exact shift-left / shift-right
+// image bounds `[low, high]` for `1..=64`-bit integer carriers, failing closed if
+// shift count >= bit_width or exact left-shift overflows the carrier.
+public machine compute_exact_shift_image(
+    is_right_shift: bool8,
+    bit_width: u32,
+    is_signed: bool8,
+    val_low: i128,
+    val_high: i128,
+    count_low: u64,
+    count_high: u64
+) -> ShiftImageResult {
+    let invalid: ShiftImageResult = ShiftImageResult { valid: false, low: 0i128, high: 0i128 };
+    let outcome: ShiftImageResult = match bit_width == 0u32 || bit_width > 64u32 || val_low > val_high || count_low > count_high || count_high >= (bit_width as u64) {
+        true -> invalid,
+        false -> {
+            let c_min: i128 = carrier_min_i128(bit_width, is_signed);
+            let c_max: i128 = carrier_max_i128(bit_width, is_signed);
+            match val_low < c_min || val_high > c_max {
+                true -> invalid,
+                false ->
+                    match is_right_shift {
+                        true -> {
+                            let d_lo: i128 = pow2_u64_ranges(count_low, 1u64) as i128;
+                            let d_hi: i128 = pow2_u64_ranges(count_high, 1u64) as i128;
+                            // For nonnegative values: [val_low / 2^count_high, val_high / 2^count_low].
+                            // For negative values, fail closed unless exact constant shift.
+                            match val_low >= 0i128 && d_lo > 0i128 && d_hi > 0i128 {
+                                true -> ShiftImageResult { valid: true, low: val_low /| d_hi, high: val_high /| d_lo },
+                                false ->
+                                    match count_low == count_high && count_low == 0u64 {
+                                        true -> ShiftImageResult { valid: true, low: val_low, high: val_high },
+                                        false -> invalid
+                                    }
+                            }
+                        },
+                        false ->
+                            match val_low < 0i128 || count_high >= 63u64 {
+                                true -> invalid,
+                                false -> {
+                                    let s_lo: i128 = pow2_u64_ranges(count_low, 1u64) as i128;
+                                    let s_hi: i128 = pow2_u64_ranges(count_high, 1u64) as i128;
+                                    let out_lo: i128 = val_low *| s_lo;
+                                    let out_hi: i128 = val_high *| s_hi;
+                                    match out_lo >= c_min && out_hi <= c_max && out_lo <= out_hi {
+                                        true -> ShiftImageResult { valid: true, low: out_lo, high: out_hi },
+                                        false -> invalid
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `ranges.rs::cast_bound`: propagates `[root_low, root_high]` across
+// `IntegerWiden` / `IntegerExactCast`, failing closed if the source interval escapes
+// the target carrier `[target_min, target_max]`.
+public machine compute_cast_bound(
+    src_bit_width: u32,
+    src_is_signed: bool8,
+    dst_bit_width: u32,
+    dst_is_signed: bool8,
+    root_low: i128,
+    root_high: i128
+) -> CastBoundResult {
+    let invalid: CastBoundResult = CastBoundResult { valid: false, low: 0i128, high: 0i128 };
+    let outcome: CastBoundResult = match src_bit_width == 0u32 || src_bit_width > 64u32 || dst_bit_width == 0u32 || dst_bit_width > 64u32 || root_low > root_high {
+        true -> invalid,
+        false -> {
+            let dst_min: i128 = carrier_min_i128(dst_bit_width, dst_is_signed);
+            let dst_max: i128 = carrier_max_i128(dst_bit_width, dst_is_signed);
+            match root_low >= dst_min && root_high <= dst_max {
+                true -> CastBoundResult { valid: true, low: root_low, high: root_high },
+                false -> invalid
+            }
+        }
+    };
+    outcome
+}

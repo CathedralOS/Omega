@@ -2892,3 +2892,155 @@ public machine record_declaration_insert(
     };
     outcome
 }
+
+// ============================================================================
+// Scoped identity-table validation (`LawScopeView` + `check_identity_table_slice`)
+// (Rust `proofs/equality/declarations.rs::check_identity_table`).
+// ============================================================================
+
+public data LawScopeView [copy] {
+    table_form_index: u64;
+    allowed_supplier_start: u64;
+    allowed_supplier_count: u64;
+    require_same_carrier: bool8;
+    expected_carrier: u64;
+}
+
+public data IdentityTableCheckResult [copy] {
+    ok: bool8;
+    error_code: u8;
+    failing_law_index: u64;
+    classification: IdentityTableClassificationResult;
+}
+
+machine supplier_in_scope_loop(
+    suppliers: @[SupplierId],
+    index: u64,
+    end: u64,
+    needle: SupplierId
+) -> bool8
+    requires index <= end
+    requires end <= suppliers.length
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
+        false -> false,
+        true ->
+            match suppliers_equal(suppliers[index], needle) {
+                true -> true,
+                false -> supplier_in_scope_loop(suppliers, index + 1u64, end, needle)
+            }
+    };
+    outcome
+}
+
+machine check_identity_laws_scope_loop(
+    laws: @[IdentityTableLawSpec],
+    index: u64,
+    law_count: u64,
+    scope: LawScopeView,
+    allowed_suppliers: @[SupplierId]
+) -> IdentityTableCheckResult
+    requires index <= law_count
+    requires law_count <= laws.length
+    requires scope.allowed_supplier_start <= allowed_suppliers.length
+    requires scope.allowed_supplier_count <= allowed_suppliers.length - scope.allowed_supplier_start
+    terminates by law_count - index
+{
+    let empty_cls: IdentityTableClassificationResult = IdentityTableClassificationResult {
+        license_count: 0u64,
+        distribution_count: 0u64,
+        unit_law_count: 0u64
+    };
+    let outcome: IdentityTableCheckResult = match index < law_count {
+        false -> IdentityTableCheckResult {
+                ok: true,
+                error_code: DECL_ERR_NONE,
+                failing_law_index: NO_INDEX,
+                classification: empty_cls
+            },
+        true -> {
+            let law: IdentityTableLawSpec = laws[index];
+            let sup_end: u64 = scope.allowed_supplier_start + scope.allowed_supplier_count;
+            let law_sup_ok: bool8 = supplier_in_scope_loop(allowed_suppliers, scope.allowed_supplier_start, sup_end, law.supplier);
+            let op_sup_ok: bool8 = match law.shape == OPERAND_LAW_NONE {
+                true -> true,
+                false -> supplier_in_scope_loop(allowed_suppliers, scope.allowed_supplier_start, sup_end, law.operation_supplier)
+            };
+            let inner_sup_ok: bool8 = match law.shape == OPERAND_LAW_DISTRIBUTES {
+                false -> true,
+                true -> supplier_in_scope_loop(allowed_suppliers, scope.allowed_supplier_start, sup_end, law.inner_operation_supplier)
+            };
+            let carrier_ok: bool8 = !scope.require_same_carrier || law.carrier == scope.expected_carrier;
+            match {
+                !law_sup_ok ->
+                    IdentityTableCheckResult {
+                        ok: false,
+                        error_code: DECL_ERR_LAW_NOT_IN_TABLE,
+                        failing_law_index: index,
+                        classification: empty_cls
+                    },
+                !op_sup_ok || !inner_sup_ok ->
+                    IdentityTableCheckResult {
+                        ok: false,
+                        error_code: DECL_ERR_OPERATION_NOT_IN_TABLE,
+                        failing_law_index: index,
+                        classification: empty_cls
+                    },
+                !carrier_ok ->
+                    IdentityTableCheckResult {
+                        ok: false,
+                        error_code: DECL_ERR_ENTRY_TYPE_MISMATCH,
+                        failing_law_index: index,
+                        classification: empty_cls
+                    },
+                _ -> check_identity_laws_scope_loop(laws, index + 1u64, law_count, scope, allowed_suppliers)
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `declarations.rs::check_identity_table`: validates every law and
+// referenced operation against `LawScopeView` before classifying licenses/distributivity.
+public machine check_identity_table_slice(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    laws: @[IdentityTableLawSpec],
+    law_count: u64,
+    scope: LawScopeView,
+    allowed_suppliers: @[SupplierId],
+    out_licenses: @mutable [OperationLicense],
+    out_distributions: @mutable [|rearrangement|::DistributionLaw],
+    out_unit_laws: @mutable [u64],
+    terms: @mutable TermScratch
+) -> IdentityTableCheckResult
+    requires node_count <= nodes.length
+    requires law_count <= laws.length
+    requires scope.allowed_supplier_start <= allowed_suppliers.length
+    requires scope.allowed_supplier_count <= allowed_suppliers.length - scope.allowed_supplier_start
+{
+    let sc: IdentityTableCheckResult = check_identity_laws_scope_loop(laws, 0u64, law_count, scope, allowed_suppliers);
+    let outcome: IdentityTableCheckResult = match !sc.ok {
+        true -> sc,
+        false -> {
+            let cls: IdentityTableClassificationResult = classify_identity_table_laws(
+                nodes,
+                node_count,
+                laws,
+                law_count,
+                out_licenses,
+                out_distributions,
+                out_unit_laws,
+                terms
+            );
+            IdentityTableCheckResult {
+                ok: true,
+                error_code: DECL_ERR_NONE,
+                failing_law_index: NO_INDEX,
+                classification: cls
+            }
+        }
+    };
+    outcome
+}

@@ -1,10 +1,12 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 // Build plan for Stage 06 mathematical equality abstraction, summand counting, expansion planning,
-// AC canonicalization, declaration resolution, bounded equality search, and finite-sum rules.
+// AC canonicalization, declaration resolution, bounded equality search, finite-sum rules,
+// B1 normalization/rearrangement parity, and SymbolicPropArena IR adapters.
 
 use equality_test.omg as test_mod;
 use declarations_and_search_test.omg;
+use symbolic_equality_test.omg as symbolic_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
@@ -12,6 +14,9 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage06_proof_equality" };
     let services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @services[..]);
     _ = builder.tests.group::<|test_mod|::EqualityTests::run>();
     _ = builder.tests.group::<|declarations_and_search_test|::DeclarationsAndSearchTests::run>();
+    _ = builder.tests.group::<|symbolic_test_mod|::SymbolicEqualityTests::run>();
 }
