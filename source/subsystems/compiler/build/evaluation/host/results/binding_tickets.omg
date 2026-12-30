@@ -154,6 +154,7 @@ public machine release_dynamic_group_tags(
 public data ActivationBuffers [linear] {
     pairs: |dynamic_buffer|::DynamicBuffer<Pair>;
     pending: |dynamic_buffer|::DynamicBuffer<u64>;
+    providers: |dynamic_buffer|::DynamicBuffer<Provider>;
     native_rows: |dynamic_buffer|::DynamicBuffer<Native>;
     service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>;
     service_exclusion_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>;
@@ -188,24 +189,43 @@ public machine allocate_activation_buffers(
                 |dynamic_buffer|::release::<Pair>(move pairs);
                 ActivationBuffersOutcome::Failed
             },
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } -> allocate_natives(pairs, pending)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } -> allocate_providers(pairs, pending)
+        };
+        outcome
+    }
+
+    machine allocate_providers(
+        pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
+        pending: |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> ActivationBuffersOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ActivationBuffersOutcome = match |dynamic_buffer|::allocate::<Provider>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move pending);
+                |dynamic_buffer|::release::<Pair>(move pairs);
+                ActivationBuffersOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as providers } -> allocate_natives(pairs, pending, providers)
         };
         outcome
     }
 
     machine allocate_natives(
         pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
-        pending: |dynamic_buffer|::DynamicBuffer<u64>
+        pending: |dynamic_buffer|::DynamicBuffer<u64>,
+        providers: |dynamic_buffer|::DynamicBuffer<Provider>
     ) -> ActivationBuffersOutcome
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ActivationBuffersOutcome = match |dynamic_buffer|::allocate::<Native>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<Provider>(move providers);
                 |dynamic_buffer|::release::<u64>(move pending);
                 |dynamic_buffer|::release::<Pair>(move pairs);
                 ActivationBuffersOutcome::Failed
             },
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as native_rows } -> allocate_streams(pairs, pending, native_rows)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as native_rows } -> allocate_streams(pairs, pending, providers, native_rows)
         };
         outcome
     }
@@ -213,6 +233,7 @@ public machine allocate_activation_buffers(
     machine allocate_streams(
         pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
         pending: |dynamic_buffer|::DynamicBuffer<u64>,
+        providers: |dynamic_buffer|::DynamicBuffer<Provider>,
         native_rows: |dynamic_buffer|::DynamicBuffer<Native>
     ) -> ActivationBuffersOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -220,11 +241,13 @@ public machine allocate_activation_buffers(
         let outcome: ActivationBuffersOutcome = match |dynamic_buffer|::allocate::<|paths|::PathSpan>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<Native>(move native_rows);
+                |dynamic_buffer|::release::<Provider>(move providers);
                 |dynamic_buffer|::release::<u64>(move pending);
                 |dynamic_buffer|::release::<Pair>(move pairs);
                 ActivationBuffersOutcome::Failed
             },
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as service_audit_paths } -> allocate_exclusions(pairs, pending, native_rows, service_audit_paths)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as service_audit_paths } ->
+                allocate_exclusions(pairs, pending, providers, native_rows, service_audit_paths)
         };
         outcome
     }
@@ -232,6 +255,7 @@ public machine allocate_activation_buffers(
     machine allocate_exclusions(
         pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
         pending: |dynamic_buffer|::DynamicBuffer<u64>,
+        providers: |dynamic_buffer|::DynamicBuffer<Provider>,
         native_rows: |dynamic_buffer|::DynamicBuffer<Native>,
         service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>
     ) -> ActivationBuffersOutcome
@@ -241,12 +265,13 @@ public machine allocate_activation_buffers(
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
                 |dynamic_buffer|::release::<Native>(move native_rows);
+                |dynamic_buffer|::release::<Provider>(move providers);
                 |dynamic_buffer|::release::<u64>(move pending);
                 |dynamic_buffer|::release::<Pair>(move pairs);
                 ActivationBuffersOutcome::Failed
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as service_exclusion_paths } ->
-                allocate_expectations(pairs, pending, native_rows, service_audit_paths, service_exclusion_paths)
+                allocate_expectations(pairs, pending, providers, native_rows, service_audit_paths, service_exclusion_paths)
         };
         outcome
     }
@@ -254,6 +279,7 @@ public machine allocate_activation_buffers(
     machine allocate_expectations(
         pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
         pending: |dynamic_buffer|::DynamicBuffer<u64>,
+        providers: |dynamic_buffer|::DynamicBuffer<Provider>,
         native_rows: |dynamic_buffer|::DynamicBuffer<Native>,
         service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
         service_exclusion_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>
@@ -265,12 +291,13 @@ public machine allocate_activation_buffers(
                 |dynamic_buffer|::release::<|paths|::PathSpan>(move service_exclusion_paths);
                 |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
                 |dynamic_buffer|::release::<Native>(move native_rows);
+                |dynamic_buffer|::release::<Provider>(move providers);
                 |dynamic_buffer|::release::<u64>(move pending);
                 |dynamic_buffer|::release::<Pair>(move pairs);
                 ActivationBuffersOutcome::Failed
             },
             |group_streams|::ExpectationsOutcome::Ok { expectations } ->
-                allocate_sites(pairs, pending, native_rows, service_audit_paths, service_exclusion_paths, expectations)
+                allocate_sites(pairs, pending, providers, native_rows, service_audit_paths, service_exclusion_paths, expectations)
         };
         outcome
     }
@@ -278,6 +305,7 @@ public machine allocate_activation_buffers(
     machine allocate_sites(
         pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
         pending: |dynamic_buffer|::DynamicBuffer<u64>,
+        providers: |dynamic_buffer|::DynamicBuffer<Provider>,
         native_rows: |dynamic_buffer|::DynamicBuffer<Native>,
         service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
         service_exclusion_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
@@ -291,6 +319,7 @@ public machine allocate_activation_buffers(
                 |dynamic_buffer|::release::<|paths|::PathSpan>(move service_exclusion_paths);
                 |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
                 |dynamic_buffer|::release::<Native>(move native_rows);
+                |dynamic_buffer|::release::<Provider>(move providers);
                 |dynamic_buffer|::release::<u64>(move pending);
                 |dynamic_buffer|::release::<Pair>(move pairs);
                 ActivationBuffersOutcome::Failed
@@ -300,6 +329,7 @@ public machine allocate_activation_buffers(
                     buffers: ActivationBuffers {
                         pairs: move pairs,
                         pending: move pending,
+                        providers: move providers,
                         native_rows: move native_rows,
                         service_audit_paths: move service_audit_paths,
                         service_exclusion_paths: move service_exclusion_paths,
@@ -320,6 +350,7 @@ public machine release_activation_buffers(
     let {
         pairs,
         pending,
+        providers,
         native_rows,
         service_audit_paths,
         service_exclusion_paths,
@@ -329,6 +360,7 @@ public machine release_activation_buffers(
     |dynamic_buffer|::release::<u32>(move sites);
     |dynamic_buffer|::release::<Pair>(move pairs);
     |dynamic_buffer|::release::<u64>(move pending);
+    |dynamic_buffer|::release::<Provider>(move providers);
     |dynamic_buffer|::release::<Native>(move native_rows);
     |dynamic_buffer|::release::<|paths|::PathSpan>(move service_audit_paths);
     |dynamic_buffer|::release::<|paths|::PathSpan>(move service_exclusion_paths);
@@ -365,6 +397,22 @@ public machine pending_slice(
     reaches none
 {
     |dynamic_buffer|::as_slice::<u64>(@buffers.pending)
+}
+
+public machine providers_slice(
+    buffers: @ActivationBuffers
+) -> @[Provider]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<Provider>(@buffers.providers)
+}
+
+public machine providers_mut(
+    buffers: @mutable ActivationBuffers
+) -> @mutable [Provider]
+    reaches none
+{
+    |dynamic_buffer|::as_mut_slice::<Provider>(@mutable buffers.providers)
 }
 
 public machine native_slice(
@@ -510,7 +558,6 @@ public data Activation {
     service_audits: u64;
     service_exclusions: u64;
     provider_sites: u64;
-    providers: [Provider; 512];
     provider_count: u64;
     native_sites: u64;
     native_count: u64;
@@ -699,6 +746,7 @@ public machine begin(
     };
     |dynamic_buffer|::clear::<Pair>(@mutable buffers.pairs);
     |dynamic_buffer|::clear::<u64>(@mutable buffers.pending);
+    |dynamic_buffer|::clear::<Provider>(@mutable buffers.providers);
     |dynamic_buffer|::clear::<Native>(@mutable buffers.native_rows);
     |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.service_audit_paths);
     |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.service_exclusion_paths);
@@ -1260,7 +1308,7 @@ public machine install_provider(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
-        index != host.provider_sites || index >= host.providers.length -> false,
+        index != host.provider_sites || index >= SITE_PAIR_INDEX_BOUND -> false,
         !register(host, buffers, Pair { prepare: prepare, commit: select, selection: Selection::Provider { index: index, form: form } }) -> false,
         _ -> {
             host.provider_sites = index + 1;
@@ -1532,7 +1580,7 @@ machine commit(
                 Selection::Provider { index as prepared,.. } -> {
                     match {
                         index != prepared || index >= host.provider_sites -> Result::Refused,
-                        _ -> select_provider(host, index, form, arguments)
+                        _ -> select_provider(host, buffers, index, form, arguments)
                     }
                 },
                 _ -> Result::Refused
@@ -1753,10 +1801,13 @@ public machine issued_group(
 // Never truncate a target code to a byte before consulting the catalog.
 machine select_provider(
     host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
     index: u64,
     form: ProviderForm,
     arguments: Arguments
-) -> Result {
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+{
     let target: u8 = match arguments {
         Arguments::Target { code,.. } -> |catalog|::product_target_from_code(code),
         Arguments::TargetedMode { code,.. } -> |catalog|::product_target_from_code(code),
@@ -1781,13 +1832,18 @@ machine select_provider(
     };
     let at: u64 = host.provider_count;
     let outcome: Result = match {
-        !accepted || at >= host.providers.length -> Result::Refused,
+        !accepted || at >= 18446744073709551615u64 -> Result::Refused,
         mode != |catalog|::COMP_MODE_FUSED && mode != |catalog|::COMP_MODE_INDEPENDENT -> Result::Refused,
-        _ -> {
-            host.providers[at] = Provider { index: index, target: target, mode: mode, scope: scope };
-            host.provider_count = at + 1;
-            Result::Unit
-        }
+        _ ->
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<Provider>(@mutable buffers.providers, at + 1u64) {
+                false -> Result::Refused,
+                true -> {
+                    let providers_write: @mutable [Provider] = |dynamic_buffer|::as_mut_slice::<Provider>(@mutable buffers.providers);
+                    providers_write[at] = Provider { index: index, target: target, mode: mode, scope: scope };
+                    host.provider_count = at + 1u64;
+                    Result::Unit
+                }
+            }
     };
     outcome
 }
@@ -1823,6 +1879,7 @@ public machine finish(
             host.service_exclusions = 0;
             |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.service_audit_paths);
             |dynamic_buffer|::clear::<|paths|::PathSpan>(@mutable buffers.service_exclusion_paths);
+            |dynamic_buffer|::clear::<Provider>(@mutable buffers.providers);
             host.option_count = 0;
             host.provider_count = 0;
             host.native_count = 0;

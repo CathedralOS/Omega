@@ -561,7 +561,7 @@ public machine admit(
                 roots.native_count != 0 && !|tickets|::returned_to(roots, session.native.owner) -> Admission::WrongOwner,
                 roots.group_count != 0 && !|tickets|::returned_to(roots, session.groups.owner) -> Admission::WrongOwner,
                 local && !local_tickets_accounted(roots) -> Admission::UnaccountedTickets,
-                (!local || roots.provider_count != 0) && !|providers|::for_target(companion, @session_buffers.published_names.providers, @session.host, session.last_activation, session.host.roots.original, @session.providers, @session_buffers.provider_names, @session_buffers.returned_providers, product_target, policy, @mutable session_buffers.targeted_provider_names, policy_bufs) ->
+                (!local || roots.provider_count != 0) && !|providers|::for_target(companion, @session_buffers.published_names.providers, @session.host, @session_buffers.activation, session.last_activation, session.host.roots.original, @session.providers, @session_buffers.provider_names, @session_buffers.returned_providers, product_target, policy, @mutable session_buffers.targeted_provider_names, policy_bufs) ->
                     Admission::InvalidProviders,
                 !|executed|::retain(@session.host.roots, owner, |companion_names|::raw_bytes(@session_buffers.published_names.roots), |companion_names|::raw_starts(@session_buffers.published_names.roots), |companion_names|::raw_lengths(@session_buffers.published_names.roots), session_buffers.published_names.roots.count, session_buffers.published_names.roots.byte_len, selected) ->
                     Admission::InvalidBindings,
@@ -604,24 +604,26 @@ public data PlanResult [copy] {
 public machine after_packages(
     graph: @|packages|::Closure,
     host: @|requests|::Host,
+    activation_buffers: @|tickets|::ActivationBuffers,
     policy: @|providers|::Targeted,
     policy_bufs: @|providers|::ExecutedBuffers,
     target: u8
 ) -> PlanResult {
     let count: u64 = graph.pending_providers;
     let product_count: u64 = policy.requests.count;
+    let provider_rows: @[|tickets|::Provider] = |tickets|::providers_slice(activation_buffers);
     let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
     let outcome: PlanResult = match {
         !(graph.status in |packages|::Status::Closed) || graph.requires_admission -> PlanResult::NeedsPackages,
         count != host.roots.provider_count || product_count > count -> PlanResult::Refused,
         count == 0 -> PlanResult::Planned,
-        count > host.roots.providers.length || product_count > policy_rows.length -> PlanResult::Refused,
+        count > provider_rows.length || product_count > policy_rows.length -> PlanResult::Refused,
         policy.target >= |catalog|::TARGET_COUNT || policy.target != |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)) ->
             PlanResult::Refused,
         policy.original.root == 0 || policy.original.root != host.roots.original.root || policy.original.record_type != host.roots.original.record_type ->
             PlanResult::Refused,
         !|tickets|::returned_to(@host.roots, policy.requests.owner) -> PlanResult::Refused,
-        !matches(@host.roots.providers[..count], @policy_rows[..product_count], 0, 0) -> PlanResult::Refused,
+        !matches(@provider_rows[..count], @policy_rows[..product_count], 0, 0) -> PlanResult::Refused,
         product_count == 0 -> PlanResult::Planned,
         _ -> PlanResult::NeedsProviders
     };

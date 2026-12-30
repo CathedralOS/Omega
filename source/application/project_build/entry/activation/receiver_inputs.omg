@@ -541,7 +541,7 @@ machine advance(
                         !(completed in Invocation::Completed) -> completed,
                         session.directory_list > session.host.build_path_count || (session.directory_list != 0 && !accepts_directories) ->
                             Invocation::InvalidReceiver,
-                        !|providers|::retain(companion, @buffers.published_names.providers, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers, @mutable buffers.provider_names, @mutable buffers.returned_providers) ->
+                        !|providers|::retain(companion, @buffers.published_names.providers, @session.host.roots, @buffers.activation, session.last_activation, invocation.root_id, receiver, @mutable session.providers, @mutable buffers.provider_names, @mutable buffers.returned_providers) ->
                             Invocation::InvalidPublication { reason: 25u8 },
                         !|groups|::retain(companion, @buffers.published_names.groups, @session.host.roots, @buffers.activation.streams, session.last_activation, invocation.root_id, receiver, @mutable session.groups, @mutable buffers.group_names, @mutable buffers.groups_streams) ->
                             Invocation::InvalidPublication { reason: 26u8 },
