@@ -2,6 +2,9 @@
 // namespace. A zero wire ID is never a definition. The ABI numbers arguments
 // first, starting at one. Block IDs, places, cases and operation IDs are
 // different namespaces even when their integer encodings coincide.
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/hashes/fnv_table.omg as fnv;
 use {omega_arena}/direct_probe.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -9,16 +12,7 @@ use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {native_abstract_operations}/abstract_operation_program.omg;
 
-// Power-of-two slot table sized so up to `INITIAL_ABSTRACT_OPERATION_CAPACITY` distinct
-// wire ValueIds (including redundant literals) fit at <= 50% load factor.
-public const REGISTER_PROBE_SLOTS: u64 = 131072u64;
-
-// Power-of-two epoch-tagged table for O(1) intra-block integer constant
-// deduplication (falls back to linear scan if a single block exceeds 512
-// distinct integer constants).
-public const INTEGER_CONST_PROBE_SLOTS: u64 = 1024u64;
-
-public data IntegerConstSlot [copy] {
+data IntegerConstSlot [copy] {
     epoch: u32;
     reg: u32;
     constant: u64;
@@ -26,98 +20,127 @@ public data IntegerConstSlot [copy] {
     scalar_type: |body|::ScalarType;
 }
 
-public data FieldRange [copy] {
+data FieldRange [copy] {
     first: u64;
     count: u64;
 }
 
-// Reusable per-program register compaction scratch. Resetting between
-// machines advances the `omega_arena/direct_probe` epoch in O(1) instead of
-// allocating and zeroing 786 KiB on every machine.
-public data Registers {
-    inputs: [FieldRange; 256];
+// Keep the epochs with their grow-only tables across all machines in a program.
+public data CompactionScratch [linear] {
+    map: Registers;
+    slots: |dynamic_buffer|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32>;
+    constants: |dynamic_buffer|::DynamicBuffer<IntegerConstSlot>;
+}
+
+public data ScratchOutcome {
+    case Ready(scratch: CompactionScratch);
+    case Failed;
+}
+
+data Registers [linear] {
+    inputs: |dynamic_buffer|::DynamicBuffer<FieldRange>;
     written: u64;
     header: |direct_probe|::DirectProbeHeader;
     count: u64;
     const_epoch: u32;
-    has_inputs: bool8;
 }
 
-machine clear_inputs(
-    rows: @mutable [FieldRange],
-    index: u64
-)
-    requires index <= rows.length
-    terminates by rows.length - index
+public machine create_scratch(
+) -> ScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
 {
-    match index < rows.length {
-        true -> {
-            rows[index] = FieldRange { .. };
-            clear_inputs(rows, index + 1u64)
-        },
-        false -> {}
+    let ranges: |dynamic_buffer|::CreateOutcome<FieldRange> = |dynamic_buffer|::allocate_zeroed::<FieldRange>(0u64);
+    let outcome: ScratchOutcome = match ranges {
+        |dynamic_buffer|::CreateOutcome::Failed -> ScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as inputs } ->
+            match |dynamic_buffer|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<FieldRange>(move inputs);
+                    ScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } ->
+                    match |dynamic_buffer|::allocate_zeroed::<IntegerConstSlot>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots);
+                            |dynamic_buffer|::release::<FieldRange>(move inputs);
+                            ScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as constants } ->
+                            ScratchOutcome::Ready {
+                                scratch: CompactionScratch {
+                                    map: Registers { inputs: move inputs, .. },
+                                    slots: move slots,
+                                    constants: move constants
+                                }
+                            }
+                    }
+            }
     };
+    move outcome
+}
+
+public machine release_scratch(
+    scratch: CompactionScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let CompactionScratch { map, slots, constants } = move scratch;
+    let Registers {
+        inputs,
+        written as _,
+        header as _,
+        count as _,
+        const_epoch as _
+    } = move map;
+    |dynamic_buffer|::release::<IntegerConstSlot>(move constants);
+    |dynamic_buffer|::release::<|direct_probe|::DirectProbeSlotU64U32>(move slots);
+    |dynamic_buffer|::release::<FieldRange>(move inputs);
 }
 
 machine reset_registers(
     map: @mutable Registers,
     full_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
-    active_slot_count: u64,
     initial_count: u64
-)
-    requires active_slot_count <= full_slots.length
-{
-    match map.has_inputs {
-        true -> {
-            clear_inputs(@mutable map.inputs[..], 0u64);
-            map.has_inputs = false;
-        },
-        false -> {}
-    };
+) {
+    |dynamic_buffer|::clear::<FieldRange>(@mutable map.inputs);
     map.written = 0u64;
     map.count = initial_count;
-    // Keep a single monotonic epoch across dynamic prefix sizes (`1024`, `8192`,
-    // `full_slots.length`) so shrinking or growing the active probe prefix never
-    // exposes stale entries from an earlier machine.
     match map.header.epoch == 0u32 {
         true -> {
-            map.header = |direct_probe|::DirectProbeHeader { slot_count: active_slot_count, len: 0u64, epoch: 1u32 };
+            map.header = |direct_probe|::DirectProbeHeader { slot_count: full_slots.length, len: 0u64, epoch: 1u32 };
         },
         false -> {
             map.header.slot_count = full_slots.length;
             |direct_probe|::direct_probe_u64_u32_clear(@mutable map.header, full_slots);
-            map.header.slot_count = active_slot_count;
         }
     };
 }
 
-machine sum_block_param_counts(
-    block_rows: @[|body|::ScalarBlock],
-    cursor: u64,
-    end_idx: u64,
-    acc: u64
-) -> u64
-    requires cursor <= end_idx && end_idx <= block_rows.length
-    terminates by end_idx - cursor
-{
-    let outcome: u64 = match cursor < end_idx {
-        false -> acc,
-        true -> sum_block_param_counts(block_rows, cursor + 1u64, end_idx, acc +| block_rows[cursor].param_count)
-    };
-    outcome
+data BlockExtents [copy] {
+    parameters: u64;
+    largest_block: u64;
 }
 
-machine choose_register_probe_slots(
-    full_len: u64,
-    max_defs: u64
-) -> u64
-    ensures result <= full_len
+machine block_extents(
+    rows: @[|body|::ScalarBlock],
+    index: u64,
+    extents: BlockExtents
+) -> BlockExtents
+    requires index <= rows.length
+    terminates by rows.length - index
 {
-    transition {
-        max_defs <= 400u64 && full_len >= 1024u64 -> 1024u64,
-        max_defs <= 3500u64 && full_len >= 8192u64 -> 8192u64,
-        _ -> full_len
-    }
+    let outcome: BlockExtents = match index < rows.length {
+        false -> extents,
+        true -> {
+            let operations: u64 = rows[index].op_count;
+            let largest: u64 = match operations > extents.largest_block {
+                true -> operations,
+                false -> extents.largest_block
+            };
+            block_extents(rows, index + 1u64, BlockExtents { parameters: extents.parameters +| rows[index].param_count, largest_block: largest })
+        }
+    };
+    outcome
 }
 
 machine lookup(
@@ -225,7 +248,6 @@ public machine arity(
 // ownership. Local places may share its layout but never this range.
 machine record_parameters(
     map: @mutable Registers,
-    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     rows: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
     slot: u64,
@@ -233,6 +255,7 @@ machine record_parameters(
     first: u64
 ) -> bool8
     terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         remaining == 0 -> first == map.count,
@@ -241,16 +264,13 @@ machine record_parameters(
             let row: |inputs|::Input = record_rows[slot];
             let end: u64 = first +| width(row);
             match {
-                row.place == 0 || row.place > map.inputs.length || end > map.count -> false,
+                row.place == 0 || end > map.count -> false,
+                by_address(row) -> record_parameters(map, rows, record_rows, slot + 1, remaining - 1, end),
+                !|dynamic_buffer|::ensure_len_zeroed_in_place::<FieldRange>(@mutable map.inputs, row.place) -> false,
                 _ -> {
-                    match !by_address(row) {
-                        true -> {
-                            map.inputs[row.place - 1] = FieldRange { first: first, count: row.count };
-                            map.has_inputs = true;
-                        },
-                        false -> {}
-                    };
-                    record_parameters(map, slots, rows, record_rows, slot + 1, remaining - 1, end)
+                    let ranges: @mutable [FieldRange] = |dynamic_buffer|::as_mut_slice::<FieldRange>(@mutable map.inputs);
+                    ranges[row.place - 1] = FieldRange { first: first, count: row.count };
+                    record_parameters(map, rows, record_rows, slot + 1, remaining - 1, end)
                 }
             }
         }
@@ -260,13 +280,12 @@ machine record_parameters(
 
 machine input_register(
     map: @Registers,
-    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     operation: |body|::ScalarOperation
 ) -> u64 {
     let outcome: u64 = match {
         operation.left == 0 || operation.left > map.inputs.length -> 0,
         _ -> {
-            let range: FieldRange = map.inputs[operation.left - 1];
+            let range: FieldRange = |dynamic_buffer|::as_slice::<FieldRange>(@map.inputs)[operation.left - 1];
             match operation.constant < range.count {
                 true -> range.first +| operation.constant +| 1,
                 false -> 0
@@ -282,7 +301,6 @@ machine input_register(
 // A move consumes a place without changing any incoming scalar value.
 machine mark_writes(
     map: @mutable Registers,
-    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     records: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
     operations: @[|body|::ScalarOperation],
@@ -296,7 +314,7 @@ machine mark_writes(
         true -> {
             match operations[index].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE {
                 true -> {
-                    let register: u64 = input_register(map, @slots[..], operations[index]);
+                    let register: u64 = input_register(map, operations[index]);
                     match register > 0 && register <= 64 {
                         true -> {
                             map.written = map.written | (1u64 << (register - 1));
@@ -307,15 +325,14 @@ machine mark_writes(
                 false -> {}
             };
             let span: |inputs|::Span = operations[index].record_arguments;
-            invalidate_inputs(map, slots, records, record_rows, span.first as u64, span.count as u64);
-            mark_writes(map, slots, records, record_rows, operations, index + 1)
+            invalidate_inputs(map, records, record_rows, span.first as u64, span.count as u64);
+            mark_writes(map, records, record_rows, operations, index + 1)
         }
     };
 }
 
 machine invalidate_inputs(
     map: @mutable Registers,
-    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     records: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
     slot: u64,
@@ -329,22 +346,22 @@ machine invalidate_inputs(
             let row: |inputs|::Input = record_rows[slot];
             match by_address(row) && row.place > 0 && row.place <= map.inputs.length {
                 true -> {
-                    map.inputs[row.place - 1] = FieldRange { .. };
+                    let ranges: @mutable [FieldRange] = |dynamic_buffer|::as_mut_slice::<FieldRange>(@mutable map.inputs);
+                    ranges[row.place - 1] = FieldRange { .. };
                 },
                 false -> {}
             };
-            invalidate_inputs(map, slots, records, record_rows, slot + 1, remaining - 1)
+            invalidate_inputs(map, records, record_rows, slot + 1, remaining - 1)
         }
     };
 }
 
 machine unchanged_register(
     map: @Registers,
-    slots: @[|direct_probe|::DirectProbeSlotU64U32],
     operation: |body|::ScalarOperation
 ) -> u64 {
     // Narrow carriers still need the field load's sign/zero extension.
-    let register: u64 = input_register(map, slots, operation);
+    let register: u64 = input_register(map, operation);
     transition operation.result.scalar_type.width == 64 && register > 0 && register <= 64 && (map.written & (1u64 << (register - 1))) == 0 {
         true -> register,
         false -> 0
@@ -451,14 +468,14 @@ machine const_slot_matches(
     slot.constant == value.constant && slot.constant_high == value.constant_high && |body|::same_type(slot.scalar_type, value.result.scalar_type)
 }
 
-machine lookup_prior_integer_fast(
+machine lookup_integer_constant(
     const_slots: @[IntegerConstSlot],
     epoch: u32,
     value: |body|::ScalarOperation,
     probe_index: u64,
     remaining_probes: u64
 ) -> u64
-    requires const_slots.length == INTEGER_CONST_PROBE_SLOTS && probe_index < INTEGER_CONST_PROBE_SLOTS
+    requires probe_index < const_slots.length
     terminates by remaining_probes
 {
     let outcome: u64 = match remaining_probes == 0u64 {
@@ -468,14 +485,14 @@ machine lookup_prior_integer_fast(
             match {
                 slot.epoch != epoch -> 0u64,
                 const_slot_matches(slot, value) -> slot.reg as u64,
-                _ -> lookup_prior_integer_fast(const_slots, epoch, value, (probe_index + 1u64) & (INTEGER_CONST_PROBE_SLOTS - 1u64), remaining_probes - 1u64)
+                _ -> lookup_integer_constant(const_slots, epoch, value, (probe_index + 1u64) % const_slots.length, remaining_probes - 1u64)
             }
         }
     };
     outcome
 }
 
-machine insert_prior_integer_fast(
+machine insert_integer_constant(
     const_slots: @mutable [IntegerConstSlot],
     epoch: u32,
     value: |body|::ScalarOperation,
@@ -483,7 +500,7 @@ machine insert_prior_integer_fast(
     probe_index: u64,
     remaining_probes: u64
 ) -> bool8
-    requires const_slots.length == INTEGER_CONST_PROBE_SLOTS && probe_index < INTEGER_CONST_PROBE_SLOTS
+    requires probe_index < const_slots.length
     terminates by remaining_probes
 {
     let outcome: bool8 = match remaining_probes == 0u64 || register_number > 4294967295u64 {
@@ -502,40 +519,7 @@ machine insert_prior_integer_fast(
                     true
                 },
                 const_slot_matches(slot, value) -> true,
-                _ ->
-                    insert_prior_integer_fast(
-                        const_slots,
-                        epoch,
-                        value,
-                        register_number,
-                        (probe_index + 1u64) & (INTEGER_CONST_PROBE_SLOTS - 1u64),
-                        remaining_probes - 1u64
-                    )
-            }
-        }
-    };
-    outcome
-}
-
-// Equal integer constants in one block have the same type, bits and
-// availability after the first definition. Keep all wire IDs in the map
-// even when just one definition survives in the native block.
-machine prior_integer(
-    earlier: @[|body|::ScalarOperation],
-    value: |body|::ScalarOperation,
-    index: u64
-) -> u64
-    requires index <= earlier.length
-    terminates by earlier.length - index
-{
-    let outcome: u64 = match {
-        index == earlier.length -> 0,
-        _ -> {
-            let row: |body|::ScalarOperation = earlier[index];
-            match row.kind == |body|::INTEGER_CONSTANT && row.obligation == 0 && row.constant == value.constant && row.constant_high == value.constant_high
-                    && |body|::same_type(row.result.scalar_type, value.result.scalar_type) {
-                true -> row.result.id,
-                false -> prior_integer(earlier, value, index + 1)
+                _ -> insert_integer_constant(const_slots, epoch, value, register_number, (probe_index + 1u64) % const_slots.length, remaining_probes - 1u64)
             }
         }
     };
@@ -549,15 +533,13 @@ machine block_results(
     slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
     const_slots: @mutable [IntegerConstSlot],
     const_epoch: u32,
-    const_table_count: u64,
-    const_overflow: bool8,
     record_results: @|body|::RecordResultPool,
     rr_rows: @[|inputs|::RecordResult],
     operations: @mutable [|body|::ScalarOperation],
     index: u64,
     kept: u64
 ) -> u64
-    requires kept <= index, index <= operations.length
+    requires kept <= index, index <= operations.length, operations.length == 0u64 || const_slots.length > 0u64
     terminates by operations.length - index
 {
     let outcome: u64 = match {
@@ -566,26 +548,15 @@ machine block_results(
         // Descriptor values have no remaining register representation.
         operations[index].kind == |body|::SELECT_MACHINE -> {
             operations[index] = |body|::ScalarOperation { .. };
-            block_results(map, slots, const_slots, const_epoch, const_table_count, const_overflow, record_results, rr_rows, operations, index + 1, kept)
+            block_results(map, slots, const_slots, const_epoch, record_results, rr_rows, operations, index + 1, kept)
         },
         _ -> {
             mutable operation: |body|::ScalarOperation = operations[index];
-            let use_const_table: bool8 = const_slots.length == INTEGER_CONST_PROBE_SLOTS && !const_overflow;
             let previous: u64 = match {
                 operation.obligation != 0 || operation.result.id == 0 -> 0,
                 operation.kind == |body|::INTEGER_CONSTANT ->
-                    match use_const_table {
-                        true ->
-                            lookup_prior_integer_fast(
-                                @const_slots[..],
-                                const_epoch,
-                                operation,
-                                hash_integer_constant(operation) & (INTEGER_CONST_PROBE_SLOTS - 1u64),
-                                INTEGER_CONST_PROBE_SLOTS
-                            ),
-                        false -> prior_integer(@operations[..kept], operation, 0)
-                    },
-                operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> unchanged_register(map, @slots[..], operation),
+                    lookup_integer_constant(@const_slots[..], const_epoch, operation, hash_integer_constant(operation) % const_slots.length, const_slots.length),
+                operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD -> unchanged_register(map, operation),
                 _ -> 0
             };
             let wire: u64 = operation.result.id;
@@ -609,52 +580,31 @@ machine block_results(
                 (wire != 0 || (record && !core_memory_record)) && register == 0 -> 18446744073709551615u64,
                 previous != 0 -> {
                     operations[index] = |body|::ScalarOperation { .. };
-                    block_results(map, slots, const_slots, const_epoch, const_table_count, const_overflow, record_results, rr_rows, operations, index + 1, kept)
+                    block_results(map, slots, const_slots, const_epoch, record_results, rr_rows, operations, index + 1, kept)
                 },
                 _ -> {
                     operation.result.id = register;
-                    let should_insert_const: bool8 = use_const_table && operation.kind == |body|::INTEGER_CONSTANT && operation.obligation == 0
-                        && register != 0u64;
-                    let next_table_count: u64 = match should_insert_const {
-                        true -> const_table_count +| 1u64,
-                        false -> const_table_count
-                    };
-                    let next_overflow: bool8 = match should_insert_const {
-                        false -> const_overflow,
-                        true ->
-                            match next_table_count > 512u64 {
-                                true -> true,
-                                false ->
-                                    !insert_prior_integer_fast(
-                                        const_slots,
-                                        const_epoch,
-                                        operation,
-                                        register,
-                                        hash_integer_constant(operation) & (INTEGER_CONST_PROBE_SLOTS - 1u64),
-                                        INTEGER_CONST_PROBE_SLOTS
-                                    )
-                            }
-                    };
-                    match kept < index {
-                        true -> {
-                            operations[index] = |body|::ScalarOperation { .. };
-                        },
-                        false -> {}
-                    };
-                    operations[kept] = operation;
-                    block_results(
-                        map,
-                        slots,
-                        const_slots,
-                        const_epoch,
-                        next_table_count,
-                        next_overflow,
-                        record_results,
-                        rr_rows,
-                        operations,
-                        index + 1,
-                        kept + 1
-                    )
+                    let insert: bool8 = operation.kind == |body|::INTEGER_CONSTANT && operation.obligation == 0 && register != 0u64;
+                    match insert && !insert_integer_constant(
+                            const_slots,
+                            const_epoch,
+                            operation,
+                            register,
+                            hash_integer_constant(operation) % const_slots.length,
+                            const_slots.length
+                        ) {
+                        true -> 18446744073709551615u64,
+                        false -> {
+                            match kept < index {
+                                true -> {
+                                    operations[index] = |body|::ScalarOperation { .. };
+                                },
+                                false -> {}
+                            };
+                            operations[kept] = operation;
+                            block_results(map, slots, const_slots, const_epoch, record_results, rr_rows, operations, index + 1, kept + 1)
+                        }
+                    }
                 }
             }
         }
@@ -683,19 +633,14 @@ machine results(
         true -> {
             let count: u64 = blocks[index].op_count;
             match {
-                blocks[index].first_op != first || count > operations.length - first -> false,
+                blocks[index].first_op != first || count > operations.length - first || (count != 0u64 && const_slots.length == 0u64) -> false,
                 _ -> {
-                    let block_epoch: u32 = match const_slots.length == INTEGER_CONST_PROBE_SLOTS {
-                        true -> advance_const_epoch(map, const_slots),
-                        false -> 0u32
-                    };
+                    let block_epoch: u32 = advance_const_epoch(map, const_slots);
                     let kept: u64 = block_results(
                         map,
                         slots,
                         const_slots,
                         block_epoch,
-                        0u64,
-                        false,
                         record_results,
                         rr_rows,
                         @mutable operations[first..first + count],
@@ -944,9 +889,7 @@ machine exits(
 // Return the first free register for values introduced during admission.
 // Zero indicates a malformed or overflowing register map.
 public machine compact_with_scratch(
-    map: @mutable Registers,
-    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
-    const_slots: @mutable [IntegerConstSlot],
+    scratch: @mutable CompactionScratch,
     blocks: @mutable |body|::ScalarBlocks,
     block_rows: @mutable [|body|::ScalarBlock],
     block_params: @mutable [|body|::ScalarValue],
@@ -961,112 +904,49 @@ public machine compact_with_scratch(
     params: @mutable [|body|::ScalarValue],
     ops: @mutable [|body|::ScalarOperation],
     args: @mutable [u64]
-) -> u64 {
-    let bp_total: u64 = match first <= block_rows.length && count <= block_rows.length - first {
-        true -> sum_block_param_counts(@block_rows[..], first, first + count, 0u64),
-        false -> 0u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let extents: BlockExtents = match first <= block_rows.length && count <= block_rows.length - first {
+        true -> block_extents(@block_rows[first..first + count], 0u64, BlockExtents { .. }),
+        false -> BlockExtents { .. }
     };
-    let max_defs: u64 = params.length +| bp_total +| ops.length +| (blocks.record_results.count *| 64u64);
-    let active_len: u64 = choose_register_probe_slots(slots.length, max_defs);
-    // Incoming record fields have registers but no wire ValueIds.
-    reset_registers(map, slots, active_len, arity(@blocks.records, record_rows, records));
-    let active_slots: @mutable [|direct_probe|::DirectProbeSlotU64U32] = @mutable slots[..active_len];
-    let outcome: u64 = match {
-        map.count > |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT -> 0,
-        !record_parameters(map, active_slots, @blocks.records, record_rows, records.first as u64, records.count as u64, 0) -> 0,
-        first > block_rows.length || count > block_rows.length - first || !runtime_parameters(map, active_slots, params, callable_parameter) -> 0,
-        _ -> {
-            match map.has_inputs {
-                true -> mark_writes(map, active_slots, @blocks.records, record_rows, @ops[..], 0),
-                false -> {}
-            };
+    // Only parameters and operation results bind wire IDs. Returned record
+    // fields reserve consecutive registers without entering the probe table.
+    let definitions: u64 = params.length +| extents.parameters +| ops.length;
+    let register_count: u64 = |fnv|::fnv_recommended_buckets(definitions);
+    let constant_count: u64 = |fnv|::fnv_recommended_buckets(extents.largest_block);
+    let ready: bool8 = extents.parameters <= block_params.length && extents.largest_block <= ops.length && |dynamic_buffer|::ensure_len_zeroed_in_place::<|direct_probe|::DirectProbeSlotU64U32>(
+        @mutable scratch.slots,
+        register_count
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<IntegerConstSlot>(@mutable scratch.constants, constant_count);
+    let result_register: u64 = match ready {
+        false -> 0,
+        true -> {
+            let map: @mutable Registers = @mutable scratch.map;
+            let slots: @mutable [|direct_probe|::DirectProbeSlotU64U32] = |dynamic_buffer|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable scratch.slots);
+            let const_slots: @mutable [IntegerConstSlot] = |dynamic_buffer|::as_mut_slice::<IntegerConstSlot>(@mutable scratch.constants);
+            reset_registers(map, slots, arity(@blocks.records, record_rows, records));
             match {
-                !block_parameters(map, active_slots, @block_rows[..], block_params, first, count) -> 0,
-                !results(map, active_slots, const_slots, @blocks.record_results, rr_rows, @mutable block_rows[first..first + count], ops, 0, 0) -> 0,
-                !operands(map, @active_slots[..], @mutable blocks.runtime_indices, rt_rows, ops, args, first_argument, 0) || !exits(map, @active_slots[..], block_rows, first, count) ->
-                    0,
-                map.count >= |abstract_operation_program|::VALUE_ID_END -> 0,
-                _ -> map.count + 1
+                map.count > |abstract_operation_program|::ABSTRACT_CALL_ARGS_U32_LIMIT -> 0,
+                !record_parameters(map, @blocks.records, record_rows, records.first as u64, records.count as u64, 0) -> 0,
+                first > block_rows.length || count > block_rows.length - first || !runtime_parameters(map, slots, params, callable_parameter) -> 0,
+                _ -> {
+                    match map.inputs.length != 0u64 {
+                        true -> mark_writes(map, @blocks.records, record_rows, @ops[..], 0),
+                        false -> {}
+                    };
+                    match {
+                        !block_parameters(map, slots, @block_rows[..], block_params, first, count) -> 0,
+                        !results(map, slots, const_slots, @blocks.record_results, rr_rows, @mutable block_rows[first..first + count], ops, 0, 0) -> 0,
+                        !operands(map, @slots[..], @mutable blocks.runtime_indices, rt_rows, ops, args, first_argument, 0) || !exits(map, @slots[..], block_rows, first, count) ->
+                            0,
+                        map.count >= |abstract_operation_program|::VALUE_ID_END -> 0,
+                        _ -> map.count + 1
+                    }
+                }
             }
         }
     };
-    outcome
-}
-
-public machine compact_with_registers(
-    map: @mutable Registers,
-    slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
-    blocks: @mutable |body|::ScalarBlocks,
-    block_rows: @mutable [|body|::ScalarBlock],
-    block_params: @mutable [|body|::ScalarValue],
-    record_rows: @[|inputs|::Input],
-    rt_rows: @mutable [|body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    first: u64,
-    count: u64,
-    records: |inputs|::Span,
-    callable_parameter: u64,
-    first_argument: u64,
-    params: @mutable [|body|::ScalarValue],
-    ops: @mutable [|body|::ScalarOperation],
-    args: @mutable [u64]
-) -> u64 {
-    mutable empty_consts: [IntegerConstSlot; 0];
-    compact_with_scratch(
-        map,
-        slots,
-        @mutable empty_consts[..],
-        blocks,
-        block_rows,
-        block_params,
-        record_rows,
-        rt_rows,
-        rr_rows,
-        first,
-        count,
-        records,
-        callable_parameter,
-        first_argument,
-        params,
-        ops,
-        args
-    )
-}
-
-public machine compact(
-    blocks: @mutable |body|::ScalarBlocks,
-    block_rows: @mutable [|body|::ScalarBlock],
-    block_params: @mutable [|body|::ScalarValue],
-    record_rows: @[|inputs|::Input],
-    rt_rows: @mutable [|body|::RuntimeIndex],
-    rr_rows: @[|inputs|::RecordResult],
-    first: u64,
-    count: u64,
-    records: |inputs|::Span,
-    callable_parameter: u64,
-    first_argument: u64,
-    params: @mutable [|body|::ScalarValue],
-    ops: @mutable [|body|::ScalarOperation],
-    args: @mutable [u64]
-) -> u64 {
-    mutable slots: [|direct_probe|::DirectProbeSlotU64U32; REGISTER_PROBE_SLOTS];
-    mutable map: Registers;
-    compact_with_registers(
-        @mutable map,
-        @mutable slots[..],
-        blocks,
-        block_rows,
-        block_params,
-        record_rows,
-        rt_rows,
-        rr_rows,
-        first,
-        count,
-        records,
-        callable_parameter,
-        first_argument,
-        params,
-        ops,
-        args
-    )
+    result_register
 }
