@@ -455,19 +455,25 @@ pub(super) fn prove_as(
                 attempt_licenses,
                 &mut search_steps,
             ) {
-                Err(SearchError::NoProof) => continue,
+                Err(SearchError::NoProof) => {}
                 Err(SearchError::Budget(limit)) => exhausted = Some(limit),
                 found => return found,
             }
         }
-        // The search tries every order of every rewrite, which a long
-        // argument over large terms outgrows. Rewriting both sides to one
-        // normal form tries one order.
+        // The search tries every order of every rewrite (which a long
+        // argument over large terms outgrows) and prunes expanding rules
+        // `x -> f(x)` (which peak rewrites `a <- M -> b` need). Ground
+        // completion rewrites the rules themselves and both sides of the
+        // goal to one normal form.
         let Some(rules) = rules.as_deref() else {
-            return Err(SearchError::Budget(
-                exhausted.unwrap_or(BudgetLimit::SearchSteps),
-            ));
+            if let Some(limit) = exhausted {
+                return Err(SearchError::Budget(limit));
+            }
+            continue;
         };
+        if rules.is_empty() {
+            continue;
+        }
         let stated: Vec<Equality> = rules.iter().copied().step_by(2).collect();
         let mut steps = allowance;
         match completed(env, goal, &stated, attempt_licenses, &mut steps) {

@@ -610,3 +610,151 @@ fn computed_unsigned_ranking_uses_its_carrier_and_checks_each_obligation() {
         }
     }
 }
+
+const ABSTRACT_GROUP_HIERARCHY: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public trait Monoid<T> {
+    machine one() -> T;
+    machine mul(left: T, right: T) -> T;
+    machine mul_assoc(first: T, second: T, third: T)
+        ensures |proof|::Identity::<T>(mul(mul(first, second), third), mul(first, mul(second, third)));
+    machine mul_one_left(value: T)
+        ensures |proof|::Identity::<T>(mul(one(), value), value);
+    machine mul_one_right(value: T)
+        ensures |proof|::Identity::<T>(mul(value, one()), value);
+}
+
+public trait Group<T>: Monoid<T> {
+    machine inv(value: T) -> T;
+    machine mul_inv_left(value: T)
+        ensures |proof|::Identity::<T>(mul(inv(value), value), one());
+    machine mul_inv_right(value: T)
+        ensures |proof|::Identity::<T>(mul(value, inv(value)), one());
+}
+
+public machine monoid_identity_unique<T, const Structure: Monoid<T>>(
+    candidate: T
+)
+    requires |proof|::Identity::<T>(Structure::mul(candidate, Structure::one()), Structure::one())
+    ensures |proof|::Identity::<T>(candidate, Structure::one())
+{
+    Structure::mul_one_right(candidate);
+}
+
+public machine group_left_cancel<T, const Structure: Group<T>>(
+    factor: T,
+    left: T,
+    right: T
+)
+    requires |proof|::Identity::<T>(Structure::mul(factor, left), Structure::mul(factor, right))
+    ensures |proof|::Identity::<T>(left, right)
+{
+    let inverse: T = Structure::inv(factor);
+    Structure::mul_assoc(inverse, factor, left);
+    Structure::mul_assoc(inverse, factor, right);
+    Structure::mul_inv_left(factor);
+    Structure::mul_one_left(left);
+    Structure::mul_one_left(right);
+}
+
+public machine group_inv_unique<T, const Structure: Group<T>>(
+    value: T,
+    candidate: T
+)
+    requires |proof|::Identity::<T>(Structure::mul(value, candidate), Structure::one())
+    ensures |proof|::Identity::<T>(candidate, Structure::inv(value))
+{
+    Structure::mul_inv_right(value);
+    group_left_cancel::<T, Structure>(value, candidate, Structure::inv(value));
+}
+
+machine entry_start() {}
+"#;
+
+#[test]
+fn abstract_trait_law_hierarchy_local_alias_composition_and_peak_rewrites_compile() {
+    let (accepted, report) = project::check(
+        "trait_law_hierarchy_pass",
+        &[("main.omg", ABSTRACT_GROUP_HIERARCHY)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+}
+
+#[test]
+fn abstract_trait_law_missing_citation_is_refused() {
+    let source = ABSTRACT_GROUP_HIERARCHY.replacen(
+        "    Structure::mul_assoc(inverse, factor, right);\n",
+        "",
+        1,
+    );
+    assert!(
+        !source.contains("mul_assoc(inverse, factor, right)"),
+        "{source}"
+    );
+    let (accepted, report) = project::check(
+        "trait_law_hierarchy_missing_citation",
+        &[("main.omg", &source)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains(UNPROVED), "{report}");
+}
+
+#[test]
+fn abstract_trait_law_helper_citation_without_premise_is_refused() {
+    let source = ABSTRACT_GROUP_HIERARCHY.replacen("    Structure::mul_inv_right(value);\n", "", 1);
+    assert!(
+        !source.contains("Structure::mul_inv_right(value);"),
+        "{source}"
+    );
+    let (accepted, report) = project::check(
+        "trait_law_hierarchy_missing_helper_premise",
+        &[("main.omg", &source)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(
+        !accepted && report.contains("a cited law's premise is not established at its citation"),
+        "{report}"
+    );
+}
+
+#[test]
+fn abstract_trait_law_self_citation_is_refused() {
+    let source = ABSTRACT_GROUP_HIERARCHY.replacen(
+        "    Structure::mul_one_right(candidate);\n",
+        "    monoid_identity_unique::<T, Structure>(candidate);\n",
+        1,
+    );
+    let (accepted, report) = project::check(
+        "trait_law_hierarchy_self_citation",
+        &[("main.omg", &source)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(
+        !accepted && report.contains("unsupported generic algebraic law"),
+        "{report}"
+    );
+}
+
+#[test]
+fn abstract_trait_law_rejects_supertrait_argument_for_subtrait_helper() {
+    let source = format!(
+        "{ABSTRACT_GROUP_HIERARCHY}\n\
+         public machine invalid_monoid_cancel<T, const Structure: Monoid<T>>(\n\
+             factor: T,\n\
+             left: T,\n\
+             right: T\n\
+         )\n\
+             requires |proof|::Identity::<T>(Structure::mul(factor, left), Structure::mul(factor, right))\n\
+             ensures |proof|::Identity::<T>(left, right)\n\
+         {{\n\
+             group_left_cancel::<T, Structure>(factor, left, right);\n\
+         }}\n"
+    );
+    let (accepted, report) = project::check(
+        "trait_law_hierarchy_wrong_subtrait",
+        &[("main.omg", &source)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted, "{report}");
+}
