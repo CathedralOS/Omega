@@ -40,6 +40,9 @@ use {lowered_program_names}/call_facts.omg;
 use read/proofs/parameter_bounds.omg;
 use service_ceilings.omg;
 use service_parents.omg;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use read/proofs/ranking_inputs.omg;
 
 public trait PreparedTypedTreesToLoweredProgramTests {
     machine run()
@@ -3143,6 +3146,425 @@ public machine test_service_ceilings_summarizing_mode_hw_reach_twins()
     );
     |service_ceilings|::summarize_body(@typed, @mutable program, 0u64, 0u64);
     |support|::require_ok(!|lowered_program|::is_ok(@program));
+
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
+public machine test_ranking_upper_add_offset_twins()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_compact_resolved(32u64, 16u64);
+    let machine_sym: u32 = |support|::declare_machine(@mutable resolved, "copy_bytes", 0u32, 0u64, 1u64);
+    let bytes_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "bytes", 0u32, 1u64, 2u64);
+    let length_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "length", 0u32, 2u64, 3u64);
+    let index_sym: u32 = |support|::declare_parameter(@mutable resolved, machine_sym, "index", 0u32, 3u64, 4u64);
+
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_compact_typed(32u64, 16u64);
+    let slice_u8_ty: u32 = |support|::intern_type(@mutable typed, |typed_syntax_side_table|::TY_KIND_SLICE, |typed_syntax_side_table|::TYPE_U8, 0u32, 0u32);
+    let shared_slice_ty: u32 = |support|::intern_reference_type(@mutable typed, slice_u8_ty, |typed_syntax_side_table|::REF_ACCESS_SHARED);
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_compact_prepared(32u64, 16u64);
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_cleared_tables_with_members();
+
+    |support|::set_name_node(@mutable tables.expressions, 0u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, bytes_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, shared_slice_ty);
+
+    |support|::set_name_node(@mutable tables.expressions, 1u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 1u64, length_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 1u64, |typed_syntax_side_table|::TYPE_U64);
+
+    |support|::set_name_node(@mutable tables.expressions, 2u64, |support|::make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 2u64, index_sym);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 2u64, |typed_syntax_side_table|::TYPE_U64);
+
+    let len_member: u32 = |expression_values|::store_member(
+        @mutable tables.expressions,
+        |expression_values|::TableMemberExpression { receiver: |support|::make_handle(0u64), .. }
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 3u64, |expression_values|::ExpressionNode::Member { slot: len_member });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3u64, |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::member_fields_set(@mutable typed, 3u64, 0u32);
+
+    let lit_one: u32 = |expression_values|::store_integer(
+        @mutable tables.expressions,
+        |numbers|::IntegerLiteral { magnitude: 1u64, .. },
+        |relocation|::SyntaxSpan { .. },
+        0u64
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 4u64, |expression_values|::ExpressionNode::Integer { slot: lit_one });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 4u64, |typed_syntax_side_table|::TYPE_U64);
+
+    let lit_two: u32 = |expression_values|::store_integer(
+        @mutable tables.expressions,
+        |numbers|::IntegerLiteral { magnitude: 2u64, .. },
+        |relocation|::SyntaxSpan { .. },
+        0u64
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 5u64, |expression_values|::ExpressionNode::Integer { slot: lit_two });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 5u64, |typed_syntax_side_table|::TYPE_U64);
+
+    let lit_three: u32 = |expression_values|::store_integer(
+        @mutable tables.expressions,
+        |numbers|::IntegerLiteral { magnitude: 3u64, .. },
+        |relocation|::SyntaxSpan { .. },
+        0u64
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 6u64, |expression_values|::ExpressionNode::Integer { slot: lit_three });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 6u64, |typed_syntax_side_table|::TYPE_U64);
+
+    let lit_eight: u32 = |expression_values|::store_integer(
+        @mutable tables.expressions,
+        |numbers|::IntegerLiteral { magnitude: 8u64, .. },
+        |relocation|::SyntaxSpan { .. },
+        0u64
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 7u64, |expression_values|::ExpressionNode::Integer { slot: lit_eight });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 7u64, |typed_syntax_side_table|::TYPE_U64);
+
+    let lit_max: u32 = |expression_values|::store_integer(
+        @mutable tables.expressions,
+        |numbers|::IntegerLiteral { magnitude: 18446744073709551615u64, .. },
+        |relocation|::SyntaxSpan { .. },
+        0u64
+    );
+    |expression_values|::expr_nodes_set(@mutable tables.expressions, 8u64, |expression_values|::ExpressionNode::Integer { slot: lit_max });
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 8u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // 9: length + 1, 10: (length + 1) - index (Positive A)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        9u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Add,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(1u64),
+                right: |support|::make_handle(4u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 9u64, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        10u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Subtract,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(9u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 10u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // 11: 1 + length, 12: (1 + length) - index (Positive B)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        11u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Add,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(4u64),
+                right: |support|::make_handle(1u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 11u64, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        12u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Subtract,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(11u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 12u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // 13: bytes.length + 2, 14: (bytes.length + 2) - index (Positive C)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        13u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Add,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(3u64),
+                right: |support|::make_handle(5u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 13u64, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        14u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Subtract,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(13u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 14u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // 15: 2 * ((length + 1) - index), 16: + 3 (Positive D: scale=2, offset=5)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        15u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Multiply,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(5u64),
+                right: |support|::make_handle(10u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 15u64, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        16u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Add,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(15u64),
+                right: |support|::make_handle(6u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 16u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // 17: (length + 1) -| index (Negative E: saturating subtract fails closed)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        17u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Subtract,
+                policy: |numeric|::ARITH_SATURATING,
+                left: |support|::make_handle(9u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 17u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // 18: length + u64::MAX, 19: - index, 20: + 1 (Negative F: offset overflow fails closed)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        18u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Add,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(1u64),
+                right: |support|::make_handle(8u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 18u64, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        19u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Subtract,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(18u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 19u64, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        20u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Add,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(19u64),
+                right: |support|::make_handle(4u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 20u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // 21: 8 + 1, 22: (8 + 1) - index (Negative G: literal upper with peeled offset fails closed)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        21u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Add,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(7u64),
+                right: |support|::make_handle(4u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 21u64, |typed_syntax_side_table|::TYPE_U64);
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        22u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Subtract,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(21u64),
+                right: |support|::make_handle(2u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 22u64, |typed_syntax_side_table|::TYPE_U64);
+
+    // 23: (length + 1) - 1 (Negative H: must not reduce to rank_local == length)
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        23u64,
+        |expression_values|::ExpressionNode::Binary {
+            expression: |expression_values|::TableBinaryExpression {
+                operator: |expression_values|::BinaryOperator::Subtract,
+                policy: |numeric|::ARITH_EXACT,
+                left: |support|::make_handle(9u64),
+                right: |support|::make_handle(4u64),
+                ..
+            }
+        }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 23u64, |typed_syntax_side_table|::TYPE_U64);
+
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 0u64, |support|::make_handle(10u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 1u64, |support|::make_handle(12u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 2u64, |support|::make_handle(14u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 3u64, |support|::make_handle(16u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 4u64, |support|::make_handle(17u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 5u64, |support|::make_handle(20u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 6u64, |support|::make_handle(22u64));
+    |expression_values|::expr_expression_handles_set(@mutable tables.expressions, 7u64, |support|::make_handle(23u64));
+    tables.expressions.handle_count = 8u32;
+    tables.expressions.count = 24u64;
+
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    let bytes_local: u32 = |lowered_program|::append_local(@mutable program, bytes_sym, shared_slice_ty, true, false);
+    let length_local: u32 = |lowered_program|::append_local(@mutable program, length_sym, |typed_syntax_side_table|::TYPE_U64, true, false);
+    let index_local: u32 = |lowered_program|::append_local(@mutable program, index_sym, |typed_syntax_side_table|::TYPE_U64, true, false);
+    |support|::require_ok(bytes_local == 1u32 && length_local == 2u32 && index_local == 3u32);
+
+    let decl_a: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 3u32, .. },
+        ranking_subjects: |support|::make_span(0u64, 1u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_a, 0u64, @mutable program, 0u32, 0u64);
+    let prog_a: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, 0u64);
+    |support|::require_ok(prog_a.rank_count == 1u32);
+    let comp_a: |lowered_program|::RankingComponent = |lowered_program|::rank_components_at(@program, prog_a.rank_start as u64);
+    |support|::require_ok(comp_a.rank_local == index_local && comp_a.rank_upper_local == length_local && !comp_a.rank_upper_is_length && !comp_a.bounded_distance
+        && comp_a.rank_scale == 1u64 && comp_a.rank_offset == 1u64);
+
+    let decl_b: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 3u32, .. },
+        ranking_subjects: |support|::make_span(1u64, 1u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_b, 0u64, @mutable program, 0u32, 1u64);
+    let prog_b: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, 1u64);
+    |support|::require_ok(prog_b.rank_count == 1u32);
+    let comp_b: |lowered_program|::RankingComponent = |lowered_program|::rank_components_at(@program, prog_b.rank_start as u64);
+    |support|::require_ok(comp_b.rank_local == index_local && comp_b.rank_upper_local == length_local && !comp_b.rank_upper_is_length && !comp_b.bounded_distance
+        && comp_b.rank_scale == 1u64 && comp_b.rank_offset == 1u64);
+
+    let decl_c: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 3u32, .. },
+        ranking_subjects: |support|::make_span(2u64, 1u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_c, 0u64, @mutable program, 0u32, 2u64);
+    let prog_c: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, 2u64);
+    |support|::require_ok(prog_c.rank_count == 1u32);
+    let comp_c: |lowered_program|::RankingComponent = |lowered_program|::rank_components_at(@program, prog_c.rank_start as u64);
+    |support|::require_ok(comp_c.rank_local == index_local && comp_c.rank_upper_local == bytes_local && comp_c.rank_upper_is_length && !comp_c.bounded_distance
+        && comp_c.rank_scale == 1u64 && comp_c.rank_offset == 2u64);
+
+    let decl_d: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 3u32, .. },
+        ranking_subjects: |support|::make_span(3u64, 1u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_d, 0u64, @mutable program, 0u32, 3u64);
+    let prog_d: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, 3u64);
+    |support|::require_ok(prog_d.rank_count == 1u32);
+    let comp_d: |lowered_program|::RankingComponent = |lowered_program|::rank_components_at(@program, prog_d.rank_start as u64);
+    |support|::require_ok(comp_d.rank_local == index_local && comp_d.rank_upper_local == length_local && comp_d.rank_scale == 2u64 && comp_d.rank_offset == 5u64);
+
+    let decl_e: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 3u32, .. },
+        ranking_subjects: |support|::make_span(4u64, 1u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_e, 0u64, @mutable program, 0u32, 4u64);
+    let prog_e: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, 4u64);
+    |support|::require_ok(prog_e.rank_count == 0u32 || |lowered_program|::rank_components_at(@program, prog_e.rank_start as u64).rank_local == 0u32);
+
+    let decl_f: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 3u32, .. },
+        ranking_subjects: |support|::make_span(5u64, 1u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_f, 0u64, @mutable program, 0u32, 5u64);
+    let prog_f: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, 5u64);
+    |support|::require_ok(prog_f.rank_count == 0u32 || |lowered_program|::rank_components_at(@program, prog_f.rank_start as u64).rank_local == 0u32);
+
+    let decl_g: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 3u32, .. },
+        ranking_subjects: |support|::make_span(6u64, 1u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_g, 0u64, @mutable program, 0u32, 6u64);
+    let prog_g: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, 6u64);
+    |support|::require_ok(prog_g.rank_count == 0u32 || |lowered_program|::rank_components_at(@program, prog_g.rank_start as u64).rank_local == 0u32);
+
+    let decl_h: |machine_declarations|::Machine = |machine_declarations|::Machine {
+        terminates_guarantee: true,
+        parameters: |relocation|::PageHandleSpan { count: 3u32, .. },
+        ranking_subjects: |support|::make_span(7u64, 1u64),
+        ..
+    };
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_h, 0u64, @mutable program, 0u32, 7u64);
+    let prog_h: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, 7u64);
+    |support|::require_ok(prog_h.rank_count == 0u32 || |lowered_program|::rank_components_at(@program, prog_h.rank_start as u64).rank_local == 0u32);
 
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }

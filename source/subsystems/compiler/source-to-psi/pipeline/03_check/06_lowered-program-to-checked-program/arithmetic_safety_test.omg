@@ -4807,3 +4807,270 @@ public machine test_bounded_distance_rank_without_entry_eq_refused()
 {
     check_bounded_distance_rank_via_entry_linear_eq(false, false);
 }
+
+machine append_u128_const_inst(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block_id: u32,
+    type_u128: u32,
+    low_word: u64,
+    high_word: u64
+) -> u32 {
+    let high_low: u32 = (high_word & 4294967295u64) as u32;
+    let high_high: u32 = ((high_word >> 32u64) & 4294967295u64) as u32;
+    |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_CONST_INTEGER128, type_u128, high_low, high_high, low_word)
+}
+
+machine check_u128_ratio_block_param_body(
+    numerator_max: i128,
+    denominator_min: i128,
+    denominator_max: i128,
+    bound_numerator: bool8,
+    expected_ok: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let type_u128: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_INT, 0u32, 128u32, 0u32);
+
+    let num_local: u32 = |lowered_program|::append_local(@mutable program, 1u32, type_u128, true, false);
+    let den_local: u32 = |lowered_program|::append_local(@mutable program, 2u32, type_u128, true, false);
+    match bound_numerator {
+        true ->
+            |lowered_program|::set_local_entry_range(@mutable program, 0u64, |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: numerator_max }),
+        false -> {}
+    };
+    |lowered_program|::set_local_entry_range(
+        @mutable program,
+        1u64,
+        |lowered_program|::EntryRange::Bounded { minimum: denominator_min, maximum: denominator_max }
+    );
+
+    let entry: u32 = |lowered_program|::append_block(@mutable program);
+    let arm_neg: u32 = |lowered_program|::append_block(@mutable program);
+    let arm_pos: u32 = |lowered_program|::append_block(@mutable program);
+    let join_delta: u32 = |lowered_program|::append_block(@mutable program);
+    let arm_inc: u32 = |lowered_program|::append_block(@mutable program);
+    let arm_keep: u32 = |lowered_program|::append_block(@mutable program);
+    let join_rounded: u32 = |lowered_program|::append_block(@mutable program);
+    let arm_cast: u32 = |lowered_program|::append_block(@mutable program);
+    let arm_cap: u32 = |lowered_program|::append_block(@mutable program);
+
+    |lowered_program|::begin_block_insts(@mutable program, entry);
+    let num_e: u32 = |lowered_program|::append_inst(@mutable program, entry, |lowered_program|::OP_LOAD_LOCAL, type_u128, num_local, 0u32, 0u64);
+    let den_e: u32 = |lowered_program|::append_inst(@mutable program, entry, |lowered_program|::OP_LOAD_LOCAL, type_u128, den_local, 0u32, 0u64);
+    let is_neg: u32 = |lowered_program|::append_inst(@mutable program, entry, |lowered_program|::OP_LT, |types|::TYPE_BOOL, num_e, den_e, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, entry, |lowered_program|::TERM_BRANCH, is_neg, 0u32, arm_neg, arm_pos);
+
+    |lowered_program|::begin_block_insts(@mutable program, arm_neg);
+    let den_n: u32 = |lowered_program|::append_inst(@mutable program, arm_neg, |lowered_program|::OP_LOAD_LOCAL, type_u128, den_local, 0u32, 0u64);
+    let num_n: u32 = |lowered_program|::append_inst(@mutable program, arm_neg, |lowered_program|::OP_LOAD_LOCAL, type_u128, num_local, 0u32, 0u64);
+    let diff_n: u32 = |lowered_program|::append_inst(@mutable program, arm_neg, |lowered_program|::OP_SUB, type_u128, den_n, num_n, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, arm_neg, |lowered_program|::TERM_JUMP, diff_n, 0u32, join_delta, 0u32);
+
+    |lowered_program|::begin_block_insts(@mutable program, arm_pos);
+    let num_p: u32 = |lowered_program|::append_inst(@mutable program, arm_pos, |lowered_program|::OP_LOAD_LOCAL, type_u128, num_local, 0u32, 0u64);
+    let den_p: u32 = |lowered_program|::append_inst(@mutable program, arm_pos, |lowered_program|::OP_LOAD_LOCAL, type_u128, den_local, 0u32, 0u64);
+    let diff_p: u32 = |lowered_program|::append_inst(@mutable program, arm_pos, |lowered_program|::OP_SUB, type_u128, num_p, den_p, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, arm_pos, |lowered_program|::TERM_JUMP, diff_p, 0u32, join_delta, 0u32);
+
+    |lowered_program|::begin_block_insts(@mutable program, join_delta);
+    let delta: u32 = |lowered_program|::append_inst(@mutable program, join_delta, |lowered_program|::OP_BLOCK_PARAM, type_u128, 0u32, 0u32, 0u64);
+    let c10000: u32 = append_u128_const_inst(@mutable program, join_delta, type_u128, 10000u64, 0u64);
+    let scaled: u32 = |lowered_program|::append_inst(@mutable program, join_delta, |lowered_program|::OP_MUL, type_u128, delta, c10000, 0u64);
+    let den_j: u32 = |lowered_program|::append_inst(@mutable program, join_delta, |lowered_program|::OP_LOAD_LOCAL, type_u128, den_local, 0u32, 0u64);
+    let quotient: u32 = |lowered_program|::append_inst(@mutable program, join_delta, |lowered_program|::OP_DIV, type_u128, scaled, den_j, 0u64);
+    let remainder: u32 = |lowered_program|::append_inst(@mutable program, join_delta, |lowered_program|::OP_MOD, type_u128, scaled, den_j, 0u64);
+    let c2: u32 = append_u128_const_inst(@mutable program, join_delta, type_u128, 2u64, 0u64);
+    let twice_rem: u32 = |lowered_program|::append_inst(@mutable program, join_delta, |lowered_program|::OP_MUL, type_u128, remainder, c2, 0u64);
+    let c1: u32 = append_u128_const_inst(@mutable program, join_delta, type_u128, 1u64, 0u64);
+    let _low_bit: u32 = |lowered_program|::append_inst(@mutable program, join_delta, |lowered_program|::OP_BIT_AND, type_u128, quotient, c1, 0u64);
+    let round_up: u32 = |lowered_program|::append_inst(@mutable program, join_delta, |lowered_program|::OP_GT, |types|::TYPE_BOOL, twice_rem, den_j, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, join_delta, |lowered_program|::TERM_BRANCH, round_up, 0u32, arm_inc, arm_keep);
+
+    |lowered_program|::begin_block_insts(@mutable program, arm_inc);
+    let q_plus_one: u32 = |lowered_program|::append_inst(@mutable program, arm_inc, |lowered_program|::OP_ADD, type_u128, quotient, c1, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, arm_inc, |lowered_program|::TERM_JUMP, q_plus_one, 0u32, join_rounded, 0u32);
+
+    |lowered_program|::begin_block_insts(@mutable program, arm_keep);
+    |lowered_program|::set_block_terminator(@mutable program, arm_keep, |lowered_program|::TERM_JUMP, quotient, 0u32, join_rounded, 0u32);
+
+    |lowered_program|::begin_block_insts(@mutable program, join_rounded);
+    let rounded: u32 = |lowered_program|::append_inst(@mutable program, join_rounded, |lowered_program|::OP_BLOCK_PARAM, type_u128, 0u32, 0u32, 0u64);
+    let u64_max_wide: u32 = append_u128_const_inst(@mutable program, join_rounded, type_u128, 18446744073709551615u64, 0u64);
+    let fits_u64: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        join_rounded,
+        |lowered_program|::OP_LE,
+        |types|::TYPE_BOOL,
+        rounded,
+        u64_max_wide,
+        0u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, join_rounded, |lowered_program|::TERM_BRANCH, fits_u64, 0u32, arm_cast, arm_cap);
+
+    |lowered_program|::begin_block_insts(@mutable program, arm_cast);
+    let narrowed: u32 = |lowered_program|::append_inst(@mutable program, arm_cast, |lowered_program|::OP_CAST, |types|::TYPE_U64, rounded, 0u32, 0u64);
+    |lowered_program|::set_block_terminator(@mutable program, arm_cast, |lowered_program|::TERM_RETURN, narrowed, 0u32, 0u32, 0u32);
+
+    |lowered_program|::begin_block_insts(@mutable program, arm_cap);
+    let cap_u64: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        arm_cap,
+        |lowered_program|::OP_CONST_UINT,
+        |types|::TYPE_U64,
+        0u32,
+        0u32,
+        18446744073709551615u64
+    );
+    |lowered_program|::set_block_terminator(@mutable program, arm_cap, |lowered_program|::TERM_RETURN, cap_u64, 0u32, 0u32, 0u32);
+
+    require_ok(|lowered_program|::set_machines_at(
+        @mutable program,
+        0u64,
+        |fixture|::row(1u32, |types|::TYPE_U64, |fixture|::parameters(0u32, 2u32), |fixture|::block_range(0u32, entry, 9u32))
+    ));
+    program.machine_count = 1u32;
+
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted == expected_ok);
+    match expected_ok {
+        true -> require_ok(verdict.unproved_obligations == 0u64),
+        false -> {}
+    };
+    |checks|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
+machine check_u128_dominator_branch_narrowing(
+    gt_zero_first: bool8,
+    include_gt_zero: bool8,
+    include_le_limit: bool8,
+    take_false_le_arm: bool8,
+    expected_ok: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered_program|::LoweredProgram = s06_test_make_program();
+    |lowered_program|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let type_u128: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_INT, 0u32, 128u32, 0u32);
+
+    // 10^32 = 5421010862427 * 2^64 + 4003012203950112768
+    let limit_low: u64 = 4003012203950112768u64;
+    let limit_high: u64 = 5421010862427u64;
+    let limit_i128: i128 = 100000000000000000000000000000000i128;
+
+    let _callee_param: u32 = |lowered_program|::append_local(@mutable program, 10u32, type_u128, true, false);
+    |lowered_program|::set_local_entry_range(@mutable program, 0u64, |lowered_program|::EntryRange::Bounded { minimum: 1i128, maximum: limit_i128 });
+    let callee_blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::set_block_terminator(@mutable program, callee_blk, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    require_ok(|lowered_program|::set_machines_at(
+        @mutable program,
+        0u64,
+        |fixture|::row(10u32, |types|::TYPE_UNIT, |fixture|::parameters(0u32, 1u32), |fixture|::block_range(0u32, callee_blk, 1u32))
+    ));
+
+    let value_local: u32 = |lowered_program|::append_local(@mutable program, 11u32, type_u128, true, false);
+    let blk_first: u32 = |lowered_program|::append_block(@mutable program);
+    let blk_second: u32 = |lowered_program|::append_block(@mutable program);
+    let blk_call: u32 = |lowered_program|::append_block(@mutable program);
+    let blk_exit: u32 = |lowered_program|::append_block(@mutable program);
+
+    |lowered_program|::begin_block_insts(@mutable program, blk_first);
+    let do_first_gt: bool8 = gt_zero_first && include_gt_zero;
+    let do_first_le: bool8 = !gt_zero_first && include_le_limit;
+    match {
+        do_first_gt -> {
+            let v1: u32 = |lowered_program|::append_inst(@mutable program, blk_first, |lowered_program|::OP_LOAD_LOCAL, type_u128, value_local, 0u32, 0u64);
+            let zero_c: u32 = append_u128_const_inst(@mutable program, blk_first, type_u128, 0u64, 0u64);
+            let cmp_gt: u32 = |lowered_program|::append_inst(@mutable program, blk_first, |lowered_program|::OP_GT, |types|::TYPE_BOOL, v1, zero_c, 0u64);
+            |lowered_program|::set_block_terminator(@mutable program, blk_first, |lowered_program|::TERM_BRANCH, cmp_gt, 0u32, blk_second, blk_exit);
+        },
+        do_first_le -> {
+            let v1: u32 = |lowered_program|::append_inst(@mutable program, blk_first, |lowered_program|::OP_LOAD_LOCAL, type_u128, value_local, 0u32, 0u64);
+            let lim_c: u32 = append_u128_const_inst(@mutable program, blk_first, type_u128, limit_low, limit_high);
+            let cmp_le: u32 = |lowered_program|::append_inst(@mutable program, blk_first, |lowered_program|::OP_LE, |types|::TYPE_BOOL, v1, lim_c, 0u64);
+            match take_false_le_arm {
+                true -> |lowered_program|::set_block_terminator(@mutable program, blk_first, |lowered_program|::TERM_BRANCH, cmp_le, 0u32, blk_exit, blk_second),
+                false ->
+                    |lowered_program|::set_block_terminator(@mutable program, blk_first, |lowered_program|::TERM_BRANCH, cmp_le, 0u32, blk_second, blk_exit)
+            };
+        },
+        _ -> |lowered_program|::set_block_terminator(@mutable program, blk_first, |lowered_program|::TERM_JUMP, 0u32, 0u32, blk_second, 0u32)
+    };
+
+    |lowered_program|::begin_block_insts(@mutable program, blk_second);
+    let do_second_gt: bool8 = !gt_zero_first && include_gt_zero;
+    let do_second_le: bool8 = gt_zero_first && include_le_limit;
+    match {
+        do_second_gt -> {
+            let v2: u32 = |lowered_program|::append_inst(@mutable program, blk_second, |lowered_program|::OP_LOAD_LOCAL, type_u128, value_local, 0u32, 0u64);
+            let zero_c: u32 = append_u128_const_inst(@mutable program, blk_second, type_u128, 0u64, 0u64);
+            let cmp_gt: u32 = |lowered_program|::append_inst(@mutable program, blk_second, |lowered_program|::OP_GT, |types|::TYPE_BOOL, v2, zero_c, 0u64);
+            |lowered_program|::set_block_terminator(@mutable program, blk_second, |lowered_program|::TERM_BRANCH, cmp_gt, 0u32, blk_call, blk_exit);
+        },
+        do_second_le -> {
+            let v2: u32 = |lowered_program|::append_inst(@mutable program, blk_second, |lowered_program|::OP_LOAD_LOCAL, type_u128, value_local, 0u32, 0u64);
+            let lim_c: u32 = append_u128_const_inst(@mutable program, blk_second, type_u128, limit_low, limit_high);
+            let cmp_le: u32 = |lowered_program|::append_inst(@mutable program, blk_second, |lowered_program|::OP_LE, |types|::TYPE_BOOL, v2, lim_c, 0u64);
+            match take_false_le_arm {
+                true -> |lowered_program|::set_block_terminator(@mutable program, blk_second, |lowered_program|::TERM_BRANCH, cmp_le, 0u32, blk_exit, blk_call),
+                false -> |lowered_program|::set_block_terminator(@mutable program, blk_second, |lowered_program|::TERM_BRANCH, cmp_le, 0u32, blk_call, blk_exit)
+            };
+        },
+        _ -> |lowered_program|::set_block_terminator(@mutable program, blk_second, |lowered_program|::TERM_JUMP, 0u32, 0u32, blk_call, 0u32)
+    };
+
+    |lowered_program|::begin_block_insts(@mutable program, blk_call);
+    let v_use: u32 = |lowered_program|::append_inst(@mutable program, blk_call, |lowered_program|::OP_LOAD_LOCAL, type_u128, value_local, 0u32, 0u64);
+    let c10000: u32 = append_u128_const_inst(@mutable program, blk_call, type_u128, 10000u64, 0u64);
+    let _prod: u32 = |lowered_program|::append_inst(@mutable program, blk_call, |lowered_program|::OP_MUL, type_u128, v_use, c10000, 0u64);
+    let arg_start: u32 = program.arg_count;
+    require_ok(|lowered_program|::append_arg(@mutable program, v_use));
+    let _call_id: u32 = |lowered_program|::append_inst(@mutable program, blk_call, |lowered_program|::OP_CALL, |types|::TYPE_UNIT, 10u32, arg_start, 1u64);
+    |lowered_program|::set_block_terminator(@mutable program, blk_call, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    |lowered_program|::begin_block_insts(@mutable program, blk_exit);
+    |lowered_program|::set_block_terminator(@mutable program, blk_exit, |lowered_program|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    require_ok(|lowered_program|::set_machines_at(
+        @mutable program,
+        1u64,
+        |fixture|::row(11u32, |types|::TYPE_UNIT, |fixture|::parameters(1u32, 1u32), |fixture|::block_range(1u32, blk_first, 4u32))
+    ));
+    program.machine_count = 2u32;
+
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(verdict.admitted == expected_ok);
+    match expected_ok {
+        true -> require_ok(verdict.unproved_obligations == 0u64),
+        false -> {}
+    };
+    |checks|::verdict_release(move verdict);
+    |lowered_program|::lowered_program_release(move program);
+}
+
+public machine test_u128_block_param_and_dominator_branch_narrowing_twins()
+    satisfies ArithmeticSafetyTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let limit_10_32: i128 = 100000000000000000000000000000000i128;
+    let overflow_10_35: i128 = 100000000000000000000000000000000000i128;
+
+    check_u128_ratio_block_param_body(limit_10_32, 1i128, limit_10_32, true, true);
+    check_u128_ratio_block_param_body(overflow_10_35, 1i128, limit_10_32, true, false);
+    check_u128_ratio_block_param_body(limit_10_32, 1i128, limit_10_32, false, false);
+
+    check_u128_dominator_branch_narrowing(true, true, true, false, true);
+    check_u128_dominator_branch_narrowing(false, true, true, false, true);
+    check_u128_dominator_branch_narrowing(true, true, false, false, false);
+    check_u128_dominator_branch_narrowing(true, false, true, false, false);
+    check_u128_dominator_branch_narrowing(true, true, true, true, false);
+}
