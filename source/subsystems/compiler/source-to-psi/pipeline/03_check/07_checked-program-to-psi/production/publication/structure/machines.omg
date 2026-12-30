@@ -698,6 +698,9 @@ machine translate_machines(
                                                     );
                                                     match final_state.next_obligation_id == 0 {
                                                         true -> {
+                                                            // Sealing runs after translation and has no current instruction.
+                                                            workspace.diagnostic_inst = 0;
+                                                            workspace.diagnostic_op = 0;
                                                             final_state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                                                         },
                                                         false -> {}

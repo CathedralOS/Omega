@@ -1007,6 +1007,27 @@ machine owned_operation_result(
     outcome
 }
 
+// A by-value array can be copied only from its complete declared storage.
+machine copyable_array(
+    array_type: u32,
+    source: |projection|::Place,
+    input: @|canonical_publish|::CanonicalPublishInput,
+    map: @|storage|::TypeMap
+) -> bool8 {
+    let key: u64 = (array_type as u64) -| 1;
+    let storage_id: u64 = source.storage;
+    let outcome: bool8 = match {
+        array_type == 0 || key >= map.ids.length || |projection|::whole(source) == 0 || |storage|::id_at(map, key) != storage_id -> false,
+        storage_id == 0 || storage_id > input.structural_type_count || storage_id > input.structural_types.length -> false,
+        _ -> {
+            let shape: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1];
+            shape.id == storage_id && shape.shape_tag == |stype|::TAG_FIXED_ARRAY && shape.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
+                && !shape.owns_linear_claim && shape.descriptor_cleanup
+        }
+    };
+    outcome
+}
+
 // Structural inputs and constructed arrays use places. A local alias
 // can reuse a place only without a move or write.
 machine emit_place(
@@ -1554,9 +1575,7 @@ machine emit_place(
                         }
                     }
                 },
-                // Zeroed storage is already a local place even when no
-                // borrow follows. The store below checks its producer.
-                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id as u32) != |typed_table|::TY_KIND_REFERENCE && !(|typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_ARRAY && (local.defaulted || |arenas_mod|::last_storage_use_at(arenas, left - 1) != 0 || local_home.id != 0u64 || (instruction.op == |lowered_ir|::OP_STORE_LOCAL && right == slot && right > 0u64 && |lowered_ir|::insts_at(program, right - 1u64).op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL))) ->
+                !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id as u32) != |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_kind(@typed.pool, local.type_id as u32) != |typed_table|::TY_KIND_ARRAY ->
                     invalid,
                 instruction.op == |lowered_ir|::OP_STORE_LOCAL -> {
                     match {
@@ -1570,8 +1589,22 @@ machine emit_place(
                                 && workspace.input.structural_types[original.storage - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE;
                             let reference_local: bool8 = |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE;
                             let producer: u8 = |lowered_ir|::insts_at(program, source).op;
-                            let from_local: bool8 = (record || affine_array) && producer == |lowered_ir|::OP_LOAD_LOCAL;
+                            // A later borrow or write is not required to initialize a mutable
+                            // array. Capture a loaded value before its source can change.
+                            let array_value: bool8 = fixed_array && local.is_mutable && !local.defaulted && local_home.id == 0 && |arenas_mod|::last_storage_use_at(
+                                arenas,
+                                left - 1
+                            ) == 0 && producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+                            let from_local: bool8 = (record || affine_array || array_value) && producer == |lowered_ir|::OP_LOAD_LOCAL;
                             let fresh: bool8 = match {
+                                array_value ->
+                                    right == slot && original.access == |declaration|::ACCESS_OWNED && |checked_verdict|::moved_into_local_at(verdict, source) == 0
+                                        && |checked_verdict|::moved_into_argument_at(verdict, source) == 0 && copyable_array(
+                                        local.type_id as u32,
+                                        original,
+                                        @workspace.input,
+                                        @arenas.storage_types
+                                    ),
                                 producer == |lowered_ir|::OP_COLLECTION_WINDOW ->
                                     (original.prefix != 0 || original.resident_source != 0 || (original.id != 0 && original.access == |declaration|::ACCESS_SHARED_BORROW))
                                         && right == slot && (!local.is_mutable || reference_local),
@@ -1602,7 +1635,7 @@ machine emit_place(
                                                 false -> invalid
                                             }
                                         },
-                                        !record -> invalid,
+                                        !record && !array_value -> invalid,
                                         _ ->
                                             |place_uses|::capture_field(
                                                 local.type_id as u32,
