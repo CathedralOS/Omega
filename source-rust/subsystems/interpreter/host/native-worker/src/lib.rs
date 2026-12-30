@@ -81,7 +81,10 @@ mod worker;
 
 pub(crate) use ipc::{channel, shared_backing, wire};
 pub(crate) use runtime::{
-    native_code, native_provider_runtime, pointer_links, provider_references,
+    code_placement, native_code, native_provider_runtime, pointer_links, provider_references,
+};
+pub use code_placement::{
+    OsCodePlacement, OsCodePlacementError, compute_code_placement_digest,
 };
 
 pub use host_clock::{read_host_clock_nanoseconds, read_host_monotonic_nanoseconds};

@@ -4,6 +4,7 @@
 // (`pointer_links`), and bounded provider reference handles
 // (`provider_references`).
 
+pub(crate) mod code_placement;
 pub(crate) mod native_code;
 #[path = "runtime/native_provider_runtime/native_provider_runtime.rs"]
 pub(crate) mod native_provider_runtime;

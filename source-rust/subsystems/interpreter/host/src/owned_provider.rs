@@ -1,6 +1,8 @@
 // We verify, install, project, replace, and retire standalone `OwnedPsiProvider`
 // images bound to a receiver's closed service schema.
 
+#[path = "owned_provider/live_install.rs"]
+pub mod live_install;
 #[path = "owned_provider/loader.rs"]
 pub mod loader;
 #[path = "owned_provider/policy.rs"]
@@ -9,6 +11,9 @@ pub mod policy;
 #[path = "owned_provider/tests.rs"]
 mod tests;
 
+pub use access_admission::{CodePlacementPhase, InstallationAudience};
+pub use live_install::{AdmittedNativeCodeImage, LiveInstalledProvider};
+pub use native_provider_runtime::compute_code_placement_digest;
 pub use loader::{
     OwnedProviderCandidate, OwnedProviderSlot, ProviderLoaderImport, ProviderLoaderRegistry,
     ProviderReplaceOutcome,

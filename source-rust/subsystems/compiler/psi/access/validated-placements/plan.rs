@@ -281,6 +281,14 @@ impl record_storage::Record for PlacementId {
 }
 
 impl PlacementId {
+    pub const fn from_compatibility_fingerprint(fingerprint: u64) -> Option<Self> {
+        if fingerprint == 0 {
+            None
+        } else {
+            Some(Self(fingerprint))
+        }
+    }
+
     pub const fn compatibility_fingerprint(self) -> u64 {
         self.0
     }

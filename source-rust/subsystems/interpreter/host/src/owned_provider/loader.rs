@@ -251,6 +251,41 @@ impl ProviderLoaderRegistry {
         state.slots[slot_index].retired = true;
         PROVIDER_CUSTODY_OK
     }
+
+    pub(super) fn reserve_live_era_pin(&self) -> Result<u64, String> {
+        let mut state = self.state.borrow_mut();
+        let era_pin = state.next_era_pin;
+        if era_pin == 0 {
+            return Err("provider loader era pin exhausted".into());
+        }
+        state.next_era_pin = era_pin
+            .checked_add(1)
+            .ok_or_else(|| "provider loader era pin overflow".to_owned())?;
+        Ok(era_pin)
+    }
+
+    pub(super) fn register_live_slot(
+        &self,
+        era_pin: u64,
+        boundary_id: BoundaryMachineId,
+        requirement_id: u64,
+        target_profile: u8,
+        image_digest: [u8; 32],
+        description_digest: [u8; 32],
+    ) {
+        self.state.borrow_mut().slots.push(OwnedProviderSlot {
+            era_pin,
+            boundary_id,
+            requirement_id,
+            target_profile,
+            exported_machine_id: era_pin,
+            image_digest,
+            description_digest,
+            active_borrow_loans: 0,
+            active_extracted_callable_loans: 0,
+            retired: false,
+        });
+    }
 }
 
 const fn rejected_replace(status: u8) -> ProviderReplaceOutcome {

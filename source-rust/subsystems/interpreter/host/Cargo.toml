@@ -23,6 +23,7 @@ psi-entry-memory = { path = "../../compiler/psi/execution-inputs/entry-memory" }
 psi-target-layouts = { path = "../../compiler/psi/execution-inputs/target-layouts" }
 published-runtime-input = { path = "../../compiler/psi-to-code/verification/runtime-publication" }
 access-vocabulary = { path = "../../compiler/psi/access/policies" }
+access-admission = { path = "../../compiler/psi/access/validated-placements" }
 native-provider-runtime = { path = "native-worker" }
 runtime-abi = { path = "../../compiler/psi-to-code/targets/runtime-abi" }
 semantic-vocabulary = { path = "../../compiler/foundation/semantic-records" }

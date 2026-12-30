@@ -1298,6 +1298,8 @@ dependencies = [
 name = "native-provider-runtime"
 version = "0.1.0"
 dependencies = [
+ "access-admission",
+ "access-vocabulary",
  "bounded-process",
  "calling-conventions",
  "image-emission",
@@ -3198,6 +3200,7 @@ dependencies = [
 name = "terminal-runtime"
 version = "0.1.0"
 dependencies = [
+ "access-admission",
  "access-vocabulary",
  "application-identity",
  "bounded-process",
