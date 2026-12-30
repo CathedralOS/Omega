@@ -183,7 +183,7 @@ machine finish_expression_type_with_narrowing(
 ) {
     let handle: |relocation|::PageHandle = work.handle;
     let expected_type: u32 = work.expected_type;
-    let contract_embed: u32 = work.index;
+    let contract_embed: u32 = |work|::expression_embed(local_ctx, work);
     match handle.arena_index == 0u32 {
         true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
         false -> {
@@ -193,7 +193,8 @@ machine finish_expression_type_with_narrowing(
                 true -> {
                     let span_start: u64 = |exprs|::expr_spans_get(@tables.expressions, slot).span.start as u64;
                     let span_end: u64 = |exprs|::expr_spans_get(@tables.expressions, slot).span.end as u64;
-                    let computed: u32 = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
+                    let computed: u32 = match node {
                         |exprs|::ExpressionNode::Boolean { .. } -> |typed_syntax_side_table|::TYPE_BOOL,
                         |exprs|::ExpressionNode::String { .. } -> |destinations|::shared_slice(|typed_syntax_side_table|::TYPE_U8, typed),
                         |exprs|::ExpressionNode::Integer { slot as int_slot } ->
@@ -796,10 +797,15 @@ machine finish_expression_type_with_narrowing(
                                     let const_narrowing_cast: bool8 = local_ctx.in_const_declaration && expression.form.tag == |semantics|::CAST_FORM_VALUE
                                         && |typed_syntax_side_table|::type_kind(@typed.pool, destination_type) == |typed_syntax_side_table|::TY_KIND_INT;
                                     let invalid_proof: bool8 = kind == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER && !const_narrowing_cast
-                                        && (typed.projection.machine_symbol == 0 || expression.form.tag != |semantics|::CAST_FORM_VALUE || !|projections|::is_natural(
-                                        typed,
-                                        destination_type
-                                    ));
+                                        && (expression.form.tag != |semantics|::CAST_FORM_VALUE || !|projections|::is_natural(typed, destination_type)
+                                        || (typed.projection.machine_symbol == 0 && |work|::natural_operand_embed(
+                                        tables,
+                                        resolved,
+                                        expression,
+                                        expected_type,
+                                        local_ctx,
+                                        typed
+                                    ) == 0));
                                     let recast: bool8 = |semantics|::cast_form_is_recast(expression.form);
                                     let recast_access: u32 = match {
                                         expression.form.recast_access == |semantics|::REF_MUTABLE -> |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
@@ -1396,7 +1402,18 @@ machine finish_expression_type_with_narrowing(
                                 typed
                             )
                     };
-                    record_expression_result(typed, slot, |exprs|::expr_nodes_get(@tables.expressions, slot), computed);
+                    match work.index != 0 && !|projections|::natural_term(tables, resolved, node, slot, work.index, typed) {
+                        true ->
+                            |typed_syntax_side_table|::record_refusal(
+                                typed,
+                                |typed_syntax_side_table|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS,
+                                span_start,
+                                span_end,
+                                0,
+                                computed
+                            ),
+                        false -> record_expression_result(typed, slot, node, computed)
+                    };
                 }
             }
         }

@@ -6325,10 +6325,10 @@ machine is_plain_integer_field_ref(
                         false -> false
                     },
                 |types|::TypeReferenceNode::Named { .. } ->
-                    kind == |typed_syntax_side_table|::TY_KIND_INT && |typed_syntax_side_table|::type_data_b(pool, carrier) != 0 && lookup_symbol_kind(
-                        resolved,
-                        |resolved_syntax_side_table|::type_syms_get(resolved, index - 1)
-                    ) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
+                    kind == |typed_syntax_side_table|::TY_KIND_INT && (carrier == |typed_syntax_side_table|::TYPE_ADDRESS || |typed_syntax_side_table|::type_data_b(
+                        pool,
+                        carrier
+                    ) != 0) && lookup_symbol_kind(resolved, |resolved_syntax_side_table|::type_syms_get(resolved, index - 1)) == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE,
                 _ -> false
             }
         }

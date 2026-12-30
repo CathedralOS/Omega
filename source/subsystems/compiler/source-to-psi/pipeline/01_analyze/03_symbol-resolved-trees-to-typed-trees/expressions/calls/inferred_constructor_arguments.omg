@@ -118,26 +118,25 @@ public machine selected_set(
     value: u32
 ) -> bool8 {
     let outcome: bool8 = match arguments.use_overflow {
-        true -> {
-            let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable arguments.overflow_selected);
-            match offset < slice.length {
-                true -> {
-                    slice[offset] = value;
-                    true
-                },
-                false -> false
-            }
-        },
-        false ->
-            match offset < arguments.inline_selected.length {
-                true -> {
-                    arguments.inline_selected[offset] = value;
-                    true
-                },
-                false -> false
-            }
+        true -> set_selected(|dynamic_buffer|::as_mut_slice::<u32>(@mutable arguments.overflow_selected), offset, value),
+        false -> set_selected(@mutable arguments.inline_selected[..], offset, value)
     };
     outcome
+
+    machine set_selected(
+        selected: @mutable [u32],
+        offset: u64,
+        value: u32
+    ) -> bool8 {
+        let stored: bool8 = match offset < selected.length {
+            true -> {
+                selected[offset] = value;
+                true
+            },
+            false -> false
+        };
+        stored
+    }
 }
 
 public machine fill_selected(
