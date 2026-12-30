@@ -7479,12 +7479,16 @@ fn verify_refutation(
 mod model_checker_tests {
     use super::has_concrete_scalar_model;
     use semantic_vocabulary::{
-        IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType, ValueId,
+        BooleanWidth, IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType,
+        ValueId,
     };
     use terminal_check_tables::MachineTables;
 
     fn flag(raw: u64) -> ScalarTerm {
-        ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean)
+        ScalarTerm::value(
+            ValueId::new(raw).unwrap(),
+            ScalarType::BooleanBits(BooleanWidth::BYTE),
+        )
     }
 
     #[test]
@@ -7497,7 +7501,7 @@ mod model_checker_tests {
             scalar_type: if raw == 3 {
                 ScalarType::Integer(integer)
             } else {
-                ScalarType::Boolean
+                ScalarType::BooleanBits(BooleanWidth::BYTE)
             },
             assigned: None,
             min_signed: 0,
