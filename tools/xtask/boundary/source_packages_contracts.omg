@@ -303,6 +303,20 @@ machine permits_facade_contracts(
                     reads_one(has_imported, imported, "structural_type_wire.omg"),
                 _ -> false
             },
+        |byte_buffer|::bytes_equal(consumer, "facade/alpha") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/lowered-program") ->
+                    reads_one(has_imported, imported, "lowered_program_ir.omg"),
+                |byte_buffer|::bytes_equal(input, "foundation") -> reads_one(has_imported, imported, "optimization-selections/selections.omg"),
+                |byte_buffer|::bytes_equal(input, "facade/lowered_to_admitted_input") -> reads_one(has_imported, imported, "lowered_to_admitted_input.omg"),
+                |byte_buffer|::bytes_equal(input, "facade/standalone_request") -> reads_one(has_imported, imported, "standalone_request.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/abstract-operations") ->
+                    reads_one(has_imported, imported, "abstract_operation_program.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/representations/machine-forms") -> reads_one(has_imported, imported, "entry.omg"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline") ->
+                    reads_one(has_imported, imported, "external_imports.omg"),
+                _ -> false
+            },
         |byte_buffer|::bytes_equal(consumer, "facade/lowered_to_admitted_input") ->
             match {
                 |byte_buffer|::bytes_equal(input, "source-to-psi/representations/lowered-program") ->

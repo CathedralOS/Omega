@@ -1,12 +1,57 @@
-use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
-use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
+// In-memory Lean Pass-1 compiler facade wiring ground manifest evaluation,
+// wire-free Stages 00-05 lowering (`multi_file_lower`), direct wave-streaming
+// `LoweredProgram -> AdmittedNativeInputProgram` bridging, and both wire-free
+// backends (`alpha_admitted_pipeline` for Alpha tapes and `lean_native_pipeline`
+// for the six hosted ELF/PE/Mach-O targets).
+//
+// Carries zero `PSIART` codecs, zero Stage 06/07 dependencies, zero
+// `omega_interpreter`, zero native PCC/Wasm, and zero `{hardware}` imports.
+
+use manifest_eval.omg;
+use {admit_native_pipeline}/external_imports.omg;
+use {alpha_native_pipeline}/alpha_admitted_pipeline.omg as alpha_admitted;
+use {compiler_foundation}/optimization-selections/selections.omg as opt_selections;
+use {compiler_source_to_psi}/driver/source_batch/multi_file_lower.omg as multi_lower;
+use {compiler_source_to_psi}/driver/source_batch/wave_limits.omg;
+use {facade_lowered_to_admitted_input}/lowered_to_admitted_input.omg as bridge;
+use {lean_native_pipeline}/lean_native_pipeline.omg as lean_native;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/entry.omg as publication;
+use {standalone_request}/standalone_request.omg as request;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-public data SourceFile = |multi_file|::MultiFileEntry;
-public data ProductEdge = |multi_file|::MultiFileProductEdge;
-public const ALPHA_TAPE_CODE_REGION_BYTES: u64 = |native_driver|::ALPHA_TAPE_CODE_REGION_BYTES;
-public const ARTIFACT_CAPACITY: u64 = |native_driver|::ALPHA_ARTIFACT_ENVELOPE_BYTES;
+public data SourceFile = |multi_lower|::MultiLowerEntry;
+public data ProductEdge = |multi_lower|::MultiLowerProductEdge;
+public data ManifestOwner = |manifest_eval|::ManifestOwner;
+public const ALPHA_TAPE_CODE_REGION_BYTES: u64 = |alpha_admitted|::ALPHA_TAPE_CODE_REGION_BYTES;
+
+public const PROFILE_NONE: u8 = |manifest_eval|::PROFILE_NONE;
+public const PROFILE_LINUX_ARM64: u8 = |manifest_eval|::PROFILE_LINUX_ARM64;
+public const PROFILE_LINUX_X64: u8 = |manifest_eval|::PROFILE_LINUX_X64;
+public const PROFILE_MACOS_ARM64: u8 = |manifest_eval|::PROFILE_MACOS_ARM64;
+public const PROFILE_WINDOWS_X64: u8 = |manifest_eval|::PROFILE_WINDOWS_X64;
+public const PROFILE_ALPHA_BOOTSTRAP: u8 = |manifest_eval|::PROFILE_ALPHA_BOOTSTRAP;
+public const PROFILE_MACOS_X64: u8 = |manifest_eval|::PROFILE_MACOS_X64;
+public const PROFILE_WINDOWS_ARM64: u8 = |manifest_eval|::PROFILE_WINDOWS_ARM64;
+
+public machine profile_from_target_name(
+    target_name: @[u8]
+) -> u8
+    reaches none
+{
+    |manifest_eval|::profile_from_target_name(target_name)
+}
+
+public machine is_hosted_profile(
+    target_profile: u8
+) -> bool8
+    reaches none
+{
+    target_profile == PROFILE_LINUX_ARM64 || target_profile == PROFILE_LINUX_X64 || target_profile == PROFILE_MACOS_ARM64 || target_profile == PROFILE_WINDOWS_X64
+        || target_profile == PROFILE_MACOS_X64 || target_profile == PROFILE_WINDOWS_ARM64
+}
 
 public data ByteBuffer [linear] {
     bytes: |dynamic_buffer|::DynamicBuffer<u8>;
@@ -54,9 +99,153 @@ public machine release_byte_buffer(
     |dynamic_buffer|::release::<u8>(move bytes);
 }
 
+data ManifestScratch [linear] {
+    providers: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestProviderSelection>;
+    type_args: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestTypeArg>;
+    natives: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestNativeBinding>;
+    files: |dynamic_buffer|::DynamicBuffer<|manifest_eval|::ManifestFile>;
+    product_edges: |dynamic_buffer|::DynamicBuffer<|manifest_eval|::ManifestEdge>;
+    build_edges: |dynamic_buffer|::DynamicBuffer<|manifest_eval|::ManifestEdge>;
+}
+
+data ManifestScratchOutcome {
+    case Ok(scratch: ManifestScratch);
+    case Failed;
+}
+
+machine allocate_manifest_scratch(
+) -> ManifestScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ManifestScratchOutcome = match |dynamic_buffer|::allocate::<|multi_lower|::ManifestProviderSelection>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ManifestScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as providers } -> alloc_type_args(move providers)
+    };
+    outcome
+
+    machine alloc_type_args(
+        providers: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestProviderSelection>
+    ) -> ManifestScratchOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ManifestScratchOutcome = match |dynamic_buffer|::allocate::<|multi_lower|::ManifestTypeArg>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|multi_lower|::ManifestProviderSelection>(move providers);
+                ManifestScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as type_args } -> alloc_natives(move providers, move type_args)
+        };
+        outcome
+    }
+
+    machine alloc_natives(
+        providers: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestProviderSelection>,
+        type_args: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestTypeArg>
+    ) -> ManifestScratchOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ManifestScratchOutcome = match |dynamic_buffer|::allocate::<|multi_lower|::ManifestNativeBinding>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|multi_lower|::ManifestTypeArg>(move type_args);
+                |dynamic_buffer|::release::<|multi_lower|::ManifestProviderSelection>(move providers);
+                ManifestScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as natives } -> alloc_files(move providers, move type_args, move natives)
+        };
+        outcome
+    }
+
+    machine alloc_files(
+        providers: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestProviderSelection>,
+        type_args: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestTypeArg>,
+        natives: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestNativeBinding>
+    ) -> ManifestScratchOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ManifestScratchOutcome = match |dynamic_buffer|::allocate::<|manifest_eval|::ManifestFile>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|multi_lower|::ManifestNativeBinding>(move natives);
+                |dynamic_buffer|::release::<|multi_lower|::ManifestTypeArg>(move type_args);
+                |dynamic_buffer|::release::<|multi_lower|::ManifestProviderSelection>(move providers);
+                ManifestScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as files } -> alloc_edges(move providers, move type_args, move natives, move files)
+        };
+        outcome
+    }
+
+    machine alloc_edges(
+        providers: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestProviderSelection>,
+        type_args: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestTypeArg>,
+        natives: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestNativeBinding>,
+        files: |dynamic_buffer|::DynamicBuffer<|manifest_eval|::ManifestFile>
+    ) -> ManifestScratchOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: ManifestScratchOutcome = match |dynamic_buffer|::allocate::<|manifest_eval|::ManifestEdge>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|manifest_eval|::ManifestFile>(move files);
+                |dynamic_buffer|::release::<|multi_lower|::ManifestNativeBinding>(move natives);
+                |dynamic_buffer|::release::<|multi_lower|::ManifestTypeArg>(move type_args);
+                |dynamic_buffer|::release::<|multi_lower|::ManifestProviderSelection>(move providers);
+                ManifestScratchOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as product_edges } ->
+                match |dynamic_buffer|::allocate::<|manifest_eval|::ManifestEdge>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|manifest_eval|::ManifestEdge>(move product_edges);
+                        |dynamic_buffer|::release::<|manifest_eval|::ManifestFile>(move files);
+                        |dynamic_buffer|::release::<|multi_lower|::ManifestNativeBinding>(move natives);
+                        |dynamic_buffer|::release::<|multi_lower|::ManifestTypeArg>(move type_args);
+                        |dynamic_buffer|::release::<|multi_lower|::ManifestProviderSelection>(move providers);
+                        ManifestScratchOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as build_edges } ->
+                        ManifestScratchOutcome::Ok {
+                            scratch: ManifestScratch {
+                                providers: move providers,
+                                type_args: move type_args,
+                                natives: move natives,
+                                files: move files,
+                                product_edges: move product_edges,
+                                build_edges: move build_edges
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+machine release_manifest_scratch(
+    scratch: ManifestScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        providers,
+        type_args,
+        natives,
+        files,
+        product_edges,
+        build_edges
+    } = move scratch;
+    |dynamic_buffer|::release::<|manifest_eval|::ManifestEdge>(move build_edges);
+    |dynamic_buffer|::release::<|manifest_eval|::ManifestEdge>(move product_edges);
+    |dynamic_buffer|::release::<|manifest_eval|::ManifestFile>(move files);
+    |dynamic_buffer|::release::<|multi_lower|::ManifestNativeBinding>(move natives);
+    |dynamic_buffer|::release::<|multi_lower|::ManifestTypeArg>(move type_args);
+    |dynamic_buffer|::release::<|multi_lower|::ManifestProviderSelection>(move providers);
+}
+
 public data Workspace [linear] {
-    frontend: |multi_file|::MultiFileCompileWorkspace;
-    backend: |native_driver|::AlphaNativeWorkspace;
+    frontend: |multi_lower|::MultiFileLowerWorkspace;
+    lowered: |lowered_ir|::LoweredProgram;
+    bridge: |bridge|::AdmittedInputTables;
+    alpha_backend: |alpha_admitted|::AlphaAdmittedWorkspace;
+    hosted_backend: |lean_native|::LeanNativeWorkspace;
+    manifest_plan: |manifest_eval|::LeanManifestPlan;
+    scratch: ManifestScratch;
 }
 
 public data WorkspaceOutcome {
@@ -68,17 +257,131 @@ public machine allocate_workspace(
 ) -> WorkspaceOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WorkspaceOutcome = match |multi_file|::multi_file_compile_workspace_create() {
-        |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Failed -> WorkspaceOutcome::Failed,
-        |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Ok { workspace as frontend } ->
-            WorkspaceOutcome::Ok {
-                workspace: Workspace {
-                    frontend: move frontend,
-                    backend: |native_driver|::AlphaNativeWorkspace { .. }
-                }
-            }
+    let outcome: WorkspaceOutcome = match |multi_lower|::multi_file_lower_workspace_create() {
+        |multi_lower|::MultiFileLowerWorkspaceCreateOutcome::Failed -> WorkspaceOutcome::Failed,
+        |multi_lower|::MultiFileLowerWorkspaceCreateOutcome::Ok { workspace as frontend } -> alloc_lowered(move frontend)
     };
     outcome
+
+    machine alloc_lowered(
+        frontend: |multi_lower|::MultiFileLowerWorkspace
+    ) -> WorkspaceOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: WorkspaceOutcome = match |lowered_ir|::lowered_program_create() {
+            |lowered_ir|::LoweredProgramCreateOutcome::Failed -> {
+                |multi_lower|::multi_file_lower_workspace_release(move frontend);
+                WorkspaceOutcome::Failed
+            },
+            |lowered_ir|::LoweredProgramCreateOutcome::Ok { program as lowered } -> alloc_bridge(move frontend, move lowered)
+        };
+        outcome
+    }
+
+    machine alloc_bridge(
+        frontend: |multi_lower|::MultiFileLowerWorkspace,
+        lowered: |lowered_ir|::LoweredProgram
+    ) -> WorkspaceOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: WorkspaceOutcome = match |bridge|::admitted_input_tables_create() {
+            |bridge|::AdmittedInputTablesCreateOutcome::Failed -> {
+                |lowered_ir|::lowered_program_release(move lowered);
+                |multi_lower|::multi_file_lower_workspace_release(move frontend);
+                WorkspaceOutcome::Failed
+            },
+            |bridge|::AdmittedInputTablesCreateOutcome::Ok { tables as bridge_tables } -> alloc_alpha_backend(move frontend, move lowered, move bridge_tables)
+        };
+        outcome
+    }
+
+    machine alloc_alpha_backend(
+        frontend: |multi_lower|::MultiFileLowerWorkspace,
+        lowered: |lowered_ir|::LoweredProgram,
+        bridge_tables: |bridge|::AdmittedInputTables
+    ) -> WorkspaceOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: WorkspaceOutcome = match |alpha_admitted|::alpha_admitted_workspace_create() {
+            |alpha_admitted|::AlphaAdmittedWorkspaceCreateOutcome::Failed -> {
+                |bridge|::admitted_input_tables_release(move bridge_tables);
+                |lowered_ir|::lowered_program_release(move lowered);
+                |multi_lower|::multi_file_lower_workspace_release(move frontend);
+                WorkspaceOutcome::Failed
+            },
+            |alpha_admitted|::AlphaAdmittedWorkspaceCreateOutcome::Ok { workspace as alpha_backend } ->
+                alloc_hosted_backend(move frontend, move lowered, move bridge_tables, move alpha_backend)
+        };
+        outcome
+    }
+
+    machine alloc_hosted_backend(
+        frontend: |multi_lower|::MultiFileLowerWorkspace,
+        lowered: |lowered_ir|::LoweredProgram,
+        bridge_tables: |bridge|::AdmittedInputTables,
+        alpha_backend: |alpha_admitted|::AlphaAdmittedWorkspace
+    ) -> WorkspaceOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: WorkspaceOutcome = match |lean_native|::lean_native_workspace_create() {
+            |lean_native|::LeanNativeWorkspaceOutcome::Failed -> {
+                |alpha_admitted|::alpha_admitted_workspace_release(move alpha_backend);
+                |bridge|::admitted_input_tables_release(move bridge_tables);
+                |lowered_ir|::lowered_program_release(move lowered);
+                |multi_lower|::multi_file_lower_workspace_release(move frontend);
+                WorkspaceOutcome::Failed
+            },
+            |lean_native|::LeanNativeWorkspaceOutcome::Ok { workspace as hosted_backend } ->
+                alloc_manifest_plan(move frontend, move lowered, move bridge_tables, move alpha_backend, move hosted_backend)
+        };
+        outcome
+    }
+
+    machine alloc_manifest_plan(
+        frontend: |multi_lower|::MultiFileLowerWorkspace,
+        lowered: |lowered_ir|::LoweredProgram,
+        bridge_tables: |bridge|::AdmittedInputTables,
+        alpha_backend: |alpha_admitted|::AlphaAdmittedWorkspace,
+        hosted_backend: |lean_native|::LeanNativeWorkspace
+    ) -> WorkspaceOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: WorkspaceOutcome = match |manifest_eval|::lean_manifest_plan_create() {
+            |manifest_eval|::LeanManifestPlanCreateOutcome::Failed -> {
+                |lean_native|::lean_native_workspace_release(move hosted_backend);
+                |alpha_admitted|::alpha_admitted_workspace_release(move alpha_backend);
+                |bridge|::admitted_input_tables_release(move bridge_tables);
+                |lowered_ir|::lowered_program_release(move lowered);
+                |multi_lower|::multi_file_lower_workspace_release(move frontend);
+                WorkspaceOutcome::Failed
+            },
+            |manifest_eval|::LeanManifestPlanCreateOutcome::Ok { plan as manifest_plan } ->
+                match allocate_manifest_scratch() {
+                    ManifestScratchOutcome::Failed -> {
+                        |manifest_eval|::lean_manifest_plan_release(move manifest_plan);
+                        |lean_native|::lean_native_workspace_release(move hosted_backend);
+                        |alpha_admitted|::alpha_admitted_workspace_release(move alpha_backend);
+                        |bridge|::admitted_input_tables_release(move bridge_tables);
+                        |lowered_ir|::lowered_program_release(move lowered);
+                        |multi_lower|::multi_file_lower_workspace_release(move frontend);
+                        WorkspaceOutcome::Failed
+                    },
+                    ManifestScratchOutcome::Ok { scratch } ->
+                        WorkspaceOutcome::Ok {
+                            workspace: Workspace {
+                                frontend: move frontend,
+                                lowered: move lowered,
+                                bridge: move bridge_tables,
+                                alpha_backend: move alpha_backend,
+                                hosted_backend: move hosted_backend,
+                                manifest_plan: move manifest_plan,
+                                scratch: move scratch
+                            }
+                        }
+                }
+        };
+        outcome
+    }
 }
 
 public machine release_workspace(
@@ -86,97 +389,556 @@ public machine release_workspace(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { frontend, backend as _ } = move workspace;
-    |multi_file|::multi_file_compile_workspace_release(move frontend);
+    let {
+        frontend,
+        lowered,
+        bridge as bridge_tables,
+        alpha_backend,
+        hosted_backend,
+        manifest_plan,
+        scratch
+    } = move workspace;
+    release_manifest_scratch(move scratch);
+    |manifest_eval|::lean_manifest_plan_release(move manifest_plan);
+    |lean_native|::lean_native_workspace_release(move hosted_backend);
+    |alpha_admitted|::alpha_admitted_workspace_release(move alpha_backend);
+    |bridge|::admitted_input_tables_release(move bridge_tables);
+    |lowered_ir|::lowered_program_release(move lowered);
+    |multi_lower|::multi_file_lower_workspace_release(move frontend);
 }
 
 public data Outcome [copy] {
     case SyntaxRefused;
     case CheckRefused;
+    case MissingEntry;
     case InvalidPublication;
     case Incomplete;
     case TapeCapacity(site: u64, required: u64);
     case Complete(written: u64);
 }
 
-public machine compile(
+machine map_manifest_error(
+    status: u8
+) -> Outcome
+    reaches none
+{
+    transition {
+        status == |manifest_eval|::MANIFEST_ERR_PARSE -> Outcome::SyntaxRefused,
+        status == |manifest_eval|::MANIFEST_ERR_MISSING_ENTRY -> Outcome::MissingEntry,
+        status == |manifest_eval|::MANIFEST_ERR_IMPORT || status == |manifest_eval|::MANIFEST_ERR_CONFLICT -> Outcome::CheckRefused,
+        _ -> Outcome::Incomplete
+    }
+}
+
+machine map_frontend_error(
+    status: u8
+) -> Outcome
+    reaches none
+{
+    transition {
+        status == |multi_lower|::MULTI_LOWER_ERR_PARSE -> Outcome::SyntaxRefused,
+        status == |multi_lower|::MULTI_LOWER_ERR_IMPORT || status == |multi_lower|::MULTI_LOWER_ERR_RESOLVE || status == |multi_lower|::MULTI_LOWER_ERR_TYPE || status == |multi_lower|::MULTI_LOWER_ERR_PREPARE || status == |multi_lower|::MULTI_LOWER_ERR_LOWER || status == |multi_lower|::MULTI_LOWER_ERR_PROVIDER || status == |multi_lower|::MULTI_LOWER_ERR_NATIVE_BINDING || status == |multi_lower|::MULTI_LOWER_ERR_ENTRY ->
+            Outcome::CheckRefused,
+        _ -> Outcome::Incomplete
+    }
+}
+
+machine map_bridge_error(
+    status: u8
+) -> Outcome
+    reaches none
+{
+    transition {
+        status == |bridge|::BRIDGE_ERR_MISSING_ENTRY -> Outcome::CheckRefused,
+        _ -> Outcome::Incomplete
+    }
+}
+
+machine supports_target_product(
+    product_kind: u32,
+    target_profile: u8
+) -> bool8
+    reaches none
+{
+    (product_kind == |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && target_profile == PROFILE_ALPHA_BOOTSTRAP) || (product_kind == |request|::PRODUCT_NATIVE_ARTIFACT
+        && is_hosted_profile(target_profile))
+}
+
+machine stream_lowered_waves_to_bridge(
+    source: @[u8],
+    frontend: @mutable |multi_lower|::MultiFileLowerWorkspace,
+    lowered: @mutable |lowered_ir|::LoweredProgram,
+    bridge_tables: @mutable |bridge|::AdmittedInputTables,
+    first_machine: u32,
+    total_machines: u32
+) -> Outcome
+    requires first_machine <= total_machines
+    reaches |virtual_memory|::OsPageMemory
+    terminates by total_machines - first_machine
+{
+    let outcome: Outcome = match first_machine == total_machines {
+        true -> Outcome::Complete { written: 0u64 },
+        false -> {
+            let wave_end: u32 = |wave_limits|::next_limit(first_machine, total_machines);
+            match wave_end <= first_machine || wave_end > total_machines {
+                true -> Outcome::Incomplete,
+                false -> {
+                    let lower_status: u8 = |multi_lower|::lower_multi_file_wave(source, frontend, lowered, first_machine, total_machines);
+                    match lower_status != |multi_lower|::MULTI_LOWER_OK {
+                        true -> map_frontend_error(lower_status),
+                        false -> {
+                            let bridge_status: u8 = |bridge|::append_lowered_wave(@$lowered, first_machine, wave_end, bridge_tables);
+                            match bridge_status != |bridge|::BRIDGE_OK {
+                                true -> map_bridge_error(bridge_status),
+                                false -> stream_lowered_waves_to_bridge(source, frontend, lowered, bridge_tables, wave_end, total_machines)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_admitted_program(
+    bridge_tables: @|bridge|::AdmittedInputTables,
+    product_kind: u32,
+    target_profile: u8,
+    alpha_backend: @mutable |alpha_admitted|::AlphaAdmittedWorkspace,
+    hosted_backend: @mutable |lean_native|::LeanNativeWorkspace,
+    output: @mutable [u8]
+) -> Outcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let literal_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@bridge_tables.literal_bytes);
+    let import_entries: @[|publication|::ExternalImportEntry] = |external_imports|::storage_entries(@bridge_tables.imports);
+    let import_names: @[u8] = |external_imports|::storage_names(@bridge_tables.imports);
+    let import_params: @[u8] = |external_imports|::storage_params(@bridge_tables.imports);
+    let ad_types: @[u8] = |dynamic_buffer|::as_slice::<u8>(@bridge_tables.ad_types);
+    let ad_bindings: @[|abstract_ir|::ScalarBinding] = |dynamic_buffer|::as_slice::<|abstract_ir|::ScalarBinding>(@bridge_tables.ad_bindings);
+    let ad_args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bridge_tables.ad_args);
+    let ad_ev_idx: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bridge_tables.ad_ev_idx);
+    let ad_ev_rows: @[|abstract_ir|::IntegerEvidence] = |dynamic_buffer|::as_slice::<|abstract_ir|::IntegerEvidence>(@bridge_tables.ad_ev_rows);
+    let ad_fns: @[|abstract_ir|::AdmittedFunctionInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedFunctionInput>(@bridge_tables.ad_fns);
+    let ad_blks: @[|abstract_ir|::AdmittedBlockInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedBlockInput>(@bridge_tables.ad_blks);
+    let ad_ops: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@bridge_tables.ad_ops);
+    let outcome: Outcome = match {
+        product_kind == |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && target_profile == PROFILE_ALPHA_BOOTSTRAP -> {
+            let alpha_res: |alpha_admitted|::AlphaAdmittedResult = |alpha_admitted|::compile_admitted_to_alpha(
+                literal_bytes,
+                @bridge_tables.program,
+                import_entries,
+                import_names,
+                import_params,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                alpha_backend,
+                output
+            );
+            match alpha_res.ok && alpha_res.written > 0u64 && alpha_res.written <= output.length {
+                true -> Outcome::Complete { written: alpha_res.written },
+                false -> {
+                    let detail: |alpha_admitted|::AlphaStageOutcome = |alpha_admitted|::alpha_admitted_last_outcome(@$alpha_backend);
+                    match detail.failed_stage == |alpha_admitted|::STAGE_EMIT && detail.status_code == |alpha_admitted|::EMIT_REFUSAL_BUFFER_TOO_SMALL {
+                        true -> Outcome::TapeCapacity {
+                                site: detail.refusal_site,
+                                required: detail.required_tape_bytes
+                            },
+                        false -> Outcome::Incomplete
+                    }
+                }
+            }
+        },
+        product_kind == |request|::PRODUCT_NATIVE_ARTIFACT && is_hosted_profile(target_profile) -> {
+            let hosted_res: |lean_native|::LeanNativeResult = |lean_native|::compile_admitted_hosted(
+                literal_bytes,
+                @bridge_tables.program,
+                import_entries,
+                import_names,
+                import_params,
+                ad_types,
+                ad_bindings,
+                ad_args,
+                ad_ev_idx,
+                ad_ev_rows,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                target_profile,
+                |opt_selections|::opt_selections_default_enabled(),
+                hosted_backend,
+                output
+            );
+            match {
+                hosted_res.ok && hosted_res.written > 0u64 && hosted_res.written <= output.length -> Outcome::Complete { written: hosted_res.written },
+                hosted_res.refusal_code == |lean_native|::LEAN_NATIVE_REFUSAL_BUFFER_TOO_SMALL ->
+                    Outcome::TapeCapacity { site: 0u64, required: output.length +| 1u64 },
+                _ -> Outcome::Incomplete
+            }
+        },
+        _ -> Outcome::Incomplete
+    };
+    outcome
+}
+
+machine lower_and_emit_plan(
     source: @[u8],
     files: @[SourceFile],
     keys: @[[u8; 32]],
-    edges: @[ProductEdge],
-    entry: u64,
+    product_edges: @[ProductEdge],
+    entry_file_index: u64,
+    entry_machine_name: @[u8],
+    providers: @[|multi_lower|::ManifestProviderSelection],
+    type_args: @[|multi_lower|::ManifestTypeArg],
+    natives: @[|multi_lower|::ManifestNativeBinding],
+    manifest_text_pool: @[u8],
+    product_kind: u32,
+    target_profile: u8,
+    frontend: @mutable |multi_lower|::MultiFileLowerWorkspace,
+    lowered: @mutable |lowered_ir|::LoweredProgram,
+    bridge_tables: @mutable |bridge|::AdmittedInputTables,
+    alpha_backend: @mutable |alpha_admitted|::AlphaAdmittedWorkspace,
+    hosted_backend: @mutable |lean_native|::LeanNativeWorkspace,
+    output: @mutable [u8]
+) -> Outcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: Outcome = match !supports_target_product(product_kind, target_profile) {
+        true -> Outcome::Incomplete,
+        false -> {
+            let summary: |multi_lower|::MultiFileLowerSummary = |multi_lower|::prepare_multi_file_lowered(
+                source,
+                files,
+                keys,
+                product_edges,
+                entry_file_index,
+                entry_machine_name,
+                providers,
+                type_args,
+                natives,
+                manifest_text_pool,
+                frontend,
+                lowered
+            );
+            match summary.status != |multi_lower|::MULTI_LOWER_OK {
+                true -> map_frontend_error(summary.status),
+                false -> {
+                    let begin_status: u8 = |bridge|::begin_admitted_lowering(@$lowered, summary.entry_machine_id, target_profile, bridge_tables);
+                    match begin_status != |bridge|::BRIDGE_OK {
+                        true -> map_bridge_error(begin_status),
+                        false -> {
+                            let wave_outcome: Outcome = stream_lowered_waves_to_bridge(source, frontend, lowered, bridge_tables, 0u32, summary.total_machines);
+                            match wave_outcome {
+                                Outcome::Complete { .. } -> {
+                                    let finish_status: u8 = |bridge|::finish_admitted_lowering(bridge_tables);
+                                    match finish_status != |bridge|::BRIDGE_OK {
+                                        true -> map_bridge_error(finish_status),
+                                        false -> emit_admitted_program(@$bridge_tables, product_kind, target_profile, alpha_backend, hosted_backend, output)
+                                    }
+                                },
+                                _ -> wave_outcome
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine compile_default_target(
+    source: @[u8],
+    files: @[SourceFile],
+    keys: @[[u8; 32]],
+    product_edges: @[ProductEdge],
+    entry_file_index: u64,
+    product_kind: u32,
+    target_profile: u8,
     workspace: @mutable Workspace,
     output: @mutable [u8]
 ) -> Outcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    // Only the published prefix crosses into the backend. Back the envelope with
-    // demand-zeroed OS pages so ARTIFACT_CAPACITY (~138 MiB) never sits on stack.
-    let selected_outcome: Outcome = match |dynamic_buffer|::allocate_zeroed::<u8>(ARTIFACT_CAPACITY) {
-        |dynamic_buffer|::CreateOutcome::Failed -> Outcome::Incomplete,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_artifact } -> {
-            mutable artifact_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move raw_artifact;
-            let artifact_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable artifact_buffer);
-            let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file(
-                source,
-                files,
-                keys,
-                edges,
-                entry,
-                @mutable workspace.frontend,
-                artifact_slice
-            );
-            let outcome: Outcome = match publication.status {
-                |multi_file|::MULTI_FILE_ERR_PARSE -> Outcome::SyntaxRefused,
-                |multi_file|::MULTI_FILE_ERR_IMPORT -> Outcome::CheckRefused,
-                |multi_file|::MULTI_FILE_ERR_CHECK -> Outcome::CheckRefused,
-                |multi_file|::MULTI_FILE_OK -> emit_from_artifact(@artifact_slice[..], publication.written, @mutable workspace.backend, output),
-                _ -> Outcome::Incomplete
+    let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
+    let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
+    let empty_natives: [|multi_lower|::ManifestNativeBinding; 0] = [];
+    let empty_text: [u8; 0] = [];
+    lower_and_emit_plan(
+        source,
+        files,
+        keys,
+        product_edges,
+        entry_file_index,
+        "main",
+        @empty_providers[..],
+        @empty_type_args[..],
+        @empty_natives[..],
+        @empty_text[..],
+        product_kind,
+        target_profile,
+        @mutable workspace.frontend,
+        @mutable workspace.lowered,
+        @mutable workspace.bridge,
+        @mutable workspace.alpha_backend,
+        @mutable workspace.hosted_backend,
+        output
+    )
+}
+
+machine copy_manifest_files(
+    files: @[SourceFile],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<|manifest_eval|::ManifestFile>,
+    file_index: u64
+) -> bool8
+    requires file_index <= files.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by files.length - file_index
+{
+    let outcome: bool8 = match file_index == files.length {
+        true -> true,
+        false -> {
+            let row: SourceFile = files[file_index];
+            let entry: |manifest_eval|::ManifestFile = |manifest_eval|::ManifestFile {
+                package_index: row.package_index,
+                path_start: row.path_start,
+                path_len: row.path_len,
+                source_start: row.source_start,
+                source_len: row.source_len
             };
-            |dynamic_buffer|::release::<u8>(move artifact_buffer);
-            outcome
+            match |dynamic_buffer|::push_in_place::<|manifest_eval|::ManifestFile>(destination, entry) {
+                false -> false,
+                true -> copy_manifest_files(files, destination, file_index + 1u64)
+            }
         }
     };
-    selected_outcome
+    outcome
 }
 
-public machine emit_from_artifact(
-    artifact: @[u8],
-    written: u64,
-    backend: @mutable Backend,
+machine copy_manifest_edges(
+    edges: @[ProductEdge],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<|manifest_eval|::ManifestEdge>,
+    edge_index: u64
+) -> bool8
+    requires edge_index <= edges.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by edges.length - edge_index
+{
+    let outcome: bool8 = match edge_index == edges.length {
+        true -> true,
+        false -> {
+            let row: ProductEdge = edges[edge_index];
+            let entry: |manifest_eval|::ManifestEdge = |manifest_eval|::ManifestEdge {
+                requester_package: row.requester_package,
+                alias_start: row.alias_start,
+                alias_len: row.alias_len,
+                target_package: row.target_package
+            };
+            match |dynamic_buffer|::push_in_place::<|manifest_eval|::ManifestEdge>(destination, entry) {
+                false -> false,
+                true -> copy_manifest_edges(edges, destination, edge_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_plan_providers(
+    source_providers: @[|manifest_eval|::ManifestProviderSelection],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestProviderSelection>,
+    provider_index: u64
+) -> bool8
+    requires provider_index <= source_providers.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by source_providers.length - provider_index
+{
+    let outcome: bool8 = match provider_index == source_providers.length {
+        true -> true,
+        false -> {
+            let row: |manifest_eval|::ManifestProviderSelection = source_providers[provider_index];
+            let mapped: |multi_lower|::ManifestProviderSelection = |multi_lower|::ManifestProviderSelection {
+                owner_package: row.owner_package,
+                subject_file_index: row.subject_file_index,
+                subject_trait_name: |multi_lower|::ManifestTextSpan {
+                    start: row.subject_trait_name.start,
+                    len: row.subject_trait_name.len
+                },
+                subject_arg_start: row.subject_arg_start,
+                subject_arg_count: row.subject_arg_count,
+                provider_file_index: row.provider_file_index,
+                provider_name: |multi_lower|::ManifestTextSpan { start: row.provider_name.start, len: row.provider_name.len }
+            };
+            match |dynamic_buffer|::push_in_place::<|multi_lower|::ManifestProviderSelection>(destination, mapped) {
+                false -> false,
+                true -> copy_plan_providers(source_providers, destination, provider_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_plan_type_args(
+    source_args: @[|manifest_eval|::ManifestTypeArg],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestTypeArg>,
+    arg_index: u64
+) -> bool8
+    requires arg_index <= source_args.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by source_args.length - arg_index
+{
+    let outcome: bool8 = match arg_index == source_args.length {
+        true -> true,
+        false -> {
+            let row: |manifest_eval|::ManifestTypeArg = source_args[arg_index];
+            let mapped: |multi_lower|::ManifestTypeArg = |multi_lower|::ManifestTypeArg {
+                is_primitive: row.is_primitive,
+                file_index: row.file_index,
+                type_name: |multi_lower|::ManifestTextSpan { start: row.type_name.start, len: row.type_name.len }
+            };
+            match |dynamic_buffer|::push_in_place::<|multi_lower|::ManifestTypeArg>(destination, mapped) {
+                false -> false,
+                true -> copy_plan_type_args(source_args, destination, arg_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_plan_natives(
+    source_natives: @[|manifest_eval|::ManifestNativeBinding],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestNativeBinding>,
+    native_index: u64
+) -> bool8
+    requires native_index <= source_natives.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by source_natives.length - native_index
+{
+    let outcome: bool8 = match native_index == source_natives.length {
+        true -> true,
+        false -> {
+            let row: |manifest_eval|::ManifestNativeBinding = source_natives[native_index];
+            let mapped: |multi_lower|::ManifestNativeBinding = |multi_lower|::ManifestNativeBinding {
+                owner_package: row.owner_package,
+                file_index: row.file_index,
+                trait_name: |multi_lower|::ManifestTextSpan { start: row.trait_name.start, len: row.trait_name.len },
+                member_name: |multi_lower|::ManifestTextSpan { start: row.member_name.start, len: row.member_name.len },
+                target_profile: row.target_profile,
+                binding_kind: row.binding_kind,
+                import_kind: row.import_kind,
+                ordinal: row.ordinal,
+                syscall_number: row.syscall_number,
+                object_name: |multi_lower|::ManifestTextSpan { start: row.object_name.start, len: row.object_name.len },
+                symbol_name: |multi_lower|::ManifestTextSpan { start: row.symbol_name.start, len: row.symbol_name.len },
+                version_name: |multi_lower|::ManifestTextSpan { start: row.version_name.start, len: row.version_name.len }
+            };
+            match |dynamic_buffer|::push_in_place::<|multi_lower|::ManifestNativeBinding>(destination, mapped) {
+                false -> false,
+                true -> copy_plan_natives(source_natives, destination, native_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine compile_authored_target(
+    source: @[u8],
+    files: @[SourceFile],
+    keys: @[[u8; 32]],
+    product_edges: @[ProductEdge],
+    build_edges: @[ProductEdge],
+    owners: @[ManifestOwner],
+    activation_order: @[u32],
+    root_package: u32,
+    product_kind: u32,
+    target_profile: u8,
+    workspace: @mutable Workspace,
     output: @mutable [u8]
 ) -> Outcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    transition written == 0u64 || written > ARTIFACT_CAPACITY || written > artifact.length {
-        true -> Outcome::InvalidPublication,
-        false -> emit(@artifact[..written], backend, output)
-    }
-}
-
-public data Backend = |native_driver|::AlphaNativeWorkspace;
-
-public machine emit(
-    artifact: @[u8],
-    backend: @mutable Backend,
-    output: @mutable [u8]
-) -> Outcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    let native: |native_driver|::AlphaNativeResult = |native_driver|::compile_psiart_v4_to_alpha(artifact, backend, output);
-    transition {
-        native.admitted && native.failed_stage == |native_driver|::STAGE_NONE && native.image_byte_length > 0u64 && native.image_byte_length <= output.length ->
-            Outcome::Complete { written: native.image_byte_length },
-        native.failed_stage == |native_driver|::STAGE_EMIT && native.status_code == |native_driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL ->
-            Outcome::TapeCapacity {
-                site: native.refusal_site,
-                required: native.required_tape_bytes
-            },
-        _ -> Outcome::Incomplete
-    }
+    let outcome: Outcome = match !supports_target_product(product_kind, target_profile) {
+        true -> Outcome::Incomplete,
+        false -> {
+            |dynamic_buffer|::clear::<|manifest_eval|::ManifestFile>(@mutable workspace.scratch.files);
+            |dynamic_buffer|::clear::<|manifest_eval|::ManifestEdge>(@mutable workspace.scratch.product_edges);
+            |dynamic_buffer|::clear::<|manifest_eval|::ManifestEdge>(@mutable workspace.scratch.build_edges);
+            |dynamic_buffer|::clear::<|multi_lower|::ManifestProviderSelection>(@mutable workspace.scratch.providers);
+            |dynamic_buffer|::clear::<|multi_lower|::ManifestTypeArg>(@mutable workspace.scratch.type_args);
+            |dynamic_buffer|::clear::<|multi_lower|::ManifestNativeBinding>(@mutable workspace.scratch.natives);
+            let inputs_copied: bool8 = copy_manifest_files(files, @mutable workspace.scratch.files, 0u64) && copy_manifest_edges(
+                product_edges,
+                @mutable workspace.scratch.product_edges,
+                0u64
+            ) && copy_manifest_edges(build_edges, @mutable workspace.scratch.build_edges, 0u64);
+            match !inputs_copied {
+                true -> Outcome::Incomplete,
+                false -> {
+                    let eval_status: u8 = |manifest_eval|::evaluate_manifests(
+                        source,
+                        |dynamic_buffer|::as_slice::<|manifest_eval|::ManifestFile>(@workspace.scratch.files),
+                        |dynamic_buffer|::as_slice::<|manifest_eval|::ManifestEdge>(@workspace.scratch.product_edges),
+                        |dynamic_buffer|::as_slice::<|manifest_eval|::ManifestEdge>(@workspace.scratch.build_edges),
+                        owners,
+                        activation_order,
+                        root_package,
+                        product_kind,
+                        target_profile,
+                        @mutable workspace.manifest_plan
+                    );
+                    match {
+                        eval_status != |manifest_eval|::MANIFEST_OK -> map_manifest_error(eval_status),
+                        !workspace.manifest_plan.has_entry -> Outcome::MissingEntry,
+                        _ -> {
+                            let plan_copied: bool8 = copy_plan_providers(
+                                |manifest_eval|::plan_providers_slice(@workspace.manifest_plan),
+                                @mutable workspace.scratch.providers,
+                                0u64
+                            ) && copy_plan_type_args(
+                                |manifest_eval|::plan_type_args_slice(@workspace.manifest_plan),
+                                @mutable workspace.scratch.type_args,
+                                0u64
+                            ) && copy_plan_natives(|manifest_eval|::plan_natives_slice(@workspace.manifest_plan), @mutable workspace.scratch.natives, 0u64);
+                            match !plan_copied {
+                                true -> Outcome::Incomplete,
+                                false ->
+                                    lower_and_emit_plan(
+                                        source,
+                                        files,
+                                        keys,
+                                        product_edges,
+                                        workspace.manifest_plan.entry_file_index,
+                                        |manifest_eval|::plan_text_slice(@workspace.manifest_plan, workspace.manifest_plan.entry_machine_name),
+                                        |dynamic_buffer|::as_slice::<|multi_lower|::ManifestProviderSelection>(@workspace.scratch.providers),
+                                        |dynamic_buffer|::as_slice::<|multi_lower|::ManifestTypeArg>(@workspace.scratch.type_args),
+                                        |dynamic_buffer|::as_slice::<|multi_lower|::ManifestNativeBinding>(@workspace.scratch.natives),
+                                        |dynamic_buffer|::as_slice::<u8>(@workspace.manifest_plan.text_pool),
+                                        product_kind,
+                                        target_profile,
+                                        @mutable workspace.frontend,
+                                        @mutable workspace.lowered,
+                                        @mutable workspace.bridge,
+                                        @mutable workspace.alpha_backend,
+                                        @mutable workspace.hosted_backend,
+                                        output
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 // Catalog storage belongs to the source driver. Clients supply byte ranges
@@ -187,7 +949,9 @@ public machine source_file(
     path_len: u64,
     source_start: u64,
     source_len: u64
-) -> SourceFile {
+) -> SourceFile
+    reaches none
+{
     SourceFile {
         package_index: package_index,
         path_start: path_start,
@@ -201,8 +965,24 @@ public machine has_source_range(
     file: SourceFile,
     path_length: u64,
     source_start: u64
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     file.path_len == path_length && file.source_start == source_start
+}
+
+public machine manifest_owner(
+    package_index: u32,
+    has_build_file: bool8,
+    build_file_index: u64
+) -> ManifestOwner
+    reaches none
+{
+    ManifestOwner {
+        package_index: package_index,
+        has_build_file: has_build_file,
+        build_file_index: build_file_index
+    }
 }
 
 public data Supplier [copy] {
@@ -217,7 +997,9 @@ public machine product_edge(
     alias_start: u64,
     alias_len: u64,
     target: u32
-) -> ProductEdge {
+) -> ProductEdge
+    reaches none
+{
     ProductEdge {
         requester_package: requester,
         alias_start: alias_start,
@@ -228,7 +1010,9 @@ public machine product_edge(
 
 public machine supplier(
     edge: ProductEdge
-) -> Supplier {
+) -> Supplier
+    reaches none
+{
     Supplier {
         requester_package: edge.requester_package,
         alias_start: edge.alias_start,
@@ -240,6 +1024,8 @@ public machine supplier(
 public machine precedes(
     first: ProductEdge,
     second: ProductEdge
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     first.alias_start < second.alias_start
 }

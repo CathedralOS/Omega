@@ -838,8 +838,46 @@ machine is_hosted_only_import(
     is_system_hosted || is_omega_hosted || is_worker_hosted
 }
 
-// Reject hosted-only concurrency, thread, network, window, audio, and
-// subprocess imports in the freestanding `alpha_main.omg` closure.
+machine is_forbidden_lean_pass1_path(
+    path_text: @[u8]
+) -> bool8
+    reaches none
+{
+    |byte_buffer|::bytes_equal(path_text, "multi_file_compile.omg") || |byte_buffer|::bytes_ends_with(path_text, "/multi_file_compile.omg") || |byte_buffer|::bytes_equal(
+        path_text,
+        "alpha_native_pipeline.omg"
+    ) || |byte_buffer|::bytes_ends_with(path_text, "/alpha_native_pipeline.omg") || |byte_buffer|::bytes_equal(path_text, "source_to_psi_envelope.omg")
+        || |byte_buffer|::bytes_ends_with(path_text, "/source_to_psi_envelope.omg")
+}
+
+machine is_forbidden_lean_pass1_import(
+    alias_name: @[u8],
+    path_text: @[u8]
+) -> bool8
+    reaches none
+{
+    let is_hardware: bool8 = |byte_buffer|::bytes_equal(alias_name, "hardware");
+    let is_psiart_or_stage07: bool8 = |byte_buffer|::bytes_equal(alias_name, "psi_artifact_wire") || |byte_buffer|::bytes_equal(
+        alias_name,
+        "psi_artifact_codec"
+    ) || |byte_buffer|::bytes_equal(alias_name, "checked_program_to_psi") || |byte_buffer|::bytes_equal(alias_name, "psiart_to_admitted_input")
+        || |byte_buffer|::bytes_equal(alias_name, "psi_declaration_encoding") || |byte_buffer|::bytes_starts_with(alias_name, "stage07_");
+    let is_stage06: bool8 = |byte_buffer|::bytes_equal(alias_name, "lowered_program_to_checked_program") || |byte_buffer|::bytes_equal(
+        alias_name,
+        "checked_program"
+    ) || |byte_buffer|::bytes_starts_with(alias_name, "stage06_");
+    let is_interpreter: bool8 = |byte_buffer|::bytes_starts_with(alias_name, "omega_interpreter") || |byte_buffer|::bytes_starts_with(
+        alias_name,
+        "interpreter_"
+    );
+    let is_pcc_or_wasm: bool8 = |byte_buffer|::bytes_equal(alias_name, "native_pcc_verifier") || |byte_buffer|::bytes_equal(alias_name, "native_pcc_witness")
+        || |byte_buffer|::bytes_equal(alias_name, "backend_wasm") || |byte_buffer|::bytes_starts_with(alias_name, "backend_wasm_");
+    is_hardware || is_psiart_or_stage07 || is_stage06 || is_interpreter || is_pcc_or_wasm || is_forbidden_lean_pass1_path(path_text)
+}
+
+// Reject hosted-only imports and Lean Pass-1 forbidden dependencies
+// (`{hardware}`, PSIART/Stage 07, Stage 06, `omega_interpreter`, PCC, Wasm,
+// and legacy PSIART entrypoints) in the freestanding `alpha_main.omg` closure.
 public machine check_alpha_hosted_imports(
     relative_path: @[u8],
     tokens: @|text_list|::TextList,
@@ -896,35 +934,67 @@ public machine check_alpha_hosted_imports(
         let next_cursor: u64 = match cursor >= total {
             true -> total,
             false ->
-                match match_tok(list, cursor, "use") && match_tok(list, cursor +| 1u64, "{") && match_tok(list, cursor +| 3u64, "}") && match_tok(
-                        list,
-                        cursor +| 4u64,
-                        "/"
-                    ) {
+                match match_tok(list, cursor, "use") {
                     false -> cursor +| 1u64,
-                    true -> {
-                        let alias_name: @[u8] = |text_list|::text_list_at(list, cursor +| 2u64);
-                        mutable path_buf: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(64u64);
-                        append_import_path(list, cursor +| 5u64, @mutable path_buf);
-                        let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@path_buf);
-                        match is_hosted_only_import(alias_name, path_slice) {
+                    true ->
+                        match match_tok(list, cursor +| 1u64, "{") && match_tok(list, cursor +| 3u64, "}") && match_tok(list, cursor +| 4u64, "/") {
                             true -> {
-                                let detail: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("{", alias_name, "}/");
-                                emit_subset_violation(
-                                    out_violations,
-                                    rel_path,
-                                    1u64,
-                                    "hosted-only import `",
-                                    |byte_buffer|::buffer_as_bytes(@detail),
-                                    "` breaks freestanding alpha_main.omg closure"
-                                );
-                                |byte_buffer|::buffer_release(move detail);
+                                let alias_name: @[u8] = |text_list|::text_list_at(list, cursor +| 2u64);
+                                mutable path_buf: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(64u64);
+                                append_import_path(list, cursor +| 5u64, @mutable path_buf);
+                                let path_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@path_buf);
+                                match {
+                                    is_hosted_only_import(alias_name, path_slice) -> {
+                                        let detail: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("{", alias_name, "}/");
+                                        emit_subset_violation(
+                                            out_violations,
+                                            rel_path,
+                                            1u64,
+                                            "hosted-only import `",
+                                            |byte_buffer|::buffer_as_bytes(@detail),
+                                            "` breaks freestanding alpha_main.omg closure"
+                                        );
+                                        |byte_buffer|::buffer_release(move detail);
+                                    },
+                                    is_forbidden_lean_pass1_import(alias_name, path_slice) -> {
+                                        let prefix: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("{", alias_name, "}/");
+                                        let detail: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join2(|byte_buffer|::buffer_as_bytes(@prefix), path_slice);
+                                        emit_subset_violation(
+                                            out_violations,
+                                            rel_path,
+                                            1u64,
+                                            "Lean Pass-1 forbidden import `",
+                                            |byte_buffer|::buffer_as_bytes(@detail),
+                                            "` violates minimal alpha_main.omg closure"
+                                        );
+                                        |byte_buffer|::buffer_release(move detail);
+                                        |byte_buffer|::buffer_release(move prefix);
+                                    },
+                                    _ -> {}
+                                };
+                                |byte_buffer|::buffer_release(move path_buf);
+                                cursor +| 5u64
                             },
-                            false -> {}
-                        };
-                        |byte_buffer|::buffer_release(move path_buf);
-                        cursor +| 5u64
-                    }
+                            false -> {
+                                mutable rel_buf: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(64u64);
+                                append_import_path(list, cursor +| 1u64, @mutable rel_buf);
+                                let rel_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@rel_buf);
+                                match is_forbidden_lean_pass1_path(rel_slice) {
+                                    true ->
+                                        emit_subset_violation(
+                                            out_violations,
+                                            rel_path,
+                                            1u64,
+                                            "Lean Pass-1 forbidden import `",
+                                            rel_slice,
+                                            "` violates minimal alpha_main.omg closure"
+                                        ),
+                                    false -> {}
+                                };
+                                |byte_buffer|::buffer_release(move rel_buf);
+                                cursor +| 1u64
+                            }
+                        }
                 }
         };
         transition cursor >= total || next_cursor <= cursor {

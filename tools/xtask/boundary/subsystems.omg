@@ -334,11 +334,13 @@ public machine facade_driver(
             match {
                 |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/source-to-psi") && |byte_buffer|::bytes_equal(name, "compiler_source_to_psi") ->
                     !has_imported || |support|::pipe_contains(
-                        "|driver/source_batch/inspection.omg|driver/source_batch/complexity.omg|driver/source_batch/machine_selection.omg|driver/source_batch/parse_diagnostics.omg|driver/source_batch/source_declarations.omg|driver/source_batch/source_imports.omg|driver/source_batch/build_edit.omg|driver/source_batch/entry/installed_publication.omg|driver/source_batch/entry/build_publication.omg|driver/source_batch/entry/test_entry.omg|driver/source_batch/multi_file_compile.omg|",
+                        "|driver/source_batch/inspection.omg|driver/source_batch/complexity.omg|driver/source_batch/machine_selection.omg|driver/source_batch/parse_diagnostics.omg|driver/source_batch/source_declarations.omg|driver/source_batch/source_imports.omg|driver/source_batch/build_edit.omg|driver/source_batch/entry/installed_publication.omg|driver/source_batch/entry/build_publication.omg|driver/source_batch/entry/test_entry.omg|driver/source_batch/multi_file_compile.omg|driver/source_batch/multi_file_lower.omg|driver/source_batch/wave_limits.omg|",
                         imported
                     ),
                 |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline") && |byte_buffer|::bytes_equal(name, "alpha_native_pipeline") ->
-                    !has_imported || |byte_buffer|::bytes_equal(imported, "alpha_native_pipeline.omg"),
+                    !has_imported || |support|::pipe_contains("|alpha_native_pipeline.omg|alpha_admitted_pipeline.omg|", imported),
+                |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/psi-to-code/driver/lean_native_pipeline") && |byte_buffer|::bytes_equal(name, "lean_native_pipeline") ->
+                    !has_imported || |byte_buffer|::bytes_equal(imported, "lean_native_pipeline.omg"),
                 _ -> false
             }
     };
