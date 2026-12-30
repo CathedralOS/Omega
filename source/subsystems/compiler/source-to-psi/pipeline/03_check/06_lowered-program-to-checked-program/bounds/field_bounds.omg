@@ -63,6 +63,321 @@ machine ctor_field_origin(
     outcome
 }
 
+// Recover the sound interval hull of a struct field when the receiver is a
+// merge (`OP_BLOCK_PARAM`, possibly nested) whose every incoming normal-exit
+// arm is an `OP_STRUCT_INIT` with a known, compatible interval at `field_offset`.
+// Fails closed to an unknown interval on any non-constructor leaf, cycle,
+// unchecked predecessor, type mismatch, or worklist overflow.
+data PhiEdgeStep [copy] {
+    ok: bool8;
+    count: u64;
+    acc: |cverdict|::Interval;
+    leaves: u64;
+}
+
+machine phi_ctor_field_range(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    recv_val: u32,
+    field_offset: u32,
+    field_type: u32
+) -> |cverdict|::Interval {
+    let unknown: |cverdict|::Interval = |cverdict|::Interval { .. };
+    let root_id: u32 = constructor_source(program, block_idx, workspace, recv_val);
+    let owner_slot: u64 = (machine_idx as u64) -| 1u64;
+    let outcome: |cverdict|::Interval = match root_id == 0u32 || ((root_id - 1u32) as u64) >= program.insts.length || machine_idx == 0u32 || owner_slot >= program.machines.length
+            || |lowered_program|::insts_at(program, (root_id - 1u32) as u64).op != |lowered_program|::OP_BLOCK_PARAM {
+        true -> unknown,
+        false -> {
+            let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, owner_slot);
+            mutable work: [u32; 16];
+            work[0] = root_id;
+            drain_phi(program, facts, machine_idx, owner, workspace, verdict, field_offset, field_type, @mutable work, 1u64, unknown, 0u64, 32u64)
+        }
+    };
+    outcome
+
+    machine join_leaf_interval(
+        acc: |cverdict|::Interval,
+        leaves: u64,
+        leaf: |cverdict|::Interval
+    ) -> |cverdict|::Interval {
+        let joined: |cverdict|::Interval = match leaves == 0u64 {
+            true -> leaf,
+            false ->
+                |cverdict|::Interval {
+                    known: true,
+                    minimum: match leaf.minimum < acc.minimum {
+                        true -> leaf.minimum,
+                        false -> acc.minimum
+                    },
+                    maximum: match leaf.maximum > acc.maximum {
+                        true -> leaf.maximum,
+                        false -> acc.maximum
+                    }
+                }
+        };
+        joined
+    }
+
+    machine scan_pred_edges(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        owner: |lowered_program|::LoweredMachine,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        field_offset: u32,
+        field_type: u32,
+        bp_id: u64,
+        def_block: u64,
+        work: @mutable [u32; 16],
+        count: u64,
+        acc: |cverdict|::Interval,
+        leaves: u64,
+        edge: u64,
+        end: u64
+    ) -> PhiEdgeStep
+        requires edge <= end && end <= workspace.pred_sources.length && count <= 16u64
+        ensures result.count <= 16u64
+        terminates by end - edge
+    {
+        let failed: PhiEdgeStep = PhiEdgeStep {
+            ok: false,
+            count: 0u64,
+            acc: |cverdict|::Interval { .. },
+            leaves: 0u64
+        };
+        let outcome: PhiEdgeStep = match edge == end {
+            true -> PhiEdgeStep { ok: true, count: count, acc: acc, leaves: leaves },
+            false -> {
+                let source_local: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+                let abs_source: u64 = (owner.block_start as u64) +| source_local;
+                match source_local < (owner.block_count as u64) && source_local < 4294967294u64 && |check_workspace|::block_checked_at(workspace, source_local)
+                        && abs_source < program.blocks.length && abs_source < 4294967295u64 {
+                    false -> failed,
+                    true -> {
+                        let jump: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, abs_source);
+                        match {
+                            jump.terminator_kind != |lowered_program|::TERM_JUMP || (jump.term_target_true as u64) != (owner.block_start as u64) +| def_block ->
+                                failed,
+                            !|check_workspace|::normal_exit_at(workspace, source_local) ->
+                                scan_pred_edges(
+                                    program,
+                                    facts,
+                                    machine_idx,
+                                    owner,
+                                    workspace,
+                                    verdict,
+                                    field_offset,
+                                    field_type,
+                                    bp_id,
+                                    def_block,
+                                    work,
+                                    count,
+                                    acc,
+                                    leaves,
+                                    edge + 1u64,
+                                    end
+                                ),
+                            jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= bp_id -> failed,
+                            _ -> {
+                                let src_block_idx: u32 = (abs_source + 1u64) as u32;
+                                let arm_id: u32 = constructor_source(program, src_block_idx, workspace, jump.term_val_a);
+                                match arm_id == 0u32 || ((arm_id - 1u32) as u64) >= program.insts.length {
+                                    true -> failed,
+                                    false -> {
+                                        let arm_inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (arm_id - 1u32) as u64);
+                                        match {
+                                            arm_inst.op == |lowered_program|::OP_BLOCK_PARAM ->
+                                                match count < 16u64 && (arm_id as u64) < bp_id {
+                                                    false -> failed,
+                                                    true -> {
+                                                        work[count] = arm_id;
+                                                        scan_pred_edges(
+                                                            program,
+                                                            facts,
+                                                            machine_idx,
+                                                            owner,
+                                                            workspace,
+                                                            verdict,
+                                                            field_offset,
+                                                            field_type,
+                                                            bp_id,
+                                                            def_block,
+                                                            work,
+                                                            count + 1u64,
+                                                            acc,
+                                                            leaves,
+                                                            edge + 1u64,
+                                                            end
+                                                        )
+                                                    }
+                                                },
+                                            arm_inst.op == |lowered_program|::OP_STRUCT_INIT -> {
+                                                let field_pos: u64 = field_offset as u64;
+                                                let arg_index: u64 = (arm_inst.arg_a as u64) +| field_pos;
+                                                match field_pos < (arm_inst.arg_b as u64) && arg_index < (program.arg_count as u64) && arg_index < program.args.length {
+                                                    false -> failed,
+                                                    true -> {
+                                                        let leaf_val: u32 = |lowered_program|::args_at(program, arg_index);
+                                                        let leaf_slot: u64 = (leaf_val as u64) -| 1u64;
+                                                        let leaf_type_ok: bool8 = leaf_val != 0u32 && leaf_slot < program.insts.length && |lowered_types|::runtime_types_equal(
+                                                            facts,
+                                                            |lowered_program|::insts_at(program, leaf_slot).type_id as u32,
+                                                            field_type
+                                                        );
+                                                        let base_iv: |cverdict|::Interval = match leaf_type_ok && leaf_slot < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT
+                                                                && |cverdict|::range_known_at(verdict, leaf_slot) {
+                                                            true -> |cverdict|::value_range_at(verdict, leaf_slot),
+                                                            false -> |cverdict|::Interval { .. }
+                                                        };
+                                                        let leaf_iv: |cverdict|::Interval = match leaf_type_ok {
+                                                            true ->
+                                                                narrow_ctor_leaf_range(
+                                                                    program,
+                                                                    facts,
+                                                                    machine_idx,
+                                                                    src_block_idx,
+                                                                    workspace,
+                                                                    verdict,
+                                                                    leaf_val,
+                                                                    base_iv
+                                                                ),
+                                                            false -> |cverdict|::Interval { .. }
+                                                        };
+                                                        match leaf_type_ok && leaf_iv.known && leaf_iv.minimum <= leaf_iv.maximum {
+                                                            false -> failed,
+                                                            true ->
+                                                                scan_pred_edges(
+                                                                    program,
+                                                                    facts,
+                                                                    machine_idx,
+                                                                    owner,
+                                                                    workspace,
+                                                                    verdict,
+                                                                    field_offset,
+                                                                    field_type,
+                                                                    bp_id,
+                                                                    def_block,
+                                                                    work,
+                                                                    count,
+                                                                    join_leaf_interval(acc, leaves, leaf_iv),
+                                                                    leaves +| 1u64,
+                                                                    edge + 1u64,
+                                                                    end
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> failed
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_phi(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        owner: |lowered_program|::LoweredMachine,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        field_offset: u32,
+        field_type: u32,
+        work: @mutable [u32; 16],
+        count: u64,
+        acc: |cverdict|::Interval,
+        leaves: u64,
+        fuel: u64
+    ) -> |cverdict|::Interval
+        requires count <= 16u64
+        terminates by fuel
+    {
+        let unknown: |cverdict|::Interval = |cverdict|::Interval { .. };
+        let outcome: |cverdict|::Interval = match {
+            count == 0u64 ->
+                match leaves > 0u64 && acc.known {
+                    true -> acc,
+                    false -> unknown
+                },
+            fuel == 0u64 -> unknown,
+            _ -> {
+                let top: u64 = count - 1u64;
+                let bp_id: u64 = work[top] as u64;
+                match bp_id == 0u64 || !|check_workspace|::inst_slot_in_window(workspace, bp_id - 1u64) {
+                    true -> unknown,
+                    false -> {
+                        let def_block: u64 = |check_workspace|::val_def_block_at(workspace, bp_id - 1u64) as u64;
+                        match def_block == 0u64 || def_block >(owner.block_count as u64) || def_block > 4294967294u64 {
+                            true -> unknown,
+                            false -> {
+                                let start: u64 = |check_workspace|::pred_offsets_at(workspace, def_block - 1u64);
+                                let end: u64 = |check_workspace|::pred_offsets_at(workspace, def_block);
+                                match start >= end || end > workspace.pred_sources.length {
+                                    true -> unknown,
+                                    false -> {
+                                        let step: PhiEdgeStep = scan_pred_edges(
+                                            program,
+                                            facts,
+                                            machine_idx,
+                                            owner,
+                                            workspace,
+                                            verdict,
+                                            field_offset,
+                                            field_type,
+                                            bp_id,
+                                            def_block,
+                                            work,
+                                            top,
+                                            acc,
+                                            leaves,
+                                            start,
+                                            end
+                                        );
+                                        match step.ok {
+                                            true ->
+                                                drain_phi(
+                                                    program,
+                                                    facts,
+                                                    machine_idx,
+                                                    owner,
+                                                    workspace,
+                                                    verdict,
+                                                    field_offset,
+                                                    field_type,
+                                                    work,
+                                                    step.count,
+                                                    step.acc,
+                                                    step.leaves,
+                                                    fuel - 1u64
+                                                ),
+                                            false -> unknown
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Recover a field value written to a mutable local earlier in the same block.
 // Stops fail-closed at any borrow, call, index write, or indirect field write.
 machine reaching_local_field_value(

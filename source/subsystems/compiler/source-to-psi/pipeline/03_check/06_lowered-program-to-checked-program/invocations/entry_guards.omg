@@ -3051,15 +3051,10 @@ machine shifted_difference_bound(
                 true -> before_step(program, facts, verdict, next, rest.arg_b),
                 false -> 0
             };
-            match base != 0 && inherited_difference_bound(
-                    program,
-                    machine_idx,
-                    |types|::TYPE_U64,
-                    operand_subject(program, facts, rest.arg_a),
-                    operand_subject(program, facts, base),
-                    upper,
-                    program.guards.length
-                ) {
+            let rest_subj: |lowered_program|::GuardSubject = operand_subject(program, facts, rest.arg_a);
+            let base_subj: |lowered_program|::GuardSubject = operand_subject(program, facts, base);
+            match base != 0 && (inherited_difference_bound(program, machine_idx, |types|::TYPE_U64, rest_subj, base_subj, upper, program.guards.length)
+                    || inherited_difference_bound(program, machine_idx, |types|::TYPE_U64, base_subj, rest_subj, upper, program.guards.length)) {
                 true -> true,
                 false -> {
                     let limit: |bounds|::Operand = prefix(program, facts, verdict, remaining, start, rest);
@@ -3214,9 +3209,12 @@ machine param_comparison_le(
 
 // When the subtracted lower offset is provably zero, `value <= upper - 0`
 // reduces directly to `value <= upper` with no subtraction overflow.
+// Symmetrically, on unsigned `u64` when `value == 0`, `0 <= upper - lower`
+// holds without subtraction underflow whenever `lower <= upper`.
 machine zero_lower_difference_proved(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
     verdict: @|checks|::CheckedProgramVerdict,
     len_known: @[bool8],
     len_min: @[u64],
@@ -3229,6 +3227,7 @@ machine zero_lower_difference_proved(
     v_subj: |lowered_program|::GuardSubject,
     l_arg: u32,
     l_is_length: bool8,
+    l_subj: |lowered_program|::GuardSubject,
     u_arg: u32,
     u_is_length: bool8,
     u_subj: |lowered_program|::GuardSubject,
@@ -3238,27 +3237,96 @@ machine zero_lower_difference_proved(
 ) -> bool8 {
     let l_op: |bounds|::Operand = |bounds|::operand(program, facts, verdict, l_arg);
     let lower_is_zero: bool8 = !l_is_length && l_op.range.known && l_op.range.minimum == 0i128 && l_op.range.maximum == 0i128;
-    let outcome: bool8 = match lower_is_zero {
-        false -> false,
-        true -> {
-            let v_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, inst_base, v_arg, v_is_length);
-            let u_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, inst_base, u_arg, u_is_length);
-            let relation: |bounds|::Order = |bounds|::relative(branches, positive, negative, v_op, u_op);
-            let by_branch: bool8 = !relation.greater && (relation.less || relation.equal);
-            let by_range: bool8 = v_op.range.known && u_op.range.known && v_op.range.maximum <= u_op.range.minimum;
-            let by_same: bool8 = v_is_length == u_is_length && v_op.local != 0u32 && v_op.local == u_op.local && v_op.delta <= u_op.delta;
-            let by_parameter: bool8 = caller_machine_idx > 0u32 && param_comparison_le(
+    let v_raw_op: |bounds|::Operand = |bounds|::operand(program, facts, verdict, v_arg);
+    let value_is_zero: bool8 = !lower_is_zero && carrier == |types|::TYPE_U64 && !v_is_length && v_raw_op.range.known && v_raw_op.range.minimum == 0i128
+        && v_raw_op.range.maximum == 0i128;
+    let outcome: bool8 = match {
+        lower_is_zero ->
+            term_le_upper(
                 program,
-                (caller_machine_idx - 1u32) as u64,
+                facts,
+                history,
+                verdict,
+                len_known,
+                len_min,
+                len_max,
+                inst_base,
+                caller_machine_idx,
                 carrier,
+                v_arg,
+                v_is_length,
                 v_subj,
+                u_arg,
+                u_is_length,
                 u_subj,
-                program.comparisons.length
-            );
-            by_branch || by_range || by_same || by_parameter
-        }
+                branches,
+                positive,
+                negative
+            ),
+        value_is_zero ->
+            term_le_upper(
+                program,
+                facts,
+                history,
+                verdict,
+                len_known,
+                len_min,
+                len_max,
+                inst_base,
+                caller_machine_idx,
+                carrier,
+                l_arg,
+                l_is_length,
+                l_subj,
+                u_arg,
+                u_is_length,
+                u_subj,
+                branches,
+                positive,
+                negative
+            ),
+        _ -> false
     };
     outcome
+
+    machine term_le_upper(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        len_known: @[bool8],
+        len_min: @[u64],
+        len_max: @[u64],
+        inst_base: u64,
+        caller_machine_idx: u32,
+        carrier: u32,
+        t_arg: u32,
+        t_is_length: bool8,
+        t_subj: |lowered_program|::GuardSubject,
+        u_arg: u32,
+        u_is_length: bool8,
+        u_subj: |lowered_program|::GuardSubject,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet
+    ) -> bool8 {
+        let t_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, inst_base, t_arg, t_is_length);
+        let u_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, inst_base, u_arg, u_is_length);
+        let relation: |bounds|::Order = |bounds|::relative(branches, positive, negative, t_op, u_op);
+        let by_branch: bool8 = !relation.greater && (relation.less || relation.equal);
+        let by_range: bool8 = t_op.range.known && u_op.range.known && t_op.range.maximum <= u_op.range.minimum;
+        let by_same: bool8 = t_is_length == u_is_length && t_op.local != 0u32 && t_op.local == u_op.local && t_op.delta <= u_op.delta;
+        let by_parameter: bool8 = caller_machine_idx > 0u32 && param_comparison_le(
+            program,
+            (caller_machine_idx - 1u32) as u64,
+            carrier,
+            t_subj,
+            u_subj,
+            program.comparisons.length
+        );
+        let by_call_upper: bool8 = u_is_length && !t_is_length && eg_call_upper_le_col_len(program, facts, history, t_arg, u_arg);
+        by_branch || by_range || by_same || by_parameter || by_call_upper
+    }
 }
 
 machine difference_bound_proved(
@@ -3324,6 +3392,7 @@ machine difference_bound_proved(
         || zero_lower_difference_proved(
         program,
         facts,
+        history,
         verdict,
         len_known,
         len_min,
@@ -3336,6 +3405,7 @@ machine difference_bound_proved(
         v_subj,
         eff_l,
         eff_l_len,
+        l_subj,
         eff_u,
         eff_u_len,
         u_subj,
@@ -3414,7 +3484,18 @@ machine difference_bound_proved(
         positive,
         negative
     )) || inherited_difference_bound(program, caller_machine_idx, carrier, v_subj, l_subj, u_subj, program.guards.length) || (carrier == |types|::TYPE_U64
-        && !eff_v_len && !eff_l_len && shifted_difference_bound(program, facts, verdict, caller_machine_idx, eff_v, eff_l, u_subj, branches, positive, negative))
+        && !eff_v_len && !eff_l_len && (shifted_difference_bound(
+        program,
+        facts,
+        verdict,
+        caller_machine_idx,
+        eff_v,
+        eff_l,
+        u_subj,
+        branches,
+        positive,
+        negative
+    ) || shifted_difference_bound(program, facts, verdict, caller_machine_idx, eff_l, eff_v, u_subj, branches, positive, negative)))
 }
 
 public machine sum_bounded_by(
