@@ -38,6 +38,8 @@ impl BuildPreludeSymbols {
             |_| true,
         );
         declarations::index_all_declarations(ast, &mut sink, &mut symbols, Some(sources));
+        sink.side_table
+            .rebuild_symbol_root_items(ast, sink.dense_index);
         bodies::resolve_all_bodies(ast, &mut sink, &mut symbols, &[]);
         symbols.publish_intrinsics(sink.side_table);
         symbols.freeze_declarations();
@@ -87,6 +89,8 @@ impl BuildPreludeSymbols {
         declarations::index_all_declarations(&ast, &mut sink, &mut symbols, Some(sources));
         previous.items.append(&mut ast.roots.items);
         ast.roots = previous;
+        sink.side_table
+            .append_symbol_root_items(&ast, sink.dense_index, roots);
         for &handle in &ast.roots.items[roots..] {
             let source = declarations::item_source_id(&ast, ast.root_item(handle));
             let module = symbols.ensure_source_module(source);

@@ -945,12 +945,9 @@ fn open_unit_variant_const_argument(
     let Some((owner_symbol, ordinal)) = syntax.resolved.variant_owner(symbol) else {
         return Ok(None);
     };
-    let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(owner_symbol)
-    });
-    let (Some(handle), None) = (matches.next(), matches.next()) else {
-        return Err(unavailable("one resolved enum owner"));
-    };
+    let handle = declarations
+        .unique_item_for_symbol(owner_symbol)
+        .ok_or_else(|| unavailable("one resolved enum owner"))?;
     let Item::Data(data) = ast.root_item(handle) else {
         return Err(unavailable("a declared enum owner"));
     };

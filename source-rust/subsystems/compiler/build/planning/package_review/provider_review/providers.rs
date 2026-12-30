@@ -265,8 +265,8 @@ pub(in crate::planning::package_review) fn reviewed_build_services(
             .text(service.identity)
             .ok_or_else(incomplete)?;
         let service_name = build_service_trait_name(raw_service_name).ok_or_else(incomplete)?;
-        let mut matched_handles: Vec<_> = ast
-            .root_item_handles()
+        let mut matched_handles: Vec<_> = declarations
+            .boundary_trait_items()
             .iter()
             .copied()
             .filter(|&handle| {
@@ -654,17 +654,11 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 {
                     if let Some(parent_symbol) =
                         syntax.resolved.type_symbol(&syntax.dense_index, parent_ref)
+                        && let Some(item_handle) =
+                            declarations.unique_item_for_symbol(parent_symbol)
+                        && !visited_traits.contains(&item_handle)
                     {
-                        for &item_handle in ast.root_item_handles() {
-                            if syntax
-                                .resolved
-                                .item_symbol(&syntax.dense_index, item_handle)
-                                == Some(parent_symbol)
-                                && !visited_traits.contains(&item_handle)
-                            {
-                                pending_traits.push(item_handle);
-                            }
-                        }
+                        pending_traits.push(item_handle);
                     }
                 }
             }

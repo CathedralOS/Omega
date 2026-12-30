@@ -43,6 +43,8 @@ pub mod compile_product;
 pub mod compile_time_invocations;
 #[path = "analysis/declaration_usage.rs"]
 pub(crate) mod declaration_usage;
+#[path = "frontend_pipeline.rs"]
+pub(crate) mod frontend_pipeline;
 #[path = "stores/frontend_stats.rs"]
 pub mod frontend_stats;
 #[path = "preparation/package_handoff.rs"]

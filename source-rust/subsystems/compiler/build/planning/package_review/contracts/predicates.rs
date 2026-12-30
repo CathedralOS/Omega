@@ -122,15 +122,14 @@ impl<'a> Scope<'a> {
                         || syntax.typed.type_pool.array_matches_slice(peeled, target)
                 };
                 let symbol = if let Some(symbol) = resolved_symbol
-                    && ast.root_item_handles().iter().any(|&handle| {
-                        syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
-                            && matches!(
-                                ast.root_item(handle),
-                                syntax_trees::item::Item::Domain(candidate)
-                                    if subject_type.is_none()
-                                        || subject_type.zip(syntax.type_reference_type(candidate.target_type))
-                                            .is_some_and(|(subject, target)| subject_matches_target(subject, target))
-                            )
+                    && declarations.unique_item_for_symbol(symbol).is_some_and(|handle| {
+                        matches!(
+                            ast.root_item(handle),
+                            syntax_trees::item::Item::Domain(candidate)
+                                if subject_type.is_none()
+                                    || subject_type.zip(syntax.type_reference_type(candidate.target_type))
+                                        .is_some_and(|(subject, target)| subject_matches_target(subject, target))
+                        )
                     }) {
                     symbol
                 } else {
@@ -143,7 +142,7 @@ impl<'a> Scope<'a> {
                         .next()
                         .unwrap_or(raw_lookup_name);
                     let find_matches = |exact_only: bool| {
-                        let mut matches = ast.root_item_handles().iter().copied().filter_map(|handle| {
+                        let mut matches = declarations.domain_items().iter().copied().filter_map(|handle| {
                             let syntax_trees::item::Item::Domain(candidate) =
                                 ast.root_item(handle)
                             else {

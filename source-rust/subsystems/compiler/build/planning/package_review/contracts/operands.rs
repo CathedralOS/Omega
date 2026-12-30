@@ -1079,11 +1079,7 @@ pub(super) fn comparison_scalar(
         let is_unshadowed_builtin = syntax
             .resolved
             .type_symbol(&syntax.dense_index, reference)
-            .is_some_and(|symbol| {
-                !ast.root_item_handles().iter().any(|&item| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, item) == Some(symbol)
-                })
-            });
+            .is_some_and(|symbol| !declarations.has_root_item_for_symbol(symbol));
         if !is_unshadowed_builtin {
             return Err(unavailable("a typed comparison carrier"));
         }

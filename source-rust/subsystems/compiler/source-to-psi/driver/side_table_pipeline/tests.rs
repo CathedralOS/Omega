@@ -4312,7 +4312,7 @@ fn target_extent_twins() {
                 ..Default::default()
             };
             let checked = super::check_syntax_via_side_tables_with_policies(request, &policies)?;
-            super::publish_checked_program(
+            checked_program_to_psi::publish_checked_program(
                 checked.checked.program(),
                 terminal_codec::TerminalPublication::Portable,
                 &mut crate::CompileTimings::default(),
@@ -6734,7 +6734,7 @@ fn synthetic_conformance_body_resolves_nested_generic_boundary_calls() {
             "Stage 03 typing must succeed: {:?}",
             typed.typing_diagnostics()
         );
-        let prepared = super::prepare_syntax_side_table_with_options(
+        let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_options(
             &typed.ast,
             &typed.dense_index,
             &typed.resolved,

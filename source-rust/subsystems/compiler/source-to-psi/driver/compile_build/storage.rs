@@ -11,7 +11,7 @@ use typed_trees::side_table::{DenseU32Table, TypedSideTable};
 
 #[derive(Clone)]
 struct Columns {
-    bindings: [DenseSentinelTable; 4],
+    bindings: [DenseSentinelTable; 5],
     types: [DenseU32Table; 5],
     flags: [Vec<u8>; 3],
 }
@@ -24,6 +24,7 @@ impl Columns {
                 take(&mut resolved.type_syms),
                 take(&mut resolved.item_syms),
                 take(&mut resolved.local_syms),
+                take(&mut resolved.symbol_root_items),
             ],
             types: [
                 take(&mut typed.expr_types),
@@ -95,6 +96,7 @@ impl BuildTables {
             resolved.type_syms,
             resolved.item_syms,
             resolved.local_syms,
+            resolved.symbol_root_items,
         ] = columns.bindings;
         [
             typed.expr_types,
