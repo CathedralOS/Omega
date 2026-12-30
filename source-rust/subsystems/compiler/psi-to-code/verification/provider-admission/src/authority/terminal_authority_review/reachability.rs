@@ -616,9 +616,20 @@ impl<'a> MachineAuthorityScanner<'a, '_> {
                             | terminal_psi::RegisterOperation::PrefetchRead { .. }
                     ) && matches!(
                         target_architecture,
-                        target::Architecture::X86_64 | target::Architecture::Aarch64
+                        target::Architecture::X86_64
+                            | target::Architecture::Aarch64
+                            | target::Architecture::Wasm32
+                            | target::Architecture::Wasm64
+                    );
+                    let wasm_cpu_feature_probe = matches!(
+                        register_operation,
+                        terminal_psi::RegisterOperation::CpuFeatureProbe(_)
+                    ) && matches!(
+                        target_architecture,
+                        target::Architecture::Wasm32 | target::Architecture::Wasm64
                     );
                     if !portable_cpu_hint
+                        && !wasm_cpu_feature_probe
                         && !matches!(
                             (
                                 register_operation.target_applicability(),

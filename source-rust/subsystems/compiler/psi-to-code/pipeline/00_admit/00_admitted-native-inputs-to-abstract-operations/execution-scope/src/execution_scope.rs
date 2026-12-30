@@ -211,6 +211,42 @@ impl DenseMachineIndex {
     }
 }
 
+/// Advisory microarchitectural hints and host CPU-feature probes have no
+/// privileged side effects and lower on WebAssembly to no-ops or constant `false`.
+/// Every other `RegisterAccessEvent` (and any event carrying a hardware service)
+/// fails closed.
+const fn wasm_allows_register_access(
+    service: Option<semantic_vocabulary::ServiceId>,
+    event: &terminal_psi::RegisterAccessEvent,
+) -> bool {
+    if service.is_some() {
+        return false;
+    }
+    match event {
+        terminal_psi::RegisterAccessEvent::PrefetchRead { .. }
+        | terminal_psi::RegisterAccessEvent::CpuPause
+        | terminal_psi::RegisterAccessEvent::CpuNop
+        | terminal_psi::RegisterAccessEvent::CpuFeatureProbe(_) => true,
+        terminal_psi::RegisterAccessEvent::ProcessorHalt
+        | terminal_psi::RegisterAccessEvent::SwapGsBase
+        | terminal_psi::RegisterAccessEvent::SoftwareInterrupt { .. }
+        | terminal_psi::RegisterAccessEvent::MemoryFence { .. }
+        | terminal_psi::RegisterAccessEvent::InterruptControl { .. }
+        | terminal_psi::RegisterAccessEvent::Read { .. }
+        | terminal_psi::RegisterAccessEvent::Write { .. }
+        | terminal_psi::RegisterAccessEvent::PortRead { .. }
+        | terminal_psi::RegisterAccessEvent::PortWrite { .. }
+        | terminal_psi::RegisterAccessEvent::PortRead16 { .. }
+        | terminal_psi::RegisterAccessEvent::PortWrite16 { .. }
+        | terminal_psi::RegisterAccessEvent::PortRead32 { .. }
+        | terminal_psi::RegisterAccessEvent::PortWrite32 { .. }
+        | terminal_psi::RegisterAccessEvent::ModelSpecificRead { .. }
+        | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. }
+        | terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { .. }
+        | terminal_psi::RegisterAccessEvent::TimeStampCounterRead => false,
+    }
+}
+
 impl TargetReach {
     fn derive(input: ScopeInputs<'_>) -> Result<Self, NativeExecutionScopeError> {
         let ScopeInputs {
@@ -378,7 +414,10 @@ impl TargetReach {
                                     | OperationKind::GlobalDescriptorTable { .. }
                                     | OperationKind::FxState { .. }
                                     | OperationKind::PortWrite { .. }
-                                    | OperationKind::RegisterAccess { .. }
+                            ) || matches!(
+                                &operation.kind,
+                                OperationKind::RegisterAccess { service, event }
+                                    if !wasm_allows_register_access(*service, event)
                             ) {
                                 return Err(NativeExecutionScopeError::TargetContext(format!(
                                 "raw inline assembly and hardware privilege operations are not supported on WebAssembly target `{target}`"

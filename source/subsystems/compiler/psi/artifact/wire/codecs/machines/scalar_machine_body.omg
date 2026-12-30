@@ -218,6 +218,15 @@ public machine cpu_nop(
         && operation.constant_high == 0
 }
 
+public machine prefetch_read(
+    operation: @ScalarOperation
+) -> bool8 {
+    operation.kind == |register_ops|::OP_REGISTER_ACCESS_SERVICE && !operation.has_service && (operation.constant == |register_ops|::TAG_PREFETCH_READ as u64
+        || operation.constant == |register_ops|::TAG_PREFETCH_READ_STREAMING as u64) && operation.id != 0 && operation.result.id == 0 && operation.result.scalar_type.tag == unit_result_type().tag
+        && !operation.has_binding && operation.argument_count == 0 && operation.left == 0 && operation.right == 0 && operation.callee == 0 && operation.obligation == 0
+        && operation.constant_high != 0
+}
+
 machine read_assembly_header_flags(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,

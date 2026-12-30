@@ -6143,6 +6143,45 @@ public machine test_emit_live_arithmetic_exposure(
     let exact_module: |emit|::CompiledWasmModule = |wasm_emit_test_support|::emit_fixture_ok(@mutable fixture, |emit|::CoreEntry::Function, "add7");
     |wasm_test_support|::require_true(code_body_has_byte(@fixture.output_bytes[..], exact_module.wasm_byte_length, 0u64, 0x10u8));
     |wasm_test_support|::require_true(code_body_has_byte(@fixture.output_bytes[..], exact_module.wasm_byte_length, 1u64, 0x10u8));
+
+    // 3. Wasm advisory CPU hints (ADMIT_OP_CPU_PAUSE, ADMIT_OP_CPU_NOP) emit zero instructions
+    //    and ADMIT_OP_CPU_SUPPORTS lowers to i32.const 0 (false).
+    mutable hint_fixture: |wasm_emit_test_support|::WasmEmitFixture;
+    |wasm_emit_test_support|::set_fixture_function(
+        @mutable hint_fixture,
+        0u64,
+        1u64,
+        1u32,
+        0u32,
+        1u32,
+        0u32,
+        0u32,
+        |abstract_operation_program|::SCALAR_TYPE_BOOL
+    );
+    |wasm_emit_test_support|::set_fixture_block(@mutable hint_fixture, 0u64, 1u32, 0u32, 3u32, 1u32);
+    hint_fixture.operations[0] = |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_CPU_PAUSE,
+        psi_operation: 1u64,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        ..
+    };
+    hint_fixture.operations[1] = |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_CPU_NOP,
+        psi_operation: 2u64,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_UNIT,
+        ..
+    };
+    hint_fixture.operations[2] = |abstract_operation_program|::AbstractOperationEntry {
+        operation_kind: |abstract_operation_program|::ADMIT_OP_CPU_SUPPORTS,
+        psi_operation: 3u64,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_operation_program|::SCALAR_TYPE_BOOL,
+        ..
+    };
+    |wasm_emit_test_support|::init_emit_fixture(@mutable hint_fixture, 1u64, 1u64, 3u64, 0u64, 0u64);
+    let hint_module: |emit|::CompiledWasmModule = |wasm_emit_test_support|::emit_fixture_ok(@mutable hint_fixture, |emit|::CoreEntry::Function, "cpu_probe");
+    // Emitted body contains i32.const (0x41) for the constant-false probe and validates cleanly.
+    |wasm_test_support|::require_true(code_body_has_byte(@hint_fixture.output_bytes[..], hint_module.wasm_byte_length, 0u64, 0x41u8));
     let _buffer_length: u64 = bufs.ops.length;
 
     machine skip_local_runs(

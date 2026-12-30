@@ -1494,6 +1494,21 @@ machine lower_scalar_operation_to_wasm(
                 }
             }
         },
+        kind == |abstract_operation_program|::ADMIT_OP_CPU_PAUSE || kind == |abstract_operation_program|::ADMIT_OP_CPU_NOP -> operations_cursor,
+        kind == |abstract_operation_program|::ADMIT_OP_CPU_SUPPORTS -> {
+            let destination: LocalBinding = lookup_value_binding(bindings, binding_count, operation.result_value_id);
+            match {
+                destination.value_id == 0 -> ops_pool.length + 2u64,
+                destination.val_type != |atomics|::VALTYPE_I32 -> ops_pool.length + 3u64,
+                _ -> {
+                    let after_const: u64 = push_wasm_op(ops_pool, operations_cursor, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0u32));
+                    match after_const > ops_pool.length {
+                        true -> ops_pool.length + 1u64,
+                        false -> push_wasm_op(ops_pool, after_const, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+                    }
+                }
+            }
+        },
         kind == |abstract_operation_program|::ADMIT_OP_LOAD_FIELD ->
             emit_load_field_op(ops_pool, operations_cursor, workspace.memory, @operation, binding_count, bindings),
         kind == |abstract_operation_program|::ADMIT_OP_STORE_FIELD ->
