@@ -703,11 +703,12 @@ impl<'a> Storage<'a> {
         Ok(root)
     }
 
-    /// Relate an executed runtime-indexed read of an unchanged input to the
-    /// logical `StructuralRead` observation over that input. This runs after
-    /// the read's own bounds and readable-access obligations, and yields
-    /// `None` once any write can reach a `@mutable` input or behind a
-    /// provider referent.
+    /// Relate an executed runtime-indexed read of an unchanged input (directly
+    /// or through a copied/reborrowed local projection) to the logical
+    /// `StructuralRead` observation over that input. This runs after the read's
+    /// own bounds and readable-access obligations, and yields `None` once any
+    /// write can reach the observed place, a `@mutable` input, or storage
+    /// behind a provider referent.
     pub(in crate::storage::places) fn entry_input_read_equation(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -718,12 +719,7 @@ impl<'a> Storage<'a> {
         point: (BlockId, usize),
         concerns: Construct,
     ) -> Checked<Option<Proposition>> {
-        if matches!(result_type, ScalarType::Callable(_))
-            || !leaf
-                .segments
-                .iter()
-                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
-        {
+        if matches!(result_type, ScalarType::Callable(_)) {
             return Ok(None);
         }
         if let Some(at) = self.descriptor_position(point)
@@ -748,56 +744,130 @@ impl<'a> Storage<'a> {
                 concerns,
             )
         };
-        let reached = whole_root(leaf.root, references)?;
-        let contents = if reached == Reached::Input(leaf.root) {
-            EntryContents::Unwritten
-        } else {
-            EntryContents::MaybeWritten
+        let has_runtime_index = |place: &Lineage| {
+            place
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
         };
-        if let Some(term) = self.entry_read(tables, leaf, &[], result_type, contents) {
-            return Ok(Some(Proposition::Equal(
-                ScalarTerm::value(result_id, result_type),
-                term,
-            )));
+        let resolve_rebased = |mut rebased: Lineage,
+                               references: &mut DescriptorAnalysis<'a>|
+         -> Checked<Option<Proposition>> {
+            let source_reached = whole_root(rebased.root, references)?;
+            let source_contents = if source_reached == Reached::Input(rebased.root) {
+                EntryContents::Unwritten
+            } else {
+                EntryContents::MaybeWritten
+            };
+            if let Some(term) = self.entry_read(tables, &rebased, &[], result_type, source_contents)
+            {
+                return Ok(Some(Proposition::Equal(
+                    ScalarTerm::value(result_id, result_type),
+                    term,
+                )));
+            }
+            // A local reborrow, as `output = @mutable partitions[..]`, reads the
+            // input's own cells: `output[selected].count` is
+            // `partitions[selected].count` while no write can reach that cell.
+            // Only a view of the whole collection keeps each element's index.
+            let view_source = self.whole_view_source(rebased.root, concerns)?;
+            if view_source != rebased.root {
+                rebased.root = view_source;
+                let view_reached = whole_root(rebased.root, references)?;
+                let view_contents = if view_reached == Reached::Input(rebased.root) {
+                    EntryContents::Unwritten
+                } else {
+                    EntryContents::MaybeWritten
+                };
+                if let Some(term) =
+                    self.entry_read(tables, &rebased, &[], result_type, view_contents)
+                {
+                    return Ok(Some(Proposition::Equal(
+                        ScalarTerm::value(result_id, result_type),
+                        term,
+                    )));
+                }
+            }
+            Ok(self
+                .unwritten_entry_observation(tables, &rebased, result_type, point, concerns)?
+                .map(|term| Proposition::Equal(ScalarTerm::value(result_id, result_type), term)))
+        };
+        if has_runtime_index(leaf) {
+            let reached = whole_root(leaf.root, references)?;
+            let contents = if reached == Reached::Input(leaf.root) {
+                EntryContents::Unwritten
+            } else {
+                EntryContents::MaybeWritten
+            };
+            if let Some(term) = self.entry_read(tables, leaf, &[], result_type, contents) {
+                return Ok(Some(Proposition::Equal(
+                    ScalarTerm::value(result_id, result_type),
+                    term,
+                )));
+            }
+            if let Some(term) =
+                self.unwritten_entry_observation(tables, leaf, result_type, point, concerns)?
+            {
+                return Ok(Some(Proposition::Equal(
+                    ScalarTerm::value(result_id, result_type),
+                    term,
+                )));
+            }
+            match reached {
+                Reached::Input(source) if source != leaf.root => {
+                    return resolve_rebased(
+                        Lineage {
+                            root: source,
+                            segments: leaf.segments.clone(),
+                        },
+                        references,
+                    );
+                }
+                Reached::InputProjection(exact) => {
+                    let origin = lineage(self.machine, &tables.places, exact)?;
+                    return resolve_rebased(origin.beneath(&leaf.segments), references);
+                }
+                Reached::Input(_)
+                | Reached::Cycle
+                | Reached::Value(_)
+                | Reached::ErasedTerm(_)
+                | Reached::Zero(_)
+                | Reached::Extent(_)
+                | Reached::BytePredicate(_)
+                | Reached::Case(_)
+                | Reached::ExcludedCase
+                | Reached::Established(_)
+                | Reached::NamedCase { .. }
+                | Reached::Unknown
+                | Reached::Unestablished
+                | Reached::Open
+                | Reached::PossiblyOpen
+                | Reached::Closed => {}
+            }
         }
-        if let Some(term) =
-            self.unwritten_entry_observation(tables, leaf, result_type, point, concerns)?
-        {
-            return Ok(Some(Proposition::Equal(
-                ScalarTerm::value(result_id, result_type),
-                term,
-            )));
-        }
-        let Reached::Input(source) = reached else {
+        // A field read of a local copy of an indexed input element (for example
+        // `let item = items[pos.index]; item.stop`) carries the runtime index on
+        // the copied source rather than on `leaf` itself. Trace `leaf` with
+        // `Observations::WholeInput` so any intervening write to `leaf` (or its
+        // source) invalidates identity while disjoint sibling writes stay sound.
+        let mut trace = self.budget();
+        trace.observations = Observations::WholeInput;
+        let Reached::InputProjection(exact) = self.reaching(
+            references,
+            tables,
+            Asked::Contents(leaf),
+            point,
+            &mut trace,
+            concerns,
+        )?
+        else {
             return Ok(None);
         };
-        if source == leaf.root {
+        let origin = lineage(self.machine, &tables.places, exact)?;
+        if !has_runtime_index(&origin) {
             return Ok(None);
         }
-        let source_reached = whole_root(source, references)?;
-        let source_contents = if source_reached == Reached::Input(source) {
-            EntryContents::Unwritten
-        } else {
-            EntryContents::MaybeWritten
-        };
-        let mut rebased = Lineage {
-            root: source,
-            segments: leaf.segments.clone(),
-        };
-        if let Some(term) = self.entry_read(tables, &rebased, &[], result_type, source_contents) {
-            return Ok(Some(Proposition::Equal(
-                ScalarTerm::value(result_id, result_type),
-                term,
-            )));
-        }
-        // A local reborrow, as `output = @mutable partitions[..]`, reads the
-        // input's own cells: `output[selected].count` is
-        // `partitions[selected].count` while no write can reach that cell.
-        // Only a view of the whole collection keeps each element's index.
-        rebased.root = self.whole_view_source(rebased.root, concerns)?;
-        Ok(self
-            .unwritten_entry_observation(tables, &rebased, result_type, point, concerns)?
-            .map(|term| Proposition::Equal(ScalarTerm::value(result_id, result_type), term)))
+        resolve_rebased(origin, references)
     }
 
     /// A sum holds exactly one of its declared cases, so of the names one

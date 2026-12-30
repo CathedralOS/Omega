@@ -2209,4 +2209,227 @@ mod dominance_row_index_tests {
             ambiguous
         );
     }
+
+    #[test]
+    fn immutable_boolean_local_preserves_disjunction_and_conjunction_bounds() {
+        let check = |source: &str| -> Result<(), String> {
+            let mut input = crate::test_pipeline::lower_entry_with_core(source);
+            let checked = crate::discharge(&mut input, &mut crate::ProofSearchActivity::default())
+                .map_err(|err| format!("{err:?}"))?;
+            for machine in &input.module.machines {
+                let result = checked.machines.get(machine.id).unwrap();
+                for (oid, verdict) in result.verdicts.iter() {
+                    if let Err(refusal) = verdict {
+                        return Err(format!("{oid:?}: {refusal:?}"));
+                    }
+                }
+            }
+            Ok(())
+        };
+
+        let base = r#"
+public data Item [copy] {
+    first: u64;
+    start: u64;
+    stop: u64;
+}
+
+public data Position [copy] {
+    index: u64;
+}
+
+machine read(
+    bytes: @[u8],
+    i: u64
+) -> u64
+    requires i <= bytes.length
+    reaches none
+{
+    i
+}
+
+public machine probe(
+    items: @[Item],
+    pos: Position,
+    bytes: @[u8]
+) -> u64
+    requires pos.index < items.length
+    reaches none
+{
+    let item: Item = items[pos.index];
+    let skip: bool8 = item.first >= item.start || item.start >= item.stop || item.stop > bytes.length;
+    let size: u64 = match {
+        skip -> 0,
+        _ -> read(bytes, item.stop)
+    };
+    size
+}
+"#;
+        // Positive 1: exact issue #30487 local disjunction reproducer.
+        assert_eq!(check(base), Ok(()));
+
+        // Positive 2: transition form of the local disjunction.
+        let transition_local = base
+            .replace("let size: u64 = match", "transition")
+            .replace("};\n    size", "}");
+        assert_eq!(check(&transition_local), Ok(()));
+
+        // Positive 3: inline disjunction spelling (regression check alongside #30435).
+        let inline_disj = base
+            .replace(
+                "    let skip: bool8 = item.first >= item.start || item.start >= item.stop || item.stop > bytes.length;\n",
+                "",
+            )
+            .replace(
+                "skip -> 0,",
+                "item.first >= item.start || item.start >= item.stop || item.stop > bytes.length -> 0,",
+            );
+        assert_eq!(check(&inline_disj), Ok(()));
+
+        // Positive 4: local conjunction (`&&`) spelling.
+        let conjunction_local = base
+            .replace(
+                "let skip: bool8 = item.first >= item.start || item.start >= item.stop || item.stop > bytes.length;",
+                "let valid: bool8 = item.first < item.start && item.start < item.stop && item.stop <= bytes.length;",
+            )
+            .replace(
+                "skip -> 0,\n        _ -> read(bytes, item.stop)",
+                "valid -> read(bytes, item.stop),\n        _ -> 0",
+            );
+        assert_eq!(check(&conjunction_local), Ok(()));
+
+        // Positive 5: mutating an UNRELATED field (`item.first`) preserves `item.stop <= bytes.length`.
+        let unrelated_mutation = base
+            .replace(
+                "let item: Item = items[pos.index];",
+                "mutable item: Item = items[pos.index];",
+            )
+            .replace(
+                "let size: u64 = match {",
+                "item.first = 0;\n    let size: u64 = match {",
+            );
+        assert_eq!(check(&unrelated_mutation), Ok(()));
+
+        // Positive 6: borrowed local reference `let item: @Item = @items[pos.index];`.
+        let ref_local = base.replace(
+            "let item: Item = items[pos.index];",
+            "let item: @Item = @items[pos.index];",
+        );
+        assert_eq!(check(&ref_local), Ok(()));
+
+        // Negative 1: removing the final comparison (`|| item.stop > bytes.length`).
+        let missing_upper = base.replace(" || item.stop > bytes.length", "");
+        assert!(
+            check(&missing_upper).is_err(),
+            "missing upper bound must refuse"
+        );
+
+        // Negative 2: substituting equality (`==`) for upper-bound comparison (`>`).
+        let eq_instead_of_gt =
+            base.replace("item.stop > bytes.length", "item.stop == bytes.length");
+        assert!(
+            check(&eq_instead_of_gt).is_err(),
+            "equality instead of > must refuse"
+        );
+
+        // Negative 3: reading from the `true` arm (`skip -> read(bytes, item.stop)`).
+        let wrong_arm = base.replace(
+            "skip -> 0,\n        _ -> read(bytes, item.stop)",
+            "skip -> read(bytes, item.stop),\n        _ -> 0",
+        );
+        assert!(
+            check(&wrong_arm).is_err(),
+            "reading on true arm must refuse"
+        );
+
+        // Negative 4a: mutating observed field `item.stop` between evaluating `skip` and branching.
+        let mutated_field = base
+            .replace(
+                "let item: Item = items[pos.index];",
+                "mutable item: Item = items[pos.index];",
+            )
+            .replace(
+                "let size: u64 = match {",
+                "item.stop = 999;\n    let size: u64 = match {",
+            );
+        assert!(
+            check(&mutated_field).is_err(),
+            "mutated observed field must refuse"
+        );
+
+        // Negative 4b: overwriting whole observed record `item` between evaluating `skip` and branching.
+        let mutated_whole = base
+            .replace(
+                "let item: Item = items[pos.index];",
+                "mutable item: Item = items[pos.index];",
+            )
+            .replace(
+                "requires pos.index < items.length",
+                "requires pos.index < items.length\n    requires 0 < items.length",
+            )
+            .replace(
+                "let size: u64 = match {",
+                "item = items[0];\n    let size: u64 = match {",
+            );
+        assert!(
+            check(&mutated_whole).is_err(),
+            "overwritten observed record must refuse"
+        );
+
+        // Negative 4c: mutating observed `@mutable` slice element between evaluating `skip` and branching.
+        let mutated_slice = r#"
+public data Item [copy] {
+    first: u64;
+    start: u64;
+    stop: u64;
+}
+
+public data Position [copy] {
+    index: u64;
+}
+
+machine read(
+    bytes: @[u8],
+    i: u64
+) -> u64
+    requires i <= bytes.length
+    reaches none
+{
+    i
+}
+
+public machine probe(
+    items: @mutable [Item],
+    pos: Position,
+    bytes: @[u8]
+) -> u64
+    requires pos.index < items.length
+    reaches none
+{
+    let skip: bool8 = items[pos.index].first >= items[pos.index].start
+        || items[pos.index].start >= items[pos.index].stop
+        || items[pos.index].stop > bytes.length;
+    items[pos.index].stop = 999;
+    let size: u64 = match {
+        skip -> 0,
+        _ -> read(bytes, items[pos.index].stop)
+    };
+    size
+}
+"#;
+        assert!(
+            check(mutated_slice).is_err(),
+            "mutated slice element must refuse"
+        );
+
+        // Negative 4d: conjunction reading in the `false` arm must refuse.
+        let conj_wrong_arm = conjunction_local.replace(
+            "valid -> read(bytes, item.stop),\n        _ -> 0",
+            "valid -> 0,\n        _ -> read(bytes, item.stop)",
+        );
+        assert!(
+            check(&conj_wrong_arm).is_err(),
+            "conjunction reading on false arm must refuse"
+        );
+    }
 }
