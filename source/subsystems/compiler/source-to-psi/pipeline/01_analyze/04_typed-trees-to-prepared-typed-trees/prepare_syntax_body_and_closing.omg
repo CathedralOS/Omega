@@ -896,10 +896,18 @@ public machine conformance_trait(
         false -> |resolved_syntax_side_table|::SYMBOL_NONE,
         true -> {
             let head: |resolved_syntax_side_table|::ImplementationHead = |resolved_syntax_side_table|::implementation_heads_get(resolved, symbol_id - 1);
-            match {
+            let candidate: u32 = match {
                 head.selected_trait != 0 -> head.selected_trait,
                 head.qualifier != 0 || head.name == 0 -> |resolved_syntax_side_table|::SYMBOL_NONE,
                 _ -> |resolved_syntax_side_table|::lookup_lexical(resolved, symbol, head.name, |resolved_syntax_side_table|::NS_TYPE)
+            };
+            let candidate_id: u64 = candidate as u64;
+            match candidate_id > 0u64 && candidate_id <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+                    resolved,
+                    candidate_id - 1u64
+                ) == |resolved_syntax_side_table|::KIND_TRAIT {
+                true -> candidate,
+                false -> |resolved_syntax_side_table|::SYMBOL_NONE
             }
         }
     };

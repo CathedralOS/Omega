@@ -3,6 +3,7 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use conformance_policy_checks.omg;
 use prepare_syntax_const_and_calls.omg;
 use prepare_syntax_contracts_and_call_sites.omg;
+use prepare_syntax_body_and_closing.omg as ps_body;
 use static_arguments.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -9781,6 +9782,258 @@ public machine test_value_parameter_boundary_contract_and_requirement_twins()
     |prepare_syntax|::register_boundary_contract(@tables, @resolved, bsel_req, bsel_sym, @mutable prepared);
     |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, body_decl, main_sym, @mutable prepared);
     require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_BINDER_CONTRACT);
+
+    release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
+}
+
+public machine test_const_u64_generic_binder_not_treated_as_conformance_trait_twins()
+    satisfies CallAndLayoutPrepareTests::run
+    crashes? Trap
+{
+    // Mirrors `build_bindings.omg` (`libsystem_symbol::<13>` -> `macho_symbol::<26, SymbolLength>`):
+    // Stage 02 records `ImplementationHead { name: "u64" }` on every `const N: u64` binder.
+    // `conformance_trait` must return `SYMBOL_NONE` for non-trait `NS_TYPE` targets (builtin `u64`,
+    // `data` structs) while still returning `KIND_TRAIT` bounds and rejecting conformance mismatches.
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_test_typed();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    let clauses: |machines|::ClausePage = create_test_clauses();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = create_test_prepared();
+
+    let u64_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_BUILTIN_TYPE, "u64", true, 0u32, 0u64, 3u64);
+    let data_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Tag", true, 0u32, 4u64, 7u64);
+    let trait_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "Policy", true, 0u32, 8u64, 14u64);
+    let other_trait_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "OtherPolicy", true, 0u32, 15u64, 26u64);
+    let wrong_conf_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_CONFORMANCE, "WrongImpl", true, 0u32, 27u64, 36u64);
+
+    let macho_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "macho_symbol", true, 0u32, 37u64, 49u64);
+    let install_len_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, macho_sym, "InstallNameLength", false, 0u32, 50u64, 67u64);
+    let sym_len_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, macho_sym, "SymbolLength", false, 1u32, 68u64, 80u64);
+
+    let libsys_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "libsystem_symbol", true, 1u32, 81u64, 97u64);
+    let caller_len_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, libsys_sym, "SymbolLength", false, 2u32, 98u64, 110u64);
+
+    let bounded_sym: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "use_policy", true, 2u32, 111u64, 121u64);
+    let bounded_len_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, bounded_sym, "Len", false, 3u32, 122u64, 125u64);
+    let bounded_impl_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, bounded_sym, "Impl", false, 4u32, 126u64, 130u64);
+
+    require_ok(u64_sym > 0u32 && data_sym > 0u32 && trait_sym > 0u32 && other_trait_sym > 0u32 && wrong_conf_sym > 0u32 && macho_sym > 0u32 && install_len_param > 0u32
+        && sym_len_param > 0u32 && libsys_sym > 0u32 && caller_len_param > 0u32 && bounded_sym > 0u32 && bounded_len_param > 0u32 && bounded_impl_param > 0u32);
+
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(macho_sym), make_span(0u64, 2u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(libsys_sym), make_span(2u64, 1u64));
+    |resolved_table|::type_parameters_set(@mutable resolved, symbol_slot(bounded_sym), make_span(3u64, 2u64));
+
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(install_len_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(sym_len_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(caller_len_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(bounded_len_param), |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, symbol_slot(bounded_impl_param), |resolved_table|::PARAMETER_VALUE);
+
+    // Stage 02 `implementation_arguments::index` populates `head.name` from the type reference
+    // of every `const` binder (`u64`, `Tag`, or `Policy`).
+    let u64_name: u32 = |resolved_table|::symbol_name_get(@resolved, symbol_slot(u64_sym));
+    let data_name: u32 = |resolved_table|::symbol_name_get(@resolved, symbol_slot(data_sym));
+    let policy_name: u32 = |resolved_table|::symbol_name_get(@resolved, symbol_slot(trait_sym));
+
+    mutable install_head: |resolved_table|::ImplementationHead = |resolved_table|::implementation_heads_get(@resolved, symbol_slot(install_len_param));
+    install_head.name = u64_name;
+    |resolved_table|::implementation_heads_set(@mutable resolved, symbol_slot(install_len_param), install_head);
+
+    mutable sym_len_head: |resolved_table|::ImplementationHead = |resolved_table|::implementation_heads_get(@resolved, symbol_slot(sym_len_param));
+    sym_len_head.name = data_name;
+    |resolved_table|::implementation_heads_set(@mutable resolved, symbol_slot(sym_len_param), sym_len_head);
+
+    mutable caller_head: |resolved_table|::ImplementationHead = |resolved_table|::implementation_heads_get(@resolved, symbol_slot(caller_len_param));
+    caller_head.name = u64_name;
+    |resolved_table|::implementation_heads_set(@mutable resolved, symbol_slot(caller_len_param), caller_head);
+
+    mutable bounded_len_head: |resolved_table|::ImplementationHead = |resolved_table|::implementation_heads_get(@resolved, symbol_slot(bounded_len_param));
+    bounded_len_head.name = u64_name;
+    |resolved_table|::implementation_heads_set(@mutable resolved, symbol_slot(bounded_len_param), bounded_len_head);
+
+    mutable bounded_impl_head: |resolved_table|::ImplementationHead = |resolved_table|::implementation_heads_get(@resolved, symbol_slot(bounded_impl_param));
+    bounded_impl_head.name = policy_name;
+    |resolved_table|::implementation_heads_set(@mutable resolved, symbol_slot(bounded_impl_param), bounded_impl_head);
+
+    mutable wrong_conf_head: |resolved_table|::ImplementationHead = |resolved_table|::implementation_heads_get(@resolved, symbol_slot(wrong_conf_sym));
+    wrong_conf_head.selected_trait = other_trait_sym;
+    |resolved_table|::implementation_heads_set(@mutable resolved, symbol_slot(wrong_conf_sym), wrong_conf_head);
+
+    // Direct helper twins: builtin `u64` and `data Tag` are NOT traits; `trait Policy` IS a trait.
+    require_ok(|ps_body|::conformance_trait(@resolved, install_len_param) == |resolved_table|::SYMBOL_NONE);
+    require_ok(|ps_body|::conformance_trait(@resolved, sym_len_param) == |resolved_table|::SYMBOL_NONE);
+    require_ok(|ps_body|::conformance_trait(@resolved, bounded_impl_param) == trait_sym);
+
+    // Populate `tables.generics` with `Const` type references.
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 0u64, |type_nodes|::TypeReferenceNode::Named { name: |type_nodes|::StaticName { .. } });
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        0u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        1u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        2u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        3u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        4u64,
+        |declarations|::TypeParameter {
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    tables.generics.type_count = 5u32;
+
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(install_len_param), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(sym_len_param), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(caller_len_param), |typed_table|::TYPE_U64);
+    |typed_table|::sym_types_set(@mutable typed, symbol_slot(bounded_len_param), |typed_table|::TYPE_U64);
+
+    // Expressions:
+    //   0: integer literal 26u64
+    //   1: Name(SymbolLength)
+    //   2: callee Name(macho_symbol)
+    //   3: call `macho_symbol::<26, SymbolLength>()` inside `libsystem_symbol`
+    //   4: callee Name(use_policy)
+    //   5: call `use_policy::<SymbolLength, WrongImpl>()` inside `libsystem_symbol` (negative twin)
+    set_uint_expr(@mutable tables.expressions, 0u64, 26u64);
+    set_name_expr(@mutable tables.expressions, @mutable resolved, 1u64, caller_len_param);
+    set_name_expr(@mutable tables.expressions, @mutable resolved, 2u64, macho_sym);
+    set_name_expr(@mutable tables.expressions, @mutable resolved, 4u64, bounded_sym);
+    |typed_table|::expr_types_set(@mutable typed, 0u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 3u64, |typed_table|::TYPE_U64);
+    |typed_table|::expr_types_set(@mutable typed, 5u64, |typed_table|::TYPE_U64);
+    |resolved_table|::expr_syms_set(@mutable resolved, 3u64, macho_sym);
+    |resolved_table|::expr_syms_set(@mutable resolved, 5u64, bounded_sym);
+    |typed_table|::call_targets_set(@mutable typed, 3u64, macho_sym);
+    |typed_table|::call_targets_set(@mutable typed, 5u64, bounded_sym);
+    tables.expressions.count = 6u64;
+
+    // TypeRef 1: ConstExpression(26), TypeRef 2: ConstExpression(SymbolLength)
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 1u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(0u64) });
+    |type_nodes|::tref_nodes_set(@mutable tables.type_references, 2u64, |type_nodes|::TypeReferenceNode::ConstExpression { expression: make_handle(1u64) });
+    tables.type_references.count = 3u64;
+
+    // Static args:
+    //   0..2: ConstExpression(26), ConstExpression(SymbolLength) for `macho_symbol::<26, SymbolLength>()`
+    //   2..4: ConstExpression(SymbolLength), Name(WrongImpl) for negative twin `use_policy::<SymbolLength, WrongImpl>()`
+    set_static_type_arg(@mutable tables.expressions, 0u64, 1u64);
+    set_static_type_arg(@mutable tables.expressions, 1u64, 2u64);
+    set_static_type_arg(@mutable tables.expressions, 2u64, 2u64);
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        3u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 3u64, wrong_conf_sym);
+    tables.expressions.static_count = 4u32;
+
+    set_generic_call_expr(@mutable tables.expressions, 3u64, 2u64, 0u64, 2u64, false);
+    set_generic_call_expr(@mutable tables.expressions, 5u64, 4u64, 2u64, 2u64, false);
+
+    set_stmt_expr(@mutable tables.statements, 0u64, 3u64);
+    set_stmt_expr(@mutable tables.statements, 1u64, 5u64);
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0u64, make_handle(0u64));
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 1u64, make_handle(1u64));
+    tables.statements.count = 2u32;
+    tables.statements.handle_count = 2u32;
+
+    let libsys_pos_body: |machines|::Machine = make_body_machine(0u64, 1u64);
+    let libsys_neg_body: |machines|::Machine = make_body_machine(1u64, 1u64);
+    let caller_args: [u32; 1] = [0u32];
+    let caller_structs: [u32; 1] = [0u32];
+    let caller_consts: [|prepared_table|::ConstValue; 1] = [|prepared_table|::const_uint(13u64)];
+
+    // Positive twin: closing deferred call `libsystem_symbol::<13>` -> `macho_symbol::<26, SymbolLength>`
+    // succeeds with concrete const values `(26, 13)` and zero `PREP_REFUSAL_CONFORMANCE_MISMATCH`.
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        macho_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, macho_sym, 2u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, macho_sym, 0u32);
+    let libsys_spec: u32 = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: libsys_sym, provider: 0u32 },
+        1u32,
+        false,
+        401u64,
+        @caller_args[..],
+        @caller_structs[..],
+        @caller_consts[..]
+    );
+    require_ok(libsys_spec == 1u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, libsys_pos_body, libsys_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 1u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared));
+    let macho_spec: u32 = require_call_machine(|prepared_table|::closed_call_target(@prepared, libsys_spec, 3u64));
+    require_ok(|prepared_table|::spec_template_sym_get(@prepared.specs, symbol_slot(macho_spec)) == macho_sym);
+    let macho_base: u64 = |prepared_table|::spec_arg_start_get(@prepared.specs, symbol_slot(macho_spec)) as u64;
+    let first_arg: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, macho_base);
+    let second_arg: |prepared_table|::ConstValue = |prepared_table|::argument_const_value(@prepared.specs, macho_base + 1u64);
+    require_ok(first_arg.kind == |prepared_table|::CONST_UINT && first_arg.u64_val == 26u64);
+    require_ok(second_arg.kind == |prepared_table|::CONST_UINT && second_arg.u64_val == 13u64);
+
+    // Fail-closed negative twin: deferred call passing `WrongImpl` (satisfies `OtherPolicy`, not `Policy`)
+    // to `use_policy<const Len: u64, const Impl: Policy>` MUST still refuse with `PREP_REFUSAL_CONFORMANCE_MISMATCH`.
+    init_test_prepared(@mutable prepared);
+    require_ok(|prepared_table|::ensure_sym_len(@mutable prepared, resolved.symbol_count as u64));
+    |prepared_table|::set_sym_flag_bits(
+        @mutable prepared,
+        bounded_sym,
+        |prepared_table|::SYM_FLAG_COPYABLE | |prepared_table|::SYM_FLAG_TEMPLATE_VALIDATED | |prepared_table|::SYM_FLAG_PARAM_COUNT_KNOWN
+    );
+    |prepared_table|::set_sym_generic_param_count(@mutable prepared, bounded_sym, 2u32);
+    |prepared_table|::set_sym_param_count(@mutable prepared, bounded_sym, 0u32);
+    let libsys_spec_neg: u32 = |prepared_table|::register_specialization_const_values(
+        @mutable prepared,
+        |prepared_table|::MachineTemplate { symbol: libsys_sym, provider: 0u32 },
+        1u32,
+        false,
+        402u64,
+        @caller_args[..],
+        @caller_structs[..],
+        @caller_consts[..]
+    );
+    require_ok(libsys_spec_neg == 1u32);
+    |prepare_syntax|::prepare_machine_body(@tables, @resolved, @typed, @clauses, libsys_neg_body, libsys_sym, @mutable prepared);
+    require_ok(|prepare_syntax|::is_ok(@prepared) && prepared.open_count == 1u32);
+    |prepare_syntax|::close_applications(@resolved, @mutable typed, @mutable prepared);
+    require_ok(!|prepare_syntax|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
 
     release_prepare_with_clauses(move tables, move clauses, move resolved, move typed, move prepared);
 }
