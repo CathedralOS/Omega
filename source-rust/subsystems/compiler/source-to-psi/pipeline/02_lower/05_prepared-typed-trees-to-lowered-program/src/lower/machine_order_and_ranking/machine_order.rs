@@ -378,7 +378,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 local_dirty.clear();
                 local_is_cleanup_only = apply_local_is_cleanup_only;
                 summary_dirty.clear();
-                compute_wave_apply_order(
+                let mut unknown_reader_end = compute_wave_apply_order(
                     module,
                     &wave,
                     &wave_plans,
@@ -444,6 +444,15 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                         for (tail, fresh_plan) in refreshed {
                             wave_plans[tail] = Some(fresh_plan);
                         }
+                        unknown_reader_end = refresh_reader_ends(
+                            module,
+                            &wave,
+                            &wave_plans,
+                            &reads,
+                            &apply_order[order_index..],
+                            &mut slot_to_wave_pos,
+                            &mut edge_counts,
+                        );
                         wave_mutated.clear();
                         any_wave_mutated = false;
                     }
@@ -457,8 +466,15 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                         ApplyOutcome::AffectsCallers => {
                             mutated.insert(id);
                             any_mutated = true;
-                            wave_mutated.insert(id);
-                            any_wave_mutated = true;
+                            if has_pending_reader(
+                                &edge_counts,
+                                pos,
+                                order_index,
+                                unknown_reader_end,
+                            ) {
+                                wave_mutated.insert(id);
+                                any_wave_mutated = true;
+                            }
                             summary_dirty.push(slot);
                         }
                     }
@@ -591,7 +607,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
         // Order wave entries callees-first against intra-wave `reads` edges
         // (including settled synthetic dependencies not visible in syntax) with
         // deterministic min-position tie-breaking.
-        compute_wave_apply_order(
+        let mut unknown_reader_end = compute_wave_apply_order(
             module,
             &wave,
             &wave_plans,
@@ -613,6 +629,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
         // in this wave check only within-wave mutations.
         let mut wave_mutated: arena::IdSet<MachineId> = arena::IdSet::new();
         let mut any_wave_mutated = false;
+        let prior_wave_mutated = any_mutated;
         let is_entry_usable = |item: Option<&Plan>,
                                was_settled: bool,
                                any_mutated: bool,
@@ -642,7 +659,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             let usable = is_entry_usable(
                 wave_plans[pos].as_ref(),
                 from_settled[pos],
-                any_mutated,
+                prior_wave_mutated,
                 any_wave_mutated,
                 &mutated,
                 &wave_mutated,
@@ -653,7 +670,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     let tail_usable = is_entry_usable(
                         wave_plans[tail].as_ref(),
                         from_settled[tail],
-                        any_mutated,
+                        prior_wave_mutated,
                         any_wave_mutated,
                         &mutated,
                         &wave_mutated,
@@ -687,6 +704,15 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     wave_plans[tail] = Some(fresh_plan);
                     from_settled[tail] = false;
                 }
+                unknown_reader_end = refresh_reader_ends(
+                    module,
+                    &wave,
+                    &wave_plans,
+                    &reads,
+                    &apply_order[order_index..],
+                    &mut slot_to_wave_pos,
+                    &mut edge_counts,
+                );
                 wave_mutated.clear();
                 any_wave_mutated = false;
             }
@@ -699,8 +725,10 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 ApplyOutcome::AffectsCallers => {
                     mutated.insert(id);
                     any_mutated = true;
-                    wave_mutated.insert(id);
-                    any_wave_mutated = true;
+                    if has_pending_reader(&edge_counts, pos, order_index, unknown_reader_end) {
+                        wave_mutated.insert(id);
+                        any_wave_mutated = true;
+                    }
                     summary_dirty.push(slot);
                 }
             }
@@ -796,6 +824,90 @@ mod outcome_tests {
             blocks: Default::default(),
             contract: MachineContract::empty(semantic_vocabulary::ContractId::new(raw).unwrap()),
         }
+    }
+
+    #[test]
+    fn only_pending_readers_refresh_after_a_summary_edit() {
+        for parallel in [false, true] {
+            for dependent in [false, true] {
+                let mut module = TerminalModule::declarations();
+                module
+                    .machines
+                    .extend([empty_machine(1), empty_machine(2), empty_machine(3)]);
+                let changed = module.machines[0].id;
+                let mut applied = Vec::new();
+                let read_checks = std::cell::Cell::new(0);
+                plan_then_apply_speculative_outcomes(
+                    MachineOrderPass {
+                        module: &mut module,
+                        nominal_calls: &[],
+                        parallel,
+                        carried: None,
+                        local_only_dirty: &[],
+                        summary_changed_dirty: &[],
+                        apply_local_is_cleanup_only: false,
+                    },
+                    |_, _| None,
+                    |walks, machine| {
+                        let dependencies = if dependent && machine.id.get() == 2 {
+                            vec![changed]
+                        } else {
+                            Vec::new()
+                        };
+                        (dependencies, walks.module().machines[0].assembly_verbatim)
+                    },
+                    |plan| {
+                        read_checks.set(read_checks.get() + 1);
+                        Some(&plan.0)
+                    },
+                    |machine, plan| -> Result<_, ()> {
+                        applied.push((machine.id.get(), plan.1));
+                        Ok(if machine.id == changed {
+                            machine.assembly_verbatim = true;
+                            ApplyOutcome::AffectsCallers
+                        } else {
+                            ApplyOutcome::Unchanged
+                        })
+                    },
+                )
+                .unwrap();
+                if !dependent {
+                    assert_eq!(read_checks.get(), 3);
+                }
+                assert_eq!(applied, [(1, false), (2, dependent), (3, false)]);
+            }
+        }
+    }
+
+    #[test]
+    fn refreshed_tail_tracks_new_dependencies_in_apply_order() {
+        let mut module = TerminalModule::declarations();
+        module.machines.extend((1..=5).map(empty_machine));
+        let reader = module.machines[4].id;
+        let dependency = module.machines[2].id;
+        let plans = [
+            None,
+            Some(vec![reader]),
+            Some(vec![]),
+            Some(vec![dependency]),
+            Some(vec![]),
+        ];
+        let mut positions = [u32::MAX; 5];
+        let mut ends = vec![5; 5];
+        let unknown = refresh_reader_ends(
+            &module,
+            &[0, 1, 2, 3, 4],
+            &plans,
+            &|plan| Some(plan),
+            &[2, 4, 1, 3],
+            &mut positions,
+            &mut ends,
+        );
+        assert_eq!(positions, [u32::MAX; 5]);
+        assert!(has_pending_reader(&ends, 2, 1, unknown));
+        assert!(has_pending_reader(&ends, 4, 2, unknown));
+        assert!(!has_pending_reader(&ends, 1, 3, unknown));
+        assert_eq!(ends, [0, 0, 5, 0, 4]);
     }
 
     #[test]
@@ -1047,6 +1159,62 @@ mod outcome_tests {
     }
 }
 
+/// A refreshed plan may gain or lose dependencies. Re-index the unapplied
+/// suffix in its fixed apply order without rebuilding the ordering graph.
+/// Return the exclusive end of the last plan with unknown dependencies.
+fn refresh_reader_ends<Plan>(
+    module: &TerminalModule,
+    wave: &[usize],
+    plans: &[Option<Plan>],
+    reads: &impl Fn(&Plan) -> Option<&[MachineId]>,
+    remaining: &[usize],
+    slot_to_position: &mut [u32],
+    reader_ends: &mut Vec<u32>,
+) -> usize {
+    reader_ends.clear();
+    if remaining.len() <= 1 {
+        return 0;
+    }
+    for &position in remaining {
+        slot_to_position[wave[position]] = position as u32;
+    }
+    let mut unknown_end = 0;
+    for (index, &position) in remaining.iter().enumerate().skip(1) {
+        let end = wave.len() - remaining.len() + index + 1;
+        let Some(dependencies) = plans[position].as_ref().and_then(reads) else {
+            unknown_end = end;
+            continue;
+        };
+        for &dependency in dependencies {
+            if let Some(slot) = module.machine_position(dependency) {
+                let source = slot_to_position[slot];
+                if source != u32::MAX && source as usize != position {
+                    if reader_ends.is_empty() {
+                        reader_ends.resize(wave.len(), 0);
+                    }
+                    reader_ends[source as usize] = end as u32;
+                }
+            }
+        }
+    }
+    for &position in remaining {
+        slot_to_position[wave[position]] = u32::MAX;
+    }
+    unknown_end
+}
+
+fn has_pending_reader(
+    reader_ends: &[u32],
+    position: usize,
+    index: usize,
+    unknown_end: usize,
+) -> bool {
+    unknown_end > index + 1
+        || reader_ends
+            .get(position)
+            .is_some_and(|&end| end as usize > index + 1)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compute_wave_apply_order<Plan>(
     module: &TerminalModule,
@@ -1064,7 +1232,7 @@ fn compute_wave_apply_order<Plan>(
     ready: &mut std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
     emitted: &mut Vec<bool>,
     apply_order: &mut Vec<usize>,
-) {
+) -> usize {
     compute_wave_apply_order_with(
         wave,
         wave_plans,
@@ -1081,7 +1249,7 @@ fn compute_wave_apply_order<Plan>(
         ready,
         emitted,
         apply_order,
-    );
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1101,28 +1269,29 @@ fn compute_wave_apply_order_with<Plan>(
     ready: &mut std::collections::BinaryHeap<std::cmp::Reverse<usize>>,
     emitted: &mut Vec<bool>,
     apply_order: &mut Vec<usize>,
-) {
+) -> usize {
     apply_order.clear();
     let wave_len = wave.len();
+    edge_counts.clear();
     if wave_len <= 1 {
         if wave_len == 1 {
             apply_order.push(0);
         }
-        return;
+        return 0;
     }
     for (wave_position, &slot) in wave.iter().enumerate() {
         slot_to_wave_pos[slot] = wave_position as u32;
     }
     dep_edges.clear();
-    in_degree.clear();
-    in_degree.resize(wave_len, 0);
-    if seen_epoch.len() < wave_len {
-        seen_epoch.resize(wave_len, 0);
-    }
+    let mut unknown_reader_end = 0;
     for (wave_position, planned) in wave_plans.iter().enumerate() {
         let Some(dependencies) = planned.as_ref().and_then(reads) else {
+            unknown_reader_end = wave_position + 1;
             continue;
         };
+        if dependencies.is_empty() {
+            continue;
+        }
         *epoch = epoch.wrapping_add(1);
         if *epoch == 0 {
             seen_epoch.fill(0);
@@ -1135,6 +1304,15 @@ fn compute_wave_apply_order_with<Plan>(
             };
             let dependency_position = slot_to_wave_pos[dependency_slot];
             if dependency_position != u32::MAX && dependency_position as usize != wave_position {
+                // Defer graph scratch until the first real edge. Independent
+                // waves scan reads once and only write the identity order.
+                if dep_edges.is_empty() {
+                    in_degree.clear();
+                    in_degree.resize(wave_len, 0);
+                    if seen_epoch.len() < wave_len {
+                        seen_epoch.resize(wave_len, 0);
+                    }
+                }
                 let dependency_index = dependency_position as usize;
                 if seen_epoch[dependency_index] != current_epoch {
                     seen_epoch[dependency_index] = current_epoch;
@@ -1149,9 +1327,8 @@ fn compute_wave_apply_order_with<Plan>(
     }
     if dep_edges.is_empty() {
         apply_order.extend(0..wave_len);
-        return;
+        return unknown_reader_end;
     }
-    edge_counts.clear();
     edge_counts.resize(wave_len, 0);
     for &(dependency_position, _) in dep_edges.iter() {
         edge_counts[dependency_position as usize] += 1;
@@ -1200,6 +1377,23 @@ fn compute_wave_apply_order_with<Plan>(
             }
         }
     }
+    // Reuse the CSR cursors for exclusive last-reader indices in apply
+    // order. This also handles readers already emitted in a cycle.
+    edge_counts.fill(0);
+    for (index, &position) in apply_order.iter().enumerate() {
+        in_degree[position] = index as u32 + 1;
+    }
+    for &(dependency, reader) in dep_edges.iter() {
+        let end = &mut edge_counts[dependency as usize];
+        *end = (*end).max(in_degree[reader as usize]);
+    }
+    if unknown_reader_end != 0 {
+        return apply_order
+            .iter()
+            .rposition(|&position| wave_plans[position].as_ref().and_then(reads).is_none())
+            .map_or(0, |index| index + 1);
+    }
+    0
 }
 
 #[cfg(test)]
@@ -1240,8 +1434,35 @@ mod wave_apply_order_tests {
             &mut emitted,
             &mut apply_order,
         );
+        if dep_edges.is_empty() {
+            assert!(
+                in_degree.is_empty()
+                    && seen_epoch.is_empty()
+                    && edge_offsets.is_empty()
+                    && ready.capacity() == 0
+            );
+        }
         assert!(slot_to_wave_pos.iter().all(|&entry| entry == u32::MAX));
         apply_order
+    }
+
+    #[test]
+    fn independent_wave_matches_heap_order_with_self_and_external_reads() {
+        let wave = [2, 0, 1];
+        let independent = [
+            Some(vec![MachineId::new(3).unwrap()]),
+            Some(vec![MachineId::new(4).unwrap()]),
+            Some(vec![]),
+        ];
+        let ordered = [
+            Some(vec![]),
+            Some(vec![MachineId::new(3).unwrap()]),
+            Some(vec![MachineId::new(1).unwrap()]),
+        ];
+        assert_eq!(
+            run_order(4, &wave, &independent),
+            run_order(4, &wave, &ordered)
+        );
     }
 
     #[test]

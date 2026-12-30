@@ -245,6 +245,7 @@ fn finish_storage_inner(
     // references and therefore cannot expose a new parent reference end.
     let pure_literal_or_input_machines =
         compute_pure_literal_or_input_machines(module, tiles, parallel);
+    let plain_cleanups = plain_cleanup_targets(module, &type_id_has_borrowed);
     let mut carried = Some(analyses.into_reusable());
     let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = if has_finished {
         let mut table = IdTable::default();
@@ -288,6 +289,7 @@ fn finish_storage_inner(
     // store, or when `ends::install` added a release at a newly exposed last
     // use. A release kills that live descriptor and creates no new one.
     loop {
+        let mut local_invocation = false;
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
         let mut pending_sum_expansions: Vec<(usize, SumExpansion)> = Vec::new();
         let mut pending_displaced_expansions: Vec<(usize, Box<[Displacement]>)> = Vec::new();
@@ -310,7 +312,7 @@ fn finish_storage_inner(
                     carried,
                     local_only_dirty: &dirty.local_only,
                     summary_changed_dirty: &dirty.summary_changed,
-                    apply_local_is_cleanup_only: true,
+                    apply_local_is_cleanup_only: plain_cleanups.is_empty(),
                 },
                 |machine, _| {
                     let graphed_machines = settled.get_mut(machine.id).and_then(Option::take)?;
@@ -376,19 +378,30 @@ fn finish_storage_inner(
                                 });
                             let allow_dead_successor_invariant =
                                 !keep_retained_analyses || machine.id.get() == 1;
+                            let has_borrowed =
+                                machine_has_borrowed_storage.get(machine.id) != Some(&false);
                             let planned_claims = plan.claims.take();
-                            let (mut outcome, needs_reference_end_rescan, claim_roster_changed) =
-                                install_storage_plan_outcome(
-                                    machine,
-                                    &plan,
-                                    precomputed_dead_successor_ok,
-                                    machine_tracks_native_addresses,
-                                    allow_dead_successor_invariant,
-                                    module_has_disposable_type_parameter,
-                                    &type_id_has_borrowed,
-                                    &type_id_is_disposable,
-                                    &pure_literal_or_input_machines,
-                                )?;
+                            let (
+                                mut outcome,
+                                needs_reference_end_rescan,
+                                claim_roster_changed,
+                                plain_call_changed,
+                            ) = install_storage_plan_outcome(
+                                machine,
+                                &plan,
+                                precomputed_dead_successor_ok,
+                                machine_tracks_native_addresses,
+                                allow_dead_successor_invariant,
+                                module_has_disposable_type_parameter,
+                                &type_id_has_borrowed,
+                                &type_id_is_disposable,
+                                &pure_literal_or_input_machines,
+                                if has_borrowed || machine_tracks_native_addresses {
+                                    &[]
+                                } else {
+                                    &plain_cleanups
+                                },
+                            )?;
                             if claim_roster_changed {
                                 claims_installed[slot] = false;
                             } else if let Some(claims) = planned_claims {
@@ -452,10 +465,11 @@ fn finish_storage_inner(
                                     }
                                 }
                             }
-                            let has_borrowed =
-                                machine_has_borrowed_storage.get(machine.id) != Some(&false);
+
                             if outcome == lower::machine_order::ApplyOutcome::AffectsCallers {
                                 summary_changed_machines.push(machine.id);
+                            } else if plain_call_changed {
+                                local_invocation = true;
                             } else if needs_reference_end_rescan {
                                 if has_borrowed {
                                     rosters_changed_machines.push(machine.id);
@@ -684,6 +698,20 @@ fn finish_storage_inner(
             let first = unsupported.remove(0);
             further.append(&mut unsupported);
             return Err(first);
+        }
+        // The cleanup-only patch updates edge definitions but skips call
+        // tiles and fences. Refresh local invocation rows before either
+        // reference ends or write frames can take that shortcut.
+        if local_invocation && dirty.summary_changed.is_empty() && !dirty.local_only.is_empty() {
+            carried = lower::machine_order::ModuleWalks::from_reusable_split(
+                module,
+                &elaboration.nominal_calls,
+                carried,
+                &dirty.local_only,
+                &[],
+            )
+            .into_reusable();
+            dirty.clear();
         }
         if rosters_changed_machines.is_empty() && summary_changed_machines.is_empty() {
             dirty_local_is_cleanup_only = true;
@@ -1109,6 +1137,174 @@ fn precompute_dead_successor_ok(
     )
 }
 
+type PlainCleanup = (semantic_vocabulary::StructuralTypeId, MachineId);
+
+/// A single decomposition of a scalar record followed by a unit return
+/// cannot write through an argument, call out, or schedule nested cleanup.
+/// Inspect only selected consumers. Tile flags alone cannot prove this for
+/// bodyless machines or rule out service instructions.
+fn plain_cleanup_targets(
+    module: &terminal_psi::TerminalModule,
+    has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
+) -> Vec<PlainCleanup> {
+    use terminal_psi::{
+        OperationKind, StructuralFieldType, StructuralRecordStorage, StructuralTypeShape,
+        Terminator,
+    };
+    let mut targets = Vec::new();
+    for declaration in &module.types.structural_types {
+        let Some(selection) = &declaration.nominal_cleanup else {
+            continue;
+        };
+        let Some(id) = selection.cleanup_machine else {
+            continue;
+        };
+        let Some(target) = module.machine(id) else {
+            continue;
+        };
+        let [parameter] = target.structural_parameters.as_slice() else {
+            continue;
+        };
+        let [block] = target.blocks.as_slice() else {
+            continue;
+        };
+        let [operation] = block.operations.as_slice() else {
+            continue;
+        };
+        let OperationKind::DecomposeStructuralValue { subject } = &operation.kind else {
+            continue;
+        };
+        let StructuralTypeShape::Record {
+            fields,
+            storage: StructuralRecordStorage::Packed,
+        } = &declaration.shape
+        else {
+            continue;
+        };
+        if !fields.iter().all(|field| {
+            field.inline_carrier.is_none()
+                && !field.relevance.is_erased()
+                && matches!(
+                    field.field_type,
+                    StructuralFieldType::Scalar(
+                        semantic_vocabulary::ScalarType::Integer(_)
+                            | semantic_vocabulary::ScalarType::BooleanBits(_)
+                            | semantic_vocabulary::ScalarType::IeeeFloat(_)
+                    )
+                )
+        }) || declaration.descriptor_cleanup
+            || declaration.has_erased_lifetimes
+            || declaration.owns_linear_claim
+            || declaration.quotient_carrier.is_some()
+            || declaration.scalar_restriction.is_some()
+            || has_borrowed(declaration.id)
+            || !selection.authorized_consumers.contains(&id)
+            || !target.erased_scalar_formals.is_empty()
+            || !target.erased_proof_formals.is_empty()
+            || !target.call_formations.is_empty()
+            || !target.block_entry_claims.is_empty()
+            || !target.content_identity_reshuffles.is_empty()
+            || !target.content_partition_compositions.is_empty()
+            || target.assembly_verbatim
+            || target.ranked_scc.is_some()
+            || target.entry != block.id
+            || block.assembly_exit.is_some()
+            || !block.parameters.is_empty()
+            || !block.erased_scalar_formals.is_empty()
+            || !block.erased_proof_formals.is_empty()
+            || !block.structural_parameters.is_empty()
+            || target.structural_places.len() != 1
+            || target.structural_place_type(parameter.place) != Some(declaration.id)
+            || !matches!(&block.terminator, Terminator::ReturnUnit { cleanup_actions, .. } if cleanup_actions.is_empty())
+            || operation.result != terminal_psi::OperationResult::Unit
+            || operation.required_contract.is_some()
+            || operation.static_reach_binding.is_some()
+            || operation.suspension_crossing.is_some()
+            || subject.place != parameter.place
+            || !subject.path.is_empty()
+            || !target.entry_claims.is_empty()
+            || !target.content_entry_claims.is_empty()
+            || !target.loan_completions.is_empty()
+            || !target.published_service_ceiling.is_empty()
+            || !target.published_synchronous_entries.is_empty()
+            || target
+                .declared_service_reach
+                .as_ref()
+                .is_some_and(|reach| !reach.is_empty())
+            || target
+                .declared_synchronous_entries
+                .as_ref()
+                .is_some_and(|entries| !entries.is_empty())
+            || target.published_may_suspend
+            || target.published_may_block
+            || !target.crash_routes.is_empty()
+            || target
+                .published_writes
+                .as_ref()
+                .is_some_and(|writes| !writes.is_empty())
+        {
+            continue;
+        }
+        let invocation = terminal_psi::OwnedCleanupInvocation {
+            subject: subject.clone(),
+            structural_type: declaration.id,
+            cleanup_machine: id,
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+        };
+        if terminal_semantics::nominal_cleanup::validate_owned_cleanup_target(
+            declaration,
+            target,
+            &invocation,
+        )
+        .is_ok()
+        {
+            targets.push((declaration.id, id));
+        }
+    }
+    targets
+}
+
+fn only_plain_invocations(
+    machine: &terminal_psi::TerminalMachine,
+    plan: &terminal_semantics::plain_affine::Plan,
+    targets: &[PlainCleanup],
+) -> bool {
+    if targets.is_empty() {
+        return false;
+    }
+    let mut found = false;
+    for (_, actions) in &plan.cleanup {
+        for action in actions {
+            if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(call) = action {
+                if call.cleanup_machine == machine.id
+                    || !call.subject.path.is_empty()
+                    || call.subject.access != terminal_psi::StructuralAccess::Owned
+                    || !call.claim_transfers.is_empty()
+                    || !call.requirement_obligations.is_empty()
+                    || machine.structural_place_type(call.subject.place)
+                        != Some(call.structural_type)
+                    || targets
+                        .binary_search(&(call.structural_type, call.cleanup_machine))
+                        .is_err()
+                {
+                    return false;
+                }
+                found = true;
+            }
+        }
+    }
+    // Removing or renumbering an existing invocation stays conservative.
+    found
+        && machine.blocks.iter().all(|block| {
+            block.terminator.cleanup_rosters().all(|(_, actions)| {
+                actions
+                    .iter()
+                    .all(|action| action.invoked_machine().is_none())
+            })
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn install_storage_plan_outcome(
     machine: &mut terminal_psi::TerminalMachine,
@@ -1120,7 +1316,9 @@ fn install_storage_plan_outcome(
     type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
     type_id_is_disposable: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
-) -> Checked<(lower::machine_order::ApplyOutcome, bool, bool)> {
+    plain_cleanups: &[PlainCleanup],
+) -> Checked<(lower::machine_order::ApplyOutcome, bool, bool, bool)> {
+    let plain_invocations = only_plain_invocations(machine, plan, plain_cleanups);
     let (
         any_changed,
         successor_borrowed_rosters_changed_for_analyses,
@@ -1145,7 +1343,11 @@ fn install_storage_plan_outcome(
     // borrowed-storage descriptor slot, call fence, or reference-end candidate.
     // Those edits commit back to `module.machines` while leaving
     // `ModuleAnalyses` warm and require no follow-up reference-end re-scan.
-    let outcome = if invoke_owned_changed {
+    // Keep claim publication and local call rows dirty even for a plain
+    // invocation. Only the reverse-caller closure can be skipped.
+    let outcome = if invoke_owned_changed && plain_invocations {
+        lower::machine_order::ApplyOutcome::LocalOnly
+    } else if invoke_owned_changed {
         lower::machine_order::ApplyOutcome::AffectsCallers
     } else if successor_borrowed_rosters_changed_for_analyses {
         lower::machine_order::ApplyOutcome::LocalOnly
@@ -1154,7 +1356,12 @@ fn install_storage_plan_outcome(
     } else {
         lower::machine_order::ApplyOutcome::Unchanged
     };
-    Ok((outcome, needs_reference_end_rescan, claim_roster_changed))
+    Ok((
+        outcome,
+        needs_reference_end_rescan,
+        claim_roster_changed,
+        invoke_owned_changed && plain_invocations,
+    ))
 }
 
 /// Returns `(any_changed, successor_borrowed_rosters_changed, invoke_owned_changed)`.
@@ -2122,6 +2329,179 @@ fn cleanup_already_installed(
 mod cleanup_tests {
     use super::*;
     use terminal_psi::TerminalAffineCleanupAction::{DiscardRoot, RetireHome};
+
+    #[test]
+    fn owned_cleanup_preserves_ir_and_claim_work_and_only_plain_calls_stay_local() {
+        use lower::machine_order::ApplyOutcome;
+        use semantic_vocabulary::{
+            BlockId, ContractId, EdgeId, OperationId, PlaceId, StructuralPlaceKind,
+            StructuralTypeId,
+        };
+        use terminal_psi::{
+            Block, MachineContract, Operation, OperationKind, OperationResult, StructuralAccess,
+            StructuralArgument, StructuralMultiplicity, StructuralParameterDeclaration,
+            StructuralPlaceDeclaration, TerminalMachine, Terminator,
+        };
+        let place = PlaceId::new(1).unwrap();
+        let structural_type = StructuralTypeId::new(1).unwrap();
+        let entry = BlockId::new(1).unwrap();
+        let edge = EdgeId::new(1).unwrap();
+        let cleanup_machine = MachineId::new(2).unwrap();
+        let subject = StructuralArgument::whole(place, StructuralAccess::Owned);
+        let identity = terminal_psi::TerminalIdentityIndex(1);
+        let mut module = terminal_psi::TerminalModule::declarations();
+        module
+            .types
+            .structural_types
+            .push(terminal_psi::StructuralTypeDeclaration {
+                declaration_identity: identity,
+                identity,
+                id: structural_type,
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Affine,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: Some(terminal_psi::NominalCleanupSelection {
+                    declaration: terminal_psi::NominalDeclarationIdentity::new(identity),
+                    cleanup_machine: Some(cleanup_machine),
+                    authorized_consumers: vec![cleanup_machine],
+                }),
+                shape: terminal_psi::StructuralTypeShape::Record {
+                    fields: vec![],
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: vec![],
+            });
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                position: 0,
+                place,
+                structural_type,
+                multiplicity: StructuralMultiplicity::Affine,
+                access: StructuralAccess::Owned,
+                qualifications: Default::default(),
+                projected_qualifications: Default::default(),
+                additional_input_qualifications: Default::default(),
+            });
+        let caller = TerminalMachine {
+            call_formations: Default::default(),
+            assembly_target_requirement: Default::default(),
+            assembly_verbatim: false,
+            id: MachineId::new(1).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            }]
+            .into(),
+            block_entry_claims: Default::default(),
+            loan_completions: Default::default(),
+            content_identity_reshuffles: Default::default(),
+            content_partition_compositions: Default::default(),
+            entry,
+            blocks: vec![Block::plain(
+                entry,
+                vec![],
+                Terminator::ReturnUnit {
+                    edge,
+                    cleanup_actions: Default::default(),
+                },
+            )]
+            .into(),
+            contract,
+        };
+        let mut target = caller.clone();
+        target.id = cleanup_machine;
+        target.blocks[0].operations.push(Operation {
+            id: OperationId::new(1).unwrap(),
+            kind: OperationKind::DecomposeStructuralValue {
+                subject: subject.clone(),
+            },
+            result: OperationResult::Unit,
+            required_contract: None,
+            static_reach_binding: None,
+            suspension_crossing: None,
+        });
+        module.machines.extend([caller.clone(), target]);
+        let mut plan = terminal_semantics::plain_affine::Plan::default();
+        plan.scheduled_roots.insert(place);
+        plan.cleanup.push((
+            edge,
+            vec![terminal_psi::TerminalAffineCleanupAction::InvokeOwned(
+                terminal_psi::OwnedCleanupInvocation {
+                    subject: subject.clone(),
+                    structural_type,
+                    cleanup_machine,
+                    claim_transfers: vec![],
+                    requirement_obligations: vec![],
+                },
+            )],
+        ));
+        let install = |targets: &[PlainCleanup], expected| {
+            let mut machine = caller.clone();
+            let (outcome, rescan, claims, local_call) = install_storage_plan_outcome(
+                &mut machine,
+                &plan,
+                None,
+                false,
+                true,
+                false,
+                &|_| false,
+                &|_| false,
+                &arena::IdSet::new(),
+                targets,
+            )
+            .unwrap();
+            assert!(outcome == expected);
+            assert!(claims && !rescan);
+            assert_eq!(local_call, expected == ApplyOutcome::LocalOnly);
+            assert_eq!(
+                machine.blocks[0]
+                    .terminator
+                    .cleanup_rosters()
+                    .next()
+                    .unwrap()
+                    .1,
+                plan.cleanup[0].1
+            );
+            machine
+        };
+        let conservative = install(&[], ApplyOutcome::AffectsCallers);
+        assert_eq!(
+            install(
+                &plain_cleanup_targets(&module, &|_| false),
+                ApplyOutcome::LocalOnly
+            ),
+            conservative
+        );
+        install(
+            &plain_cleanup_targets(&module, &|_| true),
+            ApplyOutcome::AffectsCallers,
+        );
+        module.types.structural_types[0].descriptor_cleanup = true;
+        install(
+            &plain_cleanup_targets(&module, &|_| false),
+            ApplyOutcome::AffectsCallers,
+        );
+        module.types.structural_types[0].descriptor_cleanup = false;
+        module.machines[1].blocks[0].operations[0].kind =
+            OperationKind::StorageAddress { source: subject };
+        install(
+            &plain_cleanup_targets(&module, &|_| false),
+            ApplyOutcome::AffectsCallers,
+        );
+        module.machines[1].blocks.clear();
+        install(
+            &plain_cleanup_targets(&module, &|_| false),
+            ApplyOutcome::AffectsCallers,
+        );
+    }
 
     #[test]
     fn cleanup_requires_exact_order_and_removal_set() {
