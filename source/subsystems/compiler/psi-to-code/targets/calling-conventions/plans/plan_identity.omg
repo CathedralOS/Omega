@@ -316,8 +316,8 @@ public machine ph_state_plan(
                 ph_u8(hash_value, register.exception_level);
             },
             2u8 -> ph_u8(hash_value, 2u8),
-            |vocabulary|::REGIME_ALPHA -> ph_u8(hash_value, 4u8),
-            |vocabulary|::REGIME_RISCV64 -> ph_u8(hash_value, 5u8),
+            4u8 -> ph_u8(hash_value, 4u8), // REGIME_ALPHA
+            5u8 -> ph_u8(hash_value, 5u8), // REGIME_RISCV64
             _ -> ph_u8(hash_value, 3u8)
         };
     }

@@ -3052,7 +3052,7 @@ machine cleanup_single_return_block(
             );
             true
         },
-        true -> {
+        _ -> {
             match compare {
                 true -> {
                     |dead_store_and_overwrite|::eliminate_in_range(
