@@ -228,7 +228,7 @@ machine aarch64_scan_hfa(
                                     state.member_size = node.byte_size;
                                     state.count = 1;
                                 },
-                                state.count > 0 && node.byte_size == state.member_size && task.base_offset == state.count * state.member_size -> {
+                                state.count > 0 && node.byte_size == state.member_size && task.base_offset == state.count * node.byte_size -> {
                                     state.count = state.count + 1;
                                 },
                                 _ -> {
