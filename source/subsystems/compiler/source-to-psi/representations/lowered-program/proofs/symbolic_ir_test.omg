@@ -1032,3 +1032,431 @@ public machine test_lowered_program_two_lifetime_clear_wave_and_reset()
         }
     };
 }
+
+// ---------------------------------------------------------------------------
+// 5. `W3B-1A`: `SymbolicCatalog` read-only projections + `MathematicalSignatureArena`
+//    pushers and operand-law classification (positive + fail-closed negative twins).
+// ---------------------------------------------------------------------------
+public machine test_symbolic_catalog_projections_and_math_signature_twins()
+    satisfies SymbolicIrTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let all_ok: bool8 = match |sym_tables|::symbolic_catalog_create() {
+        |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> false,
+        |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as created } -> {
+            mutable cat: |sym_tables|::SymbolicCatalog = move created;
+            let ty_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable cat.contract_props,
+                |sa|::ScalarTypeRow {
+                    kind: 0u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let it_u64: u32 = |sa|::symbolic_arena_intern_int_type(@mutable cat.contract_props, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let p_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable cat.contract_props, 10u32, ty_u64);
+            let q_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable cat.contract_props, 11u32, ty_u64);
+            let lit_4: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable cat.contract_props, it_u64, 4u64, false);
+            let lit_100: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable cat.contract_props, it_u64, 100u64, false);
+            let lit_0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable cat.contract_props, it_u64, 0u64, false);
+
+            // Machine 7 requires: (4 <= p && p < 100), plus p <= q (residual), plus a TRAP crash guard.
+            let ge_4: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable cat.contract_props, |sa|::PROP_NODE_LESS_OR_EQUAL, lit_4, p_val);
+            let lt_100: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable cat.contract_props, |sa|::PROP_NODE_LESS_THAN, p_val, lit_100);
+            let conj_members: [u32; 2] = [ge_4, lt_100];
+            let conj_bounds: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable cat.contract_props, @conj_members[..]);
+            let p_le_q: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable cat.contract_props, |sa|::PROP_NODE_LESS_OR_EQUAL, p_val, q_val);
+            let guard_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable cat.contract_props, |sa|::PROP_NODE_EQUAL, p_val, lit_0);
+
+            // Machine 7 ensures: embed(q) <= 255.
+            let emb_q: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable cat.contract_props, q_val);
+            let m_255: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable cat.contract_props, 255u64, false);
+            let ens_prop: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable cat.contract_props, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, emb_q, m_255);
+
+            let req_start: u32 = 0u32;
+            let p1: bool8 = |sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable cat,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 7u32,
+                    clause_index: 0u32,
+                    prop_id: conj_bounds,
+                    flags: |sym_tables|::CATALOG_CLAUSE_FLAG_ORDINARY
+                }
+            ) != 0u32;
+            let p2: bool8 = |sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable cat,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 7u32,
+                    clause_index: 1u32,
+                    prop_id: p_le_q,
+                    flags: |sym_tables|::CATALOG_CLAUSE_FLAG_ORDINARY
+                }
+            ) != 0u32;
+            let p3: bool8 = |sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable cat,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 7u32,
+                    clause_index: 2u32,
+                    prop_id: guard_prop,
+                    flags: |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARD | |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_TRAP | |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARANTEED
+                }
+            ) != 0u32;
+            let ens_start: u32 = 0u32;
+            let p4: bool8 = |sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable cat,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 7u32,
+                    clause_index: 0u32,
+                    prop_id: ens_prop,
+                    flags: |sym_tables|::CATALOG_CLAUSE_FLAG_ORDINARY
+                }
+            ) != 0u32;
+            let rank_start: u32 = 0u32;
+            let p5: bool8 = |sym_tables|::symbolic_catalog_push_machine_rank(
+                @mutable cat,
+                |sym_tables|::MachineRankRow {
+                    machine_id: 7u32,
+                    component_index: 0u32,
+                    term_id: p_val,
+                    prop_id: 0u32,
+                    flags: 0u32
+                }
+            ) != 0u32;
+            let p6: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable cat.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 7u32,
+                    requires_start: req_start,
+                    requires_len: 3u32,
+                    ensures_start: ens_start,
+                    ensures_len: 1u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: rank_start,
+                    rank_len: 1u32,
+                    has_body_law_contract: false
+                }
+            );
+
+            // 1. machine_entry_interval: [4, 99], residual = true (due to p <= q), crash guard skipped!
+            let iv: |sym_tables|::ProjectedInterval = |sym_tables|::machine_entry_interval(@cat, 7u32, 10u32);
+            let ok_iv: bool8 = iv.valid && iv.has_minimum && iv.has_maximum && iv.minimum == 4i128 && iv.maximum == 99i128 && !iv.unsatisfiable
+                && iv.has_residual;
+            // Negative twin: machine_id == 0 or unknown machine fails closed!
+            let bad_iv: |sym_tables|::ProjectedInterval = |sym_tables|::machine_entry_interval(@cat, 0u32, 10u32);
+            let miss_iv: |sym_tables|::ProjectedInterval = |sym_tables|::machine_entry_interval(@cat, 999u32, 10u32);
+
+            // 2. field_invariant_bounds: data type 50 with field 2 in [1, 16].
+            let segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 2u64 }];
+            let f_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                @mutable cat.contract_props,
+                |st|::SCALAR_KIND_INTEGER_FIELD,
+                |st|::PLACE_VERSION_CURRENT,
+                0u8,
+                100u64,
+                it_u64,
+                @segs[..]
+            );
+            let lit_1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable cat.contract_props, it_u64, 1u64, false);
+            let lit_16: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable cat.contract_props, it_u64, 16u64, false);
+            let f_lo: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable cat.contract_props, |sa|::PROP_NODE_LESS_OR_EQUAL, lit_1, f_term);
+            let f_hi: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable cat.contract_props, |sa|::PROP_NODE_LESS_OR_EQUAL, f_term, lit_16);
+            let f_pair: [u32; 2] = [f_lo, f_hi];
+            let f_conj: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable cat.contract_props, @f_pair[..]);
+            let p7: bool8 = |sym_tables|::symbolic_catalog_push_data_invariant(
+                @mutable cat,
+                |sym_tables|::DataInvariantRow {
+                    type_id: 50u32,
+                    clause_index: 0u32,
+                    prop_id: f_conj,
+                    flags: 0u32
+                }
+            ) != 0u32;
+            mutable f_out: [|sym_tables|::ProjectedFieldBound; 4];
+            let f_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::field_invariant_bounds(@cat, 50u32, @mutable f_out[..]);
+            let ok_field: bool8 = f_res.ok && f_res.written == 1u64 && f_out[0u64].field_id == 2u64 && f_out[0u64].minimum == 1i128 && f_out[0u64].maximum == 16i128
+                && !f_out[0u64].unsatisfiable;
+            // Negative twin: type_id == 0 fails closed!
+            let f_bad: |sym_tables|::CatalogProjectionResult = |sym_tables|::field_invariant_bounds(@cat, 0u32, @mutable f_out[..]);
+
+            // 3. domain_interval_bounds: domain 88 with binder 33 in [5, 10], plus negative unsatisfiable domain 89.
+            let b33: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable cat.contract_props, 33u32, ty_u64);
+            let lit_5: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable cat.contract_props, it_u64, 5u64, false);
+            let lit_10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable cat.contract_props, it_u64, 10u64, false);
+            let d_lo: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable cat.contract_props, |sa|::PROP_NODE_LESS_OR_EQUAL, lit_5, b33);
+            let d_hi: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable cat.contract_props, |sa|::PROP_NODE_LESS_OR_EQUAL, b33, lit_10);
+            let d_pair: [u32; 2] = [d_lo, d_hi];
+            let d_conj: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable cat.contract_props, @d_pair[..]);
+            let p8: bool8 = |sym_tables|::symbolic_catalog_push_domain_predicate(
+                @mutable cat,
+                |sym_tables|::DomainPredicateRow {
+                    domain_id: 88u32,
+                    carrier_type_id: ty_u64,
+                    binder_place_id: 33u32,
+                    prop_id: d_conj,
+                    flags: 0u32
+                }
+            ) != 0u32;
+            let dom_iv: |sym_tables|::ProjectedInterval = |sym_tables|::domain_interval_bounds(@cat, 88u32);
+            let ok_dom: bool8 = dom_iv.valid && dom_iv.has_minimum && dom_iv.has_maximum && dom_iv.minimum == 5i128 && dom_iv.maximum == 10i128
+                && !dom_iv.unsatisfiable;
+            let dom_miss: |sym_tables|::ProjectedInterval = |sym_tables|::domain_interval_bounds(@cat, 999u32);
+
+            // 4. machine_crash_guards + machine_rank_rows + machine_requires_wire_props + machine_ensures_wire_props.
+            mutable cg_out: [|sym_tables|::ProjectedCrashGuard; 4];
+            let cg_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_crash_guards(@cat, 7u32, @mutable cg_out[..]);
+            let ok_cg: bool8 = cg_res.ok && cg_res.written == 1u64 && cg_out[0u64].cause_kind == |sym_tables|::CATALOG_CRASH_CAUSE_TRAP && cg_out[0u64].guaranteed
+                && cg_out[0u64].prop_id == guard_prop;
+
+            mutable rk_out: [|sym_tables|::ProjectedRankRow; 4];
+            let rk_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_rank_rows(@cat, 7u32, @mutable rk_out[..]);
+            let ok_rk: bool8 = rk_res.ok && rk_res.written == 1u64 && rk_out[0u64].term_id == p_val;
+
+            mutable req_out: [|sym_tables|::ProjectedWireProp; 8];
+            let req_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_requires_wire_props(@cat, 7u32, @mutable req_out[..]);
+            let ok_req_wire: bool8 = req_res.ok && req_res.written == 3u64 && !req_res.truncated && req_out[0u64].relation_tag == |sym_tables|::CATALOG_WIRE_REL_LESS_OR_EQUAL
+                && req_out[1u64].relation_tag == |sym_tables|::CATALOG_WIRE_REL_LESS_THAN && req_out[2u64].relation_tag == |sym_tables|::CATALOG_WIRE_REL_LESS_OR_EQUAL;
+
+            mutable ens_out: [|sym_tables|::ProjectedWireProp; 4];
+            let ens_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_ensures_wire_props(@cat, 7u32, @mutable ens_out[..]);
+            let ok_ens_wire: bool8 = ens_res.ok && ens_res.written == 1u64 && ens_out[0u64].relation_tag == |sym_tables|::CATALOG_WIRE_REL_MATH_LESS_OR_EQUAL
+                && ens_out[0u64].right_literal == 255i128;
+
+            // Negative twin: malformed prop_id on machine 8 fails closed!
+            let bad_req_start: u32 = 3u32;
+            let pushed_bad_raw: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::ContractClauseRow>(
+                @mutable cat.machine_requires,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 8u32,
+                    clause_index: 0u32,
+                    prop_id: 99999u32,
+                    flags: |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARD
+                }
+            );
+            let pushed_bad_span: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable cat.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 8u32,
+                    requires_start: bad_req_start,
+                    requires_len: 1u32,
+                    ensures_start: 0u32,
+                    ensures_len: 0u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: 0u32,
+                    rank_len: 0u32,
+                    has_body_law_contract: false
+                }
+            );
+            let cg_bad: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_crash_guards(@cat, 8u32, @mutable cg_out[..]);
+
+            // 5. MathematicalSignatureArena pushers + operand_law (commutativity, associativity, distributivity + self-distributivity refusal).
+            let t_sort: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_SORT_TYPE,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: 0u32,
+                    third: 0u32
+                }
+            );
+            let d_nat: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_declaration(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSignatureEntryRow {
+                    kind: |sym_tables|::MATH_ENTRY_DATA,
+                    flags: 0u8,
+                    declaration_index: 0u32,
+                    name_symbol: 1001u32
+                },
+                |sym_tables|::MathDeclarationRow {
+                    entry_kind: |sym_tables|::MATH_DECL_INDUCTIVE,
+                    flags: 2u8,
+                    term_handle: t_sort.index,
+                    source_symbol: 1001u32
+                }
+            );
+            let d_add: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_declaration(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSignatureEntryRow {
+                    kind: |sym_tables|::MATH_ENTRY_FUNCTION,
+                    flags: 0u8,
+                    declaration_index: 0u32,
+                    name_symbol: 1002u32
+                },
+                |sym_tables|::MathDeclarationRow {
+                    entry_kind: |sym_tables|::MATH_DECL_OTHER,
+                    flags: 0u8,
+                    term_handle: t_sort.index,
+                    source_symbol: 1002u32
+                }
+            );
+            let d_mul: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_declaration(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSignatureEntryRow {
+                    kind: |sym_tables|::MATH_ENTRY_FUNCTION,
+                    flags: 0u8,
+                    declaration_index: 0u32,
+                    name_symbol: 1003u32
+                },
+                |sym_tables|::MathDeclarationRow {
+                    entry_kind: |sym_tables|::MATH_DECL_OTHER,
+                    flags: 0u8,
+                    term_handle: t_sort.index,
+                    source_symbol: 1003u32
+                }
+            );
+            let t_nat: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_CONST,
+                    flags: 0u8,
+                    first: d_nat.index,
+                    second: 0u32,
+                    third: 0u32
+                }
+            );
+            let t_add: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_CONST,
+                    flags: 0u8,
+                    first: d_add.index,
+                    second: 0u32,
+                    third: 0u32
+                }
+            );
+            let t_v0: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_VAR,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: 0u32,
+                    third: 0u32
+                }
+            );
+            let t_v1: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_VAR,
+                    flags: 0u8,
+                    first: 1u32,
+                    second: 0u32,
+                    third: 0u32
+                }
+            );
+            // Commutativity: Pi x:Nat. Pi y:Nat. Id(Nat, add(x,y), add(y,x))
+            let t_add_x: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_APPLY,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: t_add.index,
+                    third: t_v1.index
+                }
+            );
+            let t_add_xy: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_APPLY,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: t_add_x.index,
+                    third: t_v0.index
+                }
+            );
+            let t_add_y: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_APPLY,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: t_add.index,
+                    third: t_v0.index
+                }
+            );
+            let t_add_yx: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_APPLY,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: t_add_y.index,
+                    third: t_v1.index
+                }
+            );
+            let t_id_comm: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_ID,
+                    flags: 0u8,
+                    first: t_nat.index,
+                    second: t_add_xy.index,
+                    third: t_add_yx.index
+                }
+            );
+            let t_pi1: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_PI,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: t_nat.index,
+                    third: t_id_comm.index
+                }
+            );
+            let t_pi2: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_term(
+                @mutable cat.math_signature,
+                |sym_tables|::MathSigTermRow {
+                    kind: |sym_tables|::MATH_SIG_TERM_PI,
+                    flags: 0u8,
+                    first: 0u32,
+                    second: t_nat.index,
+                    third: t_pi1.index
+                }
+            );
+            let det_comm: |sym_tables|::OperandLawDetection = |sym_tables|::math_signature_detect_operand_law(@cat.math_signature, t_pi2.index);
+            let ok_comm: bool8 = det_comm.found && det_comm.law_kind == |sym_tables|::MATH_LICENSE_COMMUTES && det_comm.operation_entry == d_add.index;
+            let found_mul: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(@cat.math_signature, 1003u32);
+            // Negative twin: self-distributivity license fails closed (`operation_entry == over_entry`).
+            let bad_lic: |sym_tables|::MathPushOutcome = |sym_tables|::math_signature_push_license(
+                @mutable cat.math_signature,
+                |sym_tables|::MathLicenseRow {
+                    operation_entry: d_add.index,
+                    statement_entry: d_add.index,
+                    over_entry: d_add.index,
+                    law_kind: |sym_tables|::MATH_LICENSE_DISTRIBUTES,
+                    from_left: true,
+                    product_first: true
+                }
+            );
+            let bad_ints: bool8 = !|sym_tables|::math_signature_set_integers(
+                @mutable cat.math_signature,
+                |sym_tables|::MathIntegerPositionsRow {
+                    carrier: 99u32,
+                    less_than: 0u32,
+                    less_or_equal: 0u32,
+                    add: 0u32,
+                    subtract: 0u32,
+                    multiply: 0u32,
+                    numeral_zero: 0u32,
+                    numeral_double: 0u32,
+                    numeral_odd: 0u32,
+                    numeral_negate: 0u32
+                }
+            );
+
+            |sym_tables|::symbolic_catalog_release(move cat);
+            p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && pushed_bad_raw && pushed_bad_span && ok_iv && !bad_iv.valid && !miss_iv.valid && ok_field
+                && !f_bad.ok && ok_dom && !dom_miss.valid && ok_cg && !cg_bad.ok && ok_rk && ok_req_wire && ok_ens_wire && t_sort.ok && d_nat.ok
+                && d_add.ok && d_mul.ok && ok_comm && found_mul.found && found_mul.entry_index == d_mul.index && !bad_lic.ok && bad_ints
+        }
+    };
+    require_true(all_ok);
+}

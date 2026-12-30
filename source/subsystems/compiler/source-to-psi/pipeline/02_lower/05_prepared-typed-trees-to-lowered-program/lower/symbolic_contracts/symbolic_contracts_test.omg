@@ -17,9 +17,12 @@ use {compiler_foundation}/numeric-literals/numeric_literals.omg as num_lit;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_side;
+use {syntax_trees_text}/declarations.omg as syntax_decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/mathematics.omg as syntax_math;
 use {syntax_trees_text}/names/identifiers.omg as idents;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/storage/relocation.omg as reloc;
@@ -1563,4 +1566,874 @@ public machine test_propositions_and_catalog_clear_wave_persistence()
         };
         outcome
     }
+}
+
+machine push_call_2_expr(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    resolved: @mutable |resolved_side|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_side|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_side|::PreparedSyntaxSideTable,
+    callee_sym: u32,
+    arg0: |reloc|::PageHandle,
+    arg1: |reloc|::PageHandle,
+    type_id: u32
+) -> |reloc|::PageHandle
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let first_idx: u64 = tables.expressions.handle_count as u64;
+    assert_true(|exprs|::reserve_handles(@mutable tables.expressions, 2u64));
+    |exprs|::expr_expression_handles_set(@mutable tables.expressions, first_idx, arg0);
+    |exprs|::expr_expression_handles_set(@mutable tables.expressions, first_idx +| 1u64, arg1);
+    tables.expressions.handle_count = ((first_idx +| 2u64) & 4294967295u64) as u32;
+    let span: |reloc|::PageHandleSpan = |reloc|::PageHandleSpan {
+        start: make_expr_handle(((first_idx +| 1u64) & 4294967295u64) as u32),
+        count: 2u32
+    };
+    let call_slot: u32 = |exprs|::store_call(
+        @mutable tables.expressions,
+        |exprs|::TableCallExpression {
+            callee: |reloc|::PageHandle { arena_index: 0u32, generation: 0u32 },
+            receiver: |reloc|::PageHandle { arena_index: 0u32, generation: 0u32 },
+            target: |idents|::ident_missing(),
+            target_is_static: false,
+            is_runtime_invoke: false,
+            lifetime_arguments: |reloc|::PageHandleSpan { .. },
+            machine_arguments: |reloc|::PageHandleSpan { .. },
+            arguments: span,
+            evidence_arguments: |reloc|::PageHandleSpan { .. },
+            operational_acknowledgement: |semantics|::CallOperationalAcknowledgement { .. }
+        }
+    );
+    assert_true(call_slot != 4294967295u32);
+    let call_h: |reloc|::PageHandle = push_expr_node(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        |exprs|::ExpressionNode::Call { slot: call_slot },
+        callee_sym,
+        type_id,
+        |prepared_side|::const_none()
+    );
+    assert_true(call_h.arena_index > 0u32);
+    let call_expr_slot: u64 = (call_h.arena_index - 1u32) as u64;
+    |typed_side|::call_targets_set(typed, call_expr_slot, callee_sym);
+    call_h
+}
+
+// Test 4 (`W3B-1A`): End-to-end `MathematicalSignatureArena` population from
+// Stage 01-04 declarations (data/record/quotient/indexed family, mathematical
+// definitions, law machine with premises + trait license, 10-entry integer
+// vocabulary, identity table) + `SymbolicCatalog` read-only projection
+// round-trip (`machine_entry_interval`, `field_invariant_bounds`,
+// `domain_interval_bounds`, `machine_crash_guards`, `machine_rank_rows`,
+// `machine_requires_wire_props`, `machine_ensures_wire_props`) and fail-closed
+// negative twins!
+public machine test_lower_math_signature_population_and_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let all_ok: bool8 = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> false,
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |resolved_side|::resolved_syntax_side_table_create() {
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables_init);
+                    false
+                },
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } ->
+                    match |typed_side|::typed_syntax_side_table_create() {
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                            |trees|::syntax_tree_tables_release(move tables_init);
+                            false
+                        },
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } ->
+                            match |prepared_side|::prepared_syntax_side_table_create() {
+                                |prepared_side|::PreparedCreateOutcome::Failed -> {
+                                    |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                    |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                    |trees|::syntax_tree_tables_release(move tables_init);
+                                    false
+                                },
+                                |prepared_side|::PreparedCreateOutcome::Ok { prepared as prepared_init } ->
+                                    match |lowered_program|::lowered_program_create() {
+                                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                                            |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                            |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                            |trees|::syntax_tree_tables_release(move tables_init);
+                                            false
+                                        },
+                                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } ->
+                                            match |machine_decl|::clause_page_create() {
+                                                |machine_decl|::ClausePageCreateOutcome::Failed -> {
+                                                    |lowered_program|::lowered_program_release(move program_init);
+                                                    |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                                    |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                                    |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                                    |trees|::syntax_tree_tables_release(move tables_init);
+                                                    false
+                                                },
+                                                |machine_decl|::ClausePageCreateOutcome::Ok { value as clauses_init } ->
+                                                    match |machine_decl|::parameter_page_create() {
+                                                        |machine_decl|::ParameterPageCreateOutcome::Failed -> {
+                                                            |machine_decl|::clause_page_release(move clauses_init);
+                                                            |lowered_program|::lowered_program_release(move program_init);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                                            |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                                            |trees|::syntax_tree_tables_release(move tables_init);
+                                                            false
+                                                        },
+                                                        |machine_decl|::ParameterPageCreateOutcome::Ok { value as params_init } -> {
+                                                            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                                                            mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = move resolved_init;
+                                                            mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
+                                                            mutable prepared: |prepared_side|::PreparedSyntaxSideTable = move prepared_init;
+                                                            mutable program: |lowered_program|::LoweredProgram = move program_init;
+                                                            mutable clauses: |machine_decl|::ClausePage = move clauses_init;
+                                                            mutable params: |machine_decl|::ParameterPage = move params_init;
+
+                                                            let run_ok: bool8 = run_math_and_projection_checks(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                @mutable program,
+                                                                @mutable clauses,
+                                                                @mutable params
+                                                            );
+                                                            |machine_decl|::parameter_page_release(move params);
+                                                            |machine_decl|::clause_page_release(move clauses);
+                                                            |lowered_program|::lowered_program_release(move program);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+                                                            |typed_side|::typed_syntax_side_table_release(move typed);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+                                                            |trees|::syntax_tree_tables_release(move tables);
+                                                            run_ok
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    assert_true(all_ok);
+
+    machine run_math_and_projection_checks(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |resolved_side|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_side|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_side|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        clauses: @mutable |machine_decl|::ClausePage,
+        params: @mutable |machine_decl|::ParameterPage
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |resolved_side|::init_side_table(resolved);
+        |typed_side|::init_typed_side_table(typed);
+        |prepared_side|::init_prepared_side_table(prepared);
+        |lowered_program|::init_lowered_program(program);
+        tables.text.count = 1u64;
+        tables.text.sources[0u64].generation = 1u32;
+
+        // 1. Register 10 integer vocabulary symbols + indexed data family `VecIdx` with 2 constructors.
+        let int_sym: u32 = register_test_symbol(resolved, typed, prepared, 0u32, "Int", |resolved_side|::KIND_DATA, 0u32, |typed_side|::TYPE_I64);
+        let lt_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "lt",
+            |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+            1u32,
+            |typed_side|::TYPE_BOOL
+        );
+        let le_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "le",
+            |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+            2u32,
+            |typed_side|::TYPE_BOOL
+        );
+        let add_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "add",
+            |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+            3u32,
+            |typed_side|::TYPE_I64
+        );
+        let sub_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "sub",
+            |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+            4u32,
+            |typed_side|::TYPE_I64
+        );
+        let mul_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "mul",
+            |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+            5u32,
+            |typed_side|::TYPE_I64
+        );
+        let zero_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "zero",
+            |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+            6u32,
+            |typed_side|::TYPE_I64
+        );
+        let dbl_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "dbl",
+            |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+            7u32,
+            |typed_side|::TYPE_I64
+        );
+        let odd_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "odd",
+            |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+            8u32,
+            |typed_side|::TYPE_I64
+        );
+        let neg_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "neg",
+            |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+            9u32,
+            |typed_side|::TYPE_I64
+        );
+
+        let vec_sym: u32 = register_test_symbol(resolved, typed, prepared, 0u32, "VecIdx", |resolved_side|::KIND_DATA, 10u32, |typed_side|::TYPE_U64);
+        let _nil_sym: u32 = register_test_symbol(resolved, typed, prepared, vec_sym, "Nil", |resolved_side|::KIND_VARIANT, 0u32, |typed_side|::TYPE_U64);
+        let _cons_sym: u32 = register_test_symbol(resolved, typed, prepared, vec_sym, "Cons", |resolved_side|::KIND_VARIANT, 1u32, |typed_side|::TYPE_U64);
+
+        // Populate 2 Variant members for `VecIdx`.
+        assert_true(tables.data_members.length >= 2u64);
+        |trees|::tables_data_members_set(
+            tables,
+            0u64,
+            |syntax_decl|::DataMember::Variant {
+                identity: |num_lit|::OptU64 { some: false, value: 0u64 },
+                name: |idents|::ident_missing(),
+                payload: |reloc|::PageHandleSpan { .. },
+                retired: |reloc|::PageHandleSpan { .. }
+            }
+        );
+        |trees|::tables_data_members_set(
+            tables,
+            1u64,
+            |syntax_decl|::DataMember::Variant {
+                identity: |num_lit|::OptU64 { some: false, value: 0u64 },
+                name: |idents|::ident_missing(),
+                payload: |reloc|::PageHandleSpan { .. },
+                retired: |reloc|::PageHandleSpan { .. }
+            }
+        );
+        tables.data_member_count = 2u64;
+
+        let empty_data: |syntax_decl|::DataDefinition = |syntax_decl|::DataDefinition { .. };
+        let r_int: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_data_declaration(
+            @$tables,
+            @$resolved,
+            empty_data,
+            int_sym,
+            0u32,
+            @mutable program.symbolic_catalog
+        );
+        let vec_def: |syntax_decl|::DataDefinition = |syntax_decl|::DataDefinition {
+            members: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 },
+            ..
+        };
+        let r_vec: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_data_declaration(
+            @$tables,
+            @$resolved,
+            vec_def,
+            vec_sym,
+            1u32,
+            @mutable program.symbolic_catalog
+        );
+        let ok_data: bool8 = r_int.ok && r_vec.ok && program.symbolic_catalog.math_signature.families.length == 1u64;
+
+        // Lower 9 math assumptions for the remaining integer vocabulary ops.
+        let empty_math: |syntax_math|::Definition = |syntax_math|::Definition { body: |syntax_math|::Body::Assumption, .. };
+        let ok_ops: bool8 = |sym_cat|::lower_math_definition(@$tables, @$resolved, empty_math, lt_sym, false, @mutable program.symbolic_catalog).ok
+            && |sym_cat|::lower_math_definition(@$tables, @$resolved, empty_math, le_sym, false, @mutable program.symbolic_catalog).ok && |sym_cat|::lower_math_definition(
+            @$tables,
+            @$resolved,
+            empty_math,
+            add_sym,
+            false,
+            @mutable program.symbolic_catalog
+        ).ok && |sym_cat|::lower_math_definition(@$tables, @$resolved, empty_math, sub_sym, false, @mutable program.symbolic_catalog).ok && |sym_cat|::lower_math_definition(
+            @$tables,
+            @$resolved,
+            empty_math,
+            mul_sym,
+            false,
+            @mutable program.symbolic_catalog
+        ).ok && |sym_cat|::lower_math_definition(@$tables, @$resolved, empty_math, zero_sym, false, @mutable program.symbolic_catalog).ok && |sym_cat|::lower_math_definition(
+            @$tables,
+            @$resolved,
+            empty_math,
+            dbl_sym,
+            false,
+            @mutable program.symbolic_catalog
+        ).ok && |sym_cat|::lower_math_definition(@$tables, @$resolved, empty_math, odd_sym, false, @mutable program.symbolic_catalog).ok && |sym_cat|::lower_math_definition(
+            @$tables,
+            @$resolved,
+            empty_math,
+            neg_sym,
+            false,
+            @mutable program.symbolic_catalog
+        ).ok;
+
+        // 2. Integer vocabulary positive + fail-closed negative twin.
+        let bad_vocab: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_integer_vocabulary(
+            int_sym,
+            lt_sym,
+            le_sym,
+            add_sym,
+            sub_sym,
+            mul_sym,
+            zero_sym,
+            dbl_sym,
+            odd_sym,
+            99999u32,
+            @mutable program.symbolic_catalog
+        );
+        let ok_vocab: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_integer_vocabulary(
+            int_sym,
+            lt_sym,
+            le_sym,
+            add_sym,
+            sub_sym,
+            mul_sym,
+            zero_sym,
+            dbl_sym,
+            odd_sym,
+            neg_sym,
+            @mutable program.symbolic_catalog
+        );
+
+        // 3. Lower a trait-licensed commutativity law machine `add_comm(x: Int, y: Int) ensures add(x, y) == add(y, x)`.
+        let comm_sym: u32 = register_test_symbol(resolved, typed, prepared, 0u32, "add_comm", |resolved_side|::KIND_MACHINE, 11u32, |typed_side|::TYPE_NONE);
+        let px_sym: u32 = register_test_symbol(resolved, typed, prepared, comm_sym, "x", |resolved_side|::KIND_PARAMETER, 0u32, |typed_side|::TYPE_I64);
+        let py_sym: u32 = register_test_symbol(resolved, typed, prepared, comm_sym, "y", |resolved_side|::KIND_PARAMETER, 1u32, |typed_side|::TYPE_I64);
+
+        // Resolve type_syms[0] = int_sym so parameter type handle 1 lowers to CONST(Int)!
+        assert_true(|resolved_side|::ensure_type_sym_len(resolved, 2u64));
+        |resolved_side|::type_syms_set(resolved, 0u64, int_sym);
+        let ty_int_h: |reloc|::PageHandle = make_expr_handle(1u32);
+        assert_true(params.items.length >= 2u64 && clauses.facts.length >= 2u64 && clauses.items.length >= 2u64);
+        |machine_decl|::param_items_set(
+            params,
+            0u64,
+            |machine_decl|::StateParameterNode {
+                name: |idents|::ident_missing(),
+                type_reference: ty_int_h,
+                is_const: false,
+                is_mutable: false,
+                is_erased: false
+            }
+        );
+        |machine_decl|::param_items_set(
+            params,
+            1u64,
+            |machine_decl|::StateParameterNode {
+                name: |idents|::ident_missing(),
+                type_reference: ty_int_h,
+                is_const: false,
+                is_mutable: false,
+                is_erased: false
+            }
+        );
+        params.used = 2u32;
+
+        let hx1: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, px_sym, |typed_side|::TYPE_I64);
+        let hy1: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, py_sym, |typed_side|::TYPE_I64);
+        let h_add_xy: |reloc|::PageHandle = push_call_2_expr(tables, resolved, typed, prepared, add_sym, hx1, hy1, |typed_side|::TYPE_I64);
+        let hy2: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, py_sym, |typed_side|::TYPE_I64);
+        let hx2: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, px_sym, |typed_side|::TYPE_I64);
+        let h_add_yx: |reloc|::PageHandle = push_call_2_expr(tables, resolved, typed, prepared, add_sym, hy2, hx2, |typed_side|::TYPE_I64);
+        let h_comm_eq: |reloc|::PageHandle = push_binary_expr(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            h_add_xy,
+            |exprs|::BinaryOperator::Equal,
+            h_add_yx,
+            0u8,
+            |typed_side|::TYPE_BOOL
+        );
+
+        |machine_decl|::clause_facts_set(clauses, 0u64, |machine_decl|::ProofFact::Expression { value: h_comm_eq });
+        clauses.fact_count = 1u32;
+        |machine_decl|::clause_items_set(
+            clauses,
+            0u64,
+            |machine_decl|::OperationalClause {
+                kind: |machine_decl|::ClauseKind::Ensures,
+                keyword: |reloc|::SyntaxSourceSpan { .. },
+                binding: |idents|::ident_missing(),
+                facts: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 }
+            }
+        );
+        clauses.used = 1u32;
+
+        let comm_machine: |machine_decl|::Machine = |machine_decl|::Machine {
+            parameters: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 },
+            clauses: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 },
+            bodyless: true,
+            ..
+        };
+        let r_law: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_machine_law(
+            @$tables,
+            @$clauses,
+            @$params,
+            @$resolved,
+            comm_machine,
+            comm_sym,
+            0u32,
+            true,
+            @mutable program.symbolic_catalog
+        );
+        let ok_law_and_lic: bool8 = r_law.ok && program.symbolic_catalog.math_signature.laws.length >= 1u64 && program.symbolic_catalog.math_signature.licenses.length == 1u64
+            && |dynamic_buffer|::as_slice::<|sym_tables|::MathLicenseRow>(@program.symbolic_catalog.math_signature.licenses)[0u64].law_kind == |sym_tables|::MATH_LICENSE_COMMUTES;
+
+        // 4. Identity table positive + fail-closed negative twin (out-of-range law index).
+        let sup_syms: [u32; 1] = [comm_sym];
+        let car_syms: [u32; 1] = [int_sym];
+        let op_syms: [u32; 2] = [add_sym, mul_sym];
+        let good_laws: [u32; 1] = [0u32];
+        let bad_laws: [u32; 1] = [999u32];
+        let r_id_bad: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_identity_table(
+            0u32,
+            0u32,
+            @sup_syms[..],
+            @car_syms[..],
+            @op_syms[..],
+            @bad_laws[..],
+            @mutable program.symbolic_catalog
+        );
+        let r_id_ok: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_identity_table(
+            0u32,
+            0u32,
+            @sup_syms[..],
+            @car_syms[..],
+            @op_syms[..],
+            @good_laws[..],
+            @mutable program.symbolic_catalog
+        );
+
+        // 5. Verify `clear_wave` preserves the entire populated `math_signature`!
+        |lowered_program|::clear_wave(program);
+        let ok_persisted: bool8 = program.symbolic_catalog.math_signature.has_integers && program.symbolic_catalog.math_signature.families.length == 1u64
+            && program.symbolic_catalog.math_signature.licenses.length == 1u64 && program.symbolic_catalog.math_signature.identities.length == 1u64;
+
+        ok_data && ok_ops && !bad_vocab.ok && ok_vocab.ok && ok_law_and_lic && !r_id_bad.ok && r_id_ok.ok && ok_persisted
+    }
+}
+
+public machine test_lower_catalog_projections_round_trip_and_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ok: bool8 = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> false,
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as t0 } ->
+            match |resolved_side|::resolved_syntax_side_table_create() {
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move t0);
+                    false
+                },
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r0 } ->
+                    match |typed_side|::typed_syntax_side_table_create() {
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_side|::resolved_syntax_side_table_release(move r0);
+                            |trees|::syntax_tree_tables_release(move t0);
+                            false
+                        },
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as y0 } ->
+                            match |prepared_side|::prepared_syntax_side_table_create() {
+                                |prepared_side|::PreparedCreateOutcome::Failed -> {
+                                    |typed_side|::typed_syntax_side_table_release(move y0);
+                                    |resolved_side|::resolved_syntax_side_table_release(move r0);
+                                    |trees|::syntax_tree_tables_release(move t0);
+                                    false
+                                },
+                                |prepared_side|::PreparedCreateOutcome::Ok { prepared as pr0 } ->
+                                    match |lowered_program|::lowered_program_create() {
+                                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                                            |prepared_side|::prepared_syntax_side_table_release(move pr0);
+                                            |typed_side|::typed_syntax_side_table_release(move y0);
+                                            |resolved_side|::resolved_syntax_side_table_release(move r0);
+                                            |trees|::syntax_tree_tables_release(move t0);
+                                            false
+                                        },
+                                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as pg0 } ->
+                                            match |machine_decl|::clause_page_create() {
+                                                |machine_decl|::ClausePageCreateOutcome::Failed -> {
+                                                    |lowered_program|::lowered_program_release(move pg0);
+                                                    |prepared_side|::prepared_syntax_side_table_release(move pr0);
+                                                    |typed_side|::typed_syntax_side_table_release(move y0);
+                                                    |resolved_side|::resolved_syntax_side_table_release(move r0);
+                                                    |trees|::syntax_tree_tables_release(move t0);
+                                                    false
+                                                },
+                                                |machine_decl|::ClausePageCreateOutcome::Ok { value as cl0 } ->
+                                                    match |machine_decl|::parameter_page_create() {
+                                                        |machine_decl|::ParameterPageCreateOutcome::Failed -> {
+                                                            |machine_decl|::clause_page_release(move cl0);
+                                                            |lowered_program|::lowered_program_release(move pg0);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move pr0);
+                                                            |typed_side|::typed_syntax_side_table_release(move y0);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move r0);
+                                                            |trees|::syntax_tree_tables_release(move t0);
+                                                            false
+                                                        },
+                                                        |machine_decl|::ParameterPageCreateOutcome::Ok { value as pa0 } -> {
+                                                            mutable tables: |trees|::SyntaxTreeTables = move t0;
+                                                            mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = move r0;
+                                                            mutable typed: |typed_side|::TypedSyntaxSideTable = move y0;
+                                                            mutable prepared: |prepared_side|::PreparedSyntaxSideTable = move pr0;
+                                                            mutable program: |lowered_program|::LoweredProgram = move pg0;
+                                                            mutable clauses: |machine_decl|::ClausePage = move cl0;
+                                                            mutable params: |machine_decl|::ParameterPage = move pa0;
+                                                            |resolved_side|::init_side_table(@mutable resolved);
+                                                            |typed_side|::init_typed_side_table(@mutable typed);
+                                                            |prepared_side|::init_prepared_side_table(@mutable prepared);
+                                                            |lowered_program|::init_lowered_program(@mutable program);
+                                                            tables.text.count = 1u64;
+                                                            tables.text.sources[0u64].generation = 1u32;
+                                                            let bnd_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "bounded_work",
+                                                                |resolved_side|::KIND_MACHINE,
+                                                                12u32,
+                                                                |typed_side|::TYPE_NONE
+                                                            );
+                                                            let p_val_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                bnd_sym,
+                                                                "val",
+                                                                |resolved_side|::KIND_PARAMETER,
+                                                                0u32,
+                                                                |typed_side|::TYPE_I64
+                                                            );
+                                                            assert_true(params.items.length >= 2u64 && clauses.facts.length >= 4u64 && clauses.items.length >= 4u64);
+                                                            params.used = 1u32;
+                                                            let hv_lo: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                p_val_sym,
+                                                                |typed_side|::TYPE_I64
+                                                            );
+                                                            let h_four: |reloc|::PageHandle = push_int_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                4u64,
+                                                                false,
+                                                                |typed_side|::TYPE_I64,
+                                                                |prepared_side|::const_int(4i64)
+                                                            );
+                                                            let h_ge_4: |reloc|::PageHandle = push_binary_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                hv_lo,
+                                                                |exprs|::BinaryOperator::GreaterOrEqual,
+                                                                h_four,
+                                                                0u8,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let hv_hi: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                p_val_sym,
+                                                                |typed_side|::TYPE_I64
+                                                            );
+                                                            let h_twenty: |reloc|::PageHandle = push_int_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                20u64,
+                                                                false,
+                                                                |typed_side|::TYPE_I64,
+                                                                |prepared_side|::const_int(20i64)
+                                                            );
+                                                            let h_le_20: |reloc|::PageHandle = push_binary_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                hv_hi,
+                                                                |exprs|::BinaryOperator::LessOrEqual,
+                                                                h_twenty,
+                                                                0u8,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let h_req_conj: |reloc|::PageHandle = push_binary_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                h_ge_4,
+                                                                |exprs|::BinaryOperator::And,
+                                                                h_le_20,
+                                                                0u8,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let hv_ens: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                p_val_sym,
+                                                                |typed_side|::TYPE_I64
+                                                            );
+                                                            let h_twenty_ens: |reloc|::PageHandle = push_int_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                20u64,
+                                                                false,
+                                                                |typed_side|::TYPE_I64,
+                                                                |prepared_side|::const_int(20i64)
+                                                            );
+                                                            let h_ens_le_20: |reloc|::PageHandle = push_binary_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                hv_ens,
+                                                                |exprs|::BinaryOperator::LessOrEqual,
+                                                                h_twenty_ens,
+                                                                0u8,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let hv_crash: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                p_val_sym,
+                                                                |typed_side|::TYPE_I64
+                                                            );
+                                                            let h_zero: |reloc|::PageHandle = push_int_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u64,
+                                                                false,
+                                                                |typed_side|::TYPE_I64,
+                                                                |prepared_side|::const_int(0i64)
+                                                            );
+                                                            let h_eq_zero: |reloc|::PageHandle = push_binary_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                hv_crash,
+                                                                |exprs|::BinaryOperator::Equal,
+                                                                h_zero,
+                                                                0u8,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let hv_rank: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                p_val_sym,
+                                                                |typed_side|::TYPE_I64
+                                                            );
+                                                            let bnd_rank_span: |reloc|::PageHandleSpan = push_single_handle_span(@mutable tables, hv_rank);
+                                                            |machine_decl|::clause_facts_set(
+                                                                @mutable clauses,
+                                                                0u64,
+                                                                |machine_decl|::ProofFact::Expression { value: h_req_conj }
+                                                            );
+                                                            |machine_decl|::clause_facts_set(
+                                                                @mutable clauses,
+                                                                1u64,
+                                                                |machine_decl|::ProofFact::Expression { value: h_ens_le_20 }
+                                                            );
+                                                            |machine_decl|::clause_facts_set(
+                                                                @mutable clauses,
+                                                                2u64,
+                                                                |machine_decl|::ProofFact::Expression { value: h_eq_zero }
+                                                            );
+                                                            clauses.fact_count = 3u32;
+                                                            |machine_decl|::clause_items_set(
+                                                                @mutable clauses,
+                                                                0u64,
+                                                                |machine_decl|::OperationalClause {
+                                                                    kind: |machine_decl|::ClauseKind::Requires,
+                                                                    keyword: |reloc|::SyntaxSourceSpan { .. },
+                                                                    binding: |idents|::ident_missing(),
+                                                                    facts: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 }
+                                                                }
+                                                            );
+                                                            |machine_decl|::clause_items_set(
+                                                                @mutable clauses,
+                                                                1u64,
+                                                                |machine_decl|::OperationalClause {
+                                                                    kind: |machine_decl|::ClauseKind::Ensures,
+                                                                    keyword: |reloc|::SyntaxSourceSpan { .. },
+                                                                    binding: |idents|::ident_missing(),
+                                                                    facts: |reloc|::PageHandleSpan { start: make_expr_handle(2u32), count: 1u32 }
+                                                                }
+                                                            );
+                                                            |machine_decl|::clause_items_set(
+                                                                @mutable clauses,
+                                                                2u64,
+                                                                |machine_decl|::OperationalClause {
+                                                                    kind: |machine_decl|::ClauseKind::Crashes {
+                                                                        cause: |lowered_program|::CRASH_TRAP,
+                                                                        modality: 2u8
+                                                                    },
+                                                                    keyword: |reloc|::SyntaxSourceSpan { .. },
+                                                                    binding: |idents|::ident_missing(),
+                                                                    facts: |reloc|::PageHandleSpan { start: make_expr_handle(3u32), count: 1u32 }
+                                                                }
+                                                            );
+                                                            clauses.used = 3u32;
+                                                            let bnd_machine: |machine_decl|::Machine = |machine_decl|::Machine {
+                                                                parameters: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 },
+                                                                clauses: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 3u32 },
+                                                                ranking_subjects: bnd_rank_span,
+                                                                ..
+                                                            };
+                                                            let r_bnd: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_machine_symbolic_contracts(
+                                                                @tables,
+                                                                @params,
+                                                                @clauses,
+                                                                @resolved,
+                                                                @typed,
+                                                                @prepared,
+                                                                bnd_machine,
+                                                                bnd_sym,
+                                                                7u32,
+                                                                0u32,
+                                                                @mutable program.symbolic_catalog
+                                                            );
+                                                            let entry_iv: |sym_tables|::ProjectedInterval = |sym_tables|::machine_entry_interval(
+                                                                @program.symbolic_catalog,
+                                                                7u32,
+                                                                p_val_sym
+                                                            );
+                                                            let bad_entry_iv: |sym_tables|::ProjectedInterval = |sym_tables|::machine_entry_interval(
+                                                                @program.symbolic_catalog,
+                                                                999u32,
+                                                                p_val_sym
+                                                            );
+                                                            mutable guards_buf: [|sym_tables|::ProjectedCrashGuard; 4];
+                                                            let guards_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_crash_guards(
+                                                                @program.symbolic_catalog,
+                                                                7u32,
+                                                                @mutable guards_buf[..]
+                                                            );
+                                                            mutable ranks_buf: [|sym_tables|::ProjectedRankRow; 4];
+                                                            let ranks_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_rank_rows(
+                                                                @program.symbolic_catalog,
+                                                                7u32,
+                                                                @mutable ranks_buf[..]
+                                                            );
+                                                            let bad_ranks_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_rank_rows(
+                                                                @program.symbolic_catalog,
+                                                                999u32,
+                                                                @mutable ranks_buf[..]
+                                                            );
+                                                            mutable req_wire_buf: [|sym_tables|::ProjectedWireProp; 4];
+                                                            let req_wire_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_requires_wire_props(
+                                                                @program.symbolic_catalog,
+                                                                7u32,
+                                                                @mutable req_wire_buf[..]
+                                                            );
+                                                            mutable ens_wire_buf: [|sym_tables|::ProjectedWireProp; 4];
+                                                            let ens_wire_res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_ensures_wire_props(
+                                                                @program.symbolic_catalog,
+                                                                7u32,
+                                                                @mutable ens_wire_buf[..]
+                                                            );
+                                                            |lowered_program|::clear_wave(@mutable program);
+                                                            let entry_iv_after: |sym_tables|::ProjectedInterval = |sym_tables|::machine_entry_interval(
+                                                                @program.symbolic_catalog,
+                                                                7u32,
+                                                                p_val_sym
+                                                            );
+                                                            let ok_p: bool8 = r_bnd.ok && entry_iv.valid && entry_iv.has_minimum && entry_iv.has_maximum
+                                                                && entry_iv.minimum == 4i128 && entry_iv.maximum == 20i128 && !entry_iv.unsatisfiable
+                                                                && !entry_iv.has_residual && !bad_entry_iv.valid && guards_res.ok && guards_res.written == 1u64
+                                                                && guards_buf[0u64].cause_kind == |sym_tables|::CATALOG_CRASH_CAUSE_TRAP && guards_buf[0u64].guaranteed
+                                                                && ranks_res.ok && ranks_res.written == 1u64 && !bad_ranks_res.ok && req_wire_res.ok
+                                                                && req_wire_res.written == 2u64 && ens_wire_res.ok && ens_wire_res.written == 1u64
+                                                                && entry_iv_after.valid && entry_iv_after.minimum == 4i128 && entry_iv_after.maximum == 20i128;
+                                                            |machine_decl|::parameter_page_release(move params);
+                                                            |machine_decl|::clause_page_release(move clauses);
+                                                            |lowered_program|::lowered_program_release(move program);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+                                                            |typed_side|::typed_syntax_side_table_release(move typed);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+                                                            |trees|::syntax_tree_tables_release(move tables);
+                                                            ok_p
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    assert_true(ok);
 }
