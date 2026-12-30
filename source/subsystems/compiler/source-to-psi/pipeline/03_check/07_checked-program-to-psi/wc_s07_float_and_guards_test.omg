@@ -467,6 +467,7 @@ public machine test_s07_crash_condition_compare_positive_and_negative_twins()
                         }
                     ));
                     program.crash_route_count = 1u64;
+                    |lowered|::rebuild_crash_route_index(@mutable program);
                     match |arenas_mod|::create(8u64, 8u64, 8u64, 4u64, 8u64, 8u64) {
                         |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
                             |lowered|::lowered_program_release(move program);

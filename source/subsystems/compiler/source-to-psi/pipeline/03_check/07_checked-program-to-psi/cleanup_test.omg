@@ -1853,6 +1853,7 @@ public machine type_requirements_case_where_and_record_twins()
                 }
             };
             program.field_bound_count = 5u64;
+            |ir|::rebuild_field_bound_index(@mutable program);
 
             mutable _cl_arena_19: |publisher|::CanonicalPublishArena = make_test_arena();
             mutable input: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable _cl_arena_19);
@@ -2137,6 +2138,7 @@ public machine forwarded_callback_crash_narrowing_twins()
             program.block_count = 6u32;
             program.inst_count = 3u32;
             program.crash_route_count = 5u64;
+            |ir|::rebuild_crash_route_index(@mutable program);
 
             // Positive twin 1: apply::<safe_step> narrows to Abort-free (`mask == 0`).
             let safe_routes: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(@program, 3u64);

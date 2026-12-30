@@ -312,11 +312,23 @@ machine retain_build_inner<'stage, 'library, 'prelude>(
                             match {
                                 !|shared|::reserve_product_suffix(@mutable slabs.product_pool, workspace.captured.used, logical_path.length) ->
                                     |batch|::BatchResult::PageCapacity,
-                                workspace.successors.reservations.requests.local_count != 0 && !blocks? capture_successors(logical_path, prefix, inventory, workspace, |hosted_pages|::slice_bytes(@slabs.product_pool), @mutable slabs.successor_pool, 0) ->
-                                    |batch|::BatchResult::PageCapacity,
                                 _ -> {
-                                    workspace.retained = count;
-                                    result
+                                    let captured: |batch|::BatchResult = blocks? capture_successors(
+                                        logical_path,
+                                        prefix,
+                                        inventory,
+                                        workspace,
+                                        |hosted_pages|::slice_bytes(@slabs.product_pool),
+                                        @mutable slabs.successor_pool,
+                                        0
+                                    );
+                                    match captured in |batch|::BatchResult::Complete {
+                                        false -> captured,
+                                        true -> {
+                                            workspace.retained = count;
+                                            result
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -1037,24 +1049,24 @@ machine capture_successors(
     product_pool: @[u8],
     successor_pool: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     slot: u64
-) -> bool8
+) -> |batch|::BatchResult
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let outcome: bool8 = match {
-        slot == workspace.successors.reservations.requests.local_count -> true,
+    let outcome: |batch|::BatchResult = match {
+        slot == workspace.successors.reservations.requests.local_count -> |batch|::BatchResult::Complete { count: slot },
         slot >= workspace.successors.reservations.requests.local_paths.length || slot >= workspace.successors.captured.files.length || slot >= workspace.successors.absent.length ->
-            false,
+            |batch|::BatchResult::PageCapacity,
         _ -> {
             let path: |custody|::TextSpan = workspace.successors.reservations.requests.local_paths[slot];
             let first: u64 = path.start;
             let end: u64 = first +| path.len;
             match {
                 first >= end || end > workspace.successors.reservations.requests.used || end > workspace.successors.reservations.requests.paths.length || end - first != path.len ->
-                    false,
+                    |batch|::BatchResult::PageCapacity,
                 _ -> {
                     let result: |local|::Stored = blocks? capture_file(
                         @workspace.successors.reservations.requests.paths[first..end],
@@ -1073,14 +1085,14 @@ machine capture_successors(
                         |local|::Stored::Absent { length as size } -> size,
                         _ -> 0
                     };
-                    let ok: bool8 = match result {
-                        |local|::Stored::Capacity -> false,
+                    let scanned_file: |batch|::BatchResult = match result {
+                        |local|::Stored::Capacity -> |batch|::BatchResult::PageCapacity,
                         |local|::Stored::Present ->
                             match |syntax|::parsed_text_create() {
-                                |syntax|::ParsedTextCreateOutcome::Failed -> false,
+                                |syntax|::ParsedTextCreateOutcome::Failed -> |batch|::BatchResult::PageCapacity,
                                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_page } -> {
                                     mutable page: |syntax|::ParsedText = move owned_page;
-                                    let scanned: bool8 = scan_successor(
+                                    let scanned: |batch|::BatchResult = scan_successor(
                                         @mutable workspace.successors,
                                         |dynamic_buffer|::as_slice::<u8>(@$successor_pool),
                                         @mutable page,
@@ -1090,13 +1102,17 @@ machine capture_successors(
                                     scanned
                                 }
                             },
-                        _ -> {
+                        |local|::Stored::Unavailable -> {
                             workspace.successors.captured.files[slot] = |custody|::SourceFile { .. };
-                            true
+                            |batch|::BatchResult::Complete { count: 0 }
+                        },
+                        |local|::Stored::Absent { .. } -> {
+                            workspace.successors.captured.files[slot] = |custody|::SourceFile { .. };
+                            |batch|::BatchResult::Complete { count: 0 }
                         }
                     };
-                    match ok {
-                        false -> false,
+                    match scanned_file in |batch|::BatchResult::Complete {
+                        false -> scanned_file,
                         true -> blocks? capture_successors(logical_path, prefix, inventory, workspace, product_pool, successor_pool, slot + 1)
                     }
                 }
@@ -1144,35 +1160,52 @@ machine capture_file(
     outcome
 }
 
-machine scan_successor(
+public machine scan_successor(
     future: @mutable |shared|::Successors,
     successor_pool: @[u8],
     page: @mutable |syntax|::ParsedText,
     slot: u64
-) -> bool8
+) -> |batch|::BatchResult
     crashes? Trap
 {
-    let outcome: bool8 = match slot < future.captured.files.length {
-        false -> false,
+    let outcome: |batch|::BatchResult = match slot < future.captured.files.length && slot < 4294967295u64 {
+        false -> |batch|::BatchResult::InvalidSource,
         true -> {
             let span: |custody|::TextSpan = future.captured.files[slot].source;
             let start: u64 = span.start;
             let end: u64 = start +| span.len;
             match {
-                start > end || end > future.captured.used || end > successor_pool.length || end - start != span.len -> false,
+                start > end || end > future.captured.used || end > successor_pool.length || end - start != span.len -> |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let source: @[u8] = @successor_pool[start..end];
                     let generation: u32 = (slot + 1) as u32;
-                    match |syntax|::parse_page(source, slot as u32, generation, page) {
-                        |syntax|::ParseResult::Complete ->
-                            |shared|::page_imports_unbound(source, page, slot, generation, |shared|::Origin::Build, @mutable future.reservations.requests, 0)
-                                && |shared|::scan_literals(source, page, generation, @mutable future.reservations, 0),
-                        _ -> true
+                    let parsed: |syntax|::ParseResult = |syntax|::parse_page(source, slot as u32, generation, page);
+                    match parsed {
+                        |syntax|::ParseResult::Complete -> {
+                            let imports: bool8 = |shared|::page_imports_unbound(
+                                source,
+                                page,
+                                slot,
+                                generation,
+                                |shared|::Origin::Build,
+                                @mutable future.reservations.requests,
+                                0
+                            );
+                            match imports && |shared|::scan_literals(source, page, generation, @mutable future.reservations, 0) {
+                                false -> |batch|::BatchResult::PageCapacity,
+                                true -> |batch|::BatchResult::Complete { count: 1 }
+                            }
+                        },
+                        |syntax|::ParseResult::TokenCapacity -> |batch|::BatchResult::Refused { source_id: slot, error: parsed },
+                        |syntax|::ParseResult::Incomplete -> |batch|::BatchResult::Refused { source_id: slot, error: parsed },
+                        |syntax|::ParseResult::Lex { .. } -> |batch|::BatchResult::Refused { source_id: slot, error: parsed },
+                        |syntax|::ParseResult::Parse { .. } -> |batch|::BatchResult::Refused { source_id: slot, error: parsed }
                     }
                 }
             }
         }
     };
+    future.parse_refused = outcome in |batch|::BatchResult::Refused;
     outcome
 }
 

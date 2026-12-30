@@ -1,5 +1,6 @@
 use source_lines_test.omg as line_tests;
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use control_cycles_test.omg as cycle_tests;
 use metrics/metrics_test.omg as metrics_tests;
 use diagnostics/diagnostics_test.omg as diagnostics_tests;
@@ -11,6 +12,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "cli_inspection" };
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/psi/semantics/execution/control-graph" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/foundation" }));
     _ = Build::dependency(

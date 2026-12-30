@@ -622,41 +622,17 @@ public machine close_applications(
                     true -> seed_reflection_visitor_spec(resolved, typed, cursor, caller_symbol, refl_kind, prepared),
                     false -> {}
                 };
-                let should_drain: bool8 = prepared.open_count > 0u32 && (|prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, cursor) > 0u32
-                    || !|prepared_syntax_side_table|::open_call_index_ready(prepared) || |prepared_syntax_side_table|::first_open_call_for_caller(
-                    prepared,
-                    caller_symbol
-                ) != 0u32);
-                match |prepared_syntax_side_table|::is_ok(prepared) && should_drain {
-                    true -> sites(resolved, typed, cursor, 0, prepared),
-                    false -> {}
+                match {
+                    !|prepared_syntax_side_table|::is_ok(prepared) || prepared.open_count == 0u32 -> {},
+                    caller_symbol == 0u32 || (caller_symbol as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || !|prepared_syntax_side_table|::open_call_index_ready(prepared) || (prepared.open_count as u64) > prepared.open_calls.length ->
+                        |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, caller_symbol),
+                    _ -> {
+                        let first: u32 = |prepared_syntax_side_table|::first_open_call_for_caller(prepared, caller_symbol);
+                        sites_chain(resolved, typed, cursor, first, prepared.open_count as u64, prepared)
+                    }
                 };
                 drain(resolved, typed, prepared, cursor + 1)
             }
-        };
-    }
-
-    machine sites(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-        cursor: u64,
-        index: u64,
-        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
-    )
-        requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && index <= |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT
-    {
-        let caller: u32 = |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, cursor);
-        match index == 0 && caller > 0u32 && (caller as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |prepared_syntax_side_table|::open_call_index_ready(prepared) {
-            true ->
-                sites_chain(
-                    resolved,
-                    typed,
-                    cursor,
-                    |prepared_syntax_side_table|::first_open_call_for_caller(prepared, caller),
-                    prepared.open_count as u64,
-                    prepared
-                ),
-            false -> sites_scan(resolved, typed, cursor, index, prepared)
         };
     }
 
@@ -671,47 +647,29 @@ public machine close_applications(
         requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT
         terminates by remaining
     {
-        match !|prepared_syntax_side_table|::is_ok(prepared) || entry_id == 0u32 || remaining == 0u64 {
+        match !|prepared_syntax_side_table|::is_ok(prepared) || entry_id == 0u32 {
             true -> {},
             false -> {
                 let slot: u64 = (entry_id - 1u32) as u64;
-                match slot < (prepared.open_count as u64) && slot < prepared.open_calls.length {
-                    false -> {},
+                match remaining > 0u64 && slot < (prepared.open_count as u64) && slot < prepared.open_calls.length {
+                    false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, entry_id),
                     true -> {
                         let next_id: u32 = |prepared_syntax_side_table|::next_open_call_for_caller(prepared, entry_id);
                         let row: |prepared_syntax_side_table|::OpenCall = |prepared_syntax_side_table|::open_calls_get(prepared, slot);
                         match row.caller == |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, cursor) {
                             true -> close_one(resolved, typed, cursor, row, prepared),
-                            false -> {}
+                            false ->
+                                |prepared_syntax_side_table|::record_refusal(
+                                    prepared,
+                                    |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                    0,
+                                    0,
+                                    row.caller
+                                )
                         };
                         sites_chain(resolved, typed, cursor, next_id, remaining - 1u64, prepared)
                     }
                 }
-            }
-        };
-    }
-
-    machine sites_scan(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-        cursor: u64,
-        index: u64,
-        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
-    )
-        requires cursor < |prepared_syntax_side_table|::SPEC_HANDLE_LIMIT && index <= |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT
-        terminates by |prepared_syntax_side_table|::SPEC_ARG_U32_LIMIT - index
-    {
-        match {
-            !|prepared_syntax_side_table|::is_ok(prepared) || index >= (prepared.open_count as u64) -> {},
-            index >= prepared.open_calls.length ->
-                |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-            _ -> {
-                let row: |prepared_syntax_side_table|::OpenCall = |prepared_syntax_side_table|::open_calls_get(prepared, index);
-                match row.caller == |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, cursor) {
-                    true -> close_one(resolved, typed, cursor, row, prepared),
-                    false -> {}
-                };
-                sites_scan(resolved, typed, cursor, index + 1, prepared)
             }
         };
     }

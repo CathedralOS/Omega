@@ -1,3 +1,4 @@
+use engine/contract_indices.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -54,7 +55,7 @@ machine collect_contracts(
     ) -> |check_workspace|::CrashContract
         requires program.crash_route_count <= program.crash_routes.length
     {
-        let outcome: |check_workspace|::CrashContract = match |lowered_program|::crash_route_index_ready(program, false) {
+        let outcome: |check_workspace|::CrashContract = match |contract_indices|::crash_route_index_ready(program) {
             true -> {
                 let first: u64 = |lowered_program|::first_crash_route_for_machine(program, machine_id);
                 match {
@@ -68,17 +69,12 @@ machine collect_contracts(
                         mutable small_rows: [|s6_crash|::CrashRouteRow; SMALL_CRASH_ROWS];
                         gather_chain(program, @mutable small_rows[..], first, 0u64, false, verdict)
                     },
-                    _ -> summarize_large(program, machine_id, true, first, verdict, 0u8)
+                    _ -> summarize_large(program, first, verdict, 0u8)
                 }
             },
             false -> {
-                match program.crash_route_count <= SMALL_CRASH_ROWS {
-                    true -> {
-                        mutable small_rows: [|s6_crash|::CrashRouteRow; SMALL_CRASH_ROWS];
-                        gather(program, machine_id, @mutable small_rows[..], 0, 0, false, verdict)
-                    },
-                    false -> summarize_large(program, machine_id, false, 0u64, verdict, 0u8)
-                }
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_id, 0u32, 0u32, 0u32);
+                |check_workspace|::CrashContract { .. }
             }
         };
         outcome
@@ -88,8 +84,6 @@ machine collect_contracts(
     // hot per-machine prologue.
     machine summarize_large(
         program: @|lowered_program|::LoweredProgram,
-        machine_id: u32,
-        indexed: bool8,
         first: u64,
         verdict: @mutable |cverdict|::CheckedProgramVerdict,
         enter: u8
@@ -98,7 +92,7 @@ machine collect_contracts(
         terminates by 1u8 - enter
     {
         let outcome: |check_workspace|::CrashContract = match enter == 0u8 {
-            true -> summarize_large(program, machine_id, indexed, first, verdict, 1u8),
+            true -> summarize_large(program, first, verdict, 1u8),
             false -> {
                 let needed: u64 = match program.crash_route_count == 0u64 {
                     true -> 1u64,
@@ -116,10 +110,7 @@ machine collect_contracts(
                     |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
                         mutable rows: |dynamic_buffer|::DynamicBuffer<|s6_crash|::CrashRouteRow> = move buffer;
                         let slice: @mutable [|s6_crash|::CrashRouteRow] = |dynamic_buffer|::as_mut_slice::<|s6_crash|::CrashRouteRow>(@mutable rows);
-                        let summary: |check_workspace|::CrashContract = match indexed {
-                            true -> gather_chain(program, slice, first, 0u64, false, verdict),
-                            false -> gather(program, machine_id, slice, 0, 0, false, verdict)
-                        };
+                        let summary: |check_workspace|::CrashContract = gather_chain(program, slice, first, 0u64, false, verdict);
                         |dynamic_buffer|::release::<|s6_crash|::CrashRouteRow>(move rows);
                         summary
                     }
@@ -166,50 +157,6 @@ machine collect_contracts(
                     guaranteed || row.guaranteed,
                     verdict
                 )
-            }
-        };
-        outcome
-    }
-
-    machine gather(
-        program: @|lowered_program|::LoweredProgram,
-        machine_id: u32,
-        rows: @mutable [|s6_crash|::CrashRouteRow],
-        index: u64,
-        count: u64,
-        guaranteed: bool8,
-        verdict: @mutable |cverdict|::CheckedProgramVerdict
-    ) -> |check_workspace|::CrashContract
-        requires count <= index
-            && index <= program.crash_route_count
-            && program.crash_route_count <= program.crash_routes.length
-            && program.crash_route_count <= rows.length
-        terminates by program.crash_route_count - index
-    {
-        let outcome: |check_workspace|::CrashContract = match index < program.crash_route_count {
-            false ->
-                |check_workspace|::CrashContract {
-                    trap: |s6_crash|::find_cause_route_summary(@rows[..], count, |lowered_program|::CRASH_TRAP as u64),
-                    abort: |s6_crash|::find_cause_route_summary(@rows[..], count, |lowered_program|::CRASH_ABORT as u64),
-                    guaranteed: guaranteed
-                },
-            true -> {
-                let row: |lowered_program|::LoweredCrashRoute = |lowered_program|::crash_routes_at(program, index);
-                match {
-                    row.machine_id == 0 || row.machine_id > program.machine_count || (row.cause != |lowered_program|::CRASH_TRAP && row.cause != |lowered_program|::CRASH_ABORT) -> {
-                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, row.machine_id, 0, 0, row.cause);
-                        |check_workspace|::CrashContract { .. }
-                    },
-                    row.machine_id != machine_id -> gather(program, machine_id, rows, index + 1, count, guaranteed, verdict),
-                    _ -> {
-                        rows[count] = |s6_crash|::CrashRouteRow {
-                            cause: row.cause as u64,
-                            is_unconditional: row.unconditional,
-                            clause_id: index + 1
-                        };
-                        gather(program, machine_id, rows, index + 1, count + 1, guaranteed || row.guaranteed, verdict)
-                    }
-                }
             }
         };
         outcome

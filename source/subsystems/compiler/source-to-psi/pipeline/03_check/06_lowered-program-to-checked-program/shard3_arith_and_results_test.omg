@@ -5271,6 +5271,7 @@ machine run_guard_ordered_pfb_cast_case(
         }
     );
     program.param_field_bound_count = 1u64;
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
     _ = |lowered_program|::append_guard(
         @mutable program,
         |lowered_program|::EntryGuard {
@@ -5390,6 +5391,7 @@ machine run_disjoint_field_mut_borrow_case(
     updated_parameter_field_bound.offsets[0u64] = 1u32;
     _ = |lowered_program|::set_param_field_bounds_at(@mutable program, 0u64, updated_parameter_field_bound);
     program.param_field_bound_count = 1u64;
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -5605,6 +5607,7 @@ machine run_nested_disjoint_field_write_case(
     updated_parameter_field_bound.offsets[0u64] = 1u32;
     _ = |lowered_program|::set_param_field_bounds_at(@mutable program, 0u64, updated_parameter_field_bound);
     program.param_field_bound_count = 1u64;
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -5909,6 +5912,7 @@ machine run_param_ordered_record_field_bound_case(
             updated_field_bound.offsets[0u64] = 0u32;
             _ = |lowered_program|::set_field_bounds_at(@mutable program, 0u64, updated_field_bound);
             program.field_bound_count = 1u64;
+            |lowered_program|::rebuild_field_bound_index(@mutable program);
         },
         false -> {}
     };
@@ -6023,6 +6027,7 @@ machine run_mutable_copy_local_param_field_bound_case(
     updated_parameter_field_bound.offsets[0u64] = 1u32;
     _ = |lowered_program|::set_param_field_bounds_at(@mutable program, 0u64, updated_parameter_field_bound);
     program.param_field_bound_count = 1u64;
+    |lowered_program|::rebuild_param_field_bound_index(@mutable program);
     |support|::check_and_release_refusal_kind(move program)
 }
 
@@ -10449,6 +10454,7 @@ machine run_boundary_req_scalar_vs_param_len_case(
     };
     _ = |lowered_program|::set_boundary_requires_at(@mutable program, 0u64, row);
     program.boundary_requires_count = 1u64;
+    |lowered_program|::rebuild_boundary_requires_index(@mutable program);
 
     |support|::check_and_release_refusal_kind(move program)
 }
@@ -10551,6 +10557,7 @@ machine run_boundary_req_fixed_array_len_and_nonzero_case(
     };
     _ = |lowered_program|::set_boundary_requires_at(@mutable program, 0u64, row);
     program.boundary_requires_count = 1u64;
+    |lowered_program|::rebuild_boundary_requires_index(@mutable program);
 
     |support|::check_and_release_refusal_kind(move program)
 }

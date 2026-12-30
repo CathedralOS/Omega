@@ -4722,7 +4722,7 @@ machine check_overload(
     requires slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
 {
     let identity: u32 = parameter_identity(signature, typed);
-    scan(resolved, parameters, slot, identity, typed, 0)
+    scan(resolved, parameters, slot, identity, typed)
 
     machine parameter_identity(
         signature: u32,
@@ -4744,10 +4744,9 @@ machine check_overload(
         parameters: @|machines|::ParameterPage,
         slot: u64,
         identity: u32,
-        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-        index: u64
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
     )
-        requires index <= slot && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+        requires slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
     {
         let span: |relocation|::SyntaxSpan = |resolved_syntax_side_table|::machine_name_spans_get(resolved, slot).span;
         let item: |resolved_syntax_side_table|::MachineOverload = |resolved_syntax_side_table|::machine_overloads_get(resolved, slot);
@@ -4755,12 +4754,21 @@ machine check_overload(
         match {
             identity == |typed_syntax_side_table|::TYPE_NONE ->
                 |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0, 0),
-            index == 0 && group_u64 > 0 && group_u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::child_list_ready(resolved) && |resolved_syntax_side_table|::symbol_name_get(resolved, group_u64 - 1) != 0u32 -> {
+            group_u64 > 0 && group_u64 <= (resolved.symbol_count as u64) && group_u64 <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::child_list_ready(resolved) && |resolved_syntax_side_table|::symbol_name_get(resolved, group_u64 - 1) != 0u32 -> {
                 let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, group_u64 - 1);
                 let name: u32 = |resolved_syntax_side_table|::symbol_name_get(resolved, group_u64 - 1);
-                scan_chain(resolved, parameters, slot, identity, typed, |resolved_syntax_side_table|::first_parent_name_symbol(resolved, parent, name), slot)
+                let first: u32 = |resolved_syntax_side_table|::first_parent_name_symbol(resolved, parent, name);
+                scan_chain(resolved, parameters, slot, identity, typed, first, slot)
             },
-            _ -> scan_linear(resolved, parameters, slot, identity, typed, index)
+            _ ->
+                |typed_syntax_side_table|::record_refusal(
+                    typed,
+                    |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
+                    span.start as u64,
+                    span.end as u64,
+                    0,
+                    0
+                )
         };
     }
 
@@ -4834,53 +4842,33 @@ machine check_overload(
         terminates by remaining
     {
         let item: |resolved_syntax_side_table|::MachineOverload = |resolved_syntax_side_table|::machine_overloads_get(resolved, slot);
-        match symbol == |resolved_syntax_side_table|::SYMBOL_NONE || remaining == 0 {
-            true -> {},
-            false -> {
-                let index: u64 = (symbol - 1u32) as u64;
+        let index: u64 = (symbol as u64) -| 1u64;
+        match {
+            symbol != |resolved_syntax_side_table|::SYMBOL_NONE && index == slot -> {},
+            symbol != |resolved_syntax_side_table|::SYMBOL_NONE && index < slot && remaining != 0 -> {
                 let next_symbol: u32 = |resolved_syntax_side_table|::next_parent_name_symbol(resolved, symbol);
-                match (index >= slot) {
-                    true -> {},
-                    false -> {
-                        match (!|resolved_syntax_side_table|::resolved_overload_member(resolved, index, item.group)) {
-                            true -> scan_chain(resolved, parameters, slot, identity, typed, next_symbol, remaining - 1),
-                            false -> {
-                                match (check_prior(resolved, parameters, slot, identity, typed, index)) {
-                                    true -> scan_chain(resolved, parameters, slot, identity, typed, next_symbol, remaining - 1),
-                                    false -> {}
-                                }
-                            }
-                        }
-                    }
+                match !|resolved_syntax_side_table|::resolved_overload_member(resolved, index, item.group) || check_prior(
+                        resolved,
+                        parameters,
+                        slot,
+                        identity,
+                        typed,
+                        index
+                    ) {
+                    true -> scan_chain(resolved, parameters, slot, identity, typed, next_symbol, remaining - 1),
+                    false -> {}
                 }
-            }
-        };
-    }
-
-    machine scan_linear(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        parameters: @|machines|::ParameterPage,
-        slot: u64,
-        identity: u32,
-        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-        index: u64
-    )
-        requires index <= slot && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
-        terminates by slot - index
-    {
-        let item: |resolved_syntax_side_table|::MachineOverload = |resolved_syntax_side_table|::machine_overloads_get(resolved, slot);
-        match (index == slot) {
-            true -> {},
-            false -> {
-                match (!|resolved_syntax_side_table|::resolved_overload_member(resolved, index, item.group)) {
-                    true -> scan_linear(resolved, parameters, slot, identity, typed, index + 1),
-                    false -> {
-                        match (check_prior(resolved, parameters, slot, identity, typed, index)) {
-                            true -> scan_linear(resolved, parameters, slot, identity, typed, index + 1),
-                            false -> {}
-                        }
-                    }
-                }
+            },
+            _ -> {
+                let span: |relocation|::SyntaxSpan = |resolved_syntax_side_table|::machine_name_spans_get(resolved, slot).span;
+                |typed_syntax_side_table|::record_refusal(
+                    typed,
+                    |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
+                    span.start as u64,
+                    span.end as u64,
+                    0,
+                    0
+                )
             }
         };
     }

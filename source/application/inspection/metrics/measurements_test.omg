@@ -1,8 +1,10 @@
 use metrics/measurements.omg;
 use summary.omg as sum;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait ComplexityMeasurementsTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -194,6 +196,7 @@ machine sample_identity(
 
 public machine test_sibling_and_control_remain_visible()
     satisfies ComplexityMeasurementsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
@@ -279,6 +282,7 @@ public machine test_sibling_and_control_remain_visible()
 
 public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binaries()
     satisfies ComplexityMeasurementsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
@@ -532,6 +536,7 @@ machine all_byte_loop(
 
 public machine test_transactional_output_c1_control_rejection_and_percent_overflow()
     satisfies ComplexityMeasurementsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
@@ -722,8 +727,9 @@ machine append_measurement_rows_loop(
     outcome
 }
 
-public machine test_compare_measurements_past_small_fast_path()
+public machine test_compare_measurements_across_index_growth()
     satisfies ComplexityMeasurementsTests::run
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
@@ -737,7 +743,7 @@ public machine test_compare_measurements_past_small_fast_path()
     copy_slice_loop(@mutable doc_buf[0u64..header.length], header, 0u64);
     let doc_len: u64 = append_measurement_rows_loop(@mutable doc_buf[..], header.length, 0u64, 260u64, false);
 
-    // Positive twin: 260 distinct rows spill past the 256-entry 1 KiB stack fast path into the exact fallback.
+    // 260 distinct rows force repeated growth in preflight and reuse the final index capacity during output.
     let ok_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         @doc_buf[0u64..doc_len],
         @id_pool[..],
@@ -748,7 +754,7 @@ public machine test_compare_measurements_past_small_fast_path()
         @mutable output[..],
         @mutable seen[..]
     );
-    assert_true(ok_res.ok && ok_res.written > 0u64);
+    assert_true(ok_res.ok && ok_res.case_count == 260u64 && ok_res.written > 0u64);
 
     // Negative twin 1: undersized seen scratch (259 < 260) fails closed with ScratchOverflow.
     let small_seen_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
@@ -763,7 +769,7 @@ public machine test_compare_measurements_past_small_fast_path()
     );
     assert_true(!small_seen_res.ok && err_is(small_seen_res.error, |measurements|::MeasurementErrorKind::ScratchOverflow));
 
-    // Negative twin 2: row 260 duplicates row 0 after spilling past the 256-entry fast path -> fails closed.
+    // The first case must remain discoverable after the last rehash.
     let dup_len: u64 = append_measurement_rows_loop(@mutable doc_buf[..], header.length, 0u64, 260u64, true);
     let dup_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         @doc_buf[0u64..dup_len],
@@ -775,5 +781,5 @@ public machine test_compare_measurements_past_small_fast_path()
         @mutable output[..],
         @mutable seen[..]
     );
-    assert_true(!dup_res.ok && err_is(dup_res.error, |measurements|::MeasurementErrorKind::DuplicateOrEmptyCases));
+    assert_true(!dup_res.ok && dup_res.error_line == 270u64 && err_is(dup_res.error, |measurements|::MeasurementErrorKind::DuplicateOrEmptyCases));
 }

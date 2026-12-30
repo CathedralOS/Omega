@@ -51,6 +51,7 @@ public data Reservations {
 // pages and standalone Alpha uses stack arrays.
 
 public data Successors {
+    parse_refused: bool8;
     reservations: Reservations;
     absent: [u64; |authored|::LOCAL_PATH_CAPACITY];
     captured: |local|::Captured;
@@ -799,6 +800,7 @@ public machine start_product(
     workspace.source_length = 0;
     workspace.retained = 0;
     reset_reservations(@mutable workspace.successors.reservations, true);
+    workspace.successors.parse_refused = false;
     workspace.successors.captured.used = 0;
     |prelude|::reset_prepared_sources(@mutable workspace.prepared);
     rows.requests.header = |authored|::entry_imports_header_empty();
@@ -934,6 +936,7 @@ public machine seed_build(
     workspace.hosted_product = false;
     workspace.child = false;
     reset_reservations(@mutable workspace.successors.reservations, true);
+    workspace.successors.parse_refused = false;
     workspace.successors.captured.used = 0;
     workspace.original.length = 0;
     workspace.successor_name = |custody|::TextSpan { .. };
@@ -1769,6 +1772,7 @@ public machine retain_child(
     workspace.retained = 0;
     workspace.original.length = 0;
     workspace.successor_name = |custody|::TextSpan { .. };
+    workspace.successors.parse_refused = false;
     workspace.successors.captured.used = 0;
     reset_reservations(@mutable workspace.successors.reservations, false);
     workspace.child = true;
@@ -1941,6 +1945,7 @@ public machine retain_child_with_prelude(
     workspace.retained = 0;
     workspace.original.length = 0;
     workspace.successor_name = |custody|::TextSpan { .. };
+    workspace.successors.parse_refused = false;
     workspace.successors.captured.used = 0;
     reset_reservations(@mutable workspace.successors.reservations, false);
     workspace.child = true;

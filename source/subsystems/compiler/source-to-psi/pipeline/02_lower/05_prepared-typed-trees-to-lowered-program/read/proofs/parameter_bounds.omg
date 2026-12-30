@@ -1547,7 +1547,13 @@ machine retain_disjunction(
             true
         },
         false -> {
-            program.field_bound_count = start;
+            match end_count > start {
+                true -> {
+                    program.field_bound_count = start;
+                    |lowered_program|::rebuild_field_bound_index(program)
+                },
+                false -> {}
+            };
             false
         }
     };

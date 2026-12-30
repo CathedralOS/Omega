@@ -3,12 +3,14 @@
 // for sequential binary reads before the TSV comparison writes its summary.
 use read_file.omg as pages;
 use {cli_inspection}/metrics/measurements.omg as measure;
+use {cli_inspection}/source_lines.omg;
 use {cli_inspection}/summary.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/hashes/blake3.omg;
 
@@ -211,7 +213,7 @@ machine compare(
     seen_cases: @mutable [|summary|::TextSpan]
 ) -> Outcome
     ensures result.written <= output.length
-    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
 {
@@ -244,7 +246,7 @@ machine summarize(
     seen_cases: @mutable [|summary|::TextSpan]
 ) -> Outcome
     ensures result.written <= output.length
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let comparison: |measure|::MeasurementCompareResult = |measure|::compare_measurements(
         text,
@@ -406,7 +408,7 @@ public machine read(
     identity_pool: @[u8],
     identity: |measure|::MeasurementIdentity,
     output: @mutable [u8],
-    seen_cases: @mutable [|summary|::TextSpan]
+    seen_cases: @mutable |dynamic_buffer|::DynamicBuffer<|summary|::TextSpan>
 ) -> Outcome
     ensures result.written <= output.length
     reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -429,7 +431,22 @@ public machine read(
                     let result: Outcome = match {
                         length > |measure|::MEASUREMENT_PAYLOAD_BYTE_LIMIT -> refuse("measurement file exceeds 4 MiB"),
                         length > storage.length -> refuse("invalid measurement file length"),
-                        _ -> blocks? compare(@storage[..length], binaries, identity_pool, identity, output, seen_cases)
+                        _ -> {
+                            let text: @[u8] = @storage[..length];
+                            let lines: u64 = |source_lines|::count_source_lines(text);
+                            match |dynamic_buffer|::ensure_len_zeroed_in_place::<|summary|::TextSpan>(seen_cases, lines) {
+                                false -> refuse("insufficient memory for measurement cases"),
+                                true ->
+                                    blocks? compare(
+                                        text,
+                                        binaries,
+                                        identity_pool,
+                                        identity,
+                                        output,
+                                        |dynamic_buffer|::as_mut_slice::<|summary|::TextSpan>(seen_cases)
+                                    )
+                            }
+                        }
                     };
                     |pages|::release(move buffer);
                     result

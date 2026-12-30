@@ -907,7 +907,10 @@ machine permits_artifact_retention(
     transition termination {
         |policy|::PsiTerminationKind::Unavailable -> false,
         |policy|::PsiTerminationKind::Failed -> false,
-        _ -> true
+        |policy|::PsiTerminationKind::Returned -> true,
+        |policy|::PsiTerminationKind::Exited -> true,
+        |policy|::PsiTerminationKind::Crashed -> true,
+        |policy|::PsiTerminationKind::Incomplete -> true
     }
 }
 
