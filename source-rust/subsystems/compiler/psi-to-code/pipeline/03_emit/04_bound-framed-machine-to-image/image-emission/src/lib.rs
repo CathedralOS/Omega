@@ -75,7 +75,8 @@ mod object;
 pub(crate) mod object_artifact;
 mod unwind_check;
 pub use entries::callable_entry_transport::{
-    NativeBodyCpuState, bind_private_function_entry, observe_native_body_cpu_state,
+    NativeBodyCpuState, bind_foreign_export_entries, bind_private_function_entry,
+    observe_native_body_cpu_state,
 };
 pub use entries::foreign_adapter::{
     NativeForeignAdapterEmissionError, NativeForeignAdapterImage, emit_native_foreign_adapter,

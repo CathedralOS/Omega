@@ -1142,4 +1142,818 @@ fn assert_clap_plugin_exports(library_path: &Path) {
     }
 }
 
+#[test]
+fn shared_library_bridges_mixed_abi_borrowed_scalars_and_floating_control() {
+    let main_source = r#"
+use {omega}/language/core/memory/c_layout.omg as c_layout;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg as reflect;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/windows/x86_64/calling.omg as win_abi;
+
+public data ObjectFields [copy] {
+    tag: u32;
+    pad: u32;
+    base: u64;
+}
+
+public data Object = |c_layout|::CLayout<ObjectFields>;
+
+public data RecordFields [copy] {
+    seed: u32;
+    flags: u32;
+}
+
+public data Record = |c_layout|::CLayout<RecordFields>;
+
+// Plain exported functions exercising interleaved structural/scalar order,
+// borrowed scalar references (`@mutable u32`, `@mutable u64`), borrowed
+// reference returns (`@Object`), and IEEE-754 floating-control canonicalization.
+public machine release_style(obj: @Object, size: u32, flags: u32) -> i32
+    reaches none
+    requires obj.tag <= 100000u32 && size <= 100000u32 && flags <= 100000u32
+{
+    let total: u32 = obj.tag + size + flags;
+    total as i32
+}
+
+public machine begin_style(source: @Record, rate: f64, min_frames: u32, max_frames: u32) -> u8
+    reaches none
+{
+    transition source.seed == 42u32 && rate == 48000.0f64 && min_frames == 64u32 && max_frames == 512u32 {
+        true -> 1u8,
+        _ -> 0u8
+    }
+}
+
+public machine out_scalar_with_obj(obj: @Object, out_value: @mutable u32) -> i32
+    reaches none
+    requires obj.tag <= 100000u32
+{
+    $out_value = obj.tag + 7u32;
+    0i32
+}
+
+public machine out_scalar_with_u64(handle: u64, out_value: @mutable u32) -> i32
+    reaches none
+{
+    $out_value = (handle & 65535u64) as u32;
+    0i32
+}
+
+public machine out_u64_with_obj_and_u32(obj: @Object, addend: u32, out_total: @mutable u64) -> i32
+    reaches none
+    requires obj.base <= 1000000u64
+{
+    $out_total = obj.base + (addend as u64);
+    0i32
+}
+
+public machine borrow_return<'obj>(obj: @'obj Object) -> @'obj Object
+    reaches none
+{
+    obj
+}
+
+public machine float_add_canonical(left: f64, right: f64) -> f64
+    reaches none
+{
+    left + right
+}
+
+// Boundary-backed callbacks placed in an exported `LayoutStorage` (`clap_entry`-shaped).
+public boundary trait MixedBegin {
+    machine begin(source: @Record, rate: f64, min_frames: u32, max_frames: u32) -> u8 reaches none;
+}
+
+public boundary trait MixedQuery {
+    machine query(obj: @Object, out_count: @mutable u32) -> i32
+        reaches none
+        requires obj.tag <= 100000u32;
+}
+
+public boundary trait MixedBorrow {
+    machine echo<'obj>(obj: @'obj Object) -> @'obj Object reaches none;
+}
+
+public boundary trait WinCallingBoundary: |abi|::Calling<|win_abi|::WindowsX86_64CCalling> {
+    machine combined(obj: @Object, rate: f64, addend: u32, out_value: @mutable u32) -> i32
+        reaches none
+        requires obj.tag <= 100000u32 && addend <= 100000u32;
+}
+
+public machine win_combined(obj: @Object, rate: f64, addend: u32, out_value: @mutable u32) -> i32
+    satisfies WinCallingBoundary::combined
+    reaches none
+    requires obj.tag <= 100000u32 && addend <= 100000u32
+{
+    $out_value = obj.tag + addend;
+    transition rate == 44100.0f64 {
+        true -> 11i32,
+        _ -> -1i32
+    }
+}
+
+machine slot_begin(source: @Record, rate: f64, min_frames: u32, max_frames: u32) -> u8
+    satisfies MixedBegin::begin
+    reaches none
+{
+    transition source.seed == 99u32 && rate == 96000.0f64 && min_frames == 32u32 && max_frames == 256u32 {
+        true -> 1u8,
+        _ -> 0u8
+    }
+}
+
+machine slot_query(obj: @Object, out_count: @mutable u32) -> i32
+    satisfies MixedQuery::query
+    reaches none
+    requires obj.tag <= 100000u32
+{
+    $out_count = obj.tag + 13u32;
+    0i32
+}
+
+machine slot_echo<'obj>(obj: @'obj Object) -> @'obj Object
+    satisfies MixedBorrow::echo
+    reaches none
+{
+    obj
+}
+
+public data MixedTable [copy] {
+    version: u32;
+    reserved: u32;
+}
+
+public BeginSlot satisfies |layout|::PrivateCallbackSlot<MixedTable, MixedTableLayout, |reflect|::callable(MixedBegin::begin)> {}
+public QuerySlot satisfies |layout|::PrivateCallbackSlot<MixedTable, MixedTableLayout, |reflect|::callable(MixedQuery::query)> {}
+public EchoSlot satisfies |layout|::PrivateCallbackSlot<MixedTable, MixedTableLayout, |reflect|::callable(MixedBorrow::echo)> {}
+
+public MixedTableLayout satisfies |layout|::Layout<MixedTable> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
+        let base: |layout|::LayoutPlan = |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 2,
+            size_fixed: 32,
+            size_is_dynamic: false,
+            align: 8,
+        };
+        let with_begin: |layout|::LayoutPlan =
+            |layout|::layout_plan_place_private_field::<BeginSlot>(base, |layout|::FieldPlan::At { offset: 8 });
+        let with_query: |layout|::LayoutPlan =
+            |layout|::layout_plan_place_private_field::<QuerySlot>(with_begin, |layout|::FieldPlan::At { offset: 16 });
+        |layout|::layout_plan_place_private_field::<EchoSlot>(with_query, |layout|::FieldPlan::At { offset: 24 })
+    }
+}
+
+machine make_mixed_table() -> |layout|::LayoutStorage<MixedTable, MixedTableLayout> reaches none {
+    mutable table: |layout|::LayoutStorage<MixedTable, MixedTableLayout>;
+    table.version = 7u32;
+    table.reserved = 0u32;
+    table
+}
+
+public const MIXED_TABLE: |layout|::LayoutStorage<MixedTable, MixedTableLayout> = make_mixed_table();
+"#;
+
+    let extra_uses =
+        "use {omega}/build/dependency.omg;\nuse {omega}/language/core/memory/unsafe.omg as trust;";
+    let setup = r#"    Build::enable_unsafe::<|trust|::RawMemoryRead>(builder);
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|trust|::RawMemoryRead>(builder)];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, BeginSlot, slot_begin);
+    Build::bind(builder, QuerySlot, slot_query);
+    Build::bind(builder, EchoSlot, slot_echo);"#;
+    let exports = [
+        pe_export("release_style", "release_style", ""),
+        pe_export("begin_style", "begin_style", ""),
+        pe_export("out_scalar_with_obj", "out_scalar_with_obj", ""),
+        pe_export("out_scalar_with_u64", "out_scalar_with_u64", ""),
+        pe_export("out_u64_with_obj_and_u32", "out_u64_with_obj_and_u32", ""),
+        pe_export("borrow_return", "borrow_return", ""),
+        pe_export("float_add_canonical", "float_add_canonical", ""),
+        pe_export("win_combined", "win_combined", ""),
+        pe_export("MIXED_TABLE", "mixed_table", ".rdata"),
+        elf_export("linux_x86_64", "release_style", "release_style", ""),
+        elf_export("linux_x86_64", "begin_style", "begin_style", ""),
+        elf_export(
+            "linux_x86_64",
+            "out_scalar_with_obj",
+            "out_scalar_with_obj",
+            "",
+        ),
+        elf_export(
+            "linux_x86_64",
+            "out_scalar_with_u64",
+            "out_scalar_with_u64",
+            "",
+        ),
+        elf_export(
+            "linux_x86_64",
+            "out_u64_with_obj_and_u32",
+            "out_u64_with_obj_and_u32",
+            "",
+        ),
+        elf_export("linux_x86_64", "borrow_return", "borrow_return", ""),
+        elf_export(
+            "linux_x86_64",
+            "float_add_canonical",
+            "float_add_canonical",
+            "",
+        ),
+        elf_export("linux_x86_64", "MIXED_TABLE", "mixed_table", ".data.rel.ro"),
+        elf_export("linux_arm64", "release_style", "release_style", ""),
+        elf_export("linux_arm64", "begin_style", "begin_style", ""),
+        elf_export(
+            "linux_arm64",
+            "out_scalar_with_obj",
+            "out_scalar_with_obj",
+            "",
+        ),
+        elf_export("linux_arm64", "MIXED_TABLE", "mixed_table", ""),
+        macho_export("macos_arm64", "release_style", "_release_style", ""),
+        macho_export("macos_arm64", "begin_style", "_begin_style", ""),
+        macho_export(
+            "macos_arm64",
+            "out_scalar_with_obj",
+            "_out_scalar_with_obj",
+            "",
+        ),
+        macho_export("macos_arm64", "MIXED_TABLE", "_mixed_table", ""),
+    ]
+    .join("\n");
+
+    let build_source =
+        build_manifest::shared_library_manifest("mixed_abi_plugin", extra_uses, setup, &exports);
+    let project_directory = project::stage(
+        "foreign-shared-library-mixed-abi-src",
+        &[("main.omg", main_source), ("build.omg", &build_source)],
+    );
+
+    let (_win_out, dll_path) = compile_in_temp(
+        project_directory.path(),
+        TargetProfile::WindowsX64,
+        "foreign-shared-library-mixed-abi-win",
+        "compile windows_x86_64 mixed-ABI shared library",
+    );
+    assert!(dll_path.is_file());
+
+    let (_linux_out, so_path) = compile_in_temp(
+        project_directory.path(),
+        TargetProfile::LinuxX64,
+        "foreign-shared-library-mixed-abi-linux",
+        "compile linux_x86_64 mixed-ABI shared library",
+    );
+    assert!(so_path.is_file());
+
+    for (label, profile) in [
+        ("linux-arm64", TargetProfile::LinuxArm64),
+        ("macos-arm64", TargetProfile::MacosArm64),
+    ] {
+        let (_out, path) = compile_in_temp(
+            project_directory.path(),
+            profile,
+            &format!("foreign-shared-library-mixed-abi-{label}"),
+            &format!("compile {label} mixed-ABI shared library"),
+        );
+        assert!(path.is_file());
+    }
+
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    {
+        #[repr(C)]
+        struct ObjectRepr {
+            tag: u32,
+            pad: u32,
+            base: u64,
+        }
+
+        #[repr(C)]
+        struct RecordRepr {
+            seed: u32,
+            flags: u32,
+        }
+
+        #[repr(C)]
+        struct MixedTableRepr {
+            version: u32,
+            reserved: u32,
+            begin: extern "C" fn(*const RecordRepr, f64, u32, u32) -> u8,
+            query: extern "C" fn(*const ObjectRepr, *mut u32) -> i32,
+            echo: extern "C" fn(*const ObjectRepr) -> *const ObjectRepr,
+        }
+
+        #[cfg(windows)]
+        let host_library_path = &dll_path;
+        #[cfg(target_os = "linux")]
+        let host_library_path = &so_path;
+
+        let library = native_binary::LoadedSharedLibrary::open(host_library_path);
+        let obj = ObjectRepr {
+            tag: 1000,
+            pad: 0,
+            base: 500_000,
+        };
+        let record = RecordRepr {
+            seed: 42,
+            flags: 0xdead_beef,
+        };
+        let slot_record = RecordRepr { seed: 99, flags: 1 };
+
+        unsafe {
+            let release_style: extern "C" fn(*const ObjectRepr, u32, u32) -> i32 =
+                std::mem::transmute(library.required_symbol_address("release_style"));
+            assert_eq!(release_style(&obj, 200, 34), 1234);
+
+            let begin_style: extern "C" fn(*const RecordRepr, f64, u32, u32) -> u8 =
+                std::mem::transmute(library.required_symbol_address("begin_style"));
+            assert_eq!(begin_style(&record, 48000.0, 64, 512), 1);
+            assert_eq!(begin_style(&record, 44100.0, 64, 512), 0);
+
+            let out_scalar_with_obj: extern "C" fn(*const ObjectRepr, *mut u32) -> i32 =
+                std::mem::transmute(library.required_symbol_address("out_scalar_with_obj"));
+            let mut written_u32 = 0u32;
+            assert_eq!(out_scalar_with_obj(&obj, &mut written_u32), 0);
+            assert_eq!(written_u32, 1007);
+
+            let out_scalar_with_u64: extern "C" fn(u64, *mut u32) -> i32 =
+                std::mem::transmute(library.required_symbol_address("out_scalar_with_u64"));
+            let mut written_low = 0u32;
+            assert_eq!(
+                out_scalar_with_u64(0x1234_5678_9abc_4321, &mut written_low),
+                0
+            );
+            assert_eq!(written_low, 0x4321);
+
+            let out_u64_with_obj_and_u32: extern "C" fn(*const ObjectRepr, u32, *mut u64) -> i32 =
+                std::mem::transmute(library.required_symbol_address("out_u64_with_obj_and_u32"));
+            let mut written_u64 = 0u64;
+            assert_eq!(out_u64_with_obj_and_u32(&obj, 4321, &mut written_u64), 0);
+            assert_eq!(written_u64, 504_321);
+
+            let borrow_return: extern "C" fn(*const ObjectRepr) -> *const ObjectRepr =
+                std::mem::transmute(library.required_symbol_address("borrow_return"));
+            assert_eq!(borrow_return(&obj), &obj as *const ObjectRepr);
+
+            #[cfg(windows)]
+            {
+                let win_combined: extern "C" fn(*const ObjectRepr, f64, u32, *mut u32) -> i32 =
+                    std::mem::transmute(library.required_symbol_address("win_combined"));
+                let mut combined_out = 0u32;
+                assert_eq!(win_combined(&obj, 44100.0, 55, &mut combined_out), 11);
+                assert_eq!(combined_out, 1055);
+            }
+
+            let table_ptr = library.required_symbol_address("mixed_table") as *const MixedTableRepr;
+            assert_eq!((*table_ptr).version, 7);
+            assert_eq!(((*table_ptr).begin)(&slot_record, 96000.0, 32, 256), 1);
+            assert_eq!(((*table_ptr).begin)(&slot_record, 48000.0, 32, 256), 0);
+            let mut slot_out = 0u32;
+            assert_eq!(((*table_ptr).query)(&obj, &mut slot_out), 0);
+            assert_eq!(slot_out, 1013);
+            assert_eq!(((*table_ptr).echo)(&obj), &obj as *const ObjectRepr);
+
+            // Verify canonical MXCSR installation and caller MXCSR restoration across
+            // the foreign export bridge using non-default round-toward-negative-infinity
+            // (MXCSR RC bits 13..14 = 0b01 -> 0x2000).
+            let float_add_canonical: extern "C" fn(f64, f64) -> f64 =
+                std::mem::transmute(library.required_symbol_address("float_add_canonical"));
+            unsafe fn read_mxcsr() -> u32 {
+                let mut mxcsr = 0u32;
+                unsafe {
+                    std::arch::asm!(
+                        "stmxcsr [{}]",
+                        in(reg) &mut mxcsr,
+                        options(nostack, preserves_flags),
+                    );
+                }
+                mxcsr
+            }
+            unsafe fn write_mxcsr(mxcsr: u32) {
+                unsafe {
+                    std::arch::asm!(
+                        "ldmxcsr [{}]",
+                        in(reg) &mxcsr,
+                        options(nostack, preserves_flags),
+                    );
+                }
+            }
+            struct MxcsrGuard(u32);
+            impl Drop for MxcsrGuard {
+                fn drop(&mut self) {
+                    unsafe {
+                        write_mxcsr(self.0);
+                    }
+                }
+            }
+            let saved_mxcsr = read_mxcsr();
+            let _restore = MxcsrGuard(saved_mxcsr);
+            let round_down_mxcsr = (saved_mxcsr & !0x6000) | 0x2000;
+            write_mxcsr(round_down_mxcsr);
+            // 1.0 + 0.75 * ulp(1.0) rounds UP to 1.0 + ulp(1.0) under canonical
+            // round-to-nearest-even, but would stay 1.0 under round-down.
+            let observed = float_add_canonical(1.0_f64, f64::from_bits(0x3ca8_0000_0000_0000));
+            let after_mxcsr = read_mxcsr();
+            assert_eq!(
+                observed.to_bits(),
+                0x3ff0_0000_0000_0001,
+                "foreign export bridge must install canonical round-to-nearest-even MXCSR"
+            );
+            assert_eq!(
+                after_mxcsr & 0x6000,
+                0x2000,
+                "foreign export bridge must restore the caller's MXCSR rounding control"
+            );
+        }
+    }
+}
+
+#[test]
+fn shared_library_executes_chained_function_field_tables_with_constrained_returns() {
+    let main_source = r#"
+use {omega}/language/core/memory/access.omg as policy;
+use {omega}/language/core/memory/c_layout.omg as abi;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/types/reflect.omg as reflection;
+
+public boundary trait TableService {}
+
+public data EntryTableFields [copy] {
+    get_factory: address;
+}
+public data EntryTable = |abi|::CLayout<EntryTableFields>;
+public domain EntryTableFields::Live access EntryIssuance;
+EntryIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        |policy|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
+    }
+}
+
+public data FactoryTableFields [copy] {
+    create_plugin: address;
+}
+public data FactoryTable = |abi|::CLayout<FactoryTableFields>;
+public domain FactoryTableFields::Live access FactoryIssuance;
+FactoryIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        |policy|::new_plan(@schema, |layout|::Issuance::Only { routes: [
+            |reflection|::callable(EntryOps::get_factory)
+        ] })
+    }
+}
+
+public data PluginTableFields [copy] {
+    compute: address;
+}
+public data PluginTable = |abi|::CLayout<PluginTableFields>;
+public domain PluginTableFields::Live access PluginIssuance;
+PluginIssuance satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        |policy|::new_plan(@schema, |layout|::Issuance::Only { routes: [
+            |reflection|::callable(FactoryOps::create_plugin)
+        ] })
+    }
+}
+
+public boundary trait EntryOps {
+    machine get_factory(table: @EntryTable in EntryTableFields::Live) -> FactoryTable in FactoryTableFields::Live
+        reaches TableService;
+}
+
+public boundary trait FactoryOps {
+    machine create_plugin(table: @FactoryTable in FactoryTableFields::Live, seed: u32) -> PluginTable in PluginTableFields::Live
+        reaches TableService;
+}
+
+public boundary trait PluginOps {
+    machine compute(table: @PluginTable in PluginTableFields::Live, value: i32) -> i32
+        reaches TableService;
+}
+
+public machine run_com_clap_chain(entry: @EntryTable in EntryTableFields::Live, seed: u32) -> i32
+    reaches TableService + EntryOps + FactoryOps + PluginOps
+    invokes EntryOps
+    invokes FactoryOps
+    invokes PluginOps
+{
+    let factory: FactoryTable in FactoryTableFields::Live = EntryOps::get_factory(entry);
+    let plugin: PluginTable in PluginTableFields::Live = FactoryOps::create_plugin(@factory, seed);
+    PluginOps::compute(@plugin, 100i32)
+}
+"#;
+
+    let bind_for_target = |target_name: &str| {
+        format!(
+            r#"    Build::bind_native::<|app|::EntryOps::get_factory>(builder, {target_name}, |native|::FunctionFieldBinding {{
+        table: |reflection|::parameter(|app|::EntryOps::get_factory::table),
+        field: |reflection|::field(|app|::EntryTableFields::get_factory),
+    }});
+    Build::bind_native::<|app|::FactoryOps::create_plugin>(builder, {target_name}, |native|::FunctionFieldBinding {{
+        table: |reflection|::parameter(|app|::FactoryOps::create_plugin::table),
+        field: |reflection|::field(|app|::FactoryTableFields::create_plugin),
+    }});
+    Build::bind_native::<|app|::PluginOps::compute>(builder, {target_name}, |native|::FunctionFieldBinding {{
+        table: |reflection|::parameter(|app|::PluginOps::compute::table),
+        field: |reflection|::field(|app|::PluginTableFields::compute),
+    }});"#
+        )
+    };
+    let setup = [
+        bind_for_target("windows_x86_64"),
+        bind_for_target("linux_x86_64"),
+        bind_for_target("macos_arm64"),
+    ]
+    .join("\n");
+
+    let exports = [
+        pe_export("|app|::run_com_clap_chain", "run_com_clap_chain", ""),
+        elf_export(
+            "linux_x86_64",
+            "|app|::run_com_clap_chain",
+            "run_com_clap_chain",
+            "",
+        ),
+        macho_export(
+            "macos_arm64",
+            "|app|::run_com_clap_chain",
+            "_run_com_clap_chain",
+            "",
+        ),
+    ]
+    .join("\n");
+
+    let build_source = format!(
+        r#"use main.omg as app;
+use {{omega}}/language/core/process/external_binding.omg as native;
+use {{omega}}/language/core/types/reflect.omg as reflection;
+
+machine build<'selection>(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::SharedLibrary {{ name: "chained_tables_plugin" }};
+{setup}
+{exports}
+}}
+"#
+    );
+
+    let project_directory = project::stage(
+        "foreign-shared-library-chained-tables-src",
+        &[("main.omg", main_source), ("build.omg", &build_source)],
+    );
+
+    let (_win_out, dll_path) = compile_in_temp(
+        project_directory.path(),
+        TargetProfile::WindowsX64,
+        "foreign-shared-library-chained-tables-win",
+        "compile windows_x86_64 chained FunctionFieldBinding shared library",
+    );
+    assert!(dll_path.is_file());
+
+    let (_linux_out, so_path) = compile_in_temp(
+        project_directory.path(),
+        TargetProfile::LinuxX64,
+        "foreign-shared-library-chained-tables-linux",
+        "compile linux_x86_64 chained FunctionFieldBinding shared library",
+    );
+    assert!(so_path.is_file());
+
+    let (_mac_out, dylib_path) = compile_in_temp(
+        project_directory.path(),
+        TargetProfile::MacosArm64,
+        "foreign-shared-library-chained-tables-mac",
+        "compile macos_arm64 chained FunctionFieldBinding shared library",
+    );
+    assert!(dylib_path.is_file());
+
+    #[cfg(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
+    ))]
+    {
+        #[repr(C)]
+        struct EntryTableRepr {
+            get_factory: extern "C" fn(*const EntryTableRepr) -> FactoryTableRepr,
+        }
+
+        #[repr(C)]
+        struct FactoryTableRepr {
+            create_plugin: extern "C" fn(*const FactoryTableRepr, u32) -> PluginTableRepr,
+        }
+
+        #[repr(C)]
+        struct PluginTableRepr {
+            compute: extern "C" fn(*const PluginTableRepr, i32) -> i32,
+        }
+
+        extern "C" fn compute_plus_1000(_table: *const PluginTableRepr, value: i32) -> i32 {
+            value + 1000
+        }
+
+        extern "C" fn compute_plus_2000(_table: *const PluginTableRepr, value: i32) -> i32 {
+            value + 2000
+        }
+
+        extern "C" fn create_plugin_cb(
+            _factory: *const FactoryTableRepr,
+            seed: u32,
+        ) -> PluginTableRepr {
+            if seed == 37 {
+                PluginTableRepr {
+                    compute: compute_plus_1000,
+                }
+            } else {
+                PluginTableRepr {
+                    compute: compute_plus_2000,
+                }
+            }
+        }
+
+        extern "C" fn get_factory_cb(_entry: *const EntryTableRepr) -> FactoryTableRepr {
+            FactoryTableRepr {
+                create_plugin: create_plugin_cb,
+            }
+        }
+
+        #[cfg(windows)]
+        let host_library_path = &dll_path;
+        #[cfg(target_os = "linux")]
+        let host_library_path = &so_path;
+
+        let library = native_binary::LoadedSharedLibrary::open(host_library_path);
+        let entry = EntryTableRepr {
+            get_factory: get_factory_cb,
+        };
+        unsafe {
+            let run_chain: extern "C" fn(*const EntryTableRepr, u32) -> i32 =
+                std::mem::transmute(library.required_symbol_address("run_com_clap_chain"));
+            assert_eq!(run_chain(&entry, 37), 1100);
+            assert_eq!(run_chain(&entry, 99), 2100);
+        }
+    }
+
+    // Negative twin: a chained table whose root domain is minted by a local
+    // Omega machine rather than an admitted external entry/export supplier must
+    // be refused fail-closed by native binding provenance verification.
+    let unrooted_source = main_source.replace(
+        "public machine run_com_clap_chain(entry: @EntryTable in EntryTableFields::Live, seed: u32) -> i32",
+        "machine forge_entry() -> EntryTable in EntryTableFields::Live reaches none {\n    mutable forged: EntryTable;\n    forged.get_factory = 0 as address;\n    forged as + EntryTableFields::Live\n}\n\npublic machine run_com_clap_chain(seed: u32) -> i32",
+    )
+    .replace(
+        "|policy|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })",
+        "|policy|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflection|::callable(forge_entry)] })",
+    )
+    .replace(
+        "let factory: FactoryTable in FactoryTableFields::Live = EntryOps::get_factory(entry);",
+        "let forged: EntryTable in EntryTableFields::Live = forge_entry();\n    let factory: FactoryTable in FactoryTableFields::Live = EntryOps::get_factory(@forged);",
+    );
+    assert_shared_library_refused(
+        "unrooted-chained-function-field-table",
+        &unrooted_source,
+        &build_source,
+        TargetProfile::WindowsX64,
+        "native function table needs provenance",
+    );
+}
+
+#[test]
+fn readonly_backed_range_view_backing_accepts_readonly_and_rejects_mutable_view() {
+    let main_source = r#"
+use {omega}/language/core/memory/access.omg as access;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/c_layout.omg as c_layout;
+use {omega}/language/core/memory/layout.omg as layout;
+use {omega}/language/core/memory/region.omg as region;
+use {omega}/language/core/types/reflect.omg as reflect;
+
+public data ForeignTableRole {}
+public data ForeignVtblFields [copy] {
+    op_addr: address;
+}
+public data ForeignVtbl = |c_layout|::CLayout<ForeignVtblFields>;
+
+public ForeignVtblAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        plan.fields[0] = |layout|::AccessFieldEntry {
+            field: |reflect|::field(ForeignVtblFields::op_addr),
+            access: |layout|::FieldAccess::Stable {
+                read: true,
+                take: false,
+                write: false,
+                swap: false,
+                exposure: |layout|::Exposure::Exported
+            }
+        };
+        plan.field_count = 1;
+        plan
+    }
+}
+
+public domain ForeignVtblFields::ForeignVtblView access ForeignVtblAccess;
+
+public ForeignTableProfileSupply satisfies |layout|::ResourceProfileSupply<ForeignTableRole> {
+    machine profile<const Mode: |region|::Access>(
+        storage: @|backing|::BackedRange<Mode>
+    ) -> |layout|::ResourceProfile
+        reaches none
+    {
+        let services: [u64; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
+        regions[0] = |layout|::ResourceRegion {
+            range: |layout|::RelativeRange { offset: 0, length: storage.length },
+            peer: |layout|::PeerWritability::Exclusive,
+            stable: |layout|::StableCapability::Read,
+            external: |layout|::ExternalCapability::None,
+            atomic: |layout|::AtomicCapability::None,
+            reach: |layout|::BoundaryReach { services: services, service_count: 0 }
+        };
+        |layout|::ResourceProfile { regions: regions, region_count: 1 }
+    }
+}
+
+public machine open_readonly_view<'storage>(
+    storage: @'storage |backing|::BackedRange<|region|::Access::ReadOnly>
+) -> u8
+    reaches |layout|::ResourceProfileSupply<ForeignTableRole>
+    invokes |layout|::ResourceProfileSupply<ForeignTableRole>
+{
+    let outcome: |layout|::AccessOutcome<@'storage ForeignVtbl in ForeignVtblFields::ForeignVtblView, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> =
+        |access|::view_backing::<ForeignVtbl in ForeignVtblFields::ForeignVtblView, ForeignTableRole, |region|::Access::ReadOnly>(storage);
+    transition outcome {
+        |layout|::AccessOutcome::Ready { view } -> 1u8,
+        |layout|::AccessOutcome::Rejected { .. } -> 0u8
+    }
+}
+"#;
+    let build_source = build_manifest::shared_library_manifest(
+        "readonly_backing_check",
+        "use {omega}/language/core/memory/layout.omg as layout;",
+        "    Build::select_provider::<|layout|::ResourceProfileSupply<ForeignTableRole>, ForeignTableProfileSupply>(builder, windows_x86_64);",
+        &pe_export("open_readonly_view", "open_readonly_view", ""),
+    );
+    let project_directory = project::stage(
+        "readonly-backed-range-pos-src",
+        &[("main.omg", main_source), ("build.omg", &build_source)],
+    );
+    configure_library();
+    let check_output = project::omega(
+        project_directory.path(),
+        &[
+            "--check",
+            "--target",
+            "windows_x86_64",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    assert!(
+        check_output.status.success(),
+        "ReadOnly BackedRange view_backing must typecheck:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check_output.stdout),
+        String::from_utf8_lossy(&check_output.stderr),
+    );
+
+    // Negative twin: `view_backing_mut` requires `Access::ReadWrite` and must
+    // reject a `BackedRange<Access::ReadOnly>` carrier.
+    let bad_source = main_source
+        .replace(
+            "storage: @'storage |backing|::BackedRange<|region|::Access::ReadOnly>",
+            "storage: @'storage mutable |backing|::BackedRange<|region|::Access::ReadOnly>",
+        )
+        .replace(
+            "let outcome: |layout|::AccessOutcome<@'storage ForeignVtbl in ForeignVtblFields::ForeignVtblView, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> =\n        |access|::view_backing::<ForeignVtbl in ForeignVtblFields::ForeignVtblView, ForeignTableRole, |region|::Access::ReadOnly>(storage);",
+            "let outcome: |layout|::AccessOutcome<@'storage mutable ForeignVtbl in ForeignVtblFields::ForeignVtblView, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> =\n        |access|::view_backing_mut::<ForeignVtbl in ForeignVtblFields::ForeignVtblView, ForeignTableRole>(storage);",
+        );
+    let bad_directory = project::stage(
+        "readonly-backed-range-neg-src",
+        &[("main.omg", &bad_source), ("build.omg", &build_source)],
+    );
+    let bad_output = project::omega(
+        bad_directory.path(),
+        &[
+            "--check",
+            "--target",
+            "windows_x86_64",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ],
+    );
+    assert!(
+        !bad_output.status.success(),
+        "view_backing_mut on ReadOnly BackedRange must be refused"
+    );
+}
+
 mod register_preservation;

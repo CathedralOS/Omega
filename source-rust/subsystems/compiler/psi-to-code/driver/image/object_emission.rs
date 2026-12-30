@@ -57,6 +57,156 @@ impl<Root, Private: Send> BodyRoster<Root, Private> {
     }
 }
 
+fn plan_foreign_export_entries(
+    body: &entry_planning::streaming::StreamedPreparedBody,
+    specs: &[super::ForeignExportInboundSpec],
+) -> Result<Vec<entry_planning::PlannedCallableEntryTransport>, Vec<Diagnostic>> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let frame = &body.program().frame;
+    let target = frame.instructions.target;
+    let carrier = runtime_abi::target_carrier_layout(target);
+    let pointer_bytes = u32::try_from(carrier.pointer_byte_size).map_err(|_| {
+        realization_error(
+            "foreign export entry ABI",
+            "target pointer size exceeds u32",
+        )
+    })?;
+    let pointer_align = u16::try_from(carrier.pointer_byte_alignment).map_err(|_| {
+        realization_error(
+            "foreign export entry ABI",
+            "target pointer alignment exceeds u16",
+        )
+    })?;
+    let foreign_shape = |shape: calling_conventions::ValueShape| match shape.class {
+        calling_conventions::ValueClass::BorrowedReference
+        | calling_conventions::ValueClass::BorrowedScalarReference => {
+            calling_conventions::ValueShape::integer(pointer_bytes, pointer_align)
+        }
+        calling_conventions::ValueClass::Integer
+        | calling_conventions::ValueClass::IntegerAggregate
+        | calling_conventions::ValueClass::Float
+        | calling_conventions::ValueClass::Vector128
+        | calling_conventions::ValueClass::HomogeneousFloatAggregate { .. }
+        | calling_conventions::ValueClass::SystemVAggregate { .. } => shape,
+    };
+    let mut planned = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let entry = match spec {
+            super::ForeignExportInboundSpec::Boundary {
+                machine,
+                inbound,
+                inbound_ordinals,
+            } => entry_planning::plan(entry_planning::ForeignExportEntryPlanning {
+                body,
+                machine: *machine,
+                inbound,
+                inbound_ordinals,
+            })
+            .map_err(|error| realization_error("foreign export entry ABI", error))?,
+            super::ForeignExportInboundSpec::Plain {
+                machine,
+                parameter_order,
+            } => {
+                let abi = frame
+                    .instructions
+                    .contracts
+                    .function_abi(*machine)
+                    .ok_or_else(|| {
+                        realization_error(
+                            "foreign export entry ABI",
+                            "exported machine has no physical ABI",
+                        )
+                    })?;
+                let scalar_count = abi.scalar_parameters.len();
+                let total_parameters = scalar_count + abi.structural_parameters.len();
+                if parameter_order.len() != total_parameters
+                    || abi.call_plan.parameters.len() != total_parameters
+                {
+                    return Err(realization_error(
+                        "foreign export entry ABI",
+                        "exported machine parameter order differs from its physical ABI",
+                    ));
+                }
+                let mut inbound_parameters = Vec::with_capacity(total_parameters);
+                let mut inbound_ordinals = vec![u32::MAX; total_parameters];
+                let mut scalar_cursor = 0usize;
+                let mut structural_cursor = 0usize;
+                for (declared_ordinal, &kind) in parameter_order.iter().enumerate() {
+                    let internal_ordinal = match kind {
+                        terminal_psi::BoundaryParameterKind::Scalar => {
+                            let position = scalar_cursor;
+                            scalar_cursor += 1;
+                            position
+                        }
+                        terminal_psi::BoundaryParameterKind::Structural => {
+                            let position = scalar_count + structural_cursor;
+                            structural_cursor += 1;
+                            position
+                        }
+                    };
+                    let internal_parameter = abi
+                        .call_plan
+                        .parameters
+                        .get(internal_ordinal)
+                        .ok_or_else(|| {
+                            realization_error(
+                                "foreign export entry ABI",
+                                "exported machine parameter index exceeds its ABI",
+                            )
+                        })?;
+                    inbound_parameters.push(foreign_shape(internal_parameter.shape));
+                    inbound_ordinals[internal_ordinal] =
+                        u32::try_from(declared_ordinal).map_err(|_| {
+                            realization_error(
+                                "foreign export entry ABI",
+                                "exported machine parameter ordinal overflows",
+                            )
+                        })?;
+                }
+                if scalar_cursor != scalar_count
+                    || structural_cursor != abi.structural_parameters.len()
+                    || inbound_ordinals.contains(&u32::MAX)
+                {
+                    return Err(realization_error(
+                        "foreign export entry ABI",
+                        "exported machine parameter order is not a valid permutation",
+                    ));
+                }
+                let result = abi
+                    .call_plan
+                    .result
+                    .as_ref()
+                    .map(|placement| foreign_shape(placement.shape));
+                let signature = calling_conventions::CallSignature {
+                    parameters: inbound_parameters,
+                    result,
+                };
+                let validated = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+                    calling_conventions::CallingPolicy::native_for_target(target),
+                    &signature,
+                )
+                .map_err(|error| {
+                    realization_error(
+                        "foreign export entry ABI",
+                        format!("exported machine has no ordinary target calling plan: {error}"),
+                    )
+                })?;
+                entry_planning::plan(entry_planning::ForeignExportEntryPlanning {
+                    body,
+                    machine: *machine,
+                    inbound: validated.plan(),
+                    inbound_ordinals: &inbound_ordinals,
+                })
+                .map_err(|error| realization_error("foreign export entry ABI", error))?
+            }
+        };
+        planned.push(entry);
+    }
+    Ok(planned)
+}
+
 pub(crate) fn emit_realization_object(
     pcc_index: &native_pcc_verifier::PsiVerificationIndex,
     retain_object_readback: bool,
@@ -67,6 +217,7 @@ pub(crate) fn emit_realization_object(
         >,
     >,
     is_shared_library: bool,
+    foreign_export_specs: &[super::ForeignExportInboundSpec],
     observation: &crate::driver::observations::NativePipelineObservation,
 ) -> Result<EmittedRealizationObject, Vec<Diagnostic>> {
     let (target, prepared_callbacks) = PreparedCallbackBodies::from_roster(roster)?;
@@ -210,6 +361,8 @@ pub(crate) fn emit_realization_object(
             .map_err(|error| vec![error])
         })
         .transpose()?;
+    let foreign_export_entries =
+        plan_foreign_export_entries(&physical.stage, foreign_export_specs)?;
     let handlers =
         super::callback_thunks::retained_handler_measurements(&physical, &private_bodies)?;
     let root_instructions = observation
@@ -242,6 +395,10 @@ pub(crate) fn emit_realization_object(
         hosted_entry.map(|entry| entry_planning::plan(entry_planning::HostedEntryBinding(entry)));
     let physical_entry = physical_entry
         .map(|entry| entry_planning::plan(entry_planning::PhysicalEntryBinding(entry)));
+    let foreign_export_entries: Vec<_> = foreign_export_entries
+        .into_iter()
+        .map(|entry| entry_planning::plan(entry_planning::CallableEntryBinding(entry)))
+        .collect();
     let runtime_provisions = runtime_provisions.map(|runtime| {
         runtime.map_adapters(|request| {
             crate::driver::runtime::foreign_adapters::plan(request)
@@ -260,6 +417,13 @@ pub(crate) fn emit_realization_object(
         .map(placement::encoding::encode)
         .transpose()
         .map_err(|error| vec![error])?;
+    let foreign_export_entries = foreign_export_entries
+        .into_iter()
+        .map(|entry| {
+            placement::encoding::encode(entry)
+                .map_err(|error| realization_error("foreign export entry encoding", error))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let runtime_provisions = runtime_provisions
         .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::publish));
     let hosted_entry = hosted_entry
@@ -270,6 +434,13 @@ pub(crate) fn emit_realization_object(
         .map(placement::publish)
         .transpose()
         .map_err(|error| vec![error])?;
+    let foreign_export_entries = foreign_export_entries
+        .into_iter()
+        .map(|entry| {
+            placement::publish(entry)
+                .map_err(|error| realization_error("foreign export entry layout", error))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     // Pipeline encode -> object publication per body so only one body's
     // encoding, resolved layout, and placed fragments stay live at a time.
     let objects = BodyRoster {
@@ -320,6 +491,7 @@ pub(crate) fn emit_realization_object(
                     physical_entry,
                     hosted_entry,
                     private_functions: &private_functions,
+                    foreign_export_entries: &foreign_export_entries,
                     retain_composition_source,
                 },
             )
@@ -473,6 +645,7 @@ pub(crate) fn emit_cohort_realization_object(
             physical_entry: None,
             hosted_entry: None,
             private_functions: &private_functions,
+            foreign_export_entries: &[],
             retain_composition_source: true,
         },
     )?;

@@ -790,6 +790,7 @@ fn check_callback_publication(retain_body_source: bool) {
             physical_entry: None,
             hosted_entry: None,
             private_functions: &[private],
+            foreign_export_entries: &[],
             retain_composition_source: true,
         },
     )

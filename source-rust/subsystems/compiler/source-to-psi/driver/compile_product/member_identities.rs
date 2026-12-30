@@ -9,17 +9,16 @@
 // so occurrence-level qualifiers, elided regions, and domain memberships survive
 // past Stage 03 carrier erasure.
 
-// Scope boundary: we only encode closed declarations whose result dispatch set
-// is empty (refusing constrained returns even behind a type alias) and whose
-// opaque carrier types stay within the recursion limit. Open generic
-// declarations and normalized result dispatch sets are refused fail-closed here.
+// Scope boundary: we only encode closed declarations whose opaque carrier types
+// stay within the recursion limit. Open generic declarations are refused
+// fail-closed here.
 
 mod member_types;
 
 use crate::source_inputs::SourceMap;
 use application_identity::type_identity::{
     encoding::{CoordinateTag, atom, bare, byte_atom, callable_declaration_path, compound},
-    package_declaration_identity,
+    normalized_result_dispatch, package_declaration_identity,
     vocabulary::{Label, NameForm, OwnerForm, TypeForm},
 };
 use member_types::{Qualification, member_type};
@@ -71,19 +70,26 @@ pub(super) fn parameter_identities(
     selected: &StateParameterNode,
 ) -> Result<ParameterIdentities, String> {
     let syntax = &program.ast;
-    // Result domains participate in dispatch. Refuse them until their
-    // normalized terms are available, even under a borrowed return.
+    // Result domains participate in dispatch (including behind borrowed returns
+    // and type aliases). Encode outer reference/constrained/named/generic result
+    // types with canonical package-qualified domain normalization so reflection
+    // and native-binding coordinates match package review exactly.
     let mut result = signature.return_type;
+    let mut result_dispatch = String::new();
     while result.is_valid() {
         match syntax.type_references.type_reference(result) {
             TypeReferenceNode::Reference { referee, .. } => result = *referee,
-            TypeReferenceNode::Constrained { .. } => {
-                return Err("member description requires a normalized result dispatch set".into());
-            }
-            TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. } => {
-                // An alias can hide a constrained return. Only encode an empty
-                // result dispatch when the expansion also has no qualifiers.
-                member_type(program, files, result, Qualification::Ordinary, false)?;
+            TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::Generic { .. } => {
+                let encoded_result = member_type(
+                    program,
+                    files,
+                    signature.return_type,
+                    Qualification::PackageQualified,
+                    false,
+                )?;
+                result_dispatch = normalized_result_dispatch(Some(&encoded_result));
                 break;
             }
             _ => break,
@@ -128,7 +134,7 @@ pub(super) fn parameter_identities(
                 &nominal_name(files, span, &local, false)?,
             ),
             atom(CoordinateTag::Parameters, &parts.join(",")),
-            atom(CoordinateTag::ResultDispatch, ""),
+            atom(CoordinateTag::ResultDispatch, &result_dispatch),
         ],
     );
     let requirement = callable_declaration_path(&path, &application);

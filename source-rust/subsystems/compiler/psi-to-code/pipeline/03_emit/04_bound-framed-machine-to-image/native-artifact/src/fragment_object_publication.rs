@@ -12,6 +12,7 @@ pub struct FragmentObjectPublicationRequest<'request> {
         >,
     >, // Optional runtime plan; must match `program_entry` when an entry settlement is present.
     pub private_functions: &'request [image_emission::PrivateFunctionObject],
+    pub foreign_export_entries: &'request [published_object::CallableEntryTransport],
     pub physical_entry: Option<image_emission::EncodedPhysicalEntry>, // Required when `program_entry` targets `UefiX64`.
     pub hosted_entry: Option<image_emission::EncodedHostedProgramEntry>,
     pub retain_composition_source: bool, // Keeps pre-composition object pieces when downstream physical evidence needs them.
@@ -122,6 +123,10 @@ pub fn publish_fragment_object(
     if let Some(hosted_entry) = request.hosted_entry {
         image_emission::bind_hosted_program_entry(&mut object, hosted_entry)
             .map_err(|error| vec![error])?;
+    }
+    if !request.foreign_export_entries.is_empty() {
+        image_emission::bind_foreign_export_entries(&mut object, request.foreign_export_entries)
+            .map_err(|error| native_artifact_error("foreign export entry ABI", error))?;
     }
     let admission = object.emission_facts().admission.clone();
     let program_entry = admission.program_entry();

@@ -24,6 +24,7 @@ pub struct ObjectArtifact {
     pub(crate) hosted_entry: Option<crate::hosted_program::EncodedHostedProgramEntry>, // Mutually exclusive with `physical_entry` and `cohort_dispatch`.
     pub(crate) cohort_dispatch: Option<crate::hosted_cohort::HostedCohortDispatch>, // Mutually exclusive with `hosted_entry` and `physical_entry`.
     pub(crate) physical_entry: Option<crate::PhysicalEntryBinding>, // Mutually exclusive with `hosted_entry` and `cohort_dispatch`.
+    pub(crate) foreign_export_entries: std::sync::Arc<[published_object::CallableEntryTransport]>, // Sorted by `context().entry`; inbound ABI adapters for `Build::export_native` machines and `PrivateCallbackSlot` targets.
     pub(crate) retained_entry_storage: ObjectSymbolHandle, // Invalid handle unless the body uses shared image-residence storage.
     pub(crate) fragment_replay: Option<crate::function_fragments::replay::FragmentReplay>,
     pub(crate) composition_source: Option<std::sync::Arc<ObjectArtifact>>, // Pre-composition root snapshot when `private_functions` were linked with retention.

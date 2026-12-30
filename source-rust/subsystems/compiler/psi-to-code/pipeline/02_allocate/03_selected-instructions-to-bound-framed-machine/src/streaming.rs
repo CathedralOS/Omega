@@ -2461,14 +2461,21 @@ impl PreparedAllocationSession {
                 })
             })();
 
-        // Keep `stack_records` and `cpu_summaries` ONLY when fixed activations
-        // or readback fixtures exist (they may query non-root worker entries in
-        // `entry-planning`); drop immediately otherwise!
+        // Keep `stack_records` ONLY when fixed activations or readback fixtures
+        // exist, and keep `cpu_summaries` when fixed activations, readback
+        // fixtures, or multi-root entries (such as foreign shared-library
+        // exports) may query non-root entry CPU footprints in `entry-planning`.
+        let has_extra_entries = self
+            .contracts
+            .execution()
+            .is_some_and(|execution| !execution.entry_callable_invocations().is_empty());
         if !self.has_fixed_activations && !self.retain_readback {
             stack_records.clear();
             stack_records.shrink_to_fit();
-            cpu_summaries.clear();
-            cpu_summaries.shrink_to_fit();
+            if !has_extra_entries {
+                cpu_summaries.clear();
+                cpu_summaries.shrink_to_fit();
+            }
         }
         let _ = semantic;
 

@@ -67,6 +67,10 @@ impl StreamedPreparedBody {
         self.traffic_metrics
     }
 
+    pub(crate) fn cpu_summaries(&self) -> &[frame_planning::body_cpu::StreamedFunctionCpuSummary] {
+        &self.cpu_summaries
+    }
+
     #[cfg(feature = "test-support")]
     pub fn plan_fixed_activation_transfer(
         &self,

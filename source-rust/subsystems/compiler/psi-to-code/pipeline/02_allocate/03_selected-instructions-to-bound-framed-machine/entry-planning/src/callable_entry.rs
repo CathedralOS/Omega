@@ -50,6 +50,7 @@ pub fn plan_private_function_entry(
         inbound,
         inbound_ordinals,
         installed_plan.map(|plan| (identity, plan)),
+        false,
     )?;
     Ok(PrivateEntry::from_planner(
         crate::PhysicalRecipeOrigin(()),
@@ -73,6 +74,58 @@ pub fn plan_callable_entry_transport(
         inbound,
         inbound_ordinals,
         None,
+        false,
+    )
+}
+
+/// Plan inbound ABI transport for one foreign shared-library export (function
+/// or `PrivateCallbackSlot` target) inside a streamed body. Emits a native
+/// entry bridge whenever parameter/result placement differs from the internal
+/// ABI or when the body touches floating-point/vector control state so foreign
+/// callers always observe canonical MXCSR/FPCR handling.
+pub fn plan_streamed_foreign_export_entry(
+    body: &crate::streaming::StreamedPreparedBody,
+    machine: semantic_vocabulary::MachineId,
+    inbound: &BoundaryEntryPlan,
+    inbound_ordinals: &[u32],
+) -> Result<PlannedCallableEntryTransport, Error> {
+    let frame = &body.program().frame;
+    let measurement = if machine == frame.instructions.entry {
+        None
+    } else {
+        Some(frame_planning::body_cpu::merge_streamed_entry_cpu(
+            body.cpu_summaries(),
+            &frame.instructions.contracts,
+            frame.instructions.physical().model(),
+            machine,
+        ))
+    };
+    let cpu = crate::body_cpu::plan_from_measurement(
+        frame,
+        measurement
+            .as_ref()
+            .unwrap_or_else(|| frame.entry_cpu.as_ref()),
+        machine,
+        inbound.state.preemption,
+    )
+    .map_err(|reason| Error::Cpu(Arc::from(reason)))?;
+    let touches_floating_state =
+        cpu.effects()
+            .machine_state()
+            .intersection(calling_conventions::MachineStateSet::new([
+                calling_conventions::MachineState::VectorRegisters,
+                calling_conventions::MachineState::ControlState,
+            ]))
+            != calling_conventions::MachineStateSet::default();
+    plan_entry_transport_with_cpu(
+        frame,
+        machine,
+        cpu,
+        body.installations().for_entry_planning(),
+        inbound,
+        inbound_ordinals,
+        None,
+        touches_floating_state,
     )
 }
 
@@ -126,6 +179,7 @@ pub(crate) fn plan_streamed_fixed_worker_entry(
         inbound.plan(),
         &ordinals,
         None,
+        false,
     )
 }
 
@@ -136,6 +190,7 @@ fn plan_entry_transport(
     inbound: &BoundaryEntryPlan,
     inbound_ordinals: &[u32],
     installed_plan: Option<(MachineFunctionIdentity, InstalledInterruptEntryPlan)>,
+    force_bridge: bool,
 ) -> Result<PlannedCallableEntryTransport, Error> {
     let cpu = crate::body_cpu::plan(body, machine, inbound.state.preemption)
         .map_err(|reason| Error::Cpu(Arc::from(reason)))?;
@@ -147,6 +202,7 @@ fn plan_entry_transport(
         inbound,
         inbound_ordinals,
         installed_plan,
+        force_bridge,
     )
 }
 
@@ -158,6 +214,7 @@ fn plan_entry_transport_with_cpu(
     inbound: &BoundaryEntryPlan,
     inbound_ordinals: &[u32],
     installed_plan: Option<(MachineFunctionIdentity, InstalledInterruptEntryPlan)>,
+    force_bridge: bool,
 ) -> Result<PlannedCallableEntryTransport, Error> {
     let source = &body.instructions;
     let abi = source
@@ -201,9 +258,9 @@ fn plan_entry_transport_with_cpu(
                 ));
             }
             // Skip emitting a bridge stub when inbound and internal ABIs already
-            // match, but still verify the body's complete effects against an
-            // empty bridge footprint.
-            if is_identity_transport {
+            // match and no foreign floating-control envelope is required, while
+            // still checking the body's complete effects against an empty bridge.
+            if is_identity_transport && !force_bridge {
                 let effects = request
                     .checked_complete_effects(&calling_conventions::StateEffectsEvidence::empty())
                     .map_err(Error::NativeEntryBridge)?;

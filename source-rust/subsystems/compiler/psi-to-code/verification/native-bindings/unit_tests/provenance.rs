@@ -345,8 +345,6 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             base: extent_base_field,
             length: extent_len_field,
             granted: granted_domain_id,
-            vacant: None,
-            resident: None,
         },
         schema: boot_table_id,
         image_fields: Vec::new(),
@@ -1534,8 +1532,6 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
                 base: extent_base_field,
                 length: extent_len_field,
                 granted: granted_domain_id,
-                vacant: None,
-                resident: None,
             },
             schema: schema_id,
             image_fields: Vec::new(),
@@ -1863,5 +1859,573 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             profile,
         )
         .is_err()
+    );
+}
+
+#[test]
+fn chained_function_field_table_provenance_admits_acyclic_chains_and_rejects_cycles_and_forgeries()
+{
+    use build_providers::plans::{
+        BuildNativeBindingOrigin, EvaluatedBindingEvaluationDigest,
+        EvaluatedBindingMaterializationDigest, EvaluatedBindingProducerClosureDigest,
+        EvaluatedBindingReceipt, EvaluatedBindingUsage, EvaluatedForeignImport,
+        EvaluatedFunctionField, EvaluatedNativeBinding, ServiceMethod, ServiceSchema,
+    };
+    use semantic_vocabulary::{
+        BoundaryMachineId, BoundaryRequirementKind, DomainSemanticId, FieldInfoDescription,
+        FunctionFieldBinding, IntegerType, ParameterDescription, PlaceId, ScalarType,
+        StructuralDomainId, StructuralFieldId, StructuralTypeId,
+    };
+    use std::sync::Arc;
+    use target::TargetProfile;
+    use terminal_psi::{
+        BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+        BoundaryMachineResult, BoundaryParameterKind, BoundaryStructuralResultDeclaration,
+        CheckedBoundaryCallable, CheckedBoundaryExecution, CheckedMachineDeclaration,
+        NominalDeclarationIdentity, StructuralAccess, StructuralDomainDeclaration,
+        StructuralEstablishmentRoute, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralParameterDeclaration, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+        TerminalIdentityTableBuilder, TerminalModule,
+    };
+
+    let profile = TargetProfile::from_canonical_target_name("windows_x86_64").unwrap();
+    let mut identities = TerminalIdentityTableBuilder::default();
+
+    let entry_table_name = identities.intern("pkg::EntryTable");
+    let entry_field_name = identities.intern("pkg::EntryTable::get_factory");
+    let entry_domain_name = identities.intern("pkg::EntryTable::Live");
+
+    let factory_table_name = identities.intern("pkg::FactoryTable");
+    let factory_field_name = identities.intern("pkg::FactoryTable::create_plugin");
+    let factory_domain_name = identities.intern("pkg::FactoryTable::Live");
+
+    let plugin_table_name = identities.intern("pkg::PluginTable");
+    let plugin_field_name = identities.intern("pkg::PluginTable::process");
+    let plugin_domain_name = identities.intern("pkg::PluginTable::Live");
+
+    let root_open_name = identities.intern("pkg::RootSource::open");
+    let entry_get_factory_name = identities.intern("pkg::EntryOps::get_factory");
+    let factory_create_plugin_name = identities.intern("pkg::FactoryOps::create_plugin");
+    let plugin_process_name = identities.intern("pkg::PluginOps::process");
+
+    let entry_type_text = "named(name(pkg::EntryTable))";
+    let factory_type_text = "named(name(pkg::FactoryTable))";
+    let plugin_type_text = "named(name(pkg::PluginTable))";
+    let ref_entry_text = "ref(named(name(pkg::EntryTable)),region(owner(schema),ordinal(0)))";
+    let ref_factory_text = "ref(named(name(pkg::FactoryTable)),region(owner(schema),ordinal(0)))";
+    let ref_plugin_text = "ref(named(name(pkg::PluginTable)),region(owner(schema),ordinal(0)))";
+
+    let entry_type_id_text = identities.intern(entry_type_text);
+    let factory_type_id_text = identities.intern(factory_type_text);
+    let plugin_type_id_text = identities.intern(plugin_type_text);
+    let ref_entry_id_text = identities.intern(ref_entry_text);
+    let ref_factory_id_text = identities.intern(ref_factory_text);
+    let ref_plugin_id_text = identities.intern(ref_plugin_text);
+    let unit_type_text = identities.intern("unit");
+
+    let entry_table_id = StructuralTypeId::new(1).unwrap();
+    let factory_table_id = StructuralTypeId::new(2).unwrap();
+    let plugin_table_id = StructuralTypeId::new(3).unwrap();
+
+    let entry_domain_id = StructuralDomainId::new(1).unwrap();
+    let factory_domain_id = StructuralDomainId::new(2).unwrap();
+    let plugin_domain_id = StructuralDomainId::new(3).unwrap();
+
+    let root_open_boundary_id = BoundaryMachineId::new(1).unwrap();
+    let entry_get_factory_boundary_id = BoundaryMachineId::new(2).unwrap();
+    let factory_create_plugin_boundary_id = BoundaryMachineId::new(3).unwrap();
+    let plugin_process_boundary_id = BoundaryMachineId::new(4).unwrap();
+
+    let make_record = |id: StructuralTypeId,
+                       type_name: TerminalIdentityIndex,
+                       field_id: u64,
+                       field_name: TerminalIdentityIndex| {
+        StructuralTypeDeclaration {
+            declaration_identity: type_name,
+            quotient_carrier: None,
+            id,
+            identity: type_name,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: field_name,
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(field_id).unwrap(),
+                    identity: field_name,
+                    relevance: terminal_psi::BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                        IntegerType::address(64).unwrap(),
+                    )),
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    };
+
+    let make_domain = |id: StructuralDomainId,
+                       domain_name: TerminalIdentityIndex,
+                       carrier: StructuralTypeId,
+                       subject: TerminalIdentityIndex,
+                       issuer: TerminalIdentityIndex| {
+        StructuralDomainDeclaration {
+            required_memberships: Some(Vec::new()),
+            complete_predicate_theory: true,
+            predicate: None,
+            id,
+            semantic_domain: DomainSemanticId::new(id.get()).unwrap(),
+            identity: domain_name,
+            carrier,
+            subject_identity: subject,
+            content_projection: None,
+            byte_predicate: None,
+            establishment_routes: Some(vec![StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration: NominalDeclarationIdentity::new(issuer),
+                requirement_identity: issuer,
+            }]),
+            access_policy: None,
+        }
+    };
+
+    let make_schema = |trait_name: &str,
+                       method_name: &str,
+                       req_text: &str,
+                       param_types: &[&str],
+                       result_text: Option<&str>| {
+        let mut surface = build_providers::plans::ServiceSurface::default();
+        let trait_id = surface.identities.intern(trait_name);
+        let req_id = surface.identities.intern(req_text);
+        let param_ids = param_types
+            .iter()
+            .map(|ty| surface.identities.intern(ty))
+            .collect::<Vec<_>>();
+        let result_id = result_text
+            .map(|ty| surface.identities.intern(ty))
+            .unwrap_or_default();
+        surface.trait_name = trait_id;
+        surface.methods.push(ServiceMethod {
+            name: method_name.into(),
+            requirement_owner: trait_name.into(),
+            requirement_identity: req_id,
+            parameter_count: param_types.len(),
+            parameter_type_identities: param_ids,
+            has_result: result_text.is_some(),
+            result_type_identity: result_id,
+            declared_type_signature: service_surface::declared_type_signature(
+                param_types.iter().copied(),
+                result_text.unwrap_or("unit"),
+            )
+            .unwrap(),
+            terminates_guarantee: true,
+            ..Default::default()
+        });
+        let schema = ServiceSchema::from_declaration(Arc::new(surface));
+        Arc::new(schema)
+    };
+
+    let root_schema = make_schema(
+        "pkg::RootSource",
+        "open",
+        "pkg::RootSource::open",
+        &[],
+        Some(entry_type_text),
+    );
+    let entry_schema = make_schema(
+        "pkg::EntryOps",
+        "get_factory",
+        "pkg::EntryOps::get_factory",
+        &[ref_entry_text],
+        Some(factory_type_text),
+    );
+    let factory_schema = make_schema(
+        "pkg::FactoryOps",
+        "create_plugin",
+        "pkg::FactoryOps::create_plugin",
+        &[ref_factory_text],
+        Some(plugin_type_text),
+    );
+    let plugin_schema = make_schema(
+        "pkg::PluginOps",
+        "process",
+        "pkg::PluginOps::process",
+        &[ref_plugin_text],
+        None,
+    );
+
+    let make_boundary = |id: BoundaryMachineId,
+                         name: TerminalIdentityIndex,
+                         schema: &ServiceSchema,
+                         table_param: Option<(
+        StructuralTypeId,
+        StructuralDomainId,
+        TerminalIdentityIndex,
+    )>,
+                         result_info: Option<(
+        StructuralTypeId,
+        StructuralDomainId,
+        TerminalIdentityIndex,
+    )>| {
+        let mut structural_parameters = Vec::new();
+        let mut parameter_order = Vec::new();
+        let mut parameter_types = Vec::new();
+        if let Some((table_ty, table_dom, param_type_text)) = table_param {
+            structural_parameters.push(StructuralParameterDeclaration {
+                place: PlaceId::new(1).unwrap(),
+                position: 0,
+                structural_type: table_ty,
+                access: StructuralAccess::SharedBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: vec![table_dom].into(),
+                projected_qualifications: Vec::new().into(),
+                additional_input_qualifications: Vec::new().into(),
+            });
+            parameter_order.push(BoundaryParameterKind::Structural);
+            parameter_types.push(param_type_text);
+        }
+        let (result, result_type) = match result_info {
+            Some((res_ty, res_dom, res_type_text)) => (
+                BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
+                    structural_type: res_ty,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: vec![res_dom],
+                    projected_qualifications: Vec::new(),
+                }),
+                res_type_text,
+            ),
+            None => (BoundaryMachineResult::Unit, unit_type_text),
+        };
+        BoundaryMachineDeclaration {
+            id,
+            declaration: Some(CheckedBoundaryCallable {
+                source: CheckedMachineDeclaration {
+                    crypto_round: None,
+                    machine: NominalDeclarationIdentity::new(name),
+                    state: NominalDeclarationIdentity::new(name),
+                    semantic_declaration: name,
+                    parameter_types,
+                    callable: name,
+                    result_type,
+                    contract: [1; 32],
+                    published_may_suspend: false,
+                    published_may_block: false,
+                    specialization: None,
+                },
+                service_declaration: schema.declaration.declaration_commitment(),
+                execution: CheckedBoundaryExecution::Provider,
+                method_arguments: Vec::new(),
+                operational_dependencies: None,
+            }),
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Trait,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: true,
+            identity: name,
+            owner: NominalDeclarationIdentity::new(name),
+            attachment: None,
+            parameter_order,
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters,
+            result,
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        }
+    };
+
+    let make_receipt =
+        |ids: &mut TerminalIdentityTableBuilder,
+         requirement: &str,
+         locator_digest: target::ForeignLocatorIdentityDigest| {
+            let req_id = ids.intern(requirement);
+            EvaluatedBindingReceipt::from_evaluation(
+                semantic_vocabulary::PackageKeyIdentity::from_digest([1; 32]),
+                "Build::build",
+                ids,
+                EvaluatedBindingProducerClosureDigest::from_bytes([2; 32]).unwrap(),
+                1,
+                EvaluatedBindingUsage::from_evaluator(1, 1, 1, 100, 0, 0, 1, 0, 1, 0).unwrap(),
+                EvaluatedBindingEvaluationDigest::from_bytes([3; 32]).unwrap(),
+                1,
+                EvaluatedBindingMaterializationDigest::from_bytes([4; 32]).unwrap(),
+                locator_digest,
+            )
+            .unwrap()
+            .with_build_origin(
+                BuildNativeBindingOrigin {
+                    requirement_identity: req_id,
+                    source_occurrence_digest: [5; 32],
+                    terminal_code: terminal_psi::TerminalPsiIdentity {
+                        vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+                        program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([6; 32]),
+                    },
+                    work_schedule: 1,
+                    storage_schedule: 1,
+                    observation_digest: [7; 32],
+                },
+                ids.as_table(),
+            )
+            .unwrap()
+        };
+
+    let make_ff_binding = |ids: &mut TerminalIdentityTableBuilder,
+                           req: &str,
+                           owner: &str,
+                           member: &str,
+                           field_short: &str| {
+        let selector = FunctionFieldBinding {
+            table: ParameterDescription {
+                requirement_identity: req.as_bytes().to_vec(),
+                requirement_application: req.as_bytes().to_vec(),
+                parameter_identity: b"table".to_vec(),
+                qualified_type: format!("@{owner}").into_bytes(),
+                declaration_position: 0,
+                source_revision: b"rev".to_vec(),
+            },
+            field: FieldInfoDescription {
+                owner_identity: owner.as_bytes().to_vec(),
+                owner_application: owner.as_bytes().to_vec(),
+                member_identity: member.as_bytes().to_vec(),
+                case_identity: Vec::new(),
+                name: field_short.as_bytes().to_vec(),
+                qualified_type: b"address".to_vec(),
+                declaration_position: 0,
+                has_stable_number: false,
+                is_erased: false,
+                stable_number: 0,
+                source_revision: b"rev".to_vec(),
+            },
+        };
+        let digest = EvaluatedFunctionField::identity_for(profile, &selector);
+        let receipt = make_receipt(ids, req, digest);
+        EvaluatedFunctionField::from_retained_evidence(profile, Box::new(selector), receipt)
+            .unwrap()
+    };
+
+    let mut binding_ids = TerminalIdentityTableBuilder::default();
+    let root_locator = target::normalize_foreign_locator(
+        target::ForeignLocatorCandidate::PeByName {
+            library: b"plugin.dll".to_vec(),
+            export: b"open_entry".to_vec(),
+        },
+        profile,
+    )
+    .unwrap();
+    let root_import = EvaluatedForeignImport::from_retained_evidence(
+        root_locator.clone(),
+        make_receipt(
+            &mut binding_ids,
+            "pkg::RootSource::open",
+            root_locator.identity_digest(),
+        ),
+    )
+    .unwrap();
+    let entry_ff = make_ff_binding(
+        &mut binding_ids,
+        "pkg::EntryOps::get_factory",
+        "pkg::EntryTable",
+        "pkg::EntryTable::get_factory",
+        "get_factory",
+    );
+    let factory_ff = make_ff_binding(
+        &mut binding_ids,
+        "pkg::FactoryOps::create_plugin",
+        "pkg::FactoryTable",
+        "pkg::FactoryTable::create_plugin",
+        "create_plugin",
+    );
+    let plugin_ff = make_ff_binding(
+        &mut binding_ids,
+        "pkg::PluginOps::process",
+        "pkg::PluginTable",
+        "pkg::PluginTable::process",
+        "process",
+    );
+    let binding_ids = Arc::new(binding_ids.build());
+
+    let root_boundary = make_boundary(
+        root_open_boundary_id,
+        root_open_name,
+        &root_schema,
+        None,
+        Some((entry_table_id, entry_domain_id, entry_type_id_text)),
+    );
+    let entry_boundary = make_boundary(
+        entry_get_factory_boundary_id,
+        entry_get_factory_name,
+        &entry_schema,
+        Some((entry_table_id, entry_domain_id, ref_entry_id_text)),
+        Some((factory_table_id, factory_domain_id, factory_type_id_text)),
+    );
+    let factory_boundary = make_boundary(
+        factory_create_plugin_boundary_id,
+        factory_create_plugin_name,
+        &factory_schema,
+        Some((factory_table_id, factory_domain_id, ref_factory_id_text)),
+        Some((plugin_table_id, plugin_domain_id, plugin_type_id_text)),
+    );
+    let plugin_boundary = make_boundary(
+        plugin_process_boundary_id,
+        plugin_process_name,
+        &plugin_schema,
+        Some((plugin_table_id, plugin_domain_id, ref_plugin_id_text)),
+        None,
+    );
+
+    let mut module = TerminalModule::declarations();
+    module.identities = identities.build();
+    module.types.structural_types = vec![
+        make_record(entry_table_id, entry_table_name, 1, entry_field_name),
+        make_record(factory_table_id, factory_table_name, 2, factory_field_name),
+        make_record(plugin_table_id, plugin_table_name, 3, plugin_field_name),
+    ];
+    module.types.structural_domains = vec![
+        make_domain(
+            entry_domain_id,
+            entry_domain_name,
+            entry_table_id,
+            entry_table_name,
+            root_open_name,
+        ),
+        make_domain(
+            factory_domain_id,
+            factory_domain_name,
+            factory_table_id,
+            factory_table_name,
+            entry_get_factory_name,
+        ),
+        make_domain(
+            plugin_domain_id,
+            plugin_domain_name,
+            plugin_table_id,
+            plugin_table_name,
+            factory_create_plugin_name,
+        ),
+    ];
+    module.interfaces.boundary_machines = vec![
+        root_boundary,
+        entry_boundary,
+        factory_boundary,
+        plugin_boundary.clone(),
+    ];
+
+    let full_retained = RetainedNativeBindings {
+        identities: Arc::clone(&binding_ids),
+        rows: Arc::from(vec![
+            RetainedNativeBinding {
+                boundary: root_open_boundary_id,
+                binding: EvaluatedNativeBinding::Import(root_import),
+                schema: Arc::clone(&root_schema),
+            },
+            RetainedNativeBinding {
+                boundary: entry_get_factory_boundary_id,
+                binding: EvaluatedNativeBinding::FunctionField(entry_ff.clone()),
+                schema: Arc::clone(&entry_schema),
+            },
+            RetainedNativeBinding {
+                boundary: factory_create_plugin_boundary_id,
+                binding: EvaluatedNativeBinding::FunctionField(factory_ff.clone()),
+                schema: Arc::clone(&factory_schema),
+            },
+            RetainedNativeBinding {
+                boundary: plugin_process_boundary_id,
+                binding: EvaluatedNativeBinding::FunctionField(plugin_ff.clone()),
+                schema: Arc::clone(&plugin_schema),
+            },
+        ]),
+        entry_table_suppliers: Arc::from([]),
+    };
+
+    // Positive: 3-hop chain DllImport -> EntryTable -> FactoryTable -> PluginTable passes.
+    function_field::check_table_issuers(
+        &module,
+        &plugin_boundary,
+        &plugin_ff,
+        &full_retained,
+        profile,
+    )
+    .expect("acyclic 3-hop FunctionFieldBinding provenance chain must succeed");
+
+    // Negative 1: dropping the root DllImport row leaves the chain unrooted and must reject.
+    let unrooted_retained = RetainedNativeBindings {
+        identities: Arc::clone(&binding_ids),
+        rows: Arc::from(full_retained.rows[1..].to_vec()),
+        entry_table_suppliers: Arc::from([]),
+    };
+    assert!(
+        function_field::check_table_issuers(
+            &module,
+            &plugin_boundary,
+            &plugin_ff,
+            &unrooted_retained,
+            profile,
+        )
+        .is_err(),
+        "unrooted FunctionFieldBinding chain must reject"
+    );
+
+    // Negative 2: 2-node provenance cycle (EntryTable::Live <-> PluginTable::Live) fails closed.
+    let mut cyclic_module = module.clone();
+    cyclic_module.types.structural_domains[0].establishment_routes =
+        Some(vec![StructuralEstablishmentRoute::BoundaryRequirement {
+            declaration: NominalDeclarationIdentity::new(factory_create_plugin_name),
+            requirement_identity: factory_create_plugin_name,
+        }]);
+    // Have FactoryOps::create_plugin also qualify EntryTable::Live so the route matches.
+    if let BoundaryMachineResult::Structural(output) =
+        &mut cyclic_module.interfaces.boundary_machines[2].result
+    {
+        output.qualifications.push(entry_domain_id);
+    }
+    assert!(
+        function_field::check_table_issuers(
+            &cyclic_module,
+            &plugin_boundary,
+            &plugin_ff,
+            &unrooted_retained,
+            profile,
+        )
+        .is_err(),
+        "cyclic FunctionFieldBinding provenance chain must reject without looping"
+    );
+
+    // Negative 3: unsealed intermediate table (no domain qualification on EntryOps::get_factory's
+    // table formal) breaks the chain and rejects downstream PluginOps::process.
+    let mut forged_intermediate = module.clone();
+    forged_intermediate.interfaces.boundary_machines[1].structural_parameters[0]
+        .qualifications
+        .clear();
+    assert!(
+        function_field::check_table_issuers(
+            &forged_intermediate,
+            &plugin_boundary,
+            &plugin_ff,
+            &full_retained,
+            profile,
+        )
+        .is_err(),
+        "forged intermediate FunctionFieldBinding table must reject downstream chain"
     );
 }

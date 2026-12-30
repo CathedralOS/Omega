@@ -949,6 +949,7 @@ fn matches_composed_artifact(
         hosted_entry: _,
         cohort_dispatch: _,
         physical_entry: _,
+        foreign_export_entries: _,
         retained_entry_storage,
         fragment_replay,
         composition_source,

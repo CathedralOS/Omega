@@ -1244,6 +1244,7 @@ fn check_canonical_publication(
             physical_entry: None,
             hosted_entry: None,
             private_functions: &[],
+            foreign_export_entries: &[],
             retain_composition_source: retain_native_stage_inputs,
         },
     )
