@@ -244,7 +244,7 @@ machine OmegaScalarCompiler::demand_machine(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.machine_count) &&
         (self.demand.machines[index] == 0) {
         true -> add()
-        _ -> {}
+        false -> {}
     }
     machine add() {
         self.demand.machines[index] = 1;
@@ -280,7 +280,7 @@ machine OmegaScalarCompiler::demand_data(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.data_count) &&
         (self.demand.types[index] == 0) {
         true -> add()
-        _ -> {}
+        false -> {}
     }
     machine add() {
         self.demand.types[index] = 1;
@@ -296,7 +296,7 @@ machine OmegaScalarCompiler::demand_const(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.const_count) &&
         (self.demand.consts[index] == 0) {
         true -> add()
-        _ -> {}
+        false -> {}
     }
     machine add() {
         self.demand.consts[index] = 1;
@@ -312,7 +312,7 @@ machine OmegaScalarCompiler::demand_domain(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.declaration_count(OmegaDeclarationKind::Domain)) &&
         (self.demand.domains[index] == 0) {
         true -> add()
-        _ -> {}
+        false -> {}
     }
     machine add() {
         self.demand.domains[index] = 1;
@@ -328,7 +328,7 @@ machine OmegaScalarCompiler::demand_alias(@mutable self, index: i32) {
     transition (index >= 0) && (index < self.parser.type_alias_count) &&
         (self.demand.aliases[index] == 0) {
         true -> add()
-        _ -> {}
+        false -> {}
     }
     machine add() {
         self.demand.aliases[index] = 1;
@@ -343,7 +343,7 @@ machine OmegaScalarCompiler::demand_alias(@mutable self, index: i32) {
 machine OmegaScalarCompiler::demand_push_type(@mutable self, type_index: i32) {
     transition (type_index >= 0) && (type_index < self.parser.type_reference_count) && (self.demand.type_top < 512) {
         true -> push()
-        _ -> {}
+        false -> {}
     }
     machine push() {
         self.demand.type_stack[self.demand.type_top] = type_index;
@@ -354,7 +354,7 @@ machine OmegaScalarCompiler::demand_push_type(@mutable self, type_index: i32) {
 machine OmegaScalarCompiler::demand_push_expr(@mutable self, expr_index: i32) {
     transition (expr_index >= 0) && (expr_index < self.parser.expression_count) && (self.demand.expr_top < 2048) {
         true -> push()
-        _ -> {}
+        false -> {}
     }
     machine push() {
         self.demand.expr_stack[self.demand.expr_top] = expr_index;
@@ -395,7 +395,7 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
     machine check_expr() {
         transition self.demand.expr_top > 0 {
             true -> pop_expr()
-            _ -> {}
+            false -> {}
         }
     }
     machine pop_type() {
@@ -814,7 +814,8 @@ machine OmegaScalarCompiler::demand_pattern(@mutable self, source: @[u8], pat: O
         OmegaTransitionGuardKind::Predicate -> pattern_expr()
         OmegaTransitionGuardKind::Path -> pattern_path()
         OmegaTransitionGuardKind::Destructure -> pattern_path()
-        _ -> {}
+        OmegaTransitionGuardKind::Always -> {}
+        OmegaTransitionGuardKind::Boolean -> {}
     }
     machine pattern_expr() { self.demand_push_expr(pat.expression); }
     machine pattern_path() {
@@ -832,13 +833,14 @@ machine OmegaScalarCompiler::demand_pattern(@mutable self, source: @[u8], pat: O
     machine fields(first: i32, count: i32) {
         transition count > 0 {
             true -> field(first, count, self.parser.transition_pattern_fields[first])
-            _ -> {}
+            false -> {}
         }
     }
     machine field(slot: i32, remaining: i32, row: OmegaTransitionPatternFieldSyntax) {
         transition row.kind {
             OmegaTransitionPatternFieldKind::Match -> field_value(slot, remaining, row.value)
-            _ -> fields(slot + 1, remaining - 1)
+            OmegaTransitionPatternFieldKind::Bind -> fields(slot + 1, remaining - 1)
+            OmegaTransitionPatternFieldKind::Waive -> fields(slot + 1, remaining - 1)
         }
     }
     machine field_value(slot: i32, remaining: i32, value: i32) {
@@ -858,7 +860,12 @@ machine OmegaScalarCompiler::demand_statement(@mutable self, source: @[u8], stmt
         OmegaStatementKind::Discard -> expr_stmt(stmt.item_index)
         OmegaStatementKind::ArmResult -> expr_stmt(stmt.item_index)
         OmegaStatementKind::MatchTest -> expr_stmt(stmt.item_index)
-        _ -> {}
+        OmegaStatementKind::CrashTrap -> {}
+        OmegaStatementKind::MatchOtherwise -> {}
+        OmegaStatementKind::MatchEnd -> {}
+        OmegaStatementKind::JoinedResult -> {}
+        OmegaStatementKind::ArmJoin -> {}
+        OmegaStatementKind::CaseArmBody -> {}
     }
     machine call_stmt(row: OmegaCallStatementSyntax) {
         self.demand_push_type(row.owner_type);

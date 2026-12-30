@@ -12,7 +12,6 @@
 1 bootstrap/omega/compiler/packages/build/optimizations.epsilon
 8 bootstrap/omega/compiler/packages/lineage.epsilon
 1 bootstrap/omega/compiler/packages/parameters.epsilon
-11 bootstrap/omega/compiler/packages/reachability/declaration_demand.epsilon
 8 bootstrap/omega/compiler/packages/reachability/demand.epsilon
 1 bootstrap/omega/compiler/packages/source_set.epsilon
 16 bootstrap/omega/compiler/packages/units.epsilon
