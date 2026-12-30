@@ -553,32 +553,3 @@ failed_display!(StructuralRewriteError, "selected structural rewrite failed");
 
 #[cfg(test)]
 pub(crate) mod checks;
-
-// The same closed-world census used for entry normalization includes callbacks,
-// installations, native addresses and independent roots. Absent facts keep
-// every body. Descriptors can publish a code address even without an invocation.
-
-#[cfg(test)]
-fn internal_body(
-    contracts: &selected_instructions::SelectedProgramContracts,
-    entry: semantic_vocabulary::MachineId,
-    machine: semantic_vocabulary::MachineId,
-) -> bool {
-    machine != entry
-        && !contracts.requires_entry_integer_normalization(machine)
-        // Even an intrinsic lowered to plain instructions needs its original
-        // function and site provenance when projecting native boundary evidence.
-        && !contracts.publication().owns_boundary(machine)
-        && contracts.function_abi(machine).is_some_and(|abi| {
-            !abi.assembly_verbatim
-                && abi.assembly_return.is_none()
-                && abi.assembly_hardware_entry.is_none()
-        })
-        && !contracts
-            .publication()
-            .code_catalogs()
-            .callables()
-            .descriptors
-            .iter()
-            .any(|descriptor| descriptor.machine == machine)
-}

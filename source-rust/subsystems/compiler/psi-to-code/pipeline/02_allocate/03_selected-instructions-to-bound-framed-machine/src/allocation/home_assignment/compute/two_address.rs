@@ -30,12 +30,12 @@ pub(crate) struct PreparedTwoAddressPreferences {
 }
 
 impl PreparedTwoAddressPreferences {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn empty() -> Self {
         Self::default()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn new(
         architecture: target::Architecture,
         domain_count: usize,
@@ -53,7 +53,7 @@ impl PreparedTwoAddressPreferences {
         )
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn new_weighted(
         architecture: target::Architecture,
         domain_count: usize,

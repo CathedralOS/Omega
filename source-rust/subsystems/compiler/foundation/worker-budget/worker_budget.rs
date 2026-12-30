@@ -259,12 +259,6 @@ impl EventCounts {
             Err(index) => self.rows.insert(index, (key, delta)),
         }
     }
-
-    fn merge(&mut self, other: Self) {
-        for (key, count) in other.rows {
-            self.add(key, count);
-        }
-    }
 }
 
 impl IntoIterator for EventCounts {
@@ -284,90 +278,9 @@ impl<S: AsRef<str>> std::ops::Index<&(u64, S)> for EventCounts {
     }
 }
 
-/// One scoped experiment per pool. Worker tasks inherit the current pool.
-/// Probe events are excluded from the published run's report.
-pub struct Experiment(Arc<PoolState>);
-
-type SharedState = Arc<dyn std::any::Any + Send + Sync>;
-
 #[derive(Default)]
 struct Diagnostics {
-    context: Option<ExperimentState>,
     events: EventCounts,
-    trial: Option<EventCounts>,
-    probing: bool,
-}
-
-struct ExperimentState {
-    primary: SharedState,
-    companion: Option<SharedState>,
-}
-
-pub fn begin_experiment<T: std::any::Any + Send + Sync>(state: Arc<T>) -> Option<Experiment> {
-    let pool = current_pool()?;
-    let mut slot = pool.diagnostics();
-    if slot.context.is_some() {
-        return None;
-    }
-    slot.context = Some(ExperimentState {
-        primary: state,
-        companion: None,
-    });
-    slot.probing = true;
-    drop(slot);
-    Some(Experiment(pool))
-}
-pub fn experiment<T: std::any::Any + Send + Sync>() -> Option<Arc<T>> {
-    let pool = current_pool()?;
-    let slot = pool.diagnostics();
-    let state = slot.context.as_ref()?;
-    if state.primary.is::<T>() {
-        state.primary.clone().downcast().ok()
-    } else {
-        state.companion.as_ref()?.clone().downcast().ok()
-    }
-}
-impl Experiment {
-    /// Bind a second stage to this same trial. Both states expire together.
-    pub fn attach<T: std::any::Any + Send + Sync>(&self, state: Arc<T>) -> Option<()> {
-        let mut slot = self.0.diagnostics();
-        let context = slot.context.as_mut()?;
-        if context.primary.is::<T>() || context.companion.is_some() {
-            return None;
-        }
-        context.companion = Some(state);
-        Some(())
-    }
-
-    /// Buffer one trial's events until its result is accepted. The caller joins
-    /// all work for the trial before returning from the closure.
-    pub fn capture_events<T>(&self, run: impl FnOnce() -> T) -> (T, EventCounts) {
-        if !self.0.reporting.load(Ordering::Acquire) {
-            return (run(), EventCounts::new());
-        }
-        self.0.diagnostics().trial = Some(EventCounts::new());
-        let result = run();
-        let events = self.0.diagnostics().trial.take().unwrap();
-        (result, events)
-    }
-
-    pub fn publish_events(&self, captured: EventCounts) {
-        self.0.diagnostics().events.merge(captured);
-    }
-
-    pub fn publish(&self) {
-        self.0.diagnostics().probing = false;
-    }
-}
-impl Drop for Experiment {
-    fn drop(&mut self) {
-        let mut state = self.0.diagnostics();
-        state.trial = None;
-        state.probing = false;
-        let context = state.context.take();
-        drop(state);
-        drop(context);
-    }
 }
 
 pub struct EventReport(Arc<PoolState>);
@@ -413,12 +326,7 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
                 Some(literal) => Arc::from(literal),
                 None => Arc::from(event.to_string()),
             };
-            let mut state = pool.diagnostics();
-            if !state.probing {
-                state.events.add((id, message), 1);
-            } else if let Some(trial) = &mut state.trial {
-                trial.add((id, message), 1);
-            }
+            pool.diagnostics().events.add((id, message), 1);
         }
     });
 }
@@ -1514,54 +1422,24 @@ mod tests {
 }
 
 #[test]
-fn only_accepted_trial_events_join_existing_counts() {
+fn event_report_records_pool_scoped_counts_only_while_active() {
     let pool = ExecutionBudget::with_workers(2).unwrap();
     pool.run(|| {
         assert!(!event_report_enabled());
+        record_event(1, format_args!("ignored"));
         let report = begin_event_report().unwrap();
+        assert!(begin_event_report().is_none());
         assert!(event_report_enabled());
-        record_event(1, format_args!("retained"));
-        let guard = begin_experiment(Arc::new(42u32)).unwrap();
-        let (_, accepted) = guard.capture_events(|| {
-            join(
-                || record_event(1, format_args!("retained")),
-                || record_event(1, format_args!("retained")),
-            )
-        });
+        join(
+            || record_event(1, format_args!("retained")),
+            || record_event(1, format_args!("retained")),
+        );
         record_event(2, format_args!("ordinary"));
-        guard.publish();
-        guard.publish_events(accepted);
-        drop(guard);
         let events = report.counts();
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[&(1, "retained")], 2);
+        assert_eq!(events[&(2, "ordinary")], 1);
         drop(report);
         assert!(!event_report_enabled());
-        assert_eq!(events[&(1, "retained")], 3);
-    });
-}
-
-#[test]
-fn experiment_is_pool_scoped_and_reports_only_published_events() {
-    let pool = ExecutionBudget::with_workers(2).unwrap();
-    pool.run(|| {
-        let report = begin_event_report().unwrap();
-        let guard = begin_experiment(Arc::new(42u32)).unwrap();
-        assert!(begin_experiment(Arc::new(0u32)).is_none());
-        assert!(guard.attach(Arc::new(1u32)).is_none());
-        guard.attach(Arc::new(7u64)).unwrap();
-        assert!(guard.attach(Arc::new(3u16)).is_none());
-        join(
-            || record_event(1, format_args!("trial")),
-            || {
-                assert_eq!(*experiment::<u32>().unwrap(), 42);
-                assert_eq!(*experiment::<u64>().unwrap(), 7);
-            },
-        );
-        guard.publish();
-        record_event(2, format_args!("published"));
-        drop(guard);
-        assert!(experiment::<u32>().is_none());
-        assert!(experiment::<u64>().is_none());
-        assert_eq!(report.counts().len(), 1);
     });
 }

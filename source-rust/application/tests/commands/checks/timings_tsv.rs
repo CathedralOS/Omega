@@ -344,32 +344,16 @@ machine main() crashes? Trap {
 
     let rows = parse_timing_rows(&stderr);
     let scope = "Product (linux_x86_64)";
-    let ordinary = find_row(
-        &rows,
-        scope,
-        "Native spill ordinary: BoundProgram -> TrialImage",
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.stage.starts_with("Native spill ")),
+        "whole-program spill-trial recompilation stages must not run: {stderr}"
     );
-    assert_nonzero_counts(ordinary, "attempts", "images");
-    assert_eq!(ordinary.measurements, 1);
-
     let kept_candidate = stderr.contains("prefer_ordinary=false");
     let preferred_ordinary = stderr.contains("prefer_ordinary=true");
     assert!(kept_candidate ^ preferred_ordinary, "{stderr}");
-    if kept_candidate {
-        assert!(
-            !rows
-                .iter()
-                .any(|row| row.stage.starts_with("Native spill candidate")),
-            "{stderr}"
-        );
-    } else {
-        let candidate = find_row(
-            &rows,
-            scope,
-            "Native spill candidate: BoundProgram -> TrialImage",
-        );
-        assert_nonzero_counts(candidate, "attempts", "images");
-        assert_eq!(candidate.measurements, 1);
+    if preferred_ordinary {
         assert!(stderr.contains("recovery selected=ordinary"), "{stderr}");
     }
     assert!(!stderr.contains("Cost {"), "{stderr}");

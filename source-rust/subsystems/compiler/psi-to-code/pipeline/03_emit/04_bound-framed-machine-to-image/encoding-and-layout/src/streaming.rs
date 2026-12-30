@@ -381,9 +381,7 @@ impl PreparedEmissionSession {
         };
         let pgo_profile = if !config.contracts.pgo_profile().is_empty() {
             config.contracts.pgo_profile().clone()
-        } else if run_pgo_layout
-            || worker_budget::experiment::<optimization_core::emission::Comparison>().is_some()
-        {
+        } else if run_pgo_layout {
             PgoProfile::from_env()
         } else {
             PgoProfile::empty()
@@ -709,23 +707,6 @@ impl PreparedEmissionSession {
             &resolved_controls,
         )
         .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?;
-
-        if let Some(state) = worker_budget::experiment::<optimization_core::emission::Comparison>()
-            && state.measuring(fragment.machine.get())
-        {
-            let microarch_model =
-                selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
-                    self.contracts.effective_microarch_profile(self.target),
-                );
-            state.record(
-                fragment.machine.get(),
-                crate::post_alloc_opt::cost::estimate_with_model(
-                    &fragment,
-                    &self.pgo_profile,
-                    microarch_model,
-                ),
-            );
-        }
 
         // --- Stage 08e: Extract compact placement fixups & call caller projection ---
         let pure_tail_trampoline =

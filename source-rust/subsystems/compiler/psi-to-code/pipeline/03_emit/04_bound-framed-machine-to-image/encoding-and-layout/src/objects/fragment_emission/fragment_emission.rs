@@ -179,9 +179,7 @@ pub(super) fn emit_functions(
         selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation);
     let pgo_profile = if !program.context.contracts.pgo_profile().is_empty() {
         program.context.contracts.pgo_profile().clone()
-    } else if run_pgo_layout
-        || worker_budget::experiment::<optimization_core::emission::Comparison>().is_some()
-    {
+    } else if run_pgo_layout {
         crate::pgo_layout::PgoProfile::from_env()
     } else {
         crate::pgo_layout::PgoProfile::empty()
@@ -348,25 +346,6 @@ pub(super) fn emit_functions(
             target.architecture,
             &resolved_controls,
         )?;
-        if let Some(state) = worker_budget::experiment::<optimization_core::emission::Comparison>()
-            && state.measuring(fragment.machine.get())
-        {
-            let microarch_model =
-                selected_instruction_analyses::simd_cost::SimdProfile::for_microarch(
-                    program
-                        .context
-                        .contracts
-                        .effective_microarch_profile(target),
-                );
-            state.record(
-                fragment.machine.get(),
-                crate::post_alloc_opt::cost::estimate_with_model(
-                    &fragment,
-                    &pgo_profile,
-                    microarch_model,
-                ),
-            );
-        }
         let pcc_witness = crate::pcc_witness::capture_function_witness(
             function,
             &program.context.contracts,

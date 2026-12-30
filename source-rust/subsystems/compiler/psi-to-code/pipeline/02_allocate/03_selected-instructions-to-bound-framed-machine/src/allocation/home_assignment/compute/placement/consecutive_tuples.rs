@@ -10,7 +10,7 @@ use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{ConsecutiveRegisterTuple, VirtualRegisterId};
 
 impl PreparedConsecutiveTuples {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(super) fn new(
         domain_count: usize,
         domain_of: &[u32],

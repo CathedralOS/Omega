@@ -111,7 +111,9 @@ impl FunctionBranchWeights {
     }
 }
 
+#[cfg(test)]
 const MAX_SAMPLED_WEIGHT: u32 = 1_000_000;
+#[cfg(test)]
 const UNPROFILED_SAMPLED_WEIGHT: u32 = u32::MAX;
 const EMPIRICAL_UNPROFILED: u8 = 0;
 const EMPIRICAL_ZERO: u8 = 1;
@@ -120,6 +122,7 @@ const EMPIRICAL_NONZERO: u8 = 2;
 impl FunctionBranchWeights {
     // Use sampled incoming counts where present. Keep the existing layout
     // priors for unprofiled blocks. Bound counts so aggregate cost fits u64.
+    #[cfg(test)]
     pub(crate) fn frequencies(
         &self,
         fragment: &FunctionFragment,
@@ -194,6 +197,7 @@ impl FunctionBranchWeights {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn analyze(fragment: &FunctionFragment, profile: &PgoProfile) -> Self {
         let mut weights = Self::default();
         weights.analyze_into(fragment, profile);

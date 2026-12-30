@@ -2308,14 +2308,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "selected-body"
-version = "0.1.0"
-dependencies = [
- "physical-program",
- "selected-analysis-facts",
-]
-
-[[package]]
 name = "selected-form-encoding-to-resolved-layout"
 version = "0.1.0"
 dependencies = [
