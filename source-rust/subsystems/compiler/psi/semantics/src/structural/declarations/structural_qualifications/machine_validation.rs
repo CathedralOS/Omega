@@ -1433,7 +1433,6 @@ fn argument_memberships(
                 .binary_search_by_key(&field.id, |row| row.field)
                 .ok()
                 .map(|index| &fields[index])
-                .or_else(|| fields.iter().find(|row| row.field == field.id))
         }
         && !field_qual.value_type.qualifications.is_empty()
     {

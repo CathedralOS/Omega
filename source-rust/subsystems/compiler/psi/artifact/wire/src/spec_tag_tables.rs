@@ -104,6 +104,10 @@ fn table(marker: &'static str, spaces: &'static [&'static str], probe: Probe) ->
 /// Returns the live tags of each table under `<!-- marker -->`, in page order.
 /// A row named `retired` records a tag that must reject, so it is not returned.
 fn marked_tables(marker: &str) -> Vec<Vec<u8>> {
+    marked_tables_by_retirement(marker, false)
+}
+
+fn marked_tables_by_retirement(marker: &str, retired: bool) -> Vec<Vec<u8>> {
     let anchor = format!("<!-- {marker} -->");
     let lines: Vec<&str> = ENCODING_PAGE.lines().collect();
     let tables: Vec<Vec<u8>> = lines
@@ -122,9 +126,10 @@ fn marked_tables(marker: &str) -> Vec<Vec<u8>> {
             rows.skip(1)
                 .take_while(|line| line.starts_with('|'))
                 .filter(|row| {
-                    !row.split('|')
+                    row.split('|')
                         .nth(2)
                         .is_some_and(|name| name.trim() == "retired")
+                        == retired
                 })
                 .map(|row| {
                     let cell = row.split('|').nth(1).unwrap_or_default().trim();
@@ -811,9 +816,16 @@ fn format_332_retired_tags_fail_closed() {
     };
     use crate::term_wire::scalar_term_wire;
 
-    for retired_op in [
+    let retired_operations = [
         34u8, 38, 39, 41, 50, 75, 81, 89, 90, 92, 102, 106, 108, 111, 116, 118, 126, 131, 157, 158,
-    ] {
+    ];
+    let documented = marked_tables_by_retirement("operation-tags", true).concat();
+    for retired_op in retired_operations {
+        assert_eq!(
+            documented.iter().filter(|&&tag| tag == retired_op).count(),
+            1,
+            "list retired operation opcode {retired_op} exactly once in encoding.md"
+        );
         assert_eq!(
             refusal(block_wire::decode_operation_kind(&mut Reader::new(&[
                 retired_op

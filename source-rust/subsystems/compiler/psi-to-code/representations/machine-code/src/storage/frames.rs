@@ -217,22 +217,60 @@ impl FunctionTargetFrameLayout {
         };
     }
 
+    /// Map placement order (including overlay indices) to the published ID order.
+    /// The common case needs no allocation. Check the complete bijection before
+    /// binding private-slot proofs or validating offsets.
+    pub fn local_storage_positions(
+        &self,
+        source: &[selected_instructions::SelectedLocalStorageSlot],
+    ) -> Option<impl Fn(usize) -> Option<usize> + use<>> {
+        let slots = &self.local_storage_slots;
+        if slots.len() != source.len() || slots.windows(2).any(|pair| pair[0].id >= pair[1].id) {
+            return None;
+        }
+        let count = slots.len();
+        let mut positions = Vec::new();
+        let mut seen = Vec::new();
+        for (index, local) in source.iter().enumerate() {
+            let position = if positions.is_empty() && slots[index].id == local.id {
+                index
+            } else {
+                if positions.is_empty() {
+                    positions.reserve(count);
+                    positions.extend(0..index);
+                    seen.resize(count, false);
+                    seen[..index].fill(true);
+                }
+                let position = slots.binary_search_by_key(&local.id, |slot| slot.id).ok()?;
+                if std::mem::replace(&mut seen[position], true) {
+                    return None;
+                }
+                positions.push(position);
+                position
+            };
+            if slots[position].size_bytes != local.byte_size
+                || slots[position].alignment_bytes != local.alignment
+            {
+                return None;
+            }
+        }
+        Some(move |index| {
+            if positions.is_empty() {
+                (index < count).then_some(index)
+            } else {
+                positions.get(index).copied()
+            }
+        })
+    }
+
     pub fn local_storage_slot(
         &self,
         id: selected_instructions::LocalStorageSlotId,
     ) -> Option<&LocalStorageFrameSlot> {
-        // Slots are canonically sorted by id, so binary search hits in O(log n);
-        // fall back to linear scan only if a caller constructed an unsorted fixture.
-        if let Ok(slot_index) = self
-            .local_storage_slots
+        self.local_storage_slots
             .binary_search_by_key(&id, |slot| slot.id)
-        {
-            return Some(&self.local_storage_slots[slot_index]);
-        }
-        if self.local_storage_slots.is_sorted_by_key(|slot| slot.id) {
-            return None;
-        }
-        self.local_storage_slots.iter().find(|slot| slot.id == id)
+            .ok()
+            .map(|index| &self.local_storage_slots[index])
     }
 }
 

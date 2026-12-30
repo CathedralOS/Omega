@@ -169,15 +169,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
         }
         let source_register = last.operands[0].virtual_register;
         let vreg_matches_class = function
-            .virtual_registers
-            .get(source_register.0 as usize)
-            .filter(|reg| reg.id == source_register)
-            .or_else(|| {
-                function
-                    .virtual_registers
-                    .iter()
-                    .find(|register| register.id == source_register)
-            })
+            .virtual_register(source_register)
             .is_some_and(|reg| reg.class == expected_class);
         if !vreg_matches_class {
             continue;
@@ -434,15 +426,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
             }
             let source_register = cmp.operands[0].virtual_register;
             let vreg_matches_class = function
-                .virtual_registers
-                .get(source_register.0 as usize)
-                .filter(|reg| reg.id == source_register)
-                .or_else(|| {
-                    function
-                        .virtual_registers
-                        .iter()
-                        .find(|register| register.id == source_register)
-                })
+                .virtual_register(source_register)
                 .is_some_and(|reg| reg.class == expected_class);
             if !vreg_matches_class {
                 continue;

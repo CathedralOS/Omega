@@ -304,9 +304,7 @@ impl HeaderScratch {
 }
 
 pub(crate) fn block_index(function: &SelectedFunction, id: SelectedBlockId) -> Option<usize> {
-    function
-        .block_index(id)
-        .or_else(|| function.blocks.iter().position(|block| block.id == id))
+    function.block_index(id)
 }
 
 fn match_header_branch(

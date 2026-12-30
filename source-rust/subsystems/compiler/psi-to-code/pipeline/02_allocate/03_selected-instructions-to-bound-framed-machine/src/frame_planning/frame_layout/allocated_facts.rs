@@ -147,19 +147,12 @@ pub(crate) fn bind_allocated_facts(
     if selected.machine != machine.machine || layout.machine != machine.machine {
         return Err(TargetFrameLayoutError::FunctionRosterMismatch);
     }
-    if slots != selected.local_storage_slots.as_slice()
-        || slots.len() != layout.local_storage_slots.len()
-        || slots
-            .iter()
-            .zip(&layout.local_storage_slots)
-            .any(|(source, placed)| {
-                source.id != placed.id
-                    || source.byte_size != placed.size_bytes
-                    || source.alignment != placed.alignment_bytes
-            })
-    {
+    if slots != selected.local_storage_slots.as_slice() {
         return Err(TargetFrameLayoutError::NonCanonicalLayout);
     }
+    let position = layout
+        .local_storage_positions(slots)
+        .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
     let Some(stack) = environment.physical().model().view(layout.stack_pointer) else {
         return Err(TargetFrameLayoutError::MissingStackPointerView);
     };
@@ -225,17 +218,15 @@ pub(crate) fn bind_allocated_facts(
     exposed.sort_unstable();
     exposed.dedup();
     let mut matched_slots = 0;
-    let mut private: Box<[bool]> = slots
-        .iter()
-        .map(|slot| {
-            let materialized = exposed.binary_search(&slot.id).is_ok();
-            matched_slots += usize::from(materialized);
-            known
-                && private_origin(slot)
-                && !materialized
-                && layout.stable_address_loans.binary_search(&slot.id).is_err()
-        })
-        .collect();
+    let mut private = vec![false; slots.len()].into_boxed_slice();
+    for (index, slot) in slots.iter().enumerate() {
+        let materialized = exposed.binary_search(&slot.id).is_ok();
+        matched_slots += usize::from(materialized);
+        private[position(index).ok_or(TargetFrameLayoutError::NonCanonicalLayout)?] = known
+            && private_origin(slot)
+            && !materialized
+            && layout.stable_address_loans.binary_search(&slot.id).is_err();
+    }
     if matched_slots != exposed.len() {
         // A published address with no logical owner cannot prove disjointness.
         private.fill(false);
@@ -385,19 +376,12 @@ impl<'a> StreamedAllocatedFactsAcc<'a> {
         if selected.machine != machine.machine || layout.machine != machine.machine {
             return Err(TargetFrameLayoutError::FunctionRosterMismatch);
         }
-        if slots != selected.local_storage_slots.as_slice()
-            || slots.len() != layout.local_storage_slots.len()
-            || slots
-                .iter()
-                .zip(&layout.local_storage_slots)
-                .any(|(source, placed)| {
-                    source.id != placed.id
-                        || source.byte_size != placed.size_bytes
-                        || source.alignment != placed.alignment_bytes
-                })
-        {
+        if slots != selected.local_storage_slots.as_slice() {
             return Err(TargetFrameLayoutError::NonCanonicalLayout);
         }
+        let position = layout
+            .local_storage_positions(slots)
+            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
         if slots.is_empty() && !self.capture_scans {
             layout.allocated_facts = Default::default();
             return Ok(());
@@ -405,17 +389,16 @@ impl<'a> StreamedAllocatedFactsAcc<'a> {
         self.exposed.sort_unstable();
         self.exposed.dedup();
         let mut matched_slots = 0;
-        let mut private: Box<[bool]> = slots
-            .iter()
-            .map(|slot| {
-                let materialized = self.exposed.binary_search(&slot.id).is_ok();
-                matched_slots += usize::from(materialized);
-                self.known
-                    && private_origin(slot)
-                    && !materialized
-                    && layout.stable_address_loans.binary_search(&slot.id).is_err()
-            })
-            .collect();
+        let mut private = vec![false; slots.len()].into_boxed_slice();
+        for (index, slot) in slots.iter().enumerate() {
+            let materialized = self.exposed.binary_search(&slot.id).is_ok();
+            matched_slots += usize::from(materialized);
+            private[position(index).ok_or(TargetFrameLayoutError::NonCanonicalLayout)?] = self
+                .known
+                && private_origin(slot)
+                && !materialized
+                && layout.stable_address_loans.binary_search(&slot.id).is_err();
+        }
         if matched_slots != self.exposed.len() {
             private.fill(false);
         }

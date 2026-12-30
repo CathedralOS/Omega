@@ -1807,13 +1807,23 @@ fn wide_low_alignment_locals_align_to_stack_boundary_without_changing_abi_alignm
         let buffer_index = target_slots.len() - 2;
         let trailing_spill_index = target_slots.len() - 1;
         let layout = frame(&environment, abi, CaseShape::Call, (&[], &target_slots)).unwrap();
-        let unaligned_extent = layout.local_storage_slots[buffer_index - 1].frame_offset_bytes + 8;
+        assert!(
+            layout
+                .local_storage_slots
+                .windows(2)
+                .all(|pair| pair[0].id < pair[1].id)
+        );
+        let unaligned_extent = layout
+            .local_storage_slot(target_slots[buffer_index - 1].id)
+            .unwrap()
+            .frame_offset_bytes
+            + 8;
         assert_eq!(unaligned_extent % 16, 8, "{target:?}");
 
         // The 65,600-byte 4-aligned aggregate promotes from `unaligned_extent` (mod 16 == 8)
         // to 16-byte placement at `unaligned_extent + 8`, preserves its ABI alignment (4),
         // and lets the trailing 8-byte spill reuse the `[unaligned_extent, unaligned_extent + 8)` gap.
-        let placed_buffer = &layout.local_storage_slots[buffer_index];
+        let placed_buffer = layout.local_storage_slot(buffer_slot_id).unwrap();
         assert_eq!(
             placed_buffer.frame_offset_bytes,
             unaligned_extent + 8,
@@ -1823,7 +1833,11 @@ fn wide_low_alignment_locals_align_to_stack_boundary_without_changing_abi_alignm
         assert_eq!(placed_buffer.alignment_bytes, 4, "{target:?}");
         assert_eq!(placed_buffer.reserved_size_bytes(16), 65_600, "{target:?}");
         assert_eq!(
-            layout.local_storage_slots[trailing_spill_index].frame_offset_bytes, unaligned_extent,
+            layout
+                .local_storage_slot(target_slots[trailing_spill_index].id)
+                .unwrap()
+                .frame_offset_bytes,
+            unaligned_extent,
             "{target:?}"
         );
     }

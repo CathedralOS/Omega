@@ -215,7 +215,7 @@ pub(crate) fn function_layout(
         FrameContinuationCustody::CallerActivationStack { .. }
         | FrameContinuationCustody::LinkRegister { .. } => None,
     };
-    let (storage, local_storage_slots) = place_storage(
+    let (storage, mut local_storage_slots) = place_storage(
         outgoing_extent,
         unwind.preservation,
         FrameArea {
@@ -229,7 +229,6 @@ pub(crate) fn function_layout(
                 call_site.stack_alignment_bytes,
                 local_storage,
                 local_overlays,
-                &stable_address_loans,
             )
         },
     )?;
@@ -364,6 +363,21 @@ pub(crate) fn function_layout(
     crate::allocation::verify_frame_layout_disjointness(machine, frame_size_bytes, &slot_intervals)
         .map_err(|_| TargetFrameLayoutError::NonCanonicalLayout)?;
 
+    // Overlay indices refer to placement order. Publish by ID only after
+    // every offset and interval has been resolved.
+    local_storage_slots.sort_unstable_by_key(|slot| slot.id);
+    if local_storage_slots
+        .windows(2)
+        .any(|pair| pair[0].id == pair[1].id)
+        || stable_address_loans.iter().any(|loan| {
+            local_storage_slots
+                .binary_search_by_key(loan, |slot| slot.id)
+                .is_err()
+        })
+    {
+        return Err(TargetFrameLayoutError::NonCanonicalLayout);
+    }
+
     let committed_bytes = frame_size_bytes - red_zone_resident_bytes;
     let stack_probe = probe_plan(target, committed_bytes)?;
     let restores = unwind_restores(return_address, callee_save_slots);
@@ -397,33 +411,15 @@ fn place_local_slots(
     stack_alignment: u16,
     local_storage: &[selected_instructions::SelectedLocalStorageSlot],
     local_overlays: &[u32],
-    stable_address_loans: &[selected_instructions::LocalStorageSlotId],
 ) -> Result<Vec<machine_code::LocalStorageFrameSlot>, TargetFrameLayoutError> {
     let mut padding = LocalFramePadding::default();
     let mut local_storage_slots: Vec<machine_code::LocalStorageFrameSlot> =
         Vec::with_capacity(local_storage.len());
-    // Fast O(L log L) duplicate check for functions with many local/spill slots.
-    if local_storage.len() > 8 {
-        let mut ids: Vec<selected_instructions::LocalStorageSlotId> =
-            local_storage.iter().map(|slot| slot.id).collect();
-        if !ids.is_sorted() {
-            ids.sort_unstable();
-        }
-        if ids.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(TargetFrameLayoutError::NonCanonicalLayout);
-        }
-    }
     // Two-pass local placement: first assign offsets to non-overlay owners
     // (reusing alignment gaps recorded in `padding`), then copy each owner's
     // offset to its overlaid members since an owner may appear later in the roster.
     for (index, slot) in local_storage.iter().enumerate() {
-        if slot.byte_size == 0
-            || !slot.alignment.is_power_of_two()
-            || (local_storage.len() <= 8
-                && local_storage[..index]
-                    .iter()
-                    .any(|earlier| earlier.id == slot.id))
-        {
+        if slot.byte_size == 0 || !slot.alignment.is_power_of_two() {
             return Err(TargetFrameLayoutError::NonCanonicalLayout);
         }
         let mut placed = machine_code::LocalStorageFrameSlot {
@@ -474,12 +470,6 @@ fn place_local_slots(
             return Err(TargetFrameLayoutError::NonCanonicalLayout);
         }
         local_storage_slots[slot_index].frame_offset_bytes = home.frame_offset_bytes;
-    }
-    if stable_address_loans
-        .iter()
-        .any(|loan| !local_storage_slots.iter().any(|slot| slot.id == *loan))
-    {
-        return Err(TargetFrameLayoutError::NonCanonicalLayout);
     }
     Ok(local_storage_slots)
 }

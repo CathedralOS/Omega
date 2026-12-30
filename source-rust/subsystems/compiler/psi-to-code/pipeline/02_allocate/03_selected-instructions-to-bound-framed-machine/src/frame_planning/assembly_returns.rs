@@ -8,28 +8,6 @@ use selected_instructions::{
 };
 use semantic_vocabulary::IntegerValue;
 
-// Probe the 1-based `MachineId` slot directly first, then binary-search if the
-// slice is sorted by machine ID, falling back to a linear scan.
-fn find_by_machine<T>(
-    rows: &[T],
-    machine: semantic_vocabulary::MachineId,
-    key: impl Fn(&T) -> semantic_vocabulary::MachineId,
-) -> Option<&T> {
-    if let Some(index) = (machine.get() as usize).checked_sub(1)
-        && let Some(row) = rows.get(index)
-        && key(row) == machine
-    {
-        return Some(row);
-    }
-    let slot = rows.partition_point(|row| key(row) < machine);
-    if let Some(row) = rows.get(slot)
-        && key(row) == machine
-    {
-        return Some(row);
-    }
-    rows.iter().find(|row| key(row) == machine)
-}
-
 pub(crate) fn validate_function(
     target: target::NativeTarget,
     contracts: &selected_instructions::SelectedProgramContracts,
@@ -74,24 +52,37 @@ pub(super) fn validate(frame: &crate::PhysicalFrameProgram) -> Result<(), &'stat
                 "an assembly function cannot combine a scalar register return with a hardware-entry contract",
             );
         }
-        if obligation.assembly_hardware_entry.is_some() {
-            validate_hardware_entry(frame, obligation.machine)?;
+        if obligation.assembly_hardware_entry.is_none() && obligation.assembly_return.is_none() {
             continue;
         }
-        let Some(view) = obligation.assembly_return else {
-            continue;
-        };
-        let protocol = find_by_machine(frame.protocols.functions(), obligation.machine, |row| {
-            row.machine
-        })
-        .ok_or("checked assembly return has no physical frame recipe")?;
+        let machine = obligation.machine;
+        let index = program
+            .functions
+            .function_index(machine)
+            .ok_or("missing selected definitions for checked assembly body")?;
+        let selected_function = &program.functions[index];
         let machine_function = program
             .machine
-            .function(obligation.machine)
+            .functions()
+            .get(index)
+            .filter(|row| row.machine == machine)
             .ok_or("missing checked assembly body in physical program")?;
-        let selected_function = program
-            .function(obligation.machine)
-            .ok_or("missing selected definitions for checked assembly body")?;
+        let protocol = frame
+            .protocols
+            .functions()
+            .get(index)
+            .filter(|row| row.machine == machine)
+            .ok_or("checked assembly has no physical frame recipe")?;
+        let Some(view) = obligation.assembly_return else {
+            let plan = frame.frame.plan();
+            let layout = plan
+                .functions
+                .get(index)
+                .filter(|row| row.machine == machine)
+                .ok_or("exact-control hardware-entry assembly has no frame layout")?;
+            validate_hardware_entry_function(plan.target, machine_function, layout, protocol)?;
+            continue;
+        };
         validate_scalar_return_function(
             obligation,
             view,
@@ -246,23 +237,6 @@ fn establishes(
             .provenance
             .values_slice()
             .contains(&version.value)
-}
-
-fn validate_hardware_entry(
-    frame: &crate::PhysicalFrameProgram,
-    machine: semantic_vocabulary::MachineId,
-) -> Result<(), &'static str> {
-    let layout_plan = frame.frame.plan();
-    let layout = find_by_machine(&layout_plan.functions, machine, |row| row.machine)
-        .ok_or("exact-control hardware-entry assembly has no frame layout")?;
-    let protocol = find_by_machine(frame.protocols.functions(), machine, |row| row.machine)
-        .ok_or("exact-control hardware-entry assembly has no physical frame recipe")?;
-    let function = frame
-        .instructions
-        .machine
-        .function(machine)
-        .ok_or("missing exact-control hardware-entry body in physical program")?;
-    validate_hardware_entry_function(layout_plan.target, function, layout, protocol)
 }
 
 fn validate_hardware_entry_function(
