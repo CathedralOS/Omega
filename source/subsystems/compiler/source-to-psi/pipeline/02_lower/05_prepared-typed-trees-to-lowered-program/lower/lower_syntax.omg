@@ -141,7 +141,7 @@ machine expression_work(
 
 // One active array per nesting level. A zero destination writes the
 // expression result. Other destinations name a one-based argument slot.
-data AggregateCursor [copy] {
+public data AggregateCursor [copy] {
     record: u32;
     first: u64;
     count: u64;
@@ -151,7 +151,7 @@ data AggregateCursor [copy] {
     destination: u32;
 }
 
-data LowerWorkItem [copy] {
+public data LowerWorkItem [copy] {
     aggregate: AggregateCursor;
     remaining: u32;
     initializer: u32;
@@ -163,12 +163,12 @@ data LowerWorkItem [copy] {
     aux_u32: u32;
 }
 
-data LowerWorkOverflow {
+public data LowerWorkOverflow {
     case Inline;
     case Spilled(buf: |dynamic_buffer|::DynamicBuffer<LowerWorkItem>);
 }
 
-data WorkFinalGuardsStorage {
+public data WorkFinalGuardsStorage {
     case Empty;
     case Backing(buf: |dynamic_buffer|::DynamicBuffer<|order|::Obligation>);
 }

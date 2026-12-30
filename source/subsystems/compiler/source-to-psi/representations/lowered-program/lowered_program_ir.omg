@@ -1261,12 +1261,12 @@ public data ServiceEdge [copy] {
 }
 
 // Reusable growable FIFO / LIFO chain index (1-based `u32` slots, 0 = empty).
-data ChainHeads [copy] {
+public data ChainHeads [copy] {
     first: u32;
     last: u32;
 }
 
-data ChainIndex [linear] {
+public data ChainIndex [linear] {
     heads: |dynamic_buffer|::DynamicBuffer<ChainHeads>;
     next: |dynamic_buffer|::DynamicBuffer<u32>;
 }
@@ -1893,7 +1893,7 @@ machine sparse_table_release_buffers<Value [copy]>(
     |dynamic_buffer|::release::<u32>(move buckets_buffer);
 }
 
-data IrSparseU64Table [linear] {
+public data IrSparseU64Table [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     keys: |dynamic_buffer|::DynamicBuffer<u64>;
     entries: |dynamic_buffer|::DynamicBuffer<u64>;
@@ -1959,7 +1959,7 @@ machine ir_sparse_u64_set(
     stored
 }
 
-data IrSparseRangeTable [linear] {
+public data IrSparseRangeTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     keys: |dynamic_buffer|::DynamicBuffer<u64>;
     entries: |dynamic_buffer|::DynamicBuffer<EntryRange>;
@@ -2074,13 +2074,13 @@ public data DomainTest [copy] {
     value: i128;
 }
 
-data DomainSummary [copy] {
+public data DomainSummary [copy] {
     bounds: DomainBounds;
     first_test: u64;
     test_count: u64;
 }
 
-data DomainBoundsTable [linear] {
+public data DomainBoundsTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     keys: |dynamic_buffer|::DynamicBuffer<u64>;
     entries: |dynamic_buffer|::DynamicBuffer<DomainSummary>;
@@ -2167,7 +2167,7 @@ machine domain_bounds_set_in(
     stored
 }
 
-data SparseSourceRecordTable [linear] {
+public data SparseSourceRecordTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     keys: |dynamic_buffer|::DynamicBuffer<u64>;
     entries: |dynamic_buffer|::DynamicBuffer<SourceRecord>;
@@ -2225,7 +2225,7 @@ machine sparse_record_set_in(
     stored
 }
 
-data SparseCallableBoundTable [linear] {
+public data SparseCallableBoundTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     keys: |dynamic_buffer|::DynamicBuffer<u64>;
     entries: |dynamic_buffer|::DynamicBuffer<CallableBound>;
@@ -2283,7 +2283,7 @@ machine sparse_callable_bound_set_in(
     stored
 }
 
-data SparseDerefEnsureTable [linear] {
+public data SparseDerefEnsureTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     keys: |dynamic_buffer|::DynamicBuffer<u64>;
     entries: |dynamic_buffer|::DynamicBuffer<DerefPostcondition>;

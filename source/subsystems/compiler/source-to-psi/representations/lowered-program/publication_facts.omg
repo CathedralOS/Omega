@@ -438,12 +438,12 @@ machine pub_scalar_key(
     ((slot + 1u64) << 4u64) | kind
 }
 
-data PubSparseScalarEntry [copy] {
+public data PubSparseScalarEntry [copy] {
     key: u64;
     value: u32;
 }
 
-data PubSparseScalarTable [linear] {
+public data PubSparseScalarTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<PubSparseScalarEntry>;
     overflowed: bool8;
@@ -761,12 +761,12 @@ machine pub_sparse_scalar_get(
     }
 }
 
-data PubSparseOriginEntry [copy] {
+public data PubSparseOriginEntry [copy] {
     key: u64;
     value: Origin;
 }
 
-data PubSparseOriginTable [linear] {
+public data PubSparseOriginTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<PubSparseOriginEntry>;
     overflowed: bool8;
@@ -1067,12 +1067,12 @@ machine pub_sparse_origin_set(
     }
 }
 
-data PubSparsePrefixEntry [copy] {
+public data PubSparsePrefixEntry [copy] {
     key: u64;
     value: Prefix;
 }
 
-data PubSparsePrefixTable [linear] {
+public data PubSparsePrefixTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<PubSparsePrefixEntry>;
     overflowed: bool8;
@@ -1373,12 +1373,12 @@ machine pub_sparse_prefix_set(
     }
 }
 
-data PubSparseVocabEntry [copy] {
+public data PubSparseVocabEntry [copy] {
     key: u64;
     value: |vocabulary|::CoreVocabularyResult;
 }
 
-data PubSparseVocabTable [linear] {
+public data PubSparseVocabTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<PubSparseVocabEntry>;
     overflowed: bool8;

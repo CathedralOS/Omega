@@ -60,7 +60,7 @@ public data LeanNativeResult [copy] {
     written: u64;
 }
 
-data LeanNativeWorkspaceInner {
+public data LeanNativeWorkspaceInner {
     abstract_batch: |abstract_ir|::AbstractBatchProgram;
     selected_program: |selected_ir|::SelectedInstructionProgram;
     bound_program: |bound_ir|::BoundFramedMachineProgram;

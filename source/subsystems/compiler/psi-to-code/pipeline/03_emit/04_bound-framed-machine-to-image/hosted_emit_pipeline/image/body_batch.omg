@@ -62,7 +62,7 @@ data Shape [copy] {
 }
 
 // Each shape has an independent write cursor over a 16-lane scalar batch.
-data Columns [copy] {
+public data Columns [copy] {
     opcode: [u32; 16];
     first: [u32; 16];
     second: [u32; 16];

@@ -10,7 +10,7 @@ use lowering/record_results.omg as record;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-data RegisterUses [linear] {
+public data RegisterUses [linear] {
     use_owner: |dynamic_buffer|::DynamicBuffer<u32>;
     defined: |dynamic_buffer|::DynamicBuffer<bool8>;
     count_block: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -77,7 +77,7 @@ machine alloc_register_uses(
     outcome
 }
 
-data ShiftFusion [linear] {
+public data ShiftFusion [linear] {
     shift_defs: |dynamic_buffer|::DynamicBuffer<u64>;
     shift_uses: |dynamic_buffer|::DynamicBuffer<u64>;
     shift_pinned: |dynamic_buffer|::DynamicBuffer<bool8>;
@@ -163,7 +163,7 @@ machine alloc_shift_fusion(
     outcome
 }
 
-data SelectionTables [linear] {
+public data SelectionTables [linear] {
     edge_last_read: |dynamic_buffer|::DynamicBuffer<u64>;
     edge_saved_slots: |dynamic_buffer|::DynamicBuffer<u64>;
     function_pages: |dynamic_buffer|::DynamicBuffer<|sel_funcs|::FunctionPageMeta>;

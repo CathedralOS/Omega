@@ -14,7 +14,7 @@ use {backend_calling_conventions}/vocabulary.omg as convention;
 use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {system}/virtual_memory/virtual_memory.omg;
 
-data RegisterMaps [linear] {
+public data RegisterMaps [linear] {
     domain_of: |dynamic_buffer|::DynamicBuffer<u64>;
     vregs: |dynamic_buffer|::DynamicBuffer<u64>;
     defined: |dynamic_buffer|::DynamicBuffer<bool8>;
@@ -94,7 +94,7 @@ machine alloc_register_maps(
     outcome
 }
 
-data DomainTables [linear] {
+public data DomainTables [linear] {
     domain_masks: |dynamic_buffer|::DynamicBuffer<u64>;
     copy_peer: |dynamic_buffer|::DynamicBuffer<u64>;
     copies: |dynamic_buffer|::DynamicBuffer<|exact|::SolverEdge>;
@@ -174,7 +174,7 @@ machine alloc_domain_tables(
     outcome
 }
 
-data LivenessTables [linear] {
+public data LivenessTables [linear] {
     occupants: |dynamic_buffer|::DynamicBuffer<u64>;
     blocked: |dynamic_buffer|::DynamicBuffer<u64>;
     conflicts: |dynamic_buffer|::DynamicBuffer<u64>;
@@ -254,7 +254,7 @@ machine alloc_liveness_tables(
     outcome
 }
 
-data FlowTables [linear] {
+public data FlowTables [linear] {
     offsets: |dynamic_buffer|::DynamicBuffer<u32>;
     targets: |dynamic_buffer|::DynamicBuffer<u32>;
     sub_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -363,7 +363,7 @@ machine alloc_flow_tables(
     outcome
 }
 
-data PredecessorTables [linear] {
+public data PredecessorTables [linear] {
     predecessors: |dynamic_buffer|::DynamicBuffer<u32>;
     cursors: |dynamic_buffer|::DynamicBuffer<u32>;
     sources: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -443,7 +443,7 @@ machine alloc_predecessor_tables(
     outcome
 }
 
-data PlacementGraph [linear] {
+public data PlacementGraph [linear] {
     placement_domains: |dynamic_buffer|::DynamicBuffer<|recolor|::RecolorDomain>;
     placement_neighbors: |dynamic_buffer|::DynamicBuffer<u32>;
     placement_affinities: |dynamic_buffer|::DynamicBuffer<|recolor|::WeightedAffinity>;
@@ -529,7 +529,7 @@ machine alloc_placement_graph(
     outcome
 }
 
-data PlacementChanges [linear] {
+public data PlacementChanges [linear] {
     placement_colors: |dynamic_buffer|::DynamicBuffer<u16>;
     placement_change_domain: |dynamic_buffer|::DynamicBuffer<u64>;
     placement_change_old_view: |dynamic_buffer|::DynamicBuffer<u16>;
