@@ -223,3 +223,44 @@ public machine bind<'storage>(
         ..
     }
 }
+
+// Page-backed scratch buffers for sibling artifact codecs so record framing
+// and suffix validation remain independent of `{system}`.
+public data ScratchBuffer<Item [copy]> [linear] {
+    buffer: |dyn|::DynamicBuffer<Item>;
+}
+
+public data ScratchAllocation<Item [copy]> {
+    case Ok(storage: ScratchBuffer<Item>);
+    case Failed;
+}
+
+public machine create_scratch_zeroed<Item [copy]>(
+    length: u64
+) -> ScratchAllocation<Item>
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ScratchAllocation<Item> = match |dyn|::allocate_zeroed::<Item>(length) {
+        |dyn|::CreateOutcome::Failed -> ScratchAllocation::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } -> ScratchAllocation::Ok { storage: ScratchBuffer { buffer: move buffer } }
+    };
+    outcome
+}
+
+public machine scratch_as_mut_slice<Item [copy]>(
+    storage: @mutable ScratchBuffer<Item>
+) -> @mutable [Item]
+    ensures result.length == storage.buffer.length
+    reaches none
+{
+    |dyn|::as_mut_slice::<Item>(@mutable storage.buffer)
+}
+
+public machine release_scratch<Item [copy]>(
+    storage: ScratchBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { buffer } = move storage;
+    |dyn|::release::<Item>(move buffer);
+}
