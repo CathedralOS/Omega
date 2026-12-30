@@ -431,6 +431,9 @@ fn direct_intervals(
             intervals.insert(argument.get(), interval);
         }
     }
+    // A bare alias cannot tighten an endpoint by itself. Check one predecessor
+    // hop, leaving longer chains, arithmetic and excess aliases to the prover.
+    let mut aliases = Vec::new();
     let mut pending = Vec::new();
     for &fact in assumptions.iter().chain(axioms) {
         pending.push(fact);
@@ -469,11 +472,54 @@ fn direct_intervals(
                     continue;
                 }
             }
+            if let Proposition::Equal(
+                ScalarTerm::Value {
+                    id: left,
+                    scalar_type: ScalarType::Integer(integer),
+                },
+                ScalarTerm::Value {
+                    id: right,
+                    scalar_type,
+                },
+            ) = part
+                && *scalar_type == ScalarType::Integer(*integer)
+                && aliases.len() < 8
+            {
+                for (argument, alias) in [(*left, *right), (*right, *left)] {
+                    if intervals.get(argument.get()).is_some() {
+                        aliases.push((argument, alias, part));
+                    }
+                }
+                continue;
+            }
             part.visit_value_ids(|value| {
                 if let Some(interval) = intervals.get_mut(value.get()) {
                     interval.open = true;
                 }
             });
+        }
+    }
+    if !aliases.is_empty() {
+        for &fact in assumptions.iter().chain(axioms) {
+            pending.push(fact);
+            while let Some(part) = pending.pop() {
+                if let Proposition::Conjunction(parts) = part {
+                    pending.extend(parts);
+                    continue;
+                }
+                if may_bound_integer(part) {
+                    part.visit_value_ids(|value| {
+                        for &(argument, alias, equality) in &aliases {
+                            if value == alias && !std::ptr::eq(part, equality) {
+                                intervals
+                                    .get_mut(argument.get())
+                                    .expect("tracked argument")
+                                    .open = true;
+                            }
+                        }
+                    });
+                }
+            }
         }
     }
     intervals
@@ -716,6 +762,41 @@ pub(super) fn argument_bounds(
 mod interval_tests {
     use super::*;
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue::Unsigned};
+
+    #[test]
+    fn choices_only_open_intervals_connected_to_the_argument() {
+        use terminal_check_tables::values::{ValueOrigin, ValueRow};
+        let integer = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let scalar_type = ScalarType::Integer(integer);
+        let mut tables = MachineTables::default();
+        for position in 0..3 {
+            tables.values.push(ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            });
+        }
+        let argument = ValueId::new(1).unwrap();
+        let term = |raw| ScalarTerm::value(ValueId::new(raw).unwrap(), scalar_type);
+        let alias = Proposition::Equal(term(2), term(1));
+        let choice = |raw| {
+            Proposition::Disjunction(vec![
+                Proposition::LessThan(
+                    term(raw),
+                    ScalarTerm::Integer {
+                        scalar_type: integer,
+                        value: Unsigned(9),
+                    },
+                ),
+                Proposition::Falsehood,
+            ])
+        };
+        for raw in 1..=3 {
+            let choice = choice(raw);
+            let intervals = direct_intervals(&[argument], &tables, &[&choice], &[&alias]);
+            assert_eq!(intervals.get(argument.get()).unwrap().open, raw != 3);
+        }
+    }
 
     #[test]
     fn related_choice_requires_search_until_both_endpoints_agree() {

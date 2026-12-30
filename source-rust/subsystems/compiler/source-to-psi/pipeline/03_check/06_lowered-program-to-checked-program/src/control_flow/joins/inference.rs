@@ -244,7 +244,8 @@ pub(super) fn infer<'a>(
         } else {
             None
         };
-        let need_knowledge = has_int_parameters
+        let need_knowledge = !skip
+            && has_int_parameters
             && !incoming.is_empty()
             && join.parameters.iter().any(|parameter| {
                 matches!(parameter.scalar_type, ScalarType::Integer(_))
