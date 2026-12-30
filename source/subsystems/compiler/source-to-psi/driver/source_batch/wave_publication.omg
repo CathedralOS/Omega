@@ -6,18 +6,14 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
 use {checked_program_to_psi}/production/build_requests.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use driver/source_batch/wave_limits.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-
-const WAVE_MACHINES: u32 = 256u32;
 
 public machine next_limit(
     first: u32,
     total: u32
 ) -> u32 {
-    transition total -| first > WAVE_MACHINES {
-        true -> first +| WAVE_MACHINES,
-        false -> total
-    }
+    |wave_limits|::next_limit(first, total)
 }
 
 public machine check_and_append(

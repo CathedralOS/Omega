@@ -1,0 +1,16 @@
+// Wave sizing shared by Stage 05 lowering and Stage 06/07 wave publication
+// without pulling Stage 06, Stage 07, or PSIART codecs into Stage 05.
+
+public const WAVE_MACHINES: u32 = 256u32;
+
+public machine next_limit(
+    first: u32,
+    total: u32
+) -> u32
+    reaches none
+{
+    transition total -| first > WAVE_MACHINES {
+        true -> first +| WAVE_MACHINES,
+        false -> total
+    }
+}
