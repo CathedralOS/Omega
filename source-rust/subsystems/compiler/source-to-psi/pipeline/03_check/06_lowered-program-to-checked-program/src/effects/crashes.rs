@@ -731,7 +731,7 @@ fn narrow_undeclared_machine<'module>(
         |mut machine, scratch| {
             let beyond = unreached.values(lowered, scratch);
             let call_witnesses = unreached.call_witnesses(lowered, scratch);
-            let (_, reusable_knowledge, _, _) = machine.check_joins(
+            let (_, reusable_knowledge) = machine.check_joins(
                 scratch,
                 None,
                 None,
@@ -742,10 +742,6 @@ fn narrow_undeclared_machine<'module>(
                 },
                 true,
                 None,
-                None,
-                false,
-                false,
-                false,
                 activity,
             )?;
             let mut sites = Vec::new();

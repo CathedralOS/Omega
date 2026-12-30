@@ -169,7 +169,7 @@ pub(crate) struct JoinDecisions<'a> {
 
 impl PreparedMachine<'_, '_> {
     /// Decides every arrival of this machine's joins into `decided`
-    /// (`joins::check`) and returns the weakened joins.
+    /// (`joins::check`) and returns the weakened joins and reusable knowledge.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn check_joins(
         &mut self,
@@ -180,17 +180,8 @@ impl PreparedMachine<'_, '_> {
         law_instances: equality::LawScope<'_>,
         allow_nested_parallel: bool,
         verified_goals: Option<&super::goals::VerifiedGoalTable>,
-        pass_one_joins: Option<&super::PassOneJoinWitness>,
-        reused_pass_one_prepared: bool,
-        capture_join_witness: bool,
-        defer_batch: bool,
         activity: &mut ProofSearchActivity,
-    ) -> Checked<(
-        Vec<BlockId>,
-        Option<crate::KnowledgeIndex>,
-        Option<super::PassOneJoinWitness>,
-        Option<joins::DeferredJoinBatch>,
-    )> {
+    ) -> Checked<(Vec<BlockId>, Option<crate::KnowledgeIndex>)> {
         joins::check(
             &joins::Machine {
                 formed_body_facts: self.formed_body_facts,
@@ -205,15 +196,11 @@ impl PreparedMachine<'_, '_> {
                 unreached,
                 law_instances,
                 verified_goals,
-                pass_one_joins,
-                reused_pass_one_prepared,
-                capture_join_witness,
             },
             tables,
             decided.as_ref().is_some_and(|output| output.release_proofs),
             decided.map(|output| output.verdicts),
             counterexamples,
-            defer_batch,
             activity,
             self.references,
         )
@@ -246,35 +233,13 @@ pub(crate) type InferenceAnalyses<'a> = Result<
     terminal_semantics::descriptor_results::DescriptorGraphError,
 >;
 
-/// Pass 1 structural preparation outputs reused in Pass 2 when optimization
-/// changed only pure scalar operations or branch polarity without altering
-/// structural storage, non-scalar scalar operands, `ranked_scc`, or callee
-/// summaries.
-pub(crate) struct PassOnePreparedReuse {
-    /// Pass 1 proposition context retained for fail-closed Pass 2 goal/join
-    /// reuse without retaining the ~650 MiB of `MachineStructure`, `StoragePlan`,
-    /// `MachineKnowledge`, and `MachinePropositions` across optimization.
-    pub(crate) context: std::sync::Arc<PropositionContext>,
-    /// Present when Pass 1 `loans_with_index_proof` succeeded with zero conflicts,
-    /// zero index-oracle queries, and the recorded `(lent_obligations, borrow_ends)`.
-    pub(crate) loans_clean: Option<(
-        Box<[semantic_vocabulary::ObligationId]>,
-        Option<std::sync::Arc<[(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)]>>,
-    )>,
-    /// True when Pass 1 storage checks had zero `proof_gated_boolean_view_goals`,
-    /// zero `irrefutable_cases`, zero `windows`, zero `case_goals`, zero
-    /// `byte_predicate_establishments`, zero `DataDomain` obligations, and all
-    /// `storage.uses` succeeded.
-    pub(crate) storage_clean: bool,
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     formed: formation::FormedModule<'module>,
     owned_formed: Option<Checked<FormedMachine>>,
-    pass_one_prepared: Option<PassOnePreparedReuse>,
+    _unused_pass_one: Option<std::sync::Arc<PropositionContext>>,
     inference_analyses: Option<&'r InferenceAnalyses<'module>>,
-    capture_prepared: bool,
+    capture_context: bool,
     id: MachineId,
     tables: &mut MachineTables,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
@@ -283,7 +248,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
 ) -> Checked<(
     std::sync::Arc<MachineStructure>,
     Outcome,
-    Option<PassOnePreparedReuse>,
+    Option<std::sync::Arc<PropositionContext>>,
 )> {
     let summaries = rows.module_checks();
     let module = formed.source();
@@ -293,7 +258,6 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     let local_inputs = std::sync::OnceLock::new();
     let owned_inputs;
     let from_owned = owned_formed.is_some();
-    let _ = pass_one_prepared;
     let (structure, inputs) = match owned_formed {
         Some(row) => {
             let machine = row?;
@@ -365,7 +329,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
             formed.schemas,
         )?,
     };
-    let mut captured_prepared: Option<PassOnePreparedReuse> = None;
+    let mut captured_context: Option<std::sync::Arc<PropositionContext>> = None;
     let result = {
         let independent;
         let kind = terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage;
@@ -488,12 +452,9 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
         )?;
         if fill {
             storage.owed_are_minted(tables)?;
-            if capture_prepared {
-                captured_prepared = Some(PassOnePreparedReuse {
-                    context: std::sync::Arc::new(structure.branch_inputs.context.clone()),
-                    loans_clean: None,
-                    storage_clean: false,
-                });
+            if capture_context {
+                captured_context =
+                    Some(std::sync::Arc::new(structure.branch_inputs.context.clone()));
             }
             if let Some(input) = inputs.get() {
                 tables.knowledge.clone_from(&input.facts);
@@ -531,5 +492,5 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
             tables,
         )?
     };
-    Ok((structure, result, captured_prepared))
+    Ok((structure, result, captured_context))
 }

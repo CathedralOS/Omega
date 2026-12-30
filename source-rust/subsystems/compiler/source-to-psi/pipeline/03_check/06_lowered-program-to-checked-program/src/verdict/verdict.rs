@@ -12,7 +12,7 @@
 // formats rejection messages.
 //
 // Verdict precedence is strict:
-// - `Unsupported` (`RouteVerdict::FallBack`) wins over `Unproved`, because we
+// - `Unsupported` (`RouteVerdict::Unsupported`) wins over `Unproved`, because we
 //   have not judged a closure we cannot lower whole and must report the
 //   unsupported construct rather than a partial failure list.
 // - `Rejected` wins over `Incomplete` whenever any obligation failed a rule the
@@ -28,12 +28,11 @@
 // attaches evidence only where a seal arrives, so a module with an undischarged
 // obligation must never leave this boundary.
 //
-// `RouteVerdict::FallBack` keeps its historical name, but since the owner's
-// ruling of 2026-11-12 nothing falls back to another checker: the router
-// refuses the compilation naming the unsupported construct. `Incomplete`
-// intentionally has no `Diagnostic` constructor here because the closed
-// `Incomplete` resource table has no entry for proof goal forms yet, and an
-// ordinary error diagnostic would misclassify it as `Reject`.
+// Since the owner's ruling of 2026-11-12 nothing falls back to another checker:
+// `RouteVerdict::Unsupported` refuses the compilation naming the unsupported
+// construct. `Incomplete` intentionally has no `Diagnostic` constructor here
+// because the closed `Incomplete` resource table has no entry for proof goal
+// forms yet, and an ordinary error diagnostic would misclassify it as `Reject`.
 
 // Governing specifications and rulings:
 // - `wiki/drafts/designs/check_on_lowered_form.md` ("Route one", Build)
@@ -100,7 +99,7 @@ pub enum RouteVerdict {
     Incomplete(Vec<UnprovedObligation>),
     /// The checker does not support some construct or check in this closure
     /// yet. Holds the first unsupported refusal.
-    FallBack(Refusal),
+    Unsupported(Refusal),
     /// The kernel checked every mathematical declaration once and judged
     /// every law. Reported after every closure.
     Laws(std::sync::Arc<crate::laws::SignatureJudgment>),
@@ -113,7 +112,7 @@ pub use super::publication::AcceptedClosure;
 pub use checked_program::PublicationError;
 
 /// Checks a lowered closure and returns its verdict. Takes elaboration's
-/// result directly, so an `Unsupported` elaboration produces `FallBack`.
+/// result directly, so an `Unsupported` elaboration produces `Unsupported`.
 pub fn judge(elaborated: Checked<Elaboration>) -> Checked<RouteVerdict> {
     judge_owing(elaborated, AppliedContracts::Undecided)
 }

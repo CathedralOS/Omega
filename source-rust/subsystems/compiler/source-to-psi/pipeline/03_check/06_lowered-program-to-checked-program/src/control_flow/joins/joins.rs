@@ -52,7 +52,7 @@ use terminal_check_tables::{
 };
 use terminal_psi::TerminalMachine;
 
-pub(crate) use checking::{DeferredJoinBatch, check};
+pub(crate) use checking::check;
 pub(crate) use description::DescriptionScratch;
 pub(crate) use inference::arrival_goal;
 pub(crate) use scope::BlockPredicates;
@@ -374,7 +374,4 @@ pub(crate) struct Machine<'view, 'analysis> {
     pub(crate) unreached: &'view [ValueId],
     pub(crate) law_instances: crate::equality::LawScope<'view>,
     pub(crate) verified_goals: Option<&'view crate::discharge::VerifiedGoalTable>,
-    pub(crate) pass_one_joins: Option<&'view crate::discharge::PassOneJoinWitness>,
-    pub(crate) reused_pass_one_prepared: bool,
-    pub(crate) capture_join_witness: bool,
 }

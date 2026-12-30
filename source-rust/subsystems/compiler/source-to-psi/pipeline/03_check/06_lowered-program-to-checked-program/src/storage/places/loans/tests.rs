@@ -344,7 +344,7 @@ machine entry() -> i32 {
                     "reference view requires target validity not established by its source bits"
                 ))
         ),
-        "shared recast to non-total target must reject as a Violation, not FallBack: {verdict:?}"
+        "shared recast to non-total target must reject as a Violation, not Unsupported: {verdict:?}"
     );
 
     // Negative twin 2: writable recast from a non-total source (`bool`).
@@ -367,7 +367,7 @@ machine entry() {
                     "writable reference view cannot preserve the source's validity"
                 ))
         ),
-        "writable recast from non-total source must reject as a Violation, not FallBack: {verdict:?}"
+        "writable recast from non-total source must reject as a Violation, not Unsupported: {verdict:?}"
     );
 }
 

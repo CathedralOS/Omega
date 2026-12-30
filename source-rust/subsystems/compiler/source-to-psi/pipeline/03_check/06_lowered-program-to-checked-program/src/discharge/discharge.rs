@@ -47,8 +47,8 @@ pub(crate) mod verification;
 
 pub(crate) use goals::{
     ArrivalDisposition, ArrivalOutcome, ArrivalSlot, DecisionContext, ObligationTarget,
-    VerifiedArrivalEvidence, contains_non_integer_declaration_identity, contract_covers_goal,
-    decide_identity, decide_indexed, decide_indexed_with_arrivals,
+    VerifiedArrivalEvidence, contains_non_integer_declaration_identity, decide_identity,
+    decide_indexed, decide_indexed_with_arrivals, resolve_certificate_rows_directly,
     split_mixed_identity_conjunction, unproved_conservation,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -171,122 +171,6 @@ impl HashedPremises {
     }
 }
 
-/// Kernel-verified Pass 1 proof for one `ArrivalInvariant` obligation kept in
-/// memory until Pass 2 finishes re-checking the optimized body.
-pub(crate) type PassOneArrivalCertificate = terminal_codec::proof_ledger::ArrivalCertificateRecord;
-
-/// Settled Pass 1 join predicates and arrival certificates kept in memory only
-/// for machines that Pass 2 re-checks after optimization. Every Pass 2 arrival
-/// still passes full premise resolution and proof-kernel verification.
-pub(crate) struct PassOneJoinWitness {
-    pub(crate) settled_predicates: std::sync::Arc<[(BlockId, Proposition)]>,
-    pub(crate) arrival_certificates: std::sync::Arc<[PassOneArrivalCertificate]>,
-    goal_index: std::sync::OnceLock<Box<[(u64, usize)]>>,
-}
-
-impl PassOneJoinWitness {
-    pub(crate) fn new(
-        settled_predicates: std::sync::Arc<[(BlockId, Proposition)]>,
-        arrival_certificates: std::sync::Arc<[PassOneArrivalCertificate]>,
-    ) -> Self {
-        Self {
-            settled_predicates,
-            arrival_certificates,
-            goal_index: Default::default(),
-        }
-    }
-
-    fn by_goal(&self, goal: &Proposition) -> Option<&PassOneArrivalCertificate> {
-        use std::hash::BuildHasher;
-        let index = self.goal_index.get_or_init(|| {
-            let mut rows: Box<[_]> = self
-                .arrival_certificates
-                .iter()
-                .enumerate()
-                .map(|(slot, cert)| (arena::BuildIndexHasher.hash_one(&cert.goal), slot))
-                .collect();
-            // Break ties in obligation order, including for repeated goals.
-            rows.sort_unstable();
-            rows
-        });
-        let hash = arena::BuildIndexHasher.hash_one(goal);
-        let start = index.partition_point(|entry| entry.0 < hash);
-        index[start..]
-            .iter()
-            .take_while(|entry| entry.0 == hash)
-            .map(|&(_, slot)| &self.arrival_certificates[slot])
-            .find(|cert| &cert.goal == goal)
-    }
-}
-
-/// Compact per-machine join witness held across optimization until Pass 2
-/// either drops it (for whole-machine reused slots) or decodes it lazily.
-pub(crate) enum CompressedPassOneJoinWitness {
-    Compressed(Box<[u8]>),
-    Raw(PassOneJoinWitness),
-}
-
-impl CompressedPassOneJoinWitness {
-    fn compress(witness: PassOneJoinWitness) -> Self {
-        match terminal_codec::proof_ledger::encode_join_witness_blob(
-            &witness.settled_predicates,
-            &witness.arrival_certificates,
-        ) {
-            Some(blob) => Self::Compressed(blob.into_boxed_slice()),
-            None => Self::Raw(witness),
-        }
-    }
-
-    fn rehome_on_coordinator(&mut self) {
-        if let Self::Compressed(blob) = self
-            && !blob.is_empty()
-        {
-            *blob = blob.to_vec().into_boxed_slice();
-        }
-    }
-
-    fn into_witness(self) -> Option<PassOneJoinWitness> {
-        match self {
-            Self::Compressed(blob) => {
-                let (settled_predicates, arrival_certificates) =
-                    terminal_codec::proof_ledger::decode_join_witness_blob(&blob)?;
-                Some(PassOneJoinWitness::new(
-                    settled_predicates,
-                    arrival_certificates,
-                ))
-            }
-            Self::Raw(witness) => Some(witness),
-        }
-    }
-}
-
-/// Compact per-machine Pass 1 `VerifiedGoalTable` judgments held across
-/// optimization until Pass 2 drops them (for whole-machine reused slots) or
-/// decodes them lazily when `p1_ctx == prepared.context`.
-pub(crate) struct CompressedPassOneVerifiedGoals(Box<[u8]>);
-
-impl CompressedPassOneVerifiedGoals {
-    pub(super) fn compress(
-        entries: &[(&Proposition, &[Proposition], &[Proposition])],
-    ) -> Option<Self> {
-        if entries.is_empty() {
-            return None;
-        }
-        let blob = terminal_codec::proof_ledger::encode_verified_goals_blob(entries)?;
-        (!blob.is_empty()).then(|| Self(blob.into_boxed_slice()))
-    }
-
-    pub(super) fn decode(&self) -> Option<Vec<(Proposition, Vec<Proposition>, Vec<Proposition>)>> {
-        terminal_codec::proof_ledger::decode_verified_goals_blob(&self.0)
-    }
-
-    fn rehome_on_coordinator(&mut self) {
-        if !self.0.is_empty() {
-            self.0 = self.0.to_vec().into_boxed_slice();
-        }
-    }
-}
-
 /// Accepted Pass 1 per-machine snapshot surviving until the optimizer reports changes.
 #[derive(Default)]
 pub(crate) struct PassOneSnapshotSlot {
@@ -295,9 +179,6 @@ pub(crate) struct PassOneSnapshotSlot {
     /// Per-machine Pass 1 seals compressed inline on the worker thread so Pass
     /// 1 never retains ~250 MiB of unpacked `ProofNode` trees across optimization.
     pub(crate) seals: Option<PassOneMachineSeals>,
-    pub(crate) join_witness: Option<CompressedPassOneJoinWitness>,
-    pub(crate) verified_goals: Option<CompressedPassOneVerifiedGoals>,
-    pub(crate) prepared_reuse: Option<preparation::PassOnePreparedReuse>,
     pub(crate) pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
 }
 
@@ -398,9 +279,6 @@ pub(crate) struct PassOneMachineEntry {
 pub(crate) struct PassOneReusePending {
     pub(crate) entry: Option<PassOneMachineEntry>,
     pub(crate) pass_one_seals: Option<PassOneMachineSeals>,
-    pub(crate) join_witness: Option<CompressedPassOneJoinWitness>,
-    pub(crate) verified_goals: Option<CompressedPassOneVerifiedGoals>,
-    pub(crate) prepared_reuse: Option<preparation::PassOnePreparedReuse>,
     pub(crate) pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
 }
 
@@ -419,27 +297,9 @@ pub(crate) struct PassOneMachineReuse {
     /// Kept as `&[bool]` because `terminal_semantics` validation hooks take a slice.
     pub(crate) changed_cfg_or_non_scalar: std::sync::Arc<[bool]>,
     pub(crate) slots: std::sync::Arc<[PassOneReuseSlot]>,
-    pub(crate) opt_hints: Option<std::sync::Arc<[Option<std::sync::Arc<PassOneOptHints>>]>>,
 }
 
 impl PassOneMachineReuse {
-    pub(crate) fn with_opt_hints(
-        mut self,
-        opt_hints: Box<[Option<std::sync::Arc<PassOneOptHints>>]>,
-    ) -> Self {
-        if opt_hints.len() == self.slots.len() && opt_hints.iter().any(Option::is_some) {
-            self.opt_hints = Some(std::sync::Arc::from(opt_hints));
-        }
-        self
-    }
-
-    #[inline]
-    pub(crate) fn opt_hints(&self, slot: usize) -> Option<std::sync::Arc<PassOneOptHints>> {
-        self.opt_hints
-            .as_deref()
-            .and_then(|hints| hints.get(slot))
-            .and_then(Clone::clone)
-    }
     #[inline]
     pub(crate) fn machine_count(&self) -> usize {
         self.slots.len()
@@ -530,14 +390,7 @@ impl PassOneMachineReuse {
             Option<checked_program::CheckedSemanticFacts>,
         )| {
             let machine_unchanged = changed_machines.get(slot).copied() == Some(false);
-            let (
-                entry,
-                keep_pass_one_seals,
-                keep_join_witness,
-                keep_verified_goals,
-                keep_prepared_reuse,
-                keep_pass_one_context,
-            ) = if machine_unchanged
+            let (entry, keep_pass_one_seals, keep_pass_one_context) = if machine_unchanged
                 && let Some(snapshot) = captured.machine
                 && let Some(mut taken) = maybe_discharge
             {
@@ -569,34 +422,20 @@ impl PassOneMachineReuse {
                             .unwrap_or_else(|| PassOneMachineSeals::compress(slot, slot_seals)),
                         facts: slot_facts,
                     };
-                    (Some(reused_entry), None, None, None, None, None)
+                    (Some(reused_entry), None, None)
                 } else {
                     let pass_one_seals = captured.seals.or_else(|| {
                         (!slot_seals.is_empty())
                             .then(|| PassOneMachineSeals::compress(slot, slot_seals))
                     });
-                    (
-                        None,
-                        pass_one_seals,
-                        captured.join_witness,
-                        captured.verified_goals,
-                        captured.prepared_reuse,
-                        captured.pass_one_context,
-                    )
+                    (None, pass_one_seals, captured.pass_one_context)
                 }
             } else {
                 let pass_one_seals = captured.seals.or_else(|| {
                     (!slot_seals.is_empty())
                         .then(|| PassOneMachineSeals::compress(slot, slot_seals))
                 });
-                (
-                    None,
-                    pass_one_seals,
-                    captured.join_witness,
-                    captured.verified_goals,
-                    captured.prepared_reuse,
-                    captured.pass_one_context,
-                )
+                (None, pass_one_seals, captured.pass_one_context)
             };
             PassOneReuseSlot {
                 changed: !machine_unchanged,
@@ -608,9 +447,6 @@ impl PassOneMachineReuse {
                 pending: std::sync::Mutex::new(PassOneReusePending {
                     entry,
                     pass_one_seals: keep_pass_one_seals,
-                    join_witness: keep_join_witness,
-                    verified_goals: keep_verified_goals,
-                    prepared_reuse: keep_prepared_reuse,
                     pass_one_context: keep_pass_one_context,
                 }),
             }
@@ -669,7 +505,6 @@ impl PassOneMachineReuse {
             edited_bodies: None,
             changed_cfg_or_non_scalar: std::sync::Arc::from(changed_cfg_or_non_scalar),
             slots: std::sync::Arc::from(slots),
-            opt_hints: None,
         }
     }
 }
@@ -2241,9 +2076,7 @@ pub(crate) fn finish_discharge_with_reuse(
         snapshot: PassOneMachineSnapshot,
         borrowed_header_ends: Option<std::sync::Arc<[(EdgeId, PlaceId)]>>,
         seals: Option<PassOneMachineSeals>,
-        join_witness: Option<CompressedPassOneJoinWitness>,
-        verified_goals: Option<CompressedPassOneVerifiedGoals>,
-        prepared_reuse: Option<preparation::PassOnePreparedReuse>,
+        pass_one_context: Option<std::sync::Arc<semantic_vocabulary::PropositionContext>>,
     }
     enum StreamedMachineOutcome {
         ReferenceError(terminal_semantics::reference_ends::Error),
@@ -2740,27 +2573,13 @@ pub(crate) fn finish_discharge_with_reuse(
                 } else {
                     (minted::MachineClaims::Module, None)
                 };
-                let (
-                    pass_one_joins_compressed,
-                    pass_one_prepared,
-                    pass_one_context,
-                    pass_one_seals,
-                    pass_one_verified_goals,
-                ) = reuse_ref
+                let (pass_one_context, pass_one_seals) = reuse_ref
                     .and_then(|reuse| reuse.slots.get(machine_slot))
                     .and_then(|slot| {
                         let mut pending = slot.pending.lock().ok()?;
-                        Some((
-                            pending.join_witness.take(),
-                            pending.prepared_reuse.take(),
-                            pending.pass_one_context.take(),
-                            pending.pass_one_seals.take(),
-                            pending.verified_goals.take(),
-                        ))
+                        Some((pending.pass_one_context.take(), pending.pass_one_seals.take()))
                     })
-                    .unwrap_or((None, None, None, None, None));
-                let pass_one_opt_hints =
-                    reuse_ref.and_then(|reuse| reuse.opt_hints(machine_slot));
+                    .unwrap_or((None, None));
                 let (effective_proofs, local_in_process_proofs) = if reuse_ref.is_some()
                     && !batch_proofs
                         .is_some_and(|machine_proofs| machine_proofs.has_prior_from_pass_one())
@@ -2773,29 +2592,14 @@ pub(crate) fn finish_discharge_with_reuse(
                             machine_slot,
                             seals,
                             stdlib_prior,
-                            pass_one_opt_hints,
                         ),
                     );
                     (Some(std::sync::Arc::clone(&built)), Some(built))
                 } else if let Some(machine_proofs) = batch_proofs {
-                    if let Some(hints) = pass_one_opt_hints {
-                        machine_proofs.set_opt_hints(hints);
-                    }
                     (Some(std::sync::Arc::clone(machine_proofs)), None)
-                } else if let Some(hints) = pass_one_opt_hints {
-                    let built = std::sync::Arc::new(ledger::MachineProofs::from_opt_hints_only(
-                        machine_slot,
-                        hints,
-                        None,
-                    ));
-                    (Some(built), None)
                 } else {
                     (None, None)
                 };
-                let pass_one_joins = pass_one_joins_compressed
-                    .and_then(CompressedPassOneJoinWitness::into_witness);
-                let used_pass_one_joins = pass_one_joins.is_some();
-                let used_pass_one_prepared = pass_one_prepared.is_some();
                 let summaries = ModuleCheckContext {
                     analyses: &wave_analyses,
                     reference_history: reference_history.as_ref(),
@@ -2805,7 +2609,7 @@ pub(crate) fn finish_discharge_with_reuse(
                     field_overlaps: &field_overlaps,
                     type_clauses: &type_clauses,
                 };
-                let mut discharge_res = machine(
+                let discharge_res = machine(
                     effective_proofs.clone(),
                     formed,
                     owned_formed,
@@ -2827,61 +2631,12 @@ pub(crate) fn finish_discharge_with_reuse(
                     machine_borrow_ends,
                     retention,
                     allow_nested_parallel,
-                    pass_one_joins.as_ref(),
-                    pass_one_verified_goals,
-                    pass_one_prepared,
                     pass_one_context.as_deref(),
                     capture_snapshots,
                     activity,
                     &mut guard,
                 );
-                drop(pass_one_joins);
                 drop(pass_one_context);
-                let seeded_failed = (used_pass_one_joins || used_pass_one_prepared)
-                    && match &discharge_res {
-                        Err(_) => true,
-                        Ok(outcome) => {
-                            let res = &outcome.discharge;
-                            !res.verdicts.values().all(Result::is_ok)
-                                || !res.uses.iter().all(|used| used.verdict.is_ok())
-                                || !res.windows.iter().all(|window| window.verdict.is_ok())
-                                || !res.conflicts.is_empty()
-                        }
-                    };
-                if seeded_failed {
-                    tables.knowledge = Default::default();
-                    tables.propositions = Default::default();
-                    discharge_res = machine(
-                        effective_proofs.clone(),
-                        formed,
-                        None,
-                        &inhabitation,
-                        id,
-                        tables,
-                        &beyond,
-                        &call_witnesses,
-                        inputs.carried.map(|position| &carried[position]),
-                        inputs.branches,
-                        equality::LawScope {
-                            instances: &law_instances,
-                            identities: identities.as_ref(),
-                        },
-                        proved,
-                        &empty_contracts,
-                        &summaries,
-                        claims_source,
-                        machine_borrow_ends,
-                        retention,
-                        allow_nested_parallel,
-                        None,
-                        None,
-                        None,
-                        None,
-                        capture_snapshots,
-                        activity,
-                        &mut guard,
-                    );
-                }
                 drop(reference_history);
                 let prelude_affine = if capture_prelude && local_affine_unavailable.is_empty() {
                     local_affine
@@ -2892,10 +2647,7 @@ pub(crate) fn finish_discharge_with_reuse(
                 };
                 let machine::MachineCheckOutcome {
                     discharge: mut result,
-                    captured_joins: captured_join_witness,
-                    captured_verified_goals,
-                    captured_prepared,
-                    pass_one_verified_goal_hits,
+                    captured_context,
                 } = match discharge_res {
                     Ok(result) => result,
                     Err(refused) => {
@@ -2977,11 +2729,9 @@ pub(crate) fn finish_discharge_with_reuse(
                 if let Some(proofs) = batch_proofs {
                     proofs.seal_machine_output();
                 }
-                let in_process_seal_hits = local_in_process_proofs
+                let in_process_certificates = local_in_process_proofs
                     .as_ref()
                     .map_or(0, |proofs| proofs.hits());
-                let in_process_certificates =
-                    in_process_seal_hits.saturating_add(pass_one_verified_goal_hits);
                 let in_process_reused = local_in_process_proofs.as_ref().is_some_and(|proofs| {
                     !proofs.rechecked() && in_process_certificates != 0
                 });
@@ -2999,8 +2749,6 @@ pub(crate) fn finish_discharge_with_reuse(
                 }
                 let (machine_capture, out_seals) = if let Some((snapshot, ends)) = captured_snapshot
                 {
-                    let compressed_joins =
-                        captured_join_witness.map(CompressedPassOneJoinWitness::compress);
                     if !capture_prelude {
                         let compressed =
                             PassOneMachineSeals::compress(machine_slot, machine_seals);
@@ -3010,9 +2758,7 @@ pub(crate) fn finish_discharge_with_reuse(
                                 snapshot,
                                 borrowed_header_ends: ends,
                                 seals: Some(compressed),
-                                join_witness: compressed_joins,
-                                verified_goals: captured_verified_goals,
-                                prepared_reuse: captured_prepared,
+                                pass_one_context: captured_context,
                             }),
                             Vec::new(),
                         )
@@ -3023,9 +2769,7 @@ pub(crate) fn finish_discharge_with_reuse(
                                 snapshot,
                                 borrowed_header_ends: ends,
                                 seals: None,
-                                join_witness: compressed_joins,
-                                verified_goals: captured_verified_goals,
-                                prepared_reuse: captured_prepared,
+                                pass_one_context: captured_context,
                             }),
                             machine_seals,
                         )
@@ -3056,12 +2800,6 @@ pub(crate) fn finish_discharge_with_reuse(
                 {
                     if let Some(seals) = captured_machine.seals.as_mut() {
                         seals.rehome_on_coordinator();
-                    }
-                    if let Some(joins) = captured_machine.join_witness.as_mut() {
-                        joins.rehome_on_coordinator();
-                    }
-                    if let Some(goals) = captured_machine.verified_goals.as_mut() {
-                        goals.rehome_on_coordinator();
                     }
                     if let Some(ends_arc) = captured_machine.borrowed_header_ends.as_mut()
                         && !ends_arc.is_empty()
@@ -3178,9 +2916,7 @@ pub(crate) fn finish_discharge_with_reuse(
                         snapshots.slots[slot].borrowed_header_ends =
                             captured_machine.borrowed_header_ends;
                         snapshots.slots[slot].seals = captured_machine.seals;
-                        snapshots.slots[slot].join_witness = captured_machine.join_witness;
-                        snapshots.slots[slot].verified_goals = captured_machine.verified_goals;
-                        snapshots.slots[slot].prepared_reuse = captured_machine.prepared_reuse;
+                        snapshots.slots[slot].pass_one_context = captured_machine.pass_one_context;
                     }
                     machines.push(machine);
                 }

@@ -204,6 +204,7 @@ pub(crate) struct OptimizationChanges {
     pub(crate) rechecks: Vec<Recheck>,
     pub(crate) storage_scalar_changed: Box<[bool]>,
     pub(crate) ranked_scc_changed: Box<[bool]>,
+    #[allow(dead_code)]
     pub(crate) opt_hints: Box<[Option<std::sync::Arc<crate::discharge::PassOneOptHints>>]>,
 }
 
@@ -238,7 +239,7 @@ pub(crate) fn rejudge_optimized_closure(
         rechecks: changes,
         storage_scalar_changed,
         ranked_scc_changed,
-        opt_hints,
+        opt_hints: _,
     } = opt_changes;
     let mut optimized = accepted.elaboration;
     // Conclusion publishes candidates and accepted callable headers.
@@ -348,31 +349,14 @@ pub(crate) fn rejudge_optimized_closure(
             // A partial dependency graph cannot justify proof reuse.
             prove.fill(true);
         }
-        for (slot_index, ((slot, needs_proof), needs_plan)) in snapshots
-            .slots
-            .iter_mut()
-            .zip(prove)
-            .zip(&affected)
-            .enumerate()
+        for ((slot, needs_proof), needs_plan) in
+            snapshots.slots.iter_mut().zip(prove).zip(&affected)
         {
             if *needs_plan {
                 slot.borrowed_header_ends = None;
             }
             if needs_proof {
                 slot.machine = None;
-            }
-            let keep_prepared = slot.machine.is_none()
-                && !*needs_plan
-                && changes[slot_index] != Recheck::Body
-                && storage_scalar_changed.get(slot_index).copied() == Some(false)
-                && ranked_scc_changed.get(slot_index).copied() == Some(false);
-            if !keep_prepared {
-                if slot.machine.is_none()
-                    && let Some(prepared) = slot.prepared_reuse.as_ref()
-                {
-                    slot.pass_one_context = Some(std::sync::Arc::clone(&prepared.context));
-                }
-                slot.prepared_reuse = None;
             }
         }
         if crate::reports::slow_check::timed() {
@@ -401,8 +385,7 @@ pub(crate) fn rejudge_optimized_closure(
             accepted.semantic_facts,
             &body_changes,
             structural_changes,
-        )
-        .with_opt_hints(opt_hints);
+        );
         built.edited_bodies = Some(
             changes
                 .iter()
@@ -602,7 +585,7 @@ pub(crate) fn rejudge_optimized_closure(
     verdicts.extend(
         further
             .into_iter()
-            .map(|refused| Ok(RouteVerdict::FallBack(refused))),
+            .map(|refused| Ok(RouteVerdict::Unsupported(refused))),
     );
     (
         CompilationJudgment::non_witness(verdicts),
@@ -815,7 +798,7 @@ pub(crate) fn judge_compilation_judgment(
     verdicts.extend(
         further
             .into_iter()
-            .map(|refused| Ok(RouteVerdict::FallBack(refused))),
+            .map(|refused| Ok(RouteVerdict::Unsupported(refused))),
     );
     let mut reuse_laws = Vec::new();
     if let Some(signature) = signature {
@@ -1073,10 +1056,6 @@ mod tests {
         let count = snapshots.slots.len();
         for slot in &mut snapshots.slots {
             slot.machine = None;
-            if let Some(prepared) = slot.prepared_reuse.as_ref() {
-                slot.pass_one_context = Some(std::sync::Arc::clone(&prepared.context));
-            }
-            slot.prepared_reuse = None;
         }
         crate::PassOneMachineReuse::build(
             snapshots,
@@ -1089,8 +1068,7 @@ mod tests {
     }
 
     #[test]
-    fn pass_two_in_process_seals_and_verified_goals_fail_closed_on_mutated_context_or_dropped_premise()
-     {
+    fn pass_two_in_process_seals_fail_closed_on_mutated_context_or_dropped_premise() {
         let valid_source = "machine entry(value: u64) -> u64 \
             requires value < 100u64 \
             ensures result < 110u64 \
@@ -1103,7 +1081,7 @@ mod tests {
             ensures result < 255u8 \
             { value + 10u8 }";
 
-        // Positive baseline: Pass 1 captures compressed seals, verified goals, and context.
+        // Positive baseline: Pass 1 captures compressed seals and context.
         let mut captured = None;
         let (pass_one, _) = examine_for_pass_reuse(
             crate::test_pipeline::lower_entry_with_core(valid_source),
@@ -1127,28 +1105,19 @@ mod tests {
             snapshots
                 .slots
                 .iter()
-                .any(|slot| slot.verified_goals.is_some()),
-            "Pass 1 without output ledger recording must capture verified goals"
-        );
-        assert!(
-            snapshots
-                .slots
-                .iter()
-                .all(|slot| slot.prepared_reuse.is_some()),
-            "Pass 1 must capture prepared context"
+                .all(|slot| slot.pass_one_context.is_some()),
+            "Pass 1 must capture proposition context"
         );
 
-        // Positive twin: Pass 2 rechecking the valid body with carried seals + verified goals
-        // discharges everything via carried seals and verified goals with zero proof search.
+        // Positive twin: Pass 2 rechecking the valid body with carried seals
+        // discharges everything via carried seals and DominatorTrail with zero search.
         let positive_reuse = build_pass_two_reuse_forcing_recheck(snapshots, pass_one.discharged);
         assert!(
             positive_reuse.slots.iter().any(|slot| {
                 let guard = slot.pending.lock().expect("pending lock");
-                guard.pass_one_seals.is_some()
-                    && guard.verified_goals.is_some()
-                    && guard.pass_one_context.is_some()
+                guard.pass_one_seals.is_some() && guard.pass_one_context.is_some()
             }),
-            "Pass 2 recheck slots must retain pass_one_seals, verified_goals, and pass_one_context"
+            "Pass 2 recheck slots must retain pass_one_seals and pass_one_context"
         );
         let (pass_two_valid, pass_two_searches) = examine_for_pass_reuse(
             crate::test_pipeline::lower_entry_with_core(valid_source),
@@ -1163,13 +1132,13 @@ mod tests {
                 .all(|machine| machine.verdicts.values().all(Result::is_ok))
         );
         assert!(
-            pass_two_valid.discharged.in_process_certificates >= 2,
-            "expected both the operation seal and the verified guarantee, got {} hits",
+            pass_two_valid.discharged.in_process_certificates >= 1,
+            "expected exact OperationSafety seal reuse, got {} hits",
             pass_two_valid.discharged.in_process_certificates
         );
         assert_eq!(
             pass_two_searches, 0,
-            "cold Pass 2 with identical context and live premises must reuse Pass 1 seals and verified goals without searching"
+            "cold Pass 2 with identical context and live premises must discharge without searching"
         );
 
         // Negative twin (a1): Pass 2 drops a dominating assumption (`requires value < 100u64`)
@@ -1360,9 +1329,9 @@ mod tests {
         assert!(
             populated_reuse.slots.iter().any(|slot| {
                 let pending = slot.pending.lock().expect("pending lock");
-                pending.pass_one_seals.is_some() && pending.verified_goals.is_some()
+                pending.pass_one_seals.is_some()
             }),
-            "FloorOnly must leave the supplied seals and verified goals untouched"
+            "FloorOnly must leave the supplied seals untouched"
         );
     }
 

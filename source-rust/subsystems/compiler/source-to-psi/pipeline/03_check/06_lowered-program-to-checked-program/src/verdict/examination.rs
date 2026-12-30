@@ -381,7 +381,7 @@ pub(super) fn examine(
                             unsupported.note(machine, refused);
                         }
                         if let Some(first) = unsupported.verdict(Roster::of(elaboration), further) {
-                            return Err(Ok(RouteVerdict::FallBack(first)));
+                            return Err(Ok(RouteVerdict::Unsupported(first)));
                         }
                         return Err(Err(refusal(
                             RefusalReason::ForeignIdentity,
@@ -472,7 +472,7 @@ fn discharge_refusal(
                     exceeded.extend(more_exceeded);
                 }
             }
-            Ok(RouteVerdict::FallBack(fallback)) => further.push(fallback),
+            Ok(RouteVerdict::Unsupported(unsupported)) => further.push(unsupported),
             Ok(_) | Err(_) => {}
         }
     }
@@ -554,7 +554,7 @@ fn conflict_diagnostic_site(
         .map_or(site, SourceOrigin::Authored)
 }
 
-/// Builds the verdict for an examined closure. Returns `FallBack` on the
+/// Builds the verdict for an examined closure. Returns `Unsupported` on the
 /// first unsupported proof check and records later ones in `further`.
 pub(super) fn conclude(
     examined: Examined,
@@ -873,7 +873,7 @@ pub(super) fn conclude(
         }
     }
     if let Some(first) = unsupported.verdict(Roster::of(&elaboration), further) {
-        return Ok(RouteVerdict::FallBack(first));
+        return Ok(RouteVerdict::Unsupported(first));
     }
     let mut exceeded = match crate::ceilings::judge(&elaboration) {
         Ok(found) => found
@@ -1581,7 +1581,7 @@ mod refusal_tests {
         )
         .err()
         .expect("unseparated generic template must stop examine")
-        .expect_err("unseparated generic template is a handoff defect, not FallBack");
+        .expect_err("unseparated generic template is a handoff defect, not Unsupported");
         assert_eq!(error.reason, RefusalReason::ForeignIdentity);
 
         let mut with_witness = base;
@@ -1604,7 +1604,7 @@ mod refusal_tests {
         )
         .err()
         .expect("unseparated conformance witness must stop examine")
-        .expect_err("unseparated conformance witness is a handoff defect, not FallBack");
+        .expect_err("unseparated conformance witness is a handoff defect, not Unsupported");
         assert_eq!(error.reason, RefusalReason::ForeignIdentity);
     }
 }

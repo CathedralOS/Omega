@@ -259,7 +259,7 @@ fn structural_only_join_snapshots_keep_every_distinct_arrival() {
                 guarantee_refused = true;
             }
             other @ crate::RouteVerdict::Incomplete(_)
-            | other @ crate::RouteVerdict::FallBack(_)
+            | other @ crate::RouteVerdict::Unsupported(_)
             | other @ crate::RouteVerdict::Laws(_)
             | other @ crate::RouteVerdict::UnprovedLaws(_) => {
                 panic!("an unserved or malformed program is not the twin: {other:?}")

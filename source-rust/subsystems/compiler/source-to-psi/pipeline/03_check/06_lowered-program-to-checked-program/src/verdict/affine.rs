@@ -182,7 +182,7 @@ pub(super) fn check_affine(
         }
     }
     if let Some(first) = unsupported.verdict(Roster::of(elaboration), further) {
-        return Err(Ok(RouteVerdict::FallBack(first)));
+        return Err(Ok(RouteVerdict::Unsupported(first)));
     }
     // The established ownership frontier belongs to this elaboration.
     // Replay adds logical call requirements and guarantees without changing

@@ -1725,7 +1725,7 @@ decision from. It discharges an elaborated closure and returns:
   obligation itself (`Refusal::obligation`). A goal that runs out of its step
   budget carries code 37, `proof_search_goal_steps`, with the limit that
   goal was given, and also ends the request `Incomplete`.
-- `FallBack`: elaboration or some obligation was refused as `Unsupported`.
+- `Unsupported`: elaboration or some obligation was refused as `Unsupported`.
   Despite the name, this stops compilation without an artifact; there is no
   second checker to fall back to. This wins over `Unproved`.
 

@@ -637,7 +637,6 @@ impl<'a> Batch<'a> {
                     prior_post_opt: None,
                     stdlib_prior,
                     stdlib_seals: OnceLock::new(),
-                    opt_hints: OnceLock::new(),
                     output: Mutex::default(),
                     sealed_output: Mutex::default(),
                     searched: AtomicBool::new(!clean && !has_stdlib),
@@ -704,7 +703,6 @@ impl<'a> Batch<'a> {
                     prior_post_opt: prior_artifact.filter(|_| clean).cloned(),
                     stdlib_prior,
                     stdlib_seals: OnceLock::new(),
-                    opt_hints: OnceLock::new(),
                     output: Mutex::default(),
                     sealed_output: Mutex::default(),
                     searched: AtomicBool::new(false),
@@ -754,7 +752,6 @@ impl<'a> Batch<'a> {
                     prior_post_opt: None,
                     stdlib_prior,
                     stdlib_seals: OnceLock::new(),
-                    opt_hints: OnceLock::new(),
                     output: Mutex::default(),
                     sealed_output: Mutex::default(),
                     searched: AtomicBool::new(!has_stdlib),
@@ -870,13 +867,25 @@ pub(super) struct MachineProofs {
     prior_post_opt: Option<Arc<ProofLedger>>,
     stdlib_prior: Option<ExternalCandidates>,
     stdlib_seals: OnceLock<Vec<ObligationEvidenceSeal>>, // Lazily decoded from verified external `.psi` ledger on first lookup.
-    opt_hints: OnceLock<Arc<super::verification::PassOneOptHints>>, // Untrusted Pass 2 GVN/CopyProp/ProofCheckElision hints for kernel-verified grafting.
     output: Mutex<Vec<ObligationEvidenceSeal>>,
     sealed_output: Mutex<Option<(u32, Vec<u8>)>>, // Compact compressed `PSIOEVD\0` blob sealed immediately when machine finishes Pass 1.
     searched: AtomicBool,
     pass_reused: AtomicBool,
     hits: AtomicUsize,
     record_output: bool,
+}
+
+pub(crate) enum SealLivePremises<'a> {
+    Empty,
+    Direct {
+        shared: &'a super::knowledge_index::SharedKnowledgeIndex,
+        graph: &'a crate::graph::Graph,
+        tables: &'a terminal_check_tables::MachineTables,
+    },
+    Hypotheses {
+        live: &'a Hypotheses<&'a Proposition, &'a Proposition>,
+        shared: Option<&'a super::knowledge_index::SharedKnowledgeIndex>,
+    },
 }
 
 impl MachineProofs {
@@ -888,12 +897,7 @@ impl MachineProofs {
         position: usize,
         seals: super::PassOneMachineSeals,
         stdlib_prior: Option<ExternalCandidates>,
-        opt_hints: Option<Arc<super::verification::PassOneOptHints>>,
     ) -> Self {
-        let hints_cell = OnceLock::new();
-        if let Some(hints) = opt_hints {
-            let _ = hints_cell.set(hints);
-        }
         Self {
             position,
             prior: None,
@@ -903,7 +907,6 @@ impl MachineProofs {
             prior_post_opt: None,
             stdlib_prior,
             stdlib_seals: OnceLock::new(),
-            opt_hints: hints_cell,
             output: Mutex::default(),
             sealed_output: Mutex::default(),
             searched: AtomicBool::new(false),
@@ -911,45 +914,6 @@ impl MachineProofs {
             hits: AtomicUsize::new(0),
             record_output: false,
         }
-    }
-
-    /// Constructs a Pass 2 handle carrying only untrusted optimization hints
-    /// when this machine had no Pass 1 operation seals (so `VerifiedGoalTable`
-    /// and `PassOneJoinWitness` grafting still see the hints).
-    pub(super) fn from_opt_hints_only(
-        position: usize,
-        opt_hints: Arc<super::verification::PassOneOptHints>,
-        stdlib_prior: Option<ExternalCandidates>,
-    ) -> Self {
-        let hints_cell = OnceLock::new();
-        let _ = hints_cell.set(opt_hints);
-        Self {
-            position,
-            prior: None,
-            prior_in_process_seals: None,
-            prior_from_pass_one: false,
-            prior_seals: OnceLock::new(),
-            prior_post_opt: None,
-            stdlib_prior,
-            stdlib_seals: OnceLock::new(),
-            opt_hints: hints_cell,
-            output: Mutex::default(),
-            sealed_output: Mutex::default(),
-            searched: AtomicBool::new(true),
-            pass_reused: AtomicBool::new(false),
-            hits: AtomicUsize::new(0),
-            record_output: false,
-        }
-    }
-
-    #[inline]
-    pub(super) fn set_opt_hints(&self, hints: Arc<super::verification::PassOneOptHints>) {
-        let _ = self.opt_hints.set(hints);
-    }
-
-    #[inline]
-    pub(super) fn opt_hints(&self) -> Option<&super::verification::PassOneOptHints> {
-        self.opt_hints.get().map(Arc::as_ref)
     }
 
     #[inline]
@@ -1121,30 +1085,6 @@ impl MachineProofs {
             self.stdlib_candidates(obligation)
                 .find(|seal| seal.goal_matches(goal).ok() == Some(true))
         })
-    }
-
-    /// Pass 2 fallback lookup by exact `(machine, obligation)` ignoring goal
-    /// equality so GVN/CopyProp operand substitutions on an obligation-bearing
-    /// op can remap and independently kernel-verify Pass 1's seal.
-    pub fn candidate_for_grafting(
-        &self,
-        machine: MachineId,
-        obligation: ObligationId,
-    ) -> Option<&ObligationEvidenceSeal> {
-        if self.record_output
-            || !self.prior_from_pass_one
-            || !self
-                .opt_hints()
-                .is_some_and(|hints| !hints.value_substitutions.is_empty())
-        {
-            return None;
-        }
-        let records = self.decoded_prior_seals();
-        records
-            .binary_search_by_key(&obligation, |seal| seal.obligation)
-            .ok()
-            .and_then(|found_index| records.get(found_index))
-            .filter(|seal| seal.machine == machine)
     }
 
     /// Prefer the same obligation ordinal. Specialization can shift that
@@ -1444,123 +1384,9 @@ impl MachineProofs {
         Some(discharged)
     }
 
-    /// Pass 2 fallback: when an optimization simplified a premise (such as
-    /// branch polarity inversion, `ProofCheckElision` `!(a < b) -> b <= a`, or
-    /// GVN/CopyProp operand substitution `v12 -> v5`), graft live Pass 2
-    /// conclusions into Pass 1's proof tree and verify the rewritten proof
-    /// through the same proof kernel.
-    #[allow(clippy::too_many_arguments)]
-    pub fn verify_grafted_candidate(
-        &self,
-        context: &PropositionContext,
-        machine: MachineId,
-        obligation: ObligationId,
-        goal: &Proposition,
-        seal: &ObligationEvidenceSeal,
-        live: &Hypotheses<&Proposition, &Proposition>,
-        shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
-        machine_values: Option<&terminal_check_tables::MachineValues>,
-        seal_mode: super::goals::EvidenceMode,
-        verified: Option<&super::VerifiedGoalTable>,
-    ) -> Option<super::Discharged> {
-        if self.record_output {
-            return None;
-        }
-        let parts = if seal.goal_matches(goal).ok() == Some(true) {
-            let bound = self.bind_candidate(seal, machine, obligation, goal)?;
-            bound.decode_parts().ok()?
-        } else if self.is_pass_one_verified_seal(seal)
-            && seal.machine == machine
-            && seal.obligation == obligation
-        {
-            seal.decode_parts().ok()?
-        } else {
-            return None;
-        };
-        if parts.proof_evidence.identity.get() != obligation.get() {
-            return None;
-        }
-        let needs_rows = matches!(
-            seal_mode,
-            super::goals::EvidenceMode::CollectionRequirement
-                | super::goals::EvidenceMode::Retained
-        );
-        let grafted = super::verification::graft_live_subproofs_with_hints(
-            &parts.assumptions,
-            &parts.axioms,
-            &parts.proof_evidence,
-            goal,
-            live,
-            shared_knowledge,
-            needs_rows,
-            self.opt_hints(),
-            machine_values,
-        )?;
-        let observed_axioms =
-            super::knowledge_index::formed_observation_axioms(goal, &grafted.axioms);
-        artifacts::compile_timings::counters::record_kernel_verification();
-        #[cfg(feature = "publication-profile")]
-        let _sample = crate::reports::profile::VERIFY
-            .start(grafted.assumptions.len() + observed_axioms.len());
-        let route = proof_admission::verify_proof_evidence_borrowed(
-            context,
-            goal,
-            &grafted.assumptions,
-            &observed_axioms,
-            grafted.proof_evidence.as_ref(),
-        )
-        .ok()?;
-        let discharged = match seal_mode {
-            super::goals::EvidenceMode::None => super::Discharged::Verified,
-            super::goals::EvidenceMode::OperationSafety => {
-                let publication_seal = ObligationEvidenceSeal::seal(
-                    machine,
-                    obligation,
-                    goal,
-                    &grafted.assumptions,
-                    &observed_axioms,
-                    &grafted.proof_evidence,
-                )
-                .ok()?;
-                super::Discharged::OperationSeal(Arc::new(publication_seal))
-            }
-            super::goals::EvidenceMode::CollectionRequirement
-            | super::goals::EvidenceMode::Retained => {
-                let evidence = super::Evidence {
-                    goal: goal.clone(),
-                    assumptions: Arc::from(grafted.assumption_rows),
-                    axioms: Arc::from(grafted.axiom_rows),
-                    proof_evidence: grafted.proof_evidence,
-                    fact: proof_admission::AcceptedFact {
-                        obligation,
-                        proposition: goal.clone(),
-                        route,
-                    },
-                };
-                super::Discharged::ProofEvidence(Arc::new(evidence))
-            }
-        };
-        if let Some(verified) = verified {
-            verified.insert(goal.clone(), grafted.assumptions, grafted.axioms);
-        }
-        self.hits.fetch_add(1, Ordering::Relaxed);
-        Some(discharged)
-    }
-
     #[inline]
     pub fn record_hit(&self) {
         self.hits.fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// Decodes a seal that `candidate` or `candidate_post_opt` already verified
-    /// against `(machine, goal)` without re-decoding the goal bitstream.
-    pub(crate) fn decode_matched_candidate_parts(
-        &self,
-        seal: &ObligationEvidenceSeal,
-    ) -> Option<(terminal_codec::ObligationEvidenceParts, bool)> {
-        let from_stdlib = self.is_stdlib_seal(seal);
-        let parts = seal.decode_parts().ok()?;
-        Some((parts, from_stdlib))
     }
 
     fn rebind_batch_parts(
@@ -1581,220 +1407,6 @@ impl MachineProofs {
             return None;
         }
         Some(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_decoded_candidate_for_batch(
-        &self,
-        machine: MachineId,
-        obligation: ObligationId,
-        point: terminal_check_tables::ProgramPoint,
-        goal: &Proposition,
-        seal: &ObligationEvidenceSeal,
-        decoded_slot: &mut Option<(terminal_codec::ObligationEvidenceParts, bool)>,
-        live: Option<&Hypotheses<&Proposition, &Proposition>>,
-        shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
-        seal_mode: super::goals::EvidenceMode,
-    ) -> Option<super::PendingBatchProof> {
-        let needs_rows = matches!(
-            seal_mode,
-            super::goals::EvidenceMode::CollectionRequirement
-                | super::goals::EvidenceMode::Retained
-        );
-        let from_stdlib = decoded_slot
-            .as_ref()
-            .map_or_else(|| self.is_stdlib_seal(seal), |&(_, flag)| flag);
-        let try_parts = |candidate_seal: &ObligationEvidenceSeal,
-                         mut parts: terminal_codec::ObligationEvidenceParts,
-                         is_stdlib: bool|
-         -> Option<super::PendingBatchProof> {
-            Self::rebind_batch_parts(candidate_seal, obligation, is_stdlib, &mut parts)?;
-            let (assumption_rows, axiom_rows) = match live {
-                None => {
-                    if !parts.assumptions.is_empty() || !parts.axioms.is_empty() {
-                        return None;
-                    }
-                    (Vec::new(), Vec::new())
-                }
-                Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
-                    shared_knowledge,
-                    &parts.assumptions,
-                    &parts.axioms,
-                    live,
-                    needs_rows,
-                )?,
-            };
-            let reuse_existing_seal =
-                matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
-                    && !(is_stdlib
-                        && (candidate_seal.machine != machine
-                            || candidate_seal.obligation != obligation));
-            let existing_seal = reuse_existing_seal.then(|| candidate_seal.clone());
-            Some(super::verification::prepare_pending_certificate_proof(
-                obligation,
-                point,
-                goal.clone(),
-                assumption_rows,
-                axiom_rows,
-                parts.assumptions,
-                parts.axioms,
-                parts.proof_evidence,
-                existing_seal,
-                true,
-                false,
-            ))
-        };
-        if let Some((parts, is_stdlib)) = decoded_slot.as_ref() {
-            let expected_id = if *is_stdlib {
-                seal.obligation.get()
-            } else {
-                obligation.get()
-            };
-            let rows_ok = parts.proof_evidence.identity.get() == expected_id
-                && match live {
-                    None => parts.assumptions.is_empty() && parts.axioms.is_empty(),
-                    Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
-                        shared_knowledge,
-                        &parts.assumptions,
-                        &parts.axioms,
-                        live,
-                        false,
-                    )
-                    .is_some(),
-                };
-            if rows_ok
-                && let Some((parts, is_stdlib)) = decoded_slot.take()
-                && let Some(pending) = try_parts(seal, parts, is_stdlib)
-            {
-                return Some(pending);
-            }
-        }
-        if !from_stdlib {
-            return None;
-        }
-        // Mirror `verify_candidate`: another occurrence of the same nominal
-        // stdlib machine can carry the same goal with different premises.
-        self.stdlib_candidates(obligation)
-            .filter(|other| other.goal_bytes() == seal.goal_bytes())
-            .filter(|other| !std::ptr::eq(*other, seal))
-            .find_map(|other| {
-                let parts = other.decode_parts().ok()?;
-                try_parts(other, parts, true)
-            })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_decoded_candidate_for_batch_direct(
-        &self,
-        machine: MachineId,
-        obligation: ObligationId,
-        point: terminal_check_tables::ProgramPoint,
-        goal: &Proposition,
-        seal: &ObligationEvidenceSeal,
-        decoded_slot: &mut Option<(terminal_codec::ObligationEvidenceParts, bool)>,
-        shared_knowledge: &super::knowledge_index::SharedKnowledgeIndex,
-        graph: &crate::graph::Graph,
-        tables: &terminal_check_tables::MachineTables,
-        seal_mode: super::goals::EvidenceMode,
-    ) -> terminal_check_tables::Checked<Option<super::PendingBatchProof>> {
-        let needs_rows = matches!(
-            seal_mode,
-            super::goals::EvidenceMode::CollectionRequirement
-                | super::goals::EvidenceMode::Retained
-        );
-        let from_stdlib = decoded_slot
-            .as_ref()
-            .map_or_else(|| self.is_stdlib_seal(seal), |&(_, flag)| flag);
-        if let Some((parts, is_stdlib)) = decoded_slot.as_ref() {
-            let is_stdlib = *is_stdlib;
-            let expected_id = if is_stdlib {
-                seal.obligation.get()
-            } else {
-                obligation.get()
-            };
-            if parts.proof_evidence.identity.get() == expected_id
-                && let Some((assumption_rows, axiom_rows)) =
-                    super::goals::resolve_certificate_rows_directly(
-                        shared_knowledge,
-                        graph,
-                        tables,
-                        point,
-                        &parts.assumptions,
-                        &parts.axioms,
-                        needs_rows,
-                    )?
-                && let Some((mut parts, is_stdlib)) = decoded_slot.take()
-                && Self::rebind_batch_parts(seal, obligation, is_stdlib, &mut parts).is_some()
-            {
-                let reuse_existing_seal =
-                    matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
-                        && !(is_stdlib
-                            && (seal.machine != machine || seal.obligation != obligation));
-                let existing_seal = reuse_existing_seal.then(|| seal.clone());
-                return Ok(Some(
-                    super::verification::prepare_pending_certificate_proof(
-                        obligation,
-                        point,
-                        goal.clone(),
-                        assumption_rows,
-                        axiom_rows,
-                        parts.assumptions,
-                        parts.axioms,
-                        parts.proof_evidence,
-                        existing_seal,
-                        true,
-                        false,
-                    ),
-                ));
-            }
-        }
-        if !from_stdlib {
-            return Ok(None);
-        }
-        for other in self
-            .stdlib_candidates(obligation)
-            .filter(|other| other.goal_bytes() == seal.goal_bytes())
-            .filter(|other| !std::ptr::eq(*other, seal))
-        {
-            let Ok(mut parts) = other.decode_parts() else {
-                continue;
-            };
-            if Self::rebind_batch_parts(other, obligation, true, &mut parts).is_none() {
-                continue;
-            }
-            if let Some((assumption_rows, axiom_rows)) =
-                super::goals::resolve_certificate_rows_directly(
-                    shared_knowledge,
-                    graph,
-                    tables,
-                    point,
-                    &parts.assumptions,
-                    &parts.axioms,
-                    needs_rows,
-                )?
-            {
-                let reuse_existing_seal =
-                    matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
-                        && !(other.machine != machine || other.obligation != obligation);
-                let existing_seal = reuse_existing_seal.then(|| other.clone());
-                return Ok(Some(
-                    super::verification::prepare_pending_certificate_proof(
-                        obligation,
-                        point,
-                        goal.clone(),
-                        assumption_rows,
-                        axiom_rows,
-                        parts.assumptions,
-                        parts.axioms,
-                        parts.proof_evidence,
-                        existing_seal,
-                        true,
-                        false,
-                    ),
-                ));
-            }
-        }
-        Ok(None)
     }
 
     /// True iff `seal` was produced and kernel-verified in-process by Pass 1
@@ -1911,104 +1523,8 @@ impl MachineProofs {
         Ok(Some((discharged, premises)))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_decoded_grafted_candidate_for_batch_direct(
-        &self,
-        obligation: ObligationId,
-        point: terminal_check_tables::ProgramPoint,
-        goal: &Proposition,
-        parts: &terminal_codec::ObligationEvidenceParts,
-        shared_knowledge: &super::knowledge_index::SharedKnowledgeIndex,
-        graph: &crate::graph::Graph,
-        tables: &terminal_check_tables::MachineTables,
-        seal_mode: super::goals::EvidenceMode,
-    ) -> terminal_check_tables::Checked<Option<super::PendingBatchProof>> {
-        if self.record_output || parts.proof_evidence.identity.get() != obligation.get() {
-            return Ok(None);
-        }
-        let needs_rows = matches!(
-            seal_mode,
-            super::goals::EvidenceMode::CollectionRequirement
-                | super::goals::EvidenceMode::Retained
-        );
-        let Some(grafted) = super::verification::graft_live_subproofs_directly_with_hints(
-            shared_knowledge,
-            graph,
-            tables,
-            point,
-            &parts.assumptions,
-            &parts.axioms,
-            &parts.proof_evidence,
-            goal,
-            needs_rows,
-            self.opt_hints(),
-        )?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(
-            super::verification::prepare_pending_certificate_proof(
-                obligation,
-                point,
-                goal.clone(),
-                grafted.assumption_rows,
-                grafted.axiom_rows,
-                grafted.assumptions,
-                grafted.axioms,
-                grafted.proof_evidence,
-                None,
-                true,
-                true,
-            ),
-        ))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_decoded_grafted_candidate_for_batch(
-        &self,
-        obligation: ObligationId,
-        point: terminal_check_tables::ProgramPoint,
-        goal: &Proposition,
-        parts: &terminal_codec::ObligationEvidenceParts,
-        live: &Hypotheses<&Proposition, &Proposition>,
-        shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
-        machine_values: Option<&terminal_check_tables::MachineValues>,
-        seal_mode: super::goals::EvidenceMode,
-    ) -> Option<super::PendingBatchProof> {
-        if self.record_output || parts.proof_evidence.identity.get() != obligation.get() {
-            return None;
-        }
-        let needs_rows = matches!(
-            seal_mode,
-            super::goals::EvidenceMode::CollectionRequirement
-                | super::goals::EvidenceMode::Retained
-        );
-        let grafted = super::verification::graft_live_subproofs_with_hints(
-            &parts.assumptions,
-            &parts.axioms,
-            &parts.proof_evidence,
-            goal,
-            live,
-            shared_knowledge,
-            needs_rows,
-            self.opt_hints(),
-            machine_values,
-        )?;
-        Some(super::verification::prepare_pending_certificate_proof(
-            obligation,
-            point,
-            goal.clone(),
-            grafted.assumption_rows,
-            grafted.axiom_rows,
-            grafted.assumptions,
-            grafted.axioms,
-            grafted.proof_evidence,
-            None,
-            true,
-            true,
-        ))
-    }
-
+    /// Single exact-seal batch preparation path for both direct index lookup
+    /// and borrowed hypothesis lookup, including shifted stdlib candidates.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_candidate_for_batch(
         &self,
@@ -2017,45 +1533,71 @@ impl MachineProofs {
         point: terminal_check_tables::ProgramPoint,
         goal: &Proposition,
         seal: &ObligationEvidenceSeal,
-        live: Option<&Hypotheses<&Proposition, &Proposition>>,
-        shared_knowledge: Option<&super::knowledge_index::SharedKnowledgeIndex>,
+        premises: SealLivePremises<'_>,
         seal_mode: super::goals::EvidenceMode,
-    ) -> Option<super::PendingBatchProof> {
+    ) -> terminal_check_tables::Checked<Option<super::PendingBatchProof>> {
         let from_stdlib = self.is_stdlib_seal(seal);
         if (seal.machine != machine && !from_stdlib) || seal.goal_matches(goal).ok() != Some(true) {
-            return None;
+            return Ok(None);
         }
         let needs_rows = matches!(
             seal_mode,
             super::goals::EvidenceMode::CollectionRequirement
                 | super::goals::EvidenceMode::Retained
         );
-        let try_seal =
-            |candidate_seal: &ObligationEvidenceSeal| -> Option<super::PendingBatchProof> {
-                let mut parts = candidate_seal.decode_parts().ok()?;
-                Self::rebind_batch_parts(candidate_seal, obligation, from_stdlib, &mut parts)?;
-                let (assumption_rows, axiom_rows) = match live {
-                    None => {
-                        if !parts.assumptions.is_empty() || !parts.axioms.is_empty() {
-                            return None;
-                        }
-                        (Vec::new(), Vec::new())
+        let try_seal = |candidate_seal: &ObligationEvidenceSeal| -> terminal_check_tables::Checked<
+            Option<super::PendingBatchProof>,
+        > {
+            let Ok(mut parts) = candidate_seal.decode_parts() else {
+                return Ok(None);
+            };
+            if Self::rebind_batch_parts(candidate_seal, obligation, from_stdlib, &mut parts)
+                .is_none()
+            {
+                return Ok(None);
+            }
+            let resolved = match premises {
+                SealLivePremises::Empty => {
+                    if parts.assumptions.is_empty() && parts.axioms.is_empty() {
+                        Some((Vec::new(), Vec::new()))
+                    } else {
+                        None
                     }
-                    Some(live) => super::goals::resolve_hypothesis_rows_for_certificate(
-                        shared_knowledge,
+                }
+                SealLivePremises::Direct {
+                    shared,
+                    graph,
+                    tables,
+                } => super::goals::resolve_certificate_rows_directly(
+                    shared,
+                    graph,
+                    tables,
+                    point,
+                    &parts.assumptions,
+                    &parts.axioms,
+                    needs_rows,
+                )?,
+                SealLivePremises::Hypotheses { live, shared } => {
+                    super::goals::resolve_hypothesis_rows_for_certificate(
+                        shared,
                         &parts.assumptions,
                         &parts.axioms,
                         live,
                         needs_rows,
-                    )?,
-                };
-                let reuse_existing_seal =
-                    matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
-                        && !(from_stdlib
-                            && (candidate_seal.machine != machine
-                                || candidate_seal.obligation != obligation));
-                let existing_seal = reuse_existing_seal.then(|| candidate_seal.clone());
-                Some(super::verification::prepare_pending_certificate_proof(
+                    )
+                }
+            };
+            let Some((assumption_rows, axiom_rows)) = resolved else {
+                return Ok(None);
+            };
+            let reuse_existing_seal =
+                matches!(seal_mode, super::goals::EvidenceMode::OperationSafety)
+                    && !(from_stdlib
+                        && (candidate_seal.machine != machine
+                            || candidate_seal.obligation != obligation));
+            let existing_seal = reuse_existing_seal.then(|| candidate_seal.clone());
+            Ok(Some(
+                super::verification::prepare_pending_certificate_proof(
                     obligation,
                     point,
                     goal.clone(),
@@ -2066,18 +1608,25 @@ impl MachineProofs {
                     parts.proof_evidence,
                     existing_seal,
                     true,
-                    false,
-                ))
-            };
-        try_seal(seal).or_else(|| {
-            if !from_stdlib {
-                return None;
+                ),
+            ))
+        };
+        if let Some(pending) = try_seal(seal)? {
+            return Ok(Some(pending));
+        }
+        if !from_stdlib {
+            return Ok(None);
+        }
+        for other in self
+            .stdlib_candidates(obligation)
+            .filter(|other| other.goal_bytes() == seal.goal_bytes())
+            .filter(|other| !std::ptr::eq(*other, seal))
+        {
+            if let Some(pending) = try_seal(other)? {
+                return Ok(Some(pending));
             }
-            self.stdlib_candidates(obligation)
-                .filter(|other| other.goal_bytes() == seal.goal_bytes())
-                .filter(|other| !std::ptr::eq(*other, seal))
-                .find_map(try_seal)
-        })
+        }
+        Ok(None)
     }
 }
 
@@ -2642,7 +2191,8 @@ mod tests {
     }
 
     #[test]
-    fn graft_live_subproofs_rewrites_boolean_polarity_transport_and_fails_closed() {
+    fn pass_two_exact_seal_reuses_live_premises_and_fails_closed_on_missing_premise_or_goal_change()
+    {
         use arena::NumericId;
         use semantic_vocabulary::{
             EvidenceIdentity, IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId,
@@ -2651,394 +2201,116 @@ mod tests {
         use terminal_psi::{ProofEvidenceEnvelope, ProofSystemMarker};
 
         let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let bool_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
         let left_id = ValueId::new(1).unwrap();
         let right_id = ValueId::new(2).unwrap();
-        let cmp_id = ValueId::new(8).unwrap();
-        let const_id = ValueId::new(9).unwrap();
-        let neg_id = ValueId::new(10).unwrap();
-        let context = PropositionContext::from_value_types([
-            (left_id, u64_type),
-            (right_id, u64_type),
-            (cmp_id, bool_type),
-            (const_id, bool_type),
-            (neg_id, bool_type),
-        ])
-        .unwrap();
-
+        let context =
+            PropositionContext::from_value_types([(left_id, u64_type), (right_id, u64_type)])
+                .unwrap();
         let left_term = ScalarTerm::value(left_id, u64_type);
         let right_term = ScalarTerm::value(right_id, u64_type);
-        let cmp_term = ScalarTerm::value(cmp_id, bool_type);
-        let const_term = ScalarTerm::value(const_id, bool_type);
-        let neg_term = ScalarTerm::value(neg_id, bool_type);
-
         let goal = Proposition::LessThan(left_term.clone(), right_term.clone());
-        let pass_one_branch = Proposition::Equal(neg_term.clone(), ScalarTerm::Boolean(false));
-        let pass_one_neg_def = Proposition::Equal(
-            neg_term.clone(),
-            ScalarTerm::BooleanEqual {
-                left: Box::new(cmp_term.clone()),
-                right: Box::new(const_term.clone()),
-            },
-        );
-        let pass_one_const_def = Proposition::Equal(const_term.clone(), ScalarTerm::Boolean(false));
-        let pass_one_cmp_def = Proposition::Equal(
-            cmp_term.clone(),
-            ScalarTerm::IntegerLessThan {
-                scalar_type: IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
-                left: Box::new(left_term),
-                right: Box::new(right_term),
-            },
-        );
-
-        let pass_one_assumptions = vec![pass_one_branch];
-        let pass_one_axioms = vec![
-            pass_one_neg_def,
-            pass_one_const_def,
-            pass_one_cmp_def.clone(),
-        ];
-        // Ask the real Pass 1 prover to build the proof tree over the negated
-        // branch assumption so we test the exact shape Pass 1 produces.
-        let value_types = [
-            u64_type, u64_type, bool_type, bool_type, bool_type, bool_type, bool_type, bool_type,
-            bool_type, bool_type,
-        ];
-        let mut activity = crate::ProofSearchActivity::default();
-        let mut prover = crate::proofs::prove::Prover::from_slice(
-            &context,
-            crate::proofs::prove::PropositionSlice::Contiguous(&pass_one_assumptions),
-            crate::proofs::prove::PropositionSlice::Contiguous(&pass_one_axioms),
-            value_types.as_slice(),
-            &mut activity,
-        );
-        let proved_tree = prover
-            .prove(&goal)
-            .expect("Pass 1 prover should derive left < right from negated branch");
-        let pass_one_proof = ProofEvidenceEnvelope {
+        let different_goal = Proposition::LessThan(right_term, left_term);
+        let machine = MachineId::new(1).unwrap();
+        let obligation = ObligationId::new(1).unwrap();
+        let proof = ProofEvidenceEnvelope {
             identity: EvidenceIdentity::new(1).unwrap(),
-            proof_system_marker: ProofSystemMarker::CURRENT,
-            proof: proved_tree,
-        };
-        assert!(
-            proof_admission::verify_proof_evidence_borrowed(
-                &context,
-                &goal,
-                &pass_one_assumptions,
-                &pass_one_axioms,
-                pass_one_proof.as_ref(),
-            )
-            .is_ok()
-        );
-
-        // Pass 2 inverted the branch to `cmp == true` and folded away `neg_def`.
-        let pass_two_branch_true = Proposition::Equal(cmp_term.clone(), ScalarTerm::Boolean(true));
-        let live_pass_two = Hypotheses {
-            assumption_rows: vec![KnowledgeId::new(1).unwrap()],
-            axiom_rows: vec![KnowledgeId::new(2).unwrap()],
-            assumptions: vec![&pass_two_branch_true],
-            axioms: vec![&pass_one_cmp_def],
-        };
-        let grafted = super::super::verification::graft_live_subproofs(
-            &pass_one_assumptions,
-            &pass_one_axioms,
-            &pass_one_proof,
-            &live_pass_two,
-            None,
-            true,
-        )
-        .expect("polarity-inverted Pass 1 transport should graft onto live Pass 2 assumption");
-        assert!(
-            proof_admission::verify_proof_evidence_borrowed(
-                &context,
-                &goal,
-                &grafted.assumptions,
-                &grafted.axioms,
-                grafted.proof_evidence.as_ref(),
-            )
-            .is_ok()
-        );
-        assert_eq!(grafted.assumption_rows, vec![KnowledgeId::new(1).unwrap()]);
-        assert_eq!(grafted.axiom_rows, vec![KnowledgeId::new(2).unwrap()]);
-
-        // Opposite polarity in Pass 2 must fail closed and never accept the goal.
-        let pass_two_branch_false = Proposition::Equal(cmp_term, ScalarTerm::Boolean(false));
-        let wrong_polarity_live = Hypotheses {
-            assumption_rows: vec![KnowledgeId::new(1).unwrap()],
-            axiom_rows: vec![KnowledgeId::new(2).unwrap()],
-            assumptions: vec![&pass_two_branch_false],
-            axioms: vec![&pass_one_cmp_def],
-        };
-        assert!(
-            super::super::verification::graft_live_subproofs(
-                &pass_one_assumptions,
-                &pass_one_axioms,
-                &pass_one_proof,
-                &wrong_polarity_live,
-                None,
-                false,
-            )
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn graft_live_subproofs_handles_gvn_value_substitution_and_proof_elision_and_fails_closed_on_tampered_hints()
-     {
-        use arena::NumericId;
-        use semantic_vocabulary::{
-            EvidenceIdentity, IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId,
-        };
-        use terminal_check_tables::{
-            KnowledgeId, MachineValues,
-            values::{ValueOrigin, ValueRow},
-        };
-        use terminal_psi::{ProofEvidenceEnvelope, ProofSystemMarker};
-
-        let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let u64_type = ScalarType::Integer(u64_int);
-        let u8_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
-        let bool_type = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
-
-        let base_left = ValueId::new(1).unwrap();
-        let base_right = ValueId::new(2).unwrap();
-        let dominant_val = ValueId::new(3).unwrap();
-        let replaced_val = ValueId::new(4).unwrap();
-        let wrong_val = ValueId::new(5).unwrap();
-        let wrong_type_val = ValueId::new(6).unwrap();
-        let cmp_id = ValueId::new(7).unwrap();
-        let not_id = ValueId::new(8).unwrap();
-
-        let context = PropositionContext::from_value_types([
-            (base_left, u64_type),
-            (base_right, u64_type),
-            (dominant_val, u64_type),
-            (replaced_val, u64_type),
-            (wrong_val, u64_type),
-            (wrong_type_val, u8_type),
-            (cmp_id, bool_type),
-            (not_id, bool_type),
-        ])
-        .unwrap();
-        let mut machine_values = MachineValues::default();
-        for scalar_type in [
-            u64_type, u64_type, u64_type, u64_type, u64_type, u8_type, bool_type, bool_type,
-        ] {
-            machine_values.push(ValueRow {
-                scalar_type,
-                origin: ValueOrigin::MachineParameter { position: 0 },
-                rigid: None,
-            });
-        }
-        let value_types = [
-            u64_type, u64_type, u64_type, u64_type, u64_type, u8_type, bool_type, bool_type,
-        ];
-
-        // 1. GVN substitution `replaced_val -> dominant_val` + ProofCheckElision `!(a < b) -> b <= a`.
-        let left_term = ScalarTerm::value(base_left, u64_type);
-        let right_term = ScalarTerm::value(base_right, u64_type);
-        let dominant_term = ScalarTerm::value(dominant_val, u64_type);
-        let replaced_term = ScalarTerm::value(replaced_val, u64_type);
-        let wrong_term = ScalarTerm::value(wrong_val, u64_type);
-        let cmp_term = ScalarTerm::value(cmp_id, bool_type);
-        let not_term = ScalarTerm::value(not_id, bool_type);
-
-        // Pass 1 proves `replaced_val <= base_left` from:
-        //   assumption: `not_id == true`
-        //   axioms: `not_id == !cmp_id`, `cmp_id == (base_left < replaced_val)`
-        let pass_one_goal = Proposition::LessOrEqual(replaced_term.clone(), left_term.clone());
-        let pass_one_branch = Proposition::Equal(not_term.clone(), ScalarTerm::Boolean(true));
-        let pass_one_not_def = Proposition::Equal(
-            not_term.clone(),
-            ScalarTerm::BooleanNot {
-                operand: Box::new(cmp_term.clone()),
-            },
-        );
-        let pass_one_cmp_def = Proposition::Equal(
-            cmp_term.clone(),
-            ScalarTerm::IntegerLessThan {
-                scalar_type: u64_int,
-                left: Box::new(left_term.clone()),
-                right: Box::new(replaced_term.clone()),
-            },
-        );
-        let pass_one_assumptions = vec![pass_one_branch.clone()];
-        let pass_one_axioms = vec![pass_one_not_def, pass_one_cmp_def];
-        let mut activity = crate::ProofSearchActivity::default();
-        let mut prover = crate::proofs::prove::Prover::from_slice(
-            &context,
-            crate::proofs::prove::PropositionSlice::Contiguous(&pass_one_assumptions),
-            crate::proofs::prove::PropositionSlice::Contiguous(&pass_one_axioms),
-            value_types.as_slice(),
-            &mut activity,
-        );
-        let pass_one_tree = prover
-            .prove(&pass_one_goal)
-            .expect("Pass 1 prover should derive replaced_val <= base_left");
-        let pass_one_proof = ProofEvidenceEnvelope {
-            identity: EvidenceIdentity::new(1).unwrap(),
-            proof_system_marker: ProofSystemMarker::CURRENT,
-            proof: pass_one_tree,
-        };
-        assert!(
-            proof_admission::verify_proof_evidence_borrowed(
-                &context,
-                &pass_one_goal,
-                &pass_one_assumptions,
-                &pass_one_axioms,
-                pass_one_proof.as_ref(),
-            )
-            .is_ok()
-        );
-
-        // Pass 2 after GVN (`replaced_val -> dominant_val`) + ProofCheckElision (`not_id = dominant_val <= base_left`):
-        let pass_two_goal = Proposition::LessOrEqual(dominant_term.clone(), left_term.clone());
-        let pass_two_elided_def = Proposition::Equal(
-            not_term.clone(),
-            ScalarTerm::IntegerLessOrEqual {
-                scalar_type: u64_int,
-                left: Box::new(dominant_term.clone()),
-                right: Box::new(left_term.clone()),
-            },
-        );
-        let live_pass_two = Hypotheses {
-            assumption_rows: vec![KnowledgeId::new(1).unwrap()],
-            axiom_rows: vec![KnowledgeId::new(2).unwrap()],
-            assumptions: vec![&pass_one_branch],
-            axioms: vec![&pass_two_elided_def],
-        };
-        let valid_hints = super::super::PassOneOptHints {
-            value_substitutions: Box::from([(replaced_val, dominant_val)]),
-            elided_booleans: Box::from([super::super::ElidedBooleanHint {
-                result: not_id,
-                kind: super::super::ElidedBooleanKind::NegatedLessThan {
-                    negated_comparison: cmp_id,
-                    left: base_left,
-                    right: dominant_val,
-                },
-            }]),
-        };
-        let grafted = super::super::verification::graft_live_subproofs_with_hints(
-            &pass_one_assumptions,
-            &pass_one_axioms,
-            &pass_one_proof,
-            &pass_two_goal,
-            &live_pass_two,
-            None,
-            true,
-            Some(&valid_hints),
-            Some(&machine_values),
-        )
-        .expect("GVN + ProofCheckElision hint should graft cleanly");
-        assert!(
-            proof_admission::verify_proof_evidence_borrowed(
-                &context,
-                &pass_two_goal,
-                &grafted.assumptions,
-                &grafted.axioms,
-                grafted.proof_evidence.as_ref(),
-            )
-            .is_ok(),
-            "grafted GVN + ProofCheckElision certificate must pass proof_admission kernel"
-        );
-
-        // Positive 2: Value-equality bridge when `replaced_val` stays live with the same RHS as `dominant_val`.
-        let shared_rhs = ScalarTerm::WrappingIntegerAdd {
-            scalar_type: u64_int,
-            left: Box::new(left_term.clone()),
-            right: Box::new(right_term),
-        };
-        let replaced_def = Proposition::Equal(replaced_term.clone(), shared_rhs.clone());
-        let dominant_def = Proposition::Equal(dominant_term, shared_rhs);
-        let pass_one_direct_assumption = Proposition::LessOrEqual(replaced_term, left_term.clone());
-        let pass_one_direct_proof = ProofEvidenceEnvelope {
-            identity: EvidenceIdentity::new(2).unwrap(),
             proof_system_marker: ProofSystemMarker::CURRENT,
             proof: terminal_psi::ProofNode {
-                conclusion: pass_one_goal.clone(),
+                conclusion: goal.clone(),
                 rule: terminal_psi::ProofRule::Assumption { index: 0 },
             },
         };
-        let live_shared_rhs = Hypotheses {
-            assumption_rows: vec![KnowledgeId::new(1).unwrap()],
-            axiom_rows: vec![KnowledgeId::new(2).unwrap(), KnowledgeId::new(3).unwrap()],
-            assumptions: vec![&pass_one_direct_assumption],
-            axioms: vec![&replaced_def, &dominant_def],
-        };
-        let bridged = super::super::verification::graft_live_subproofs_with_hints(
-            std::slice::from_ref(&pass_one_direct_assumption),
+        let seal = ObligationEvidenceSeal::seal(
+            machine,
+            obligation,
+            &goal,
+            std::slice::from_ref(&goal),
             &[],
-            &pass_one_direct_proof,
-            &pass_two_goal,
-            &live_shared_rhs,
-            None,
-            true,
-            Some(&valid_hints),
-            Some(&machine_values),
+            &proof,
         )
-        .expect("shared-RHS value equality transport should bridge old goal to new goal");
-        assert!(
-            proof_admission::verify_proof_evidence_borrowed(
-                &context,
-                &pass_two_goal,
-                &bridged.assumptions,
-                &bridged.axioms,
-                bridged.proof_evidence.as_ref(),
-            )
-            .is_ok(),
-            "value-equality bridged proof must pass proof_admission kernel"
+        .expect("seal encodes cleanly");
+        let proofs = MachineProofs::from_pass_one_in_process_seals(
+            0,
+            super::super::PassOneMachineSeals::Raw(Box::from([seal])),
+            None,
         );
 
-        // Negative twin 1: tampered hint mapping `replaced_val -> wrong_val` (no live premise on `wrong_val`).
-        let bogus_goal = Proposition::LessOrEqual(wrong_term, left_term.clone());
-        let bogus_hints = super::super::PassOneOptHints {
-            value_substitutions: Box::from([(replaced_val, wrong_val)]),
-            elided_booleans: valid_hints.elided_booleans.clone(),
+        let matched = proofs
+            .candidate(machine, obligation, &goal)
+            .expect("exact Pass 1 seal lookup matches");
+        assert!(
+            proofs
+                .candidate(machine, obligation, &different_goal)
+                .is_none(),
+            "mismatched goal must fail closed"
+        );
+        let live_ok = Hypotheses {
+            assumption_rows: vec![KnowledgeId::new(1).unwrap()],
+            axiom_rows: Vec::new(),
+            assumptions: vec![&goal],
+            axioms: Vec::new(),
         };
-        if let Some(candidate) = super::super::verification::graft_live_subproofs_with_hints(
-            &pass_one_assumptions,
-            &pass_one_axioms,
-            &pass_one_proof,
-            &bogus_goal,
-            &live_pass_two,
+        let reused = proofs.verify_candidate(
+            &context,
+            machine,
+            obligation,
+            &goal,
+            matched,
+            Some(&live_ok),
+            None,
+            super::super::goals::EvidenceMode::OperationSafety,
             None,
             false,
-            Some(&bogus_hints),
-            Some(&machine_values),
-        ) {
-            assert!(
-                proof_admission::verify_proof_evidence_borrowed(
-                    &context,
-                    &bogus_goal,
-                    &candidate.assumptions,
-                    &candidate.axioms,
-                    candidate.proof_evidence.as_ref(),
-                )
-                .is_err(),
-                "tampered value substitution must NEVER pass proof_admission"
-            );
-        }
-
-        // Negative twin 2: tampered hint mapping `u64` value to `u8` value is filtered out fail-closed.
-        let wrong_type_hints = super::super::PassOneOptHints {
-            value_substitutions: Box::from([(replaced_val, wrong_type_val)]),
-            elided_booleans: Box::default(),
-        };
-        let wrong_type_goal =
-            Proposition::LessOrEqual(ScalarTerm::value(wrong_type_val, u8_type), left_term);
+        );
         assert!(
-            super::super::verification::graft_live_subproofs_with_hints(
-                &pass_one_assumptions,
-                &pass_one_axioms,
-                &pass_one_proof,
-                &wrong_type_goal,
-                &live_pass_two,
-                None,
-                false,
-                Some(&wrong_type_hints),
-                Some(&machine_values),
-            )
-            .is_none(),
-            "mismatched ScalarType substitution hint must fail closed"
+            matches!(reused, Some(super::super::Discharged::OperationSeal(_))),
+            "exact live premise must verify and reuse OperationSeal"
+        );
+        assert_eq!(proofs.hits(), 1);
+
+        // Negative twin: missing live assumption fails closed in both verify and batch prep.
+        let live_missing = Hypotheses {
+            assumption_rows: Vec::new(),
+            axiom_rows: Vec::new(),
+            assumptions: Vec::new(),
+            axioms: Vec::new(),
+        };
+        assert!(
+            proofs
+                .verify_candidate(
+                    &context,
+                    machine,
+                    obligation,
+                    &goal,
+                    matched,
+                    Some(&live_missing),
+                    None,
+                    super::super::goals::EvidenceMode::OperationSafety,
+                    None,
+                    false,
+                )
+                .is_none(),
+            "missing live assumption must fail closed"
+        );
+        assert!(
+            proofs
+                .prepare_candidate_for_batch(
+                    machine,
+                    obligation,
+                    terminal_check_tables::ProgramPoint::BlockEntry(
+                        semantic_vocabulary::BlockId::new(1).unwrap()
+                    ),
+                    &goal,
+                    matched,
+                    SealLivePremises::Hypotheses {
+                        live: &live_missing,
+                        shared: None,
+                    },
+                    super::super::goals::EvidenceMode::OperationSafety,
+                )
+                .unwrap()
+                .is_none(),
+            "batch prep with missing live assumption must fail closed"
         );
     }
 }
