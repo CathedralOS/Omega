@@ -204,6 +204,7 @@ machine read_operations_loop(
                             false,
                         (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id) != call || !(match operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, cursor_position, @mutable operation, locals, block_literals, @mutable table.literal_count), false -> read_operands(bytes, cursor_position, @mutable table.routes, route_rows, @mutable table.runtime_indices, rt_rows, @mutable table.record_results, rr_rows, @mutable operation, site, @mutable table.records, record_rows, arguments, locals, produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, cursor_position, 0) ->
                             false,
+                        storage && !|local_records|::valid_additional_input_qualifications(bytes, produced) -> false,
                         storage && !|field_layout|::view_result_matches(bytes, qualifications, locals, @mutable body.layout, produced) -> false,
                         (operation.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || operation.kind == |structural|::OP_ESTABLISH_RECORD) && !|field_layout|::constructor_memberships(bytes, qualifications, locals, @mutable body.layout, produced, operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) ->
                             false,
@@ -749,12 +750,12 @@ machine read_non_leaf_operands(
             operation.left = value.value;
             operation.callee = target.id;
             operation.argument_count = target.count;
-            // The erased arguments and claim transfers must be empty.
-            // Borrowed operands use the same ownership checks as direct calls.
-            value.ok && value.value != 0 && target.id != 0 && locals.open_reference == 0 && !|local_records|::has_open_views(locals) && |row_fields|::empty_lists(
+            // Erased arguments are validated and skipped (zero runtime slots);
+            // claim transfers must remain empty. Borrowed operands use the same
+            // ownership checks as direct calls.
+            value.ok && value.value != 0 && target.id != 0 && locals.open_reference == 0 && !|local_records|::has_open_views(locals) && |block_rows|::skip_erased_arguments(
                 bytes,
-                cursor_position,
-                2
+                cursor_position
             ) && |call_operands|::record_arguments(bytes, cursor_position, operation, records, record_rows, locals, entry) && |row_fields|::count_is(
                 bytes,
                 cursor_position,

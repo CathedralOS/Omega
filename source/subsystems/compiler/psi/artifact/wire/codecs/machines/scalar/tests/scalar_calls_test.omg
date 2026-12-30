@@ -3056,3 +3056,143 @@ public machine test_invoke_no_normal_affine_roots_and_copyable_argument_disjoint
         read_ok && (!check_roots_cleared || (locals.closed && |sets|::empty(locals.roots)))
     }
 }
+
+public machine test_erased_arguments_validate_and_skip_scalar_and_proof_witnesses()
+    satisfies ScalarCallsTests::run
+    crashes? Trap
+{
+    // Empty erased scalar and proof argument lists advance 8 bytes cleanly.
+    mutable empty_lists: [u8; 8];
+    mutable cursor_position: |cursor|::Cursor;
+    |support|::require_true(|block_rows|::skip_erased_arguments(@empty_lists[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 8u64);
+
+    // Non-empty erased scalar term (BooleanConstant(true)) + erased proof term (Formal(0)).
+    mutable valid_witnesses: [u8; 23];
+    // scalar_count = 1
+    valid_witnesses[0] = 1u8;
+    // scalar term: row_count = 1, tag = 2 (BooleanConstant), value = 1 (true)
+    valid_witnesses[4] = 1u8;
+    valid_witnesses[8] = 2u8;
+    valid_witnesses[9] = 1u8;
+    // proof_count = 1
+    valid_witnesses[10] = 1u8;
+    // proof term: row_count = 1, tag = 2 (Formal), formal_index = 0
+    valid_witnesses[14] = 1u8;
+    valid_witnesses[18] = 2u8;
+
+    cursor_position.offset = 0u64;
+    |support|::require_true(|block_rows|::skip_erased_arguments(@valid_witnesses[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 23u64);
+
+    // Fail-closed negative twin 1: invalid scalar term tag leaves cursor unchanged.
+    mutable bad_scalar_tag: [u8; 23] = valid_witnesses;
+    bad_scalar_tag[8] = 255u8;
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_arguments(@bad_scalar_tag[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+
+    // Fail-closed negative twin 2: truncated scalar term leaves cursor unchanged.
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_arguments(@valid_witnesses[..9], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+
+    // Fail-closed negative twin 3: invalid proof term tag leaves cursor unchanged.
+    mutable bad_proof_tag: [u8; 23] = valid_witnesses;
+    bad_proof_tag[18] = 255u8;
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_arguments(@bad_proof_tag[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+
+    // Fail-closed negative twin 4: truncated proof term leaves cursor unchanged.
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_arguments(@valid_witnesses[..22], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+
+    // Fail-closed negative twin 5: non-canonical 2-root proof term table fails closed.
+    mutable two_root_proof: [u8; 28];
+    two_root_proof[0] = 1u8;
+    two_root_proof[4] = 1u8;
+    two_root_proof[8] = 2u8;
+    two_root_proof[9] = 1u8;
+    two_root_proof[10] = 1u8;
+    two_root_proof[14] = 2u8;
+    two_root_proof[18] = 2u8;
+    two_root_proof[23] = 2u8;
+    two_root_proof[24] = 1u8;
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_arguments(@two_root_proof[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+}
+
+public machine test_erased_block_formals_validate_and_skip_declarations_and_proofs()
+    satisfies ScalarCallsTests::run
+    crashes? Trap
+{
+    // Empty erased block formal lists advance 8 bytes cleanly.
+    mutable empty_formals: [u8; 8];
+    mutable cursor_position: |cursor|::Cursor;
+    |support|::require_true(|block_rows|::skip_erased_block_formals(@empty_formals[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 8u64);
+
+    // Non-empty erased scalar declaration (id=5, u64, quals=0) + proof formal (source=1, pos=0, type_id=7).
+    mutable valid_formals: [u8; 37];
+    // scalar_decl_count = 1
+    valid_formals[0] = 1u8;
+    // identity = 5u64
+    valid_formals[4] = 5u8;
+    // scalar_type = u64 (tag=2 INT, sub_tag=2 UNSIGNED, width=64u16)
+    valid_formals[12] = 2u8;
+    valid_formals[13] = 2u8;
+    valid_formals[14] = 64u8;
+    // qualifications = 0u64 at [16..24]
+    // proof_formal_count = 1
+    valid_formals[24] = 1u8;
+    // source_tag = 1u8, position = 0u32, type_identity = 7u32
+    valid_formals[28] = 1u8;
+    valid_formals[33] = 7u8;
+
+    cursor_position.offset = 0u64;
+    |support|::require_true(|block_rows|::skip_erased_block_formals(@valid_formals[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 37u64);
+
+    // Proof formal source_tag = 2u8 is also valid.
+    mutable valid_source_two: [u8; 37] = valid_formals;
+    valid_source_two[28] = 2u8;
+    cursor_position.offset = 0u64;
+    |support|::require_true(|block_rows|::skip_erased_block_formals(@valid_source_two[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 37u64);
+
+    // Fail-closed negative twin 1: zero scalar declaration identity.
+    mutable zero_scalar_id: [u8; 37] = valid_formals;
+    zero_scalar_id[4] = 0u8;
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_block_formals(@zero_scalar_id[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+
+    // Fail-closed negative twin 2: invalid scalar type tag.
+    mutable invalid_scalar_tag: [u8; 37] = valid_formals;
+    invalid_scalar_tag[12] = 99u8;
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_block_formals(@invalid_scalar_tag[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+
+    // Fail-closed negative twin 3: invalid proof formal source tag (3u8 not in {1, 2}).
+    mutable invalid_proof_source: [u8; 37] = valid_formals;
+    invalid_proof_source[28] = 3u8;
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_block_formals(@invalid_proof_source[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+
+    // Fail-closed negative twin 4: zero proof formal type identity.
+    mutable zero_proof_type: [u8; 37] = valid_formals;
+    zero_proof_type[33] = 0u8;
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_block_formals(@zero_proof_type[..], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+
+    // Fail-closed negative twin 5: truncated proof formal.
+    cursor_position.offset = 0u64;
+    |support|::require_true(!|block_rows|::skip_erased_block_formals(@valid_formals[..36], @mutable cursor_position));
+    |support|::require_true(cursor_position.offset == 0u64);
+}

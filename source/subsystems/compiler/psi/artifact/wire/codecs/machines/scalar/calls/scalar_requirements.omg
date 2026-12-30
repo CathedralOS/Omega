@@ -12,6 +12,7 @@ use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use codecs/machines/records/integer_predicates.omg as predicates;
 use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
@@ -307,13 +308,13 @@ machine term(
                     match {
                         root.status != |err|::CODEC_OK || element.status != |err|::CODEC_OK || status != |err|::CODEC_OK -> Term::Invalid,
                         !|scalar|::same_type(scalar_type, |scalar|::admitted_type(element.value)) -> Term::Invalid,
-                        _ -> array_field(locals, formals, |homes|::local_id(locals, root.value), @mutable path, scalar_type, id.value, index.width)
+                        _ -> array_field(locals, formals, field_end, |homes|::local_id(locals, root.value), @mutable path, scalar_type, id.value, index.width)
                     }
                 }
             }
         },
         !|scalar|::is_boolean(scalar_type) && size.value >= 3 && size.value <= 5 && (tag.value == 1 || tag.value == 3 || tag.value == 35) ->
-            binary(bytes, @mutable reader, locals, formals, tag.value, scalar_type, source),
+            binary(bytes, @mutable reader, locals, formals, field_end, tag.value, scalar_type, source),
         size.value == 1 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             match id.status == |err|::CODEC_OK && id.value != 0 {
@@ -387,15 +388,17 @@ machine read_field(
                 false -> Term::Invalid
             }
         },
-        tag == 35 && path.segments[depth - 1].tag == |paths|::SEG_FIXED_INDEX -> array_field(locals, formals, place, @mutable path, scalar_type, 0, 0),
+        tag == 35 && path.segments[depth - 1].tag == |paths|::SEG_FIXED_INDEX ->
+            array_field(locals, formals, field_end, place, @mutable path, scalar_type, 0, 0),
         path.segments[depth - 1].tag != |paths|::SEG_FIELD -> Term::Invalid,
         _ -> {
             path.len = depth - 1;
             let selected: |homes|::Member = |homes|::member_in_prefix(locals, place, @path, path.segments[depth - 1].value, field_end);
             let home: |homes|::Place = locals.slots[place - 1];
+            let borrowed_record_ok: bool8 = home.referent == 0 || (home.record_loan && (home.access == |tags|::ACCESS_SHARED_BORROW || home.access == |tags|::ACCESS_MUTABLE_BORROW));
             let slot: u64 = selected.first;
             let at: u64 = home.first +| slot;
-            match selected.id != 0 && selected.storage == 0 && slot < home.count && at < locals.scalars.length && |scalar|::same_type(
+            match borrowed_record_ok && selected.id != 0 && selected.storage == 0 && slot < home.count && at < locals.scalars.length && |scalar|::same_type(
                     scalar_type,
                     |scalar|::admitted_type(locals.scalars[at])
                 ) {
@@ -427,6 +430,7 @@ public machine closed(
 machine array_field(
     locals: @|homes|::Locals,
     formals: u64,
+    field_end: u64,
     place: u64,
     path: @mutable |homes|::FieldPath,
     scalar_type: |scalar|::ScalarType,
@@ -461,7 +465,7 @@ machine array_field(
         path.segments[depth - 2].tag != |paths|::SEG_FIELD || (id != 0 && path.segments[depth - 1].tag != 4) -> Term::Invalid,
         _ -> {
             path.len = depth - 2;
-            let member: |homes|::Member = |homes|::parameter_member(locals, place, path, path.segments[depth - 2].value);
+            let member: |homes|::Member = |homes|::member_in_prefix(locals, place, path, path.segments[depth - 2].value, field_end);
             let home: |homes|::Place = locals.slots[place - 1];
             let at: u64 = home.first +| member.first;
             let fixed: u64 = path.segments[depth - 1].value;
@@ -516,14 +520,15 @@ machine binary(
     reader: @mutable |wire|::WireReader,
     locals: @|homes|::Locals,
     formals: u64,
+    field_end: u64,
     first: u8,
     ty: |scalar|::ScalarType,
     source: @mutable |scalar|::ScalarType
 ) -> Term {
     mutable second: |scalar|::ScalarType;
-    let left: Operand = operand(bytes, reader, locals, formals, first, ty, source);
+    let left: Operand = operand(bytes, reader, locals, formals, field_end, first, ty, source);
     let next: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let right: Operand = operand(bytes, reader, locals, formals, next.value, ty, @mutable second);
+    let right: Operand = operand(bytes, reader, locals, formals, field_end, next.value, ty, @mutable second);
     let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let result: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
     let outcome: Term = match {
@@ -615,6 +620,7 @@ machine binary(
         reader: @mutable |wire|::WireReader,
         locals: @|homes|::Locals,
         formals: u64,
+        field_end: u64,
         tag: u8,
         ty: |scalar|::ScalarType,
         source: @mutable |scalar|::ScalarType
@@ -630,7 +636,7 @@ machine binary(
             },
             tag == 35 -> {
                 mutable stored: |scalar|::ScalarType;
-                let field: Term = read_field(bytes, reader, locals, formals, locals.parameter_fields, tag, @mutable stored);
+                let field: Term = read_field(bytes, reader, locals, formals, field_end, tag, @mutable stored);
                 $source = ty;
                 match {
                     !|scalar|::fixed_integer(stored) -> Operand::Invalid,
@@ -756,7 +762,7 @@ public machine embedded_value(
     bytes: @[u8],
     locals: @|homes|::Locals
 ) -> |scalar|::ScalarValue {
-    let embedded: MathOperand = math_operand(bytes, locals, locals.count);
+    let embedded: MathOperand = math_operand(bytes, locals, locals.count, locals.total);
     transition embedded.value {
         Term::Value { id } -> |scalar|::ScalarValue { id: id, scalar_type: embedded.carrier },
         _ -> |scalar|::ScalarValue { .. }
@@ -766,7 +772,8 @@ public machine embedded_value(
 machine math_operand(
     bytes: @[u8],
     locals: @|homes|::Locals,
-    formals: u64
+    formals: u64,
+    field_end: u64
 ) -> MathOperand {
     let invalid: MathOperand = MathOperand { .. };
     mutable reader: |wire|::WireReader;
@@ -872,7 +879,7 @@ machine math_operand(
                 false -> invalid,
                 true -> {
                     mutable original: |scalar|::ScalarType;
-                    let operand: Term = term(@bytes[start..bytes.length], locals, formals, locals.parameter_fields, carrier, @mutable original);
+                    let operand: Term = term(@bytes[start..bytes.length], locals, formals, field_end, carrier, @mutable original);
                     match |scalar|::same_type(carrier, original) {
                         true -> MathOperand { value: operand, carrier: carrier, .. },
                         false -> invalid
@@ -1305,8 +1312,8 @@ machine scoped_comparison(
         row.status != |err|::CODEC_OK || row.rows != 1 -> Comparison { .. },
         row.operands.left >= row.operands.right || row.operands.right >= row.end || row.end > bytes.length -> Comparison { .. },
         row.tag >= |proposition|::MATH_EQUAL && row.tag <= |proposition|::MATH_LESS_OR_EQUAL -> {
-            let left: MathOperand = math_operand(@bytes[row.operands.left..row.operands.right], locals, formals);
-            let right: MathOperand = math_operand(@bytes[row.operands.right..row.end], locals, formals);
+            let left: MathOperand = math_operand(@bytes[row.operands.left..row.operands.right], locals, formals, field_end);
+            let right: MathOperand = math_operand(@bytes[row.operands.right..row.end], locals, formals, field_end);
             let equality: bool8 = row.tag == |proposition|::MATH_EQUAL;
             let relation: u8 = integer_relation(row.tag);
             match {

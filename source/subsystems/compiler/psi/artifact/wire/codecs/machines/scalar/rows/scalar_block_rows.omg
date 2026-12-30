@@ -25,6 +25,54 @@ use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
 use codecs/sections/structure/structural_catalog.omg as record_types;
 use codecs/machines/scalar/calls/scalar_signatures.omg as signatures;
 use codecs/machines/scalar/admission/scalar_crash_guards.omg as crash_guards;
+use codecs/sections/structure/machine_body/leaf_primitives.omg as machine_body_leaf;
+use codecs/sections/structure/machine_body/body_fields.omg as machine_body_fields;
+
+// Validate and skip erased scalar and erased proof argument lists on a call or
+// successor edge. Erased arguments carry zero runtime slots, so they allocate
+// no runtime operands while every witness row must still decode cleanly.
+public machine skip_erased_arguments(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let scalar_status: u8 = |machine_body_leaf|::skip_scalar_terms(@mutable reader, bytes);
+    let proof_status: u8 = match scalar_status == |err|::CODEC_OK {
+        true -> |machine_body_leaf|::skip_proof_terms(@mutable reader, bytes),
+        false -> scalar_status
+    };
+    let outcome: bool8 = match proof_status == |err|::CODEC_OK {
+        true -> {
+            cursor_position.offset = reader.offset;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+// Validate and skip erased scalar declarations and erased proof formals on a
+// block header. Erased formals carry zero runtime slots while remaining
+// strictly wire-validated.
+public machine skip_erased_block_formals(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let scalar_status: u8 = |machine_body_fields|::skip_value_declarations(@mutable reader, bytes);
+    let proof_status: u8 = match scalar_status == |err|::CODEC_OK {
+        true -> |machine_body_fields|::skip_proof_formals(@mutable reader, bytes),
+        false -> scalar_status
+    };
+    let outcome: bool8 = match proof_status == |err|::CODEC_OK {
+        true -> {
+            cursor_position.offset = reader.offset;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
 
 public data DecodedTarget [copy] {
     id: u64;
@@ -141,7 +189,7 @@ machine read_successor(
     let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     let start: u64 = body.argument_end;
     let target: DecodedTarget = read_target(bytes, cursor_position, arguments, start);
-    let outcome: |scalar|::ScalarSuccessor = match edge.ok && edge.value != 0 && target.id != 0 && |row_fields|::empty_lists(bytes, cursor_position, 2)
+    let outcome: |scalar|::ScalarSuccessor = match edge.ok && edge.value != 0 && target.id != 0 && skip_erased_arguments(bytes, cursor_position)
             && edge_arguments(bytes, cursor_position, locals, records, record_rows, span) && start <= arguments.length && target.count <= arguments.length - start {
         true -> {
             body.argument_end = start + target.count;
@@ -558,7 +606,7 @@ public machine read_blocks(
                 match {
                     decoded.code != |blocks|::OK || row.first_param > block_params.length || row.param_count > block_params.length - row.first_param -> false,
                     !|local_records|::enter_branch(locals, row.id) -> false,
-                    !formals(qualifications, bytes, cursor_position, table, block_params, row.param_count) || !|row_fields|::empty_lists(bytes, cursor_position, 2) || !block_formals(qualifications, structural_records, bytes, cursor_position, row.id, locals, @mutable body.layout, @mutable table.records, record_rows, @mutable transfers.parameters) ->
+                    !formals(qualifications, bytes, cursor_position, table, block_params, row.param_count) || !skip_erased_block_formals(bytes, cursor_position) || !block_formals(qualifications, structural_records, bytes, cursor_position, row.id, locals, @mutable body.layout, @mutable table.records, record_rows, @mutable transfers.parameters) ->
                         false,
                     !locals.closed && |local_records|::has_open_views(locals) && transfers.parameters.count != 0 && (index == 0 || index <= body.first_block || !|local_records|::forward_views(locals, row.id, @record_rows[..], block_rows[index - 1].transfers.taken, transfers.parameters, transfers.parameters.count as u64)) ->
                         false,

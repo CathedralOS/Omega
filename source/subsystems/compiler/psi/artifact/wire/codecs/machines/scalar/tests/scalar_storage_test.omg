@@ -1,4 +1,6 @@
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as result_wire;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use codecs/sections/structure/structural_catalog.omg as catalog;
 use codecs/sections/structure/layout_catalog.omg as layout;
@@ -1703,4 +1705,221 @@ public machine test_view_write_marking_joined_open_views_and_2d_record_array_twi
     // Negative twin 2: out-of-bounds outer row index (2 >= extent 2) fails closed.
     prefix_path.segments[0u64].value = 2u64;
     |support|::require_true(|homes|::array_field_path_position(@array_locals, 1u64, @prefix_path, 20u64, 0u64) == array_locals.scalars.length);
+}
+
+public machine test_additional_input_qualifications_require_canonical_backed_entries()
+    satisfies ScalarStorageTests::run
+    crashes? Trap
+{
+    // Positive 1: whole-place additional_input_qualifications backed by qualifications,
+    // admitted by both valid_additional_input_qualifications and establish.
+    mutable whole_buf: [u8; 57];
+    mutable offset: u64 = 0u64;
+    // prefix: slot_id=1, structural_type=7, multiplicity=AFFINE(2)
+    offset = |result_wire|::write_u64_le(@mutable whole_buf[..], offset, 1u64).offset;
+    offset = |result_wire|::write_u64_le(@mutable whole_buf[..], offset, 7u64).offset;
+    offset = |result_wire|::write_u8(@mutable whole_buf[..], offset, |tags|::MULTIPLICITY_AFFINE).offset;
+    // qualifications: [11]
+    offset = |result_wire|::write_u32_le(@mutable whole_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable whole_buf[..], offset, 11u64).offset;
+    // projected_qualifications: []
+    offset = |result_wire|::write_u32_le(@mutable whole_buf[..], offset, 0u32).offset;
+    // additional_input_qualifications: [([], 11)]
+    offset = |result_wire|::write_u32_le(@mutable whole_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable whole_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable whole_buf[..], offset, 11u64).offset;
+    // qualification_establishments: [], claims: []
+    offset = |result_wire|::write_u32_le(@mutable whole_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable whole_buf[..], offset, 0u32).offset;
+    |support|::require_true(offset == 57u64);
+
+    let decoded_whole: |result_wire|::DecodeOperationResult = |result_wire|::decode_operation_result(@whole_buf[..], 0u64);
+    |support|::require_true(decoded_whole.code == |result_wire|::OK);
+    |support|::require_true(|homes|::valid_additional_input_qualifications(@whole_buf[..], @decoded_whole));
+
+    mutable locals: |homes|::Locals;
+    locals.count = 1u64;
+    locals.slots[0] = |homes|::Place {
+        storage: 7u64,
+        producer: 4u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    let established: |homes|::Place = |homes|::establish(@decoded_whole, 4u64, @mutable locals);
+    |support|::require_true(established.live && established.storage == 7u64);
+
+    // Fail-closed negative twin 1: unbacked whole-place domain (99 absent from qualifications [11]).
+    mutable unbacked_whole: [u8; 57] = whole_buf;
+    let _write_bad: |result_wire|::WireCursor = |result_wire|::write_u64_le(@mutable unbacked_whole[..], 41u64, 99u64);
+    let decoded_unbacked_whole: |result_wire|::DecodeOperationResult = |result_wire|::decode_operation_result(@unbacked_whole[..], 0u64);
+    |support|::require_true(decoded_unbacked_whole.code == |result_wire|::OK);
+    |support|::require_true(!|homes|::valid_additional_input_qualifications(@unbacked_whole[..], @decoded_unbacked_whole));
+
+    // Positive 2: mixed whole + projected observations in strict Rust Ord order:
+    // [] < [AllElements(tag 10)] < [Case(tag 7, 5)] < [Field(tag 1, 1)] < [Referent(tag 3)].
+    mutable mixed_buf: [u8; 195];
+    offset = 0u64;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 1u64).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 7u64).offset;
+    offset = |result_wire|::write_u8(@mutable mixed_buf[..], offset, |tags|::MULTIPLICITY_AFFINE).offset;
+    // qualifications: [11] (12 bytes)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 11u64).offset;
+    // projected_qualifications: 4 entries (4 + 13 + 21 + 17 + 13 = 68 bytes)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 4u32).offset;
+    // ([AllElements], 21)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable mixed_buf[..], offset, |places|::SEG_ALL_ELEMENTS).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 21u64).offset;
+    // ([Case(5)], 22)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable mixed_buf[..], offset, |places|::SEG_CASE).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 5u64).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 22u64).offset;
+    // ([Field(1)], 23)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable mixed_buf[..], offset, |places|::SEG_FIELD).offset;
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 23u64).offset;
+    // ([Referent], 24)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable mixed_buf[..], offset, |places|::SEG_REFERENT).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 24u64).offset;
+    // additional_input_qualifications: 5 entries (4 + 12 + 13 + 21 + 17 + 13 = 80 bytes)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 5u32).offset;
+    // ([], 11)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 11u64).offset;
+    // ([AllElements], 21)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable mixed_buf[..], offset, |places|::SEG_ALL_ELEMENTS).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 21u64).offset;
+    // ([Case(5)], 22)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable mixed_buf[..], offset, |places|::SEG_CASE).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 5u64).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 22u64).offset;
+    // ([Field(1)], 23)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable mixed_buf[..], offset, |places|::SEG_FIELD).offset;
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 23u64).offset;
+    // ([Referent], 24)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable mixed_buf[..], offset, |places|::SEG_REFERENT).offset;
+    offset = |result_wire|::write_u64_le(@mutable mixed_buf[..], offset, 24u64).offset;
+    // qualification_establishments: [], claims: [] (8 bytes -> 17 + 12 + 68 + 80 + 8 = 185 bytes)
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable mixed_buf[..], offset, 0u32).offset;
+    |support|::require_true(offset == 185u64);
+
+    let decoded_mixed: |result_wire|::DecodeOperationResult = |result_wire|::decode_operation_result(@mixed_buf[..185], 0u64);
+    |support|::require_true(decoded_mixed.code == |result_wire|::OK);
+    |support|::require_true(|homes|::valid_additional_input_qualifications(@mixed_buf[..185], @decoded_mixed));
+
+    // Fail-closed negative twin 2: unbacked projected path ([Field(2)], 23 absent from projected).
+    mutable unbacked_proj: [u8; 71];
+    offset = 0u64;
+    offset = |result_wire|::write_u64_le(@mutable unbacked_proj[..], offset, 1u64).offset;
+    offset = |result_wire|::write_u64_le(@mutable unbacked_proj[..], offset, 7u64).offset;
+    offset = |result_wire|::write_u8(@mutable unbacked_proj[..], offset, |tags|::MULTIPLICITY_AFFINE).offset;
+    offset = |result_wire|::write_u32_le(@mutable unbacked_proj[..], offset, 0u32).offset;
+    // projected: [([Field(1)], 23)]
+    offset = |result_wire|::write_u32_le(@mutable unbacked_proj[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable unbacked_proj[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable unbacked_proj[..], offset, |places|::SEG_FIELD).offset;
+    offset = |result_wire|::write_u32_le(@mutable unbacked_proj[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable unbacked_proj[..], offset, 23u64).offset;
+    // additional: [([Field(2)], 23)]
+    offset = |result_wire|::write_u32_le(@mutable unbacked_proj[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable unbacked_proj[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable unbacked_proj[..], offset, |places|::SEG_FIELD).offset;
+    offset = |result_wire|::write_u32_le(@mutable unbacked_proj[..], offset, 2u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable unbacked_proj[..], offset, 23u64).offset;
+    offset = |result_wire|::write_u32_le(@mutable unbacked_proj[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable unbacked_proj[..], offset, 0u32).offset;
+    |support|::require_true(offset == 71u64);
+    let decoded_unbacked_proj: |result_wire|::DecodeOperationResult = |result_wire|::decode_operation_result(@unbacked_proj[..], 0u64);
+    |support|::require_true(decoded_unbacked_proj.code == |result_wire|::OK);
+    |support|::require_true(!|homes|::valid_additional_input_qualifications(@unbacked_proj[..], @decoded_unbacked_proj));
+
+    // Fail-closed negative twin 3: duplicate observation [([], 11), ([], 11)].
+    mutable duplicate_buf: [u8; 69];
+    offset = 0u64;
+    offset = |result_wire|::write_u64_le(@mutable duplicate_buf[..], offset, 1u64).offset;
+    offset = |result_wire|::write_u64_le(@mutable duplicate_buf[..], offset, 7u64).offset;
+    offset = |result_wire|::write_u8(@mutable duplicate_buf[..], offset, |tags|::MULTIPLICITY_AFFINE).offset;
+    offset = |result_wire|::write_u32_le(@mutable duplicate_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable duplicate_buf[..], offset, 11u64).offset;
+    offset = |result_wire|::write_u32_le(@mutable duplicate_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable duplicate_buf[..], offset, 2u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable duplicate_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable duplicate_buf[..], offset, 11u64).offset;
+    offset = |result_wire|::write_u32_le(@mutable duplicate_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable duplicate_buf[..], offset, 11u64).offset;
+    offset = |result_wire|::write_u32_le(@mutable duplicate_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable duplicate_buf[..], offset, 0u32).offset;
+    |support|::require_true(offset == 69u64);
+    let decoded_dup: |result_wire|::DecodeOperationResult = |result_wire|::decode_operation_result(@duplicate_buf[..], 0u64);
+    |support|::require_true(decoded_dup.code == |result_wire|::OK);
+    |support|::require_true(!|homes|::valid_additional_input_qualifications(@duplicate_buf[..], @decoded_dup));
+
+    // Fail-closed negative twin 4: non-canonical order ([Field(1)] before [AllElements]).
+    mutable out_of_order: [u8; 97];
+    offset = 0u64;
+    offset = |result_wire|::write_u64_le(@mutable out_of_order[..], offset, 1u64).offset;
+    offset = |result_wire|::write_u64_le(@mutable out_of_order[..], offset, 7u64).offset;
+    offset = |result_wire|::write_u8(@mutable out_of_order[..], offset, |tags|::MULTIPLICITY_AFFINE).offset;
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 0u32).offset;
+    // projected: [([AllElements], 21), ([Field(1)], 23)]
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 2u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable out_of_order[..], offset, |places|::SEG_ALL_ELEMENTS).offset;
+    offset = |result_wire|::write_u64_le(@mutable out_of_order[..], offset, 21u64).offset;
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable out_of_order[..], offset, |places|::SEG_FIELD).offset;
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable out_of_order[..], offset, 23u64).offset;
+    // additional: REVERSED ([Field(1)], 23) before ([AllElements], 21)
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 2u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable out_of_order[..], offset, |places|::SEG_FIELD).offset;
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable out_of_order[..], offset, 23u64).offset;
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u8(@mutable out_of_order[..], offset, |places|::SEG_ALL_ELEMENTS).offset;
+    offset = |result_wire|::write_u64_le(@mutable out_of_order[..], offset, 21u64).offset;
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable out_of_order[..], offset, 0u32).offset;
+    |support|::require_true(offset == 97u64);
+    let decoded_order: |result_wire|::DecodeOperationResult = |result_wire|::decode_operation_result(@out_of_order[..], 0u64);
+    |support|::require_true(decoded_order.code == |result_wire|::OK);
+    |support|::require_true(!|homes|::valid_additional_input_qualifications(@out_of_order[..], @decoded_order));
+
+    // Fail-closed negative twin 5: establish refuses forged additional_input_qualifications with zero backing lists.
+    mutable forged_buf: [u8; 49];
+    offset = 0u64;
+    offset = |result_wire|::write_u64_le(@mutable forged_buf[..], offset, 1u64).offset;
+    offset = |result_wire|::write_u64_le(@mutable forged_buf[..], offset, 7u64).offset;
+    offset = |result_wire|::write_u8(@mutable forged_buf[..], offset, |tags|::MULTIPLICITY_AFFINE).offset;
+    offset = |result_wire|::write_u32_le(@mutable forged_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable forged_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable forged_buf[..], offset, 1u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable forged_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u64_le(@mutable forged_buf[..], offset, 11u64).offset;
+    offset = |result_wire|::write_u32_le(@mutable forged_buf[..], offset, 0u32).offset;
+    offset = |result_wire|::write_u32_le(@mutable forged_buf[..], offset, 0u32).offset;
+    |support|::require_true(offset == 49u64);
+    let decoded_forged: |result_wire|::DecodeOperationResult = |result_wire|::decode_operation_result(@forged_buf[..], 0u64);
+    |support|::require_true(decoded_forged.code == |result_wire|::OK);
+    |support|::require_true(!|homes|::valid_additional_input_qualifications(@forged_buf[..], @decoded_forged));
+    mutable forged_locals: |homes|::Locals;
+    forged_locals.count = 1u64;
+    forged_locals.slots[0] = |homes|::Place {
+        storage: 7u64,
+        producer: 4u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    |support|::require_true(|homes|::establish(@decoded_forged, 4u64, @mutable forged_locals).storage == 0u64);
 }

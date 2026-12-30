@@ -80,7 +80,7 @@ public machine call_payload(
     operation.argument_count = target.count;
     let outcome: bool8 = match {
         (site.callee == 0 && site.external in |scalar|::ExternalCall::None) || target.id == 0 || target.id != expected -> false,
-        !boundary && !compact && !|row_fields|::empty_lists(bytes, cursor_position, 2) -> false,
+        !boundary && !compact && !|block_rows|::skip_erased_arguments(bytes, cursor_position) -> false,
         (boundary || operation.kind != |scalar|::SCALAR_CALL) && (!record_arguments(bytes, cursor_position, operation, records, record_rows, locals, entry) || !|row_fields|::count_is(bytes, cursor_position, 0)) ->
             false,
         _ -> call_evidence(bytes, cursor_position, routes, route_rows, operation, locals, boundary, record, site.boundary_crash_mask)
