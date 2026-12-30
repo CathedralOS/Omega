@@ -117,8 +117,7 @@ machine span_eq(
     }
 }
 
-// Plans the deduplicated Mach-O load-dylib roster starting with `libsystem_span`
-// at ordinal 1 and rejecting rosters that exceed the 15-ordinal IMM limit.
+// Ordinals above the immediate encoding limit use ULEB128.
 public const MACHO_IMMEDIATE_DYLIB_ORDINAL_LIMIT: u32 = 15u32;
 public const BIND_OPCODE_SET_DYLIB_ORDINAL_IMM: u8 = 0x10u8;
 public const BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: u8 = 0x20u8;
@@ -267,89 +266,6 @@ public machine plan_macho_dylib_roster_unbounded(
                             true -> loop (pool, libs, roster, index + 1u64, count),
                             false ->
                                 match count >= roster.length || count >= 0xFFFF_FFFFu64 {
-                                    true -> DylibPlanResult { status: IMPORT_ERR_TOO_MANY_DYLIBS, dylib_count: count },
-                                    false -> {
-                                        roster[count] = lib;
-                                        loop (pool, libs, roster, index + 1u64, count + 1u64)
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-}
-
-public machine plan_macho_dylib_roster(
-    pool: @[u8],
-    libsystem_span: TextSpan,
-    import_libraries: @[TextSpan],
-    out_dylibs: @mutable [TextSpan]
-) -> DylibPlanResult
-    requires out_dylibs.length >= 15u64
-    ensures result.dylib_count <= 15u64
-    reaches none
-{
-    let outcome: DylibPlanResult = match !span_valid_name(pool, libsystem_span) {
-        true -> DylibPlanResult { status: IMPORT_ERR_BAD_LIBRARY, dylib_count: 0u64 },
-        false -> {
-            out_dylibs[0] = libsystem_span;
-            loop (pool, import_libraries, out_dylibs, 0u64, 1u64)
-        }
-    };
-    outcome
-
-    machine contains(
-        pool: @[u8],
-        roster: @[TextSpan],
-        count: u64,
-        target: TextSpan,
-        index: u64
-    ) -> bool8
-        requires count <= roster.length && index <= count
-        reaches none
-        terminates by count - index
-    {
-        let outcome: bool8 = match index < count {
-            false -> false,
-            true ->
-                match span_eq(pool, roster[index], pool, target) {
-                    true -> true,
-                    false -> contains (pool, roster, count, target, index + 1u64)
-                }
-        };
-        outcome
-    }
-
-    machine loop(
-        pool: @[u8],
-        libs: @[TextSpan],
-        roster: @mutable [TextSpan],
-        index: u64,
-        count: u64
-    ) -> DylibPlanResult
-        requires roster.length >= 15u64 && index <= libs.length && count >= 1u64 && count <= 15u64
-        ensures result.dylib_count <= 15u64
-        reaches none
-        terminates by libs.length - index
-    {
-        let outcome: DylibPlanResult = match index < libs.length {
-            false -> DylibPlanResult { status: IMPORT_OK, dylib_count: count },
-            true -> {
-                let lib: TextSpan = libs[index];
-                match !span_valid_name(pool, lib) {
-                    true -> DylibPlanResult { status: IMPORT_ERR_BAD_LIBRARY, dylib_count: 0u64 },
-                    false -> {
-                        let already_present: bool8 = match span_eq(pool, roster[count - 1u64], pool, lib) {
-                            true -> true,
-                            false -> contains (pool, @roster[0..count], count, lib, 0u64)
-                        };
-                        match already_present {
-                            true -> loop (pool, libs, roster, index + 1u64, count),
-                            false ->
-                                match count >= 15u64 {
                                     true -> DylibPlanResult { status: IMPORT_ERR_TOO_MANY_DYLIBS, dylib_count: count },
                                     false -> {
                                         roster[count] = lib;

@@ -50,18 +50,6 @@ public machine macho_uleb128_encoded_len(
     |exports|::uleb128_encoded_len(value)
 }
 
-public machine macho_plan_dylib_roster(
-    pool: @[u8],
-    libsystem_span: |imports|::TextSpan,
-    import_libraries: @[|imports|::TextSpan],
-    out_dylibs: @mutable [|imports|::TextSpan]
-) -> |imports|::DylibPlanResult
-    requires out_dylibs.length >= 15u64
-    ensures result.dylib_count <= 15u64
-{
-    |imports|::plan_macho_dylib_roster(pool, libsystem_span, import_libraries, out_dylibs)
-}
-
 public machine macho_isa_for_format(
     object_format: u8,
     architecture: u8

@@ -17,7 +17,7 @@ use emit_pipeline.omg as emitter;
 use emit_pipeline_test.omg as pipeline_test;
 use emit_pipeline_test_support.omg as test_support;
 use {emit_hosted_native_pipeline}/image/text_buffer.omg as text;
-use image/hosted_image.omg as hosted;
+use {emit_hosted_native_pipeline}/image/hosted_blocks.omg as blocks;
 use {emit_hosted_native_pipeline}/lowering/calls.omg;
 use {emit_hosted_native_pipeline}/lowering/frames.omg;
 
@@ -304,7 +304,7 @@ public machine test_large_frame_indirect_result_sret_with_twins(
 }
 
 // E3: AArch64 `> 8`-arg functions with large frames (`>= 4,096 B` byte/half/word
-// and `>= 32,768 B` 64-bit stack parameters) + `hosted_image.omg` x86-64
+// and `>= 32,768 B` 64-bit stack parameters) + `hosted_blocks.omg` x86-64
 // `aligned_frame | 8u64` overflow guard at `spill_slot_count == 65408`.
 public machine test_arm64_large_frame_stack_parameters_and_x64_align_overflow_with_twins(
     bufs: @mutable |pipeline_test|::EmitTestBuffers
@@ -514,7 +514,7 @@ public machine test_arm64_large_frame_stack_parameters_and_x64_align_overflow_wi
         @mutable bufs.workspace.hosted_state
     ) == |text|::INVALID_OFFSET);
 
-    // 4. Positive + Negative twins for `hosted_image.omg` `aligned_frame | 8u64` guard
+    // 4. Positive + Negative twins for `hosted_blocks.omg` `aligned_frame | 8u64` guard
     //    at `spill_slot_count == FRAME_HOME_SLOTS_U16_LIMIT` (65,408).
     let leaf_max: |bound_ir|::BoundFunctionEntry = |bound_ir|::BoundFunctionEntry {
         spill_slot_count: |bound_ir|::FRAME_HOME_SLOTS_U16_LIMIT,
@@ -528,8 +528,8 @@ public machine test_arm64_large_frame_stack_parameters_and_x64_align_overflow_wi
         callee_saved_mask: 0u32,
         ..
     };
-    |test_support|::require_ok(|hosted|::compute_function_frame_bytes(|bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, false, @leaf_max) == |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT);
-    |test_support|::require_ok(|hosted|::compute_function_frame_bytes(
+    |test_support|::require_ok(|blocks|::compute_function_frame_bytes(|bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, false, @leaf_max) == |bound_ir|::FRAME_HOME_BYTES_U16_LIMIT);
+    |test_support|::require_ok(|blocks|::compute_function_frame_bytes(
         |bound_ir|::BOUND_ARCH_X86_64,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         false,
