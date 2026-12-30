@@ -560,106 +560,16 @@ public machine emit_internal_machine_call(
                 match arg_val.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED {
                     true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
                     false -> {
-                        // Load leaves into temporary local buffer and append to `state.scratch_regs`.
-                        let append_status: u8 = append_one_arg_leaves(lowered, tables, state, arg_val);
+                        let append_status: u8 = match {
+                            arg_val.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL || |types_and_layouts|::indirect_storage_bytes(lowered, arg_val.type_id, tables.selected_profile, tables.target_arch) == 0u64 ->
+                                load_value_leaf_regs(lowered, tables, state, arg_val),
+                            arg_val.reg_a == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                            |dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, arg_val.reg_a) -> |bridge_tables|::BRIDGE_OK,
+                            _ -> |bridge_tables|::BRIDGE_ERR_ALLOC
+                        };
                         match append_status != |bridge_tables|::BRIDGE_OK {
                             true -> append_status,
                             false -> collect_call_arg_regs(lowered, tables, state, args_start, arg_count, arg_index + 1u64)
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine append_one_arg_leaves(
-        lowered: @|lowered_ir|::LoweredProgram,
-        tables: @mutable |facade|::AdmittedInputTables,
-        state: @mutable |machine_state|::MachineLoweringState,
-        arg_val: |machine_state|::ValueSlot
-    ) -> u8
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: u8 = match {
-            arg_val.kind == |types_and_layouts|::VAL_KIND_UNIT -> |bridge_tables|::BRIDGE_OK,
-            arg_val.kind == |types_and_layouts|::VAL_KIND_SCALAR || arg_val.kind == |types_and_layouts|::VAL_KIND_REFERENCE || arg_val.kind == |types_and_layouts|::VAL_KIND_MACHINE ->
-                match arg_val.reg_a == 0u64 {
-                    true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
-                    false ->
-                        match |dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, arg_val.reg_a) {
-                            true -> |bridge_tables|::BRIDGE_OK,
-                            false -> |bridge_tables|::BRIDGE_ERR_ALLOC
-                        }
-                },
-            arg_val.kind == |types_and_layouts|::VAL_KIND_SLICE ->
-                match arg_val.reg_a == 0u64 || arg_val.reg_b == 0u64 {
-                    true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
-                    false ->
-                        match |dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, arg_val.reg_a) && |dynamic_buffer|::push_in_place::<u64>(
-                                @mutable state.scratch_regs,
-                                arg_val.reg_b
-                            ) {
-                            true -> |bridge_tables|::BRIDGE_OK,
-                            false -> |bridge_tables|::BRIDGE_ERR_ALLOC
-                        }
-                },
-            arg_val.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL -> {
-                |dynamic_buffer|::clear::<|types_and_layouts|::LeafField>(@mutable state.scratch_leaves);
-                match !|types_and_layouts|::flatten_type_leaves(
-                        lowered,
-                        arg_val.type_id,
-                        0u64,
-                        @mutable state.scratch_leaves,
-                        |types_and_layouts|::LAYOUT_RECURSION_LIMIT
-                    ) {
-                    true -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
-                    false -> load_struct_arg_leaves(tables, state, arg_val.reg_a, 0u64, state.scratch_leaves.length)
-                }
-            },
-            _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE
-        };
-        outcome
-    }
-
-    machine load_struct_arg_leaves(
-        tables: @mutable |facade|::AdmittedInputTables,
-        state: @mutable |machine_state|::MachineLoweringState,
-        base_addr: u64,
-        leaf_index: u64,
-        leaf_count: u64
-    ) -> u8
-        requires leaf_index <= leaf_count
-        reaches |virtual_memory|::OsPageMemory
-        terminates by leaf_count - leaf_index
-    {
-        let outcome: u8 = match leaf_index == leaf_count {
-            true -> |bridge_tables|::BRIDGE_OK,
-            false -> {
-                let leaves: @[|types_and_layouts|::LeafField] = |dynamic_buffer|::as_slice::<|types_and_layouts|::LeafField>(@state.scratch_leaves);
-                match leaf_index >= leaves.length {
-                    true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
-                    false -> {
-                        let leaf: |types_and_layouts|::LeafField = leaves[leaf_index];
-                        let reg: u64 = |machine_state|::alloc_reg(state);
-                        let op_id: u64 = |machine_state|::alloc_psi_op(state);
-                        let load_status: u8 = |bridge_tables|::emit_load_field(
-                            tables,
-                            op_id,
-                            base_addr,
-                            leaf.byte_offset as u64,
-                            leaf.byte_size as u64,
-                            true,
-                            reg,
-                            leaf.scalar_type
-                        );
-                        match load_status != |bridge_tables|::BRIDGE_OK {
-                            true -> load_status,
-                            false ->
-                                match !|dynamic_buffer|::push_in_place::<u64>(@mutable state.scratch_regs, reg) {
-                                    true -> |bridge_tables|::BRIDGE_ERR_ALLOC,
-                                    false -> load_struct_arg_leaves(tables, state, base_addr, leaf_index + 1u64, leaf_count)
-                                }
                         }
                     }
                 }
@@ -701,8 +611,27 @@ public machine emit_internal_machine_call(
         reaches |virtual_memory|::OsPageMemory
     {
         let span_start: u64 = tables.ad_args.length;
+        let callee: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(lowered, callee_machine_id -| 1u64);
+        let storage_bytes: u64 = |types_and_layouts|::indirect_storage_bytes(lowered, result_type_id, tables.selected_profile, tables.target_arch);
+        let address_status: u8 = match {
+            callee.return_type != result_type_id && (storage_bytes != 0u64 || |types_and_layouts|::indirect_storage_bytes(lowered, callee.return_type, tables.selected_profile, tables.target_arch) != 0u64) ->
+                |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+            storage_bytes == 0u64 -> |bridge_tables|::BRIDGE_OK,
+            _ -> {
+                let destination: u64 = |machine_state|::alloc_reg(state);
+                let operation: u64 = |machine_state|::alloc_psi_op(state);
+                let status: u8 = |bridge_tables|::emit_frame_address(tables, operation, destination, storage_bytes);
+                match status == |bridge_tables|::BRIDGE_OK {
+                    true -> |bridge_tables|::push_arg(tables, destination),
+                    false -> status
+                }
+            }
+        };
         let regs_slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(@state.scratch_regs);
-        let push_status: u8 = push_collected_args(tables, regs_slice, 0u64);
+        let push_status: u8 = match address_status == |bridge_tables|::BRIDGE_OK {
+            true -> push_collected_args(tables, regs_slice, 0u64),
+            false -> address_status
+        };
         let arg_span_count: u64 = tables.ad_args.length -| span_start;
         let outcome: u8 = match push_status != |bridge_tables|::BRIDGE_OK || span_start > 4294967295u64 || arg_span_count > 4294967295u64 {
             true ->
@@ -741,7 +670,7 @@ public machine emit_internal_machine_call(
                             }
                         }
                     },
-                    res_kind == |types_and_layouts|::VAL_KIND_SCALAR || res_kind == |types_and_layouts|::VAL_KIND_REFERENCE || res_kind == |types_and_layouts|::VAL_KIND_MACHINE -> {
+                    res_kind == |types_and_layouts|::VAL_KIND_SCALAR || res_kind == |types_and_layouts|::VAL_KIND_REFERENCE || res_kind == |types_and_layouts|::VAL_KIND_MACHINE || storage_bytes != 0u64 -> {
                         let scalar_tag: u8 = match res_kind == |types_and_layouts|::VAL_KIND_SCALAR {
                             true -> |types_and_layouts|::scalar_type_for_type_id(lowered, result_type_id),
                             false -> |abstract_ir|::SCALAR_TYPE_U64
@@ -769,7 +698,7 @@ public machine emit_internal_machine_call(
                                     type_id: result_type_id,
                                     reg_a: res_reg,
                                     scalar_type: scalar_tag,
-                                    is_mutable_ref: |types_and_layouts|::is_reference_mutable(@lowered.types.pool, result_type_id),
+                                    is_mutable_ref: storage_bytes != 0u64 || |types_and_layouts|::is_reference_mutable(@lowered.types.pool, result_type_id),
                                     ..
                                 };
                                 |bridge_tables|::BRIDGE_OK

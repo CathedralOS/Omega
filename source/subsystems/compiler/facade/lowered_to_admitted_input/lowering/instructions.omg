@@ -3,8 +3,7 @@
 //
 // Literal integer match arms follow `bootstrap/omega/SUBSET.md` strictly (no named
 // `const` identifiers in integer match arms), failing closed on `0u8`, unassigned
-// `48u8`, privileged hardware/descriptor ops (`65u8`, `66u8`), 128-bit constants
-// (`42u8`), and any unknown opcode tag.
+// `48u8`, privileged hardware/descriptor ops (`65u8`, `66u8`), and unknown tags.
 
 use lowered_to_admitted_input.omg as facade;
 use lowering/boundaries.omg;
@@ -35,77 +34,92 @@ public machine lower_instruction(
         ..
     };
     let opcode: u8 = instruction.op;
-    let status: u8 = match opcode {
-        0u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // OP_NONE
-        1u8 -> lower_const_int(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_UINT
-        2u8 -> lower_const_int(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_INT
-        3u8 -> lower_const_bool(tables, state, instruction, @mutable result_val), // OP_CONST_BOOL
-        4u8 -> lower_load_or_param(lowered, tables, state, instruction, @mutable result_val), // OP_PARAM
-        5u8 -> lower_load_or_param(lowered, tables, state, instruction, @mutable result_val), // OP_LOAD_LOCAL
-        6u8 -> lower_store_local(lowered, tables, state, instruction), // OP_STORE_LOCAL
-        7u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_ADD
-        8u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_SUB
-        9u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_MUL
-        10u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_DIV
-        11u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_MOD
-        12u8 -> lower_bitwise(tables, state, instruction, |abstract_ir|::ADMIT_OP_BIT_AND, @mutable result_val), // OP_BIT_AND
-        13u8 -> lower_bitwise(tables, state, instruction, |abstract_ir|::ADMIT_OP_BIT_OR, @mutable result_val), // OP_BIT_OR
-        14u8 -> lower_bitwise(tables, state, instruction, |abstract_ir|::ADMIT_OP_BIT_XOR, @mutable result_val), // OP_BIT_XOR
-        15u8 -> lower_shift(lowered, tables, state, instruction, false, @mutable result_val), // OP_SHL
-        16u8 -> lower_shift(lowered, tables, state, instruction, true, @mutable result_val), // OP_SHR
-        17u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_EQ
-        18u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_NE
-        19u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_LT
-        20u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_LE
-        21u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_GT
-        22u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_GE
-        23u8 -> lower_logical_split(tables, state, instruction, true, @mutable result_val), // OP_LOG_AND
-        24u8 -> lower_logical_split(tables, state, instruction, false, @mutable result_val), // OP_LOG_OR
-        25u8 -> lower_unary_not(tables, state, instruction, true, @mutable result_val), // OP_LOG_NOT
-        26u8 -> lower_unary_not(tables, state, instruction, false, @mutable result_val), // OP_BIT_NOT
-        27u8 -> lower_borrow(lowered, tables, state, instruction, @mutable result_val), // OP_BORROW
-        28u8 -> lower_deref(lowered, tables, state, instruction, @mutable result_val), // OP_DEREF
-        29u8 -> lower_cast(lowered, tables, state, instruction, @mutable result_val), // OP_CAST
-        30u8 -> lower_field_read(lowered, tables, state, instruction, @mutable result_val), // OP_FIELD_READ
-        31u8 -> lower_struct_init(lowered, tables, state, instruction, @mutable result_val), // OP_STRUCT_INIT
-        32u8 -> lower_index_read(lowered, tables, state, instruction, @mutable result_val), // OP_INDEX_READ
-        33u8 -> lower_direct_call(lowered, tables, state, instruction, @mutable result_val), // OP_CALL
-        34u8 -> lower_block_param(lowered, tables, state, inst_slot, instruction, @mutable result_val), // OP_BLOCK_PARAM
-        35u8 -> lower_field_write(lowered, tables, state, instruction), // OP_FIELD_WRITE
-        36u8 -> lower_index_write(lowered, tables, state, instruction), // OP_INDEX_WRITE
-        37u8 -> lower_array_init(lowered, tables, state, instruction, @mutable result_val), // OP_ARRAY_INIT
-        38u8 -> lower_case_init(lowered, tables, state, instruction, @mutable result_val), // OP_CASE_INIT
-        39u8 -> lower_case_test(lowered, tables, state, instruction, @mutable result_val), // OP_CASE_TEST
-        40u8 -> lower_const_bytes(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_BYTES
-        41u8 -> |boundaries|::lower_boundary_call(lowered, tables, state, instruction, @mutable result_val), // OP_BOUNDARY_CALL
-        42u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE, // OP_CONST_INTEGER128
-        43u8 -> lower_collection_length(lowered, tables, state, instruction, @mutable result_val), // OP_COLLECTION_LENGTH
-        44u8 -> lower_collection_window(lowered, tables, state, instruction, @mutable result_val), // OP_COLLECTION_WINDOW
-        45u8 -> lower_establish_zeroed(lowered, tables, state, instruction, @mutable result_val), // OP_ESTABLISH_ZEROED_STRUCTURAL
-        46u8 -> lower_machine_value(lowered, instruction, @mutable result_val), // OP_MACHINE_VALUE
-        47u8 -> lower_const_float(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_FLOAT
-        48u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // unassigned
-        49u8 -> lower_indirect_call(lowered, tables, state, instruction, @mutable result_val), // OP_INDIRECT_CALL
-        50u8 -> lower_layout_query(lowered, tables, state, instruction, false, @mutable result_val), // OP_SIZE_OF
-        51u8 -> lower_layout_query(lowered, tables, state, instruction, true, @mutable result_val), // OP_ALIGN_OF
-        52u8 -> lower_atomic_op(lowered, tables, state, inst_slot, instruction, @mutable result_val), // OP_ATOMIC_OP
-        53u8 -> lower_storage_alignment(lowered, tables, state, instruction, @mutable result_val), // OP_STORAGE_ALIGNMENT
-        54u8 -> lower_storage_address(state, instruction, @mutable result_val), // OP_STORAGE_ADDRESS
-        55u8 -> lower_byte_predicate(tables, state, instruction, @mutable result_val), // OP_BYTE_PREDICATE
-        56u8 -> lower_byte_word_read(lowered, tables, state, instruction, @mutable result_val), // OP_BYTE_WORD_READ
-        57u8 -> lower_byte_word_write(lowered, tables, state, instruction), // OP_BYTE_WORD_WRITE
-        58u8 -> lower_cpu_supports(tables, state, instruction, @mutable result_val), // OP_CPU_SUPPORTS
-        59u8 -> lower_scalar_bit(lowered, tables, state, instruction, @mutable result_val), // OP_SCALAR_BIT
-        60u8 -> lower_float_operation(lowered, tables, state, instruction, @mutable result_val), // OP_FLOAT_OPERATION
-        61u8 -> lower_cpu_pause(tables, state, instruction), // OP_CPU_PAUSE
-        62u8 -> lower_borrow_at(lowered, state, instruction, @mutable result_val), // OP_BORROW_AT
-        63u8 -> lower_upgrade_mutability(state, instruction, @mutable result_val), // OP_UPGRADE_MUTABILITY
-        64u8 -> lower_decompose(state, instruction, @mutable result_val), // OP_DECOMPOSE
-        65u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // OP_REGISTER_ACCESS (privileged)
-        66u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // OP_DESCRIPTOR_OP (privileged)
-        67u8 -> lower_packed_operation(lowered, tables, state, instruction, @mutable result_val), // OP_PACKED_OPERATION
-        68u8 -> lower_atomic_fence(tables, state, instruction), // OP_ATOMIC_FENCE
-        _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE
+    let wide: bool8 = match {
+        opcode == |lowered_ir|::OP_CAST || (opcode >= |lowered_ir|::OP_EQ && opcode <= |lowered_ir|::OP_GE) -> {
+            let source: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+            let other: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+            |types_and_layouts|::is_integer128(lowered, source.type_id) || |types_and_layouts|::is_integer128(lowered, instruction.type_id) || (opcode != |lowered_ir|::OP_CAST
+                && |types_and_layouts|::is_integer128(lowered, other.type_id))
+        },
+        opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT || opcode == |lowered_ir|::OP_BIT_NOT || (opcode >= |lowered_ir|::OP_ADD && opcode <= |lowered_ir|::OP_SHR) ->
+            |types_and_layouts|::is_integer128(lowered, instruction.type_id),
+        _ -> false
+    };
+    let status: u8 = match wide {
+        true -> wide_operation(lowered, tables, state, instruction, @mutable result_val),
+        false ->
+            match opcode {
+                0u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // OP_NONE
+                1u8 -> lower_const_int(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_UINT
+                2u8 -> lower_const_int(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_INT
+                3u8 -> lower_const_bool(tables, state, instruction, @mutable result_val), // OP_CONST_BOOL
+                4u8 -> lower_load_or_param(lowered, tables, state, instruction, @mutable result_val), // OP_PARAM
+                5u8 -> lower_load_or_param(lowered, tables, state, instruction, @mutable result_val), // OP_LOAD_LOCAL
+                6u8 -> lower_store_local(lowered, tables, state, instruction), // OP_STORE_LOCAL
+                7u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_ADD
+                8u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_SUB
+                9u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_MUL
+                10u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_DIV
+                11u8 -> lower_arithmetic(lowered, tables, state, instruction, @mutable result_val), // OP_MOD
+                12u8 -> lower_bitwise(tables, state, instruction, |abstract_ir|::ADMIT_OP_BIT_AND, @mutable result_val), // OP_BIT_AND
+                13u8 -> lower_bitwise(tables, state, instruction, |abstract_ir|::ADMIT_OP_BIT_OR, @mutable result_val), // OP_BIT_OR
+                14u8 -> lower_bitwise(tables, state, instruction, |abstract_ir|::ADMIT_OP_BIT_XOR, @mutable result_val), // OP_BIT_XOR
+                15u8 -> lower_shift(lowered, tables, state, instruction, false, @mutable result_val), // OP_SHL
+                16u8 -> lower_shift(lowered, tables, state, instruction, true, @mutable result_val), // OP_SHR
+                17u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_EQ
+                18u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_NE
+                19u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_LT
+                20u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_LE
+                21u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_GT
+                22u8 -> lower_compare(lowered, tables, state, instruction, @mutable result_val), // OP_GE
+                23u8 -> lower_logical_split(tables, state, instruction, true, @mutable result_val), // OP_LOG_AND
+                24u8 -> lower_logical_split(tables, state, instruction, false, @mutable result_val), // OP_LOG_OR
+                25u8 -> lower_unary_not(tables, state, instruction, true, @mutable result_val), // OP_LOG_NOT
+                26u8 -> lower_unary_not(tables, state, instruction, false, @mutable result_val), // OP_BIT_NOT
+                27u8 -> lower_borrow(lowered, tables, state, instruction, @mutable result_val), // OP_BORROW
+                28u8 -> lower_deref(lowered, tables, state, instruction, @mutable result_val), // OP_DEREF
+                29u8 -> lower_cast(lowered, tables, state, instruction, @mutable result_val), // OP_CAST
+                30u8 -> lower_field_read(lowered, tables, state, instruction, @mutable result_val), // OP_FIELD_READ
+                31u8 -> lower_struct_init(lowered, tables, state, instruction, @mutable result_val), // OP_STRUCT_INIT
+                32u8 -> lower_index_read(lowered, tables, state, instruction, @mutable result_val), // OP_INDEX_READ
+                33u8 -> lower_direct_call(lowered, tables, state, instruction, @mutable result_val), // OP_CALL
+                34u8 -> lower_block_param(lowered, tables, state, inst_slot, instruction, @mutable result_val), // OP_BLOCK_PARAM
+                35u8 -> lower_field_write(lowered, tables, state, instruction), // OP_FIELD_WRITE
+                36u8 -> lower_index_write(lowered, tables, state, instruction), // OP_INDEX_WRITE
+                37u8 -> lower_array_init(lowered, tables, state, instruction, @mutable result_val), // OP_ARRAY_INIT
+                38u8 -> lower_case_init(lowered, tables, state, instruction, @mutable result_val), // OP_CASE_INIT
+                39u8 -> lower_case_test(lowered, tables, state, instruction, @mutable result_val), // OP_CASE_TEST
+                40u8 -> lower_const_bytes(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_BYTES
+                41u8 -> |boundaries|::lower_boundary_call(lowered, tables, state, instruction, @mutable result_val), // OP_BOUNDARY_CALL
+                42u8 -> wide_operation(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_INTEGER128
+                43u8 -> lower_collection_length(lowered, tables, state, instruction, @mutable result_val), // OP_COLLECTION_LENGTH
+                44u8 -> lower_collection_window(lowered, tables, state, instruction, @mutable result_val), // OP_COLLECTION_WINDOW
+                45u8 -> lower_establish_zeroed(lowered, tables, state, instruction, @mutable result_val), // OP_ESTABLISH_ZEROED_STRUCTURAL
+                46u8 -> lower_machine_value(lowered, instruction, @mutable result_val), // OP_MACHINE_VALUE
+                47u8 -> lower_const_float(lowered, tables, state, instruction, @mutable result_val), // OP_CONST_FLOAT
+                48u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // unassigned
+                49u8 -> lower_indirect_call(lowered, tables, state, instruction, @mutable result_val), // OP_INDIRECT_CALL
+                50u8 -> lower_layout_query(lowered, tables, state, instruction, false, @mutable result_val), // OP_SIZE_OF
+                51u8 -> lower_layout_query(lowered, tables, state, instruction, true, @mutable result_val), // OP_ALIGN_OF
+                52u8 -> lower_atomic_op(lowered, tables, state, inst_slot, instruction, @mutable result_val), // OP_ATOMIC_OP
+                53u8 -> lower_storage_alignment(lowered, tables, state, instruction, @mutable result_val), // OP_STORAGE_ALIGNMENT
+                54u8 -> lower_storage_address(state, instruction, @mutable result_val), // OP_STORAGE_ADDRESS
+                55u8 -> lower_byte_predicate(tables, state, instruction, @mutable result_val), // OP_BYTE_PREDICATE
+                56u8 -> lower_byte_word_read(lowered, tables, state, instruction, @mutable result_val), // OP_BYTE_WORD_READ
+                57u8 -> lower_byte_word_write(lowered, tables, state, instruction), // OP_BYTE_WORD_WRITE
+                58u8 -> lower_cpu_supports(tables, state, instruction, @mutable result_val), // OP_CPU_SUPPORTS
+                59u8 -> lower_scalar_bit(lowered, tables, state, instruction, @mutable result_val), // OP_SCALAR_BIT
+                60u8 -> lower_float_operation(lowered, tables, state, instruction, @mutable result_val), // OP_FLOAT_OPERATION
+                61u8 -> lower_cpu_pause(tables, state, instruction), // OP_CPU_PAUSE
+                62u8 -> lower_borrow_at(lowered, state, instruction, @mutable result_val), // OP_BORROW_AT
+                63u8 -> lower_upgrade_mutability(state, instruction, @mutable result_val), // OP_UPGRADE_MUTABILITY
+                64u8 -> lower_decompose(state, instruction, @mutable result_val), // OP_DECOMPOSE
+                65u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // OP_REGISTER_ACCESS (privileged)
+                66u8 -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE, // OP_DESCRIPTOR_OP (privileged)
+                67u8 -> lower_packed_operation(lowered, tables, state, instruction, @mutable result_val), // OP_PACKED_OPERATION
+                68u8 -> lower_atomic_fence(tables, state, instruction), // OP_ATOMIC_FENCE
+                _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE
+            }
     };
     let outcome: u8 = match status != |bridge_tables|::BRIDGE_OK {
         true -> status,
@@ -114,6 +128,980 @@ public machine lower_instruction(
                 true -> |bridge_tables|::BRIDGE_OK,
                 false -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW
             }
+    };
+    outcome
+}
+
+// Wide integers use the same addressable homes as structural fields.
+// Word values here are register IDs, with the least significant word at
+// offset zero. Keep the first failed emission until the instruction exits.
+data WideWords [copy] {
+    low: u64;
+    high: u64;
+}
+
+machine record_emission_status(
+    state: @mutable |machine_state|::MachineLoweringState,
+    status: u8
+) {
+    match state.error_code == |bridge_tables|::BRIDGE_OK {
+        true -> {
+            state.error_code = status;
+        },
+        false -> {}
+    };
+}
+
+machine word_constant(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    bits: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_reg: u64 = |machine_state|::alloc_reg(state);
+    let operation: u64 = |machine_state|::alloc_psi_op(state);
+    let status: u8 = |bridge_tables|::emit_const_int(tables, operation, result_reg, |abstract_ir|::SCALAR_TYPE_U64, bits);
+    record_emission_status(state, status);
+    result_reg
+}
+
+machine word_op(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    kind: u8,
+    left: u64,
+    right: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_reg: u64 = |machine_state|::alloc_reg(state);
+    let operation: u64 = |machine_state|::alloc_psi_op(state);
+    let policy: u8 = match kind == |abstract_ir|::ADMIT_OP_ADD || kind == |abstract_ir|::ADMIT_OP_SUB || kind == |abstract_ir|::ADMIT_OP_MUL {
+        true -> |int_arith|::OVERFLOW_WRAPPING,
+        false -> 0u8
+    };
+    let status: u8 = |bridge_tables|::emit_op(
+        tables,
+        |abstract_ir|::AdmittedOpInput {
+            operation_kind: kind,
+            psi_operation: operation,
+            result_value_id: result_reg,
+            left_value_id: left,
+            right_value_id: right,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+            overflow_policy: policy,
+            register_class: |abstract_ir|::REG_CLASS_GPR64,
+            ..
+        }
+    );
+    record_emission_status(state, status);
+    result_reg
+}
+
+machine word_shift(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    value: u64,
+    count: u64,
+    right: bool8
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_reg: u64 = |machine_state|::alloc_reg(state);
+    let operation: u64 = |machine_state|::alloc_psi_op(state);
+    let status: u8 = |bridge_tables|::emit_op(
+        tables,
+        |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
+            psi_operation: operation,
+            result_value_id: result_reg,
+            left_value_id: value,
+            right_value_id: count,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+            overflow_policy: |int_arith|::SHIFT_POLICY_WRAPPING,
+            shift_site: |abstract_ir|::IntegerShiftSite { count_type: |abstract_ir|::SCALAR_TYPE_U64, right: right },
+            ..
+        }
+    );
+    record_emission_status(state, status);
+    result_reg
+}
+
+machine word_compare(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    predicate: u8,
+    left: u64,
+    right: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_reg: u64 = |machine_state|::alloc_reg(state);
+    let operation: u64 = |machine_state|::alloc_psi_op(state);
+    let status: u8 = |bridge_tables|::emit_op(
+        tables,
+        |abstract_ir|::AdmittedOpInput {
+            operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+            psi_operation: operation,
+            result_value_id: result_reg,
+            left_value_id: left,
+            right_value_id: right,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+            comparison: |abstract_ir|::ScalarComparison {
+                predicate: predicate,
+                left_type: |abstract_ir|::SCALAR_TYPE_U64,
+                right_type: |abstract_ir|::SCALAR_TYPE_U64
+            },
+            ..
+        }
+    );
+    record_emission_status(state, status);
+    result_reg
+}
+
+machine word_extend(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    value: u64,
+    bits: u64,
+    signed: bool8,
+    destination: u8
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_reg: u64 = |machine_state|::alloc_reg(state);
+    let operation: u64 = |machine_state|::alloc_psi_op(state);
+    let kind: u8 = match {
+        bits == 64u64 -> |abstract_ir|::ADMIT_OP_COPY_VALUE,
+        signed -> |abstract_ir|::ADMIT_OP_SEXT,
+        _ -> |abstract_ir|::ADMIT_OP_ZEXT
+    };
+    let status: u8 = |bridge_tables|::emit_op(
+        tables,
+        |abstract_ir|::AdmittedOpInput {
+            operation_kind: kind,
+            psi_operation: operation,
+            result_value_id: result_reg,
+            left_value_id: value,
+            result_scalar_type: destination,
+            immediate_magnitude: match bits == 64u64 {
+                true -> 0u64,
+                false -> bits
+            },
+            ..
+        }
+    );
+    record_emission_status(state, status);
+    result_reg
+}
+
+machine word_flag(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    predicate: u8,
+    left: u64,
+    right: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let flag: u64 = word_compare(tables, state, predicate, left, right);
+    word_extend(tables, state, flag, 1u64, false, |abstract_ir|::SCALAR_TYPE_U64)
+}
+
+machine wide_load(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    value: |machine_state|::ValueSlot
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let low: u64 = |machine_state|::alloc_reg(state);
+    let high: u64 = |machine_state|::alloc_reg(state);
+    let low_id: u64 = |machine_state|::alloc_psi_op(state);
+    let high_id: u64 = |machine_state|::alloc_psi_op(state);
+    let first: u8 = |bridge_tables|::emit_load_field(tables, low_id, value.reg_a, 0u64, 8u64, !value.is_mutable_ref, low, |abstract_ir|::SCALAR_TYPE_U64);
+    record_emission_status(state, first);
+    let second: u8 = |bridge_tables|::emit_load_field(tables, high_id, value.reg_a, 8u64, 8u64, !value.is_mutable_ref, high, |abstract_ir|::SCALAR_TYPE_U64);
+    record_emission_status(state, second);
+    WideWords { low: low, high: high }
+}
+
+machine wide_store(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    words: WideWords,
+    type_id: u32,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let address: u64 = |machine_state|::alloc_reg(state);
+    let frame_id: u64 = |machine_state|::alloc_psi_op(state);
+    let low_id: u64 = |machine_state|::alloc_psi_op(state);
+    let high_id: u64 = |machine_state|::alloc_psi_op(state);
+    let status: u8 = match {
+        state.error_code != |bridge_tables|::BRIDGE_OK -> state.error_code,
+        words.low == 0u64 || words.high == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ -> |bridge_tables|::emit_frame_address(tables, frame_id, address, 16u64)
+    };
+    let first: u8 = match status == |bridge_tables|::BRIDGE_OK {
+        true -> |bridge_tables|::emit_store_field(tables, low_id, address, 0u64, 8u64, words.low),
+        false -> status
+    };
+    let second: u8 = match first == |bridge_tables|::BRIDGE_OK {
+        true -> |bridge_tables|::emit_store_field(tables, high_id, address, 8u64, 8u64, words.high),
+        false -> first
+    };
+    match second == |bridge_tables|::BRIDGE_OK {
+        true -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_STRUCTURAL,
+                type_id: type_id,
+                reg_a: address,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                is_mutable_ref: true,
+                ..
+            };
+        },
+        false -> {}
+    };
+    second
+}
+
+machine wide_add_sub(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    left: WideWords,
+    right: WideWords,
+    subtract: bool8
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind: u8 = match subtract {
+        true -> |abstract_ir|::ADMIT_OP_SUB,
+        false -> |abstract_ir|::ADMIT_OP_ADD
+    };
+    let low: u64 = word_op(tables, state, kind, left.low, right.low);
+    let carry: u64 = match subtract {
+        true -> word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, left.low, right.low),
+        false -> word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, low, left.low)
+    };
+    let partial: u64 = word_op(tables, state, kind, left.high, right.high);
+    let high: u64 = word_op(tables, state, kind, partial, carry);
+    WideWords { low: low, high: high }
+}
+
+// Form the upper half of the low-word product from 32-bit partial
+// products. Accumulate the two middle terms separately to retain carry.
+machine word_product(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    left: u64,
+    right: u64
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let shift: u64 = word_constant(tables, state, 32u64);
+    let mask: u64 = word_constant(tables, state, 4294967295u64);
+    let left_low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, left, mask);
+    let left_high: u64 = word_shift(tables, state, left, shift, true);
+    let right_low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, right, mask);
+    let right_high: u64 = word_shift(tables, state, right, shift, true);
+    let bottom: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_MUL, left_low, right_low);
+    let bottom_carry: u64 = word_shift(tables, state, bottom, shift, true);
+    let middle_left: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_MUL, left_high, right_low);
+    let middle: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_ADD, middle_left, bottom_carry);
+    let carry_left: u64 = word_shift(tables, state, middle, shift, true);
+    let middle_low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, middle, mask);
+    let middle_right: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_MUL, left_low, right_high);
+    let combined: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_ADD, middle_low, middle_right);
+    let carry_right: u64 = word_shift(tables, state, combined, shift, true);
+    let top: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_MUL, left_high, right_high);
+    let carries: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_ADD, carry_left, carry_right);
+    let upper_product: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_ADD, top, carries);
+    let low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_MUL, left, right);
+    WideWords { low: low, high: upper_product }
+}
+
+machine wide_multiply(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    left: WideWords,
+    right: WideWords
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let bottom: WideWords = word_product(tables, state, left.low, right.low);
+    let cross_left: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_MUL, left.high, right.low);
+    let cross_right: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_MUL, left.low, right.high);
+    let cross: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_ADD, cross_left, cross_right);
+    let high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_ADD, bottom.high, cross);
+    WideWords { low: bottom.low, high: high }
+}
+
+machine wide_less(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    left: WideWords,
+    right: WideWords,
+    signed: bool8
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable first: u64 = left.high;
+    mutable second: u64 = right.high;
+    match signed {
+        true -> {
+            let sign_bit: u64 = word_constant(tables, state, 9223372036854775808u64);
+            first = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, first, sign_bit);
+            second = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, second, sign_bit);
+        },
+        false -> {}
+    };
+    let less: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, first, second);
+    let equal: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_EQUAL, first, second);
+    let lower: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, left.low, right.low);
+    let tie: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, equal, lower);
+    word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, less, tie)
+}
+
+machine wide_mask_sign(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    high: u64,
+    zero: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let shift: u64 = word_constant(tables, state, 63u64);
+    let bit: u64 = word_shift(tables, state, high, shift, true);
+    word_op(tables, state, |abstract_ir|::ADMIT_OP_SUB, zero, bit)
+}
+
+machine wide_apply_sign(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    value: WideWords,
+    mask: u64
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, value.low, mask);
+    let high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, value.high, mask);
+    wide_add_sub(tables, state, WideWords { low: low, high: high }, WideWords { low: mask, high: mask }, true)
+}
+
+machine wide_select(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    mask: u64,
+    yes: u64,
+    no: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let difference: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, yes, no);
+    let selected: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, difference, mask);
+    word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, no, selected)
+}
+
+// The endpoint is MAX xor a full-word direction mask. For negative
+// overflow that gives MIN on signed carriers and zero on unsigned ones.
+machine saturate_words(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    value: WideWords,
+    overflow: u64,
+    negative_mask: u64,
+    signed: bool8
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let zero: u64 = word_constant(tables, state, 0u64);
+    let mask: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_SUB, zero, overflow);
+    let ones: u64 = word_constant(tables, state, 18446744073709551615u64);
+    let maximum: u64 = match signed {
+        true -> word_constant(tables, state, 9223372036854775807u64),
+        false -> ones
+    };
+    let bottom: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, ones, negative_mask);
+    let top: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, maximum, negative_mask);
+    let low: u64 = wide_select(tables, state, mask, bottom, value.low);
+    let high: u64 = wide_select(tables, state, mask, top, value.high);
+    WideWords { low: low, high: high }
+}
+
+machine saturating_sum(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    left: WideWords,
+    right: WideWords,
+    subtract: bool8,
+    signed: bool8
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let result_words: WideWords = wide_add_sub(tables, state, left, right, subtract);
+    // Without overflow adding a nonnegative operand cannot decrease the
+    // result. Subtraction reverses that order, as does a negative operand.
+    let reversed: u64 = match subtract {
+        true -> wide_less(tables, state, left, result_words, signed),
+        false -> wide_less(tables, state, result_words, left, signed)
+    };
+    let zero: u64 = word_constant(tables, state, 0u64);
+    let overflow: u64 = match signed {
+        true -> {
+            let shift: u64 = word_constant(tables, state, 63u64);
+            let negative: u64 = word_shift(tables, state, right.high, shift, true);
+            word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, reversed, negative)
+        },
+        false -> reversed
+    };
+    let direction: u64 = match {
+        signed -> wide_mask_sign(tables, state, left.high, zero),
+        subtract -> word_constant(tables, state, 18446744073709551615u64),
+        _ -> zero
+    };
+    saturate_words(tables, state, result_words, overflow, direction, signed)
+}
+
+// Work in magnitudes. Any high-high product, upper cross word or carry
+// out of the second word puts the product outside the unsigned range.
+machine saturating_product(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    left: WideWords,
+    right: WideWords,
+    signed: bool8
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let zero: u64 = word_constant(tables, state, 0u64);
+    mutable first: WideWords = left;
+    mutable second: WideWords = right;
+    mutable direction: u64 = zero;
+    match signed {
+        true -> {
+            let left_mask: u64 = wide_mask_sign(tables, state, left.high, zero);
+            let right_mask: u64 = wide_mask_sign(tables, state, right.high, zero);
+            first = wide_apply_sign(tables, state, left, left_mask);
+            second = wide_apply_sign(tables, state, right, right_mask);
+            direction = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, left_mask, right_mask);
+        },
+        false -> {}
+    };
+    let bottom: WideWords = word_product(tables, state, first.low, second.low);
+    let cross_left: WideWords = word_product(tables, state, first.high, second.low);
+    let cross_right: WideWords = word_product(tables, state, first.low, second.high);
+    let partial: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_ADD, bottom.high, cross_left.low);
+    let high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_ADD, partial, cross_right.low);
+    let carry_left: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, partial, bottom.high);
+    let carry_right: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, high, partial);
+    let first_high: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, zero, first.high);
+    let second_high: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, zero, second.high);
+    let both_high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, first_high, second_high);
+    let upper: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, cross_left.high, cross_right.high);
+    let carries: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, carry_left, carry_right);
+    let lost: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, carries, both_high);
+    let excess: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, upper, lost);
+    mutable overflow: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, zero, excess);
+    mutable words: WideWords = WideWords { low: bottom.low, high: high };
+    match signed {
+        true -> {
+            let max_high: u64 = word_constant(tables, state, 9223372036854775807u64);
+            let ones: u64 = word_constant(tables, state, 18446744073709551615u64);
+            let limit_high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, max_high, direction);
+            let limit_low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, ones, direction);
+            let too_large: u64 = wide_less(tables, state, WideWords { low: limit_low, high: limit_high }, words, false);
+            overflow = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, overflow, too_large);
+            words = wide_apply_sign(tables, state, words, direction);
+        },
+        false -> {}
+    };
+    saturate_words(tables, state, words, overflow, direction, signed)
+}
+
+machine wide_shift(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    value: WideWords,
+    count: u64,
+    right: bool8,
+    signed: bool8
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let zero: u64 = word_constant(tables, state, 0u64);
+    let limit: u64 = word_constant(tables, state, 63u64);
+    let amount: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, count, limit);
+    let large: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, limit, count);
+    let mask: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_SUB, zero, large);
+    let nonzero: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_LESS_THAN, zero, amount);
+    let carry_mask: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_SUB, zero, nonzero);
+    let reverse: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_SUB, zero, amount);
+    let first: u64 = match right {
+        true -> value.high,
+        false -> value.low
+    };
+    let second: u64 = match right {
+        true -> value.low,
+        false -> value.high
+    };
+    let fill: u64 = match right && signed {
+        true -> wide_mask_sign(tables, state, value.high, zero),
+        false -> zero
+    };
+    let incoming: u64 = word_shift(tables, state, first, reverse, !right);
+    let carry: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, incoming, carry_mask);
+    let padding: u64 = word_shift(tables, state, fill, reverse, !right);
+    let extension: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, padding, carry_mask);
+    let shifted_first: u64 = word_shift(tables, state, first, amount, right);
+    let shifted_second: u64 = word_shift(tables, state, second, amount, right);
+    let leading: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, shifted_first, extension);
+    let trailing: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, shifted_second, carry);
+    let outer: u64 = wide_select(tables, state, mask, fill, leading);
+    let inner: u64 = wide_select(tables, state, mask, leading, trailing);
+    transition right {
+        true -> WideWords { low: inner, high: outer },
+        false -> WideWords { low: outer, high: inner }
+    }
+}
+
+data DivisionState [copy] {
+    quotient: WideWords;
+    remainder: WideWords;
+    remaining: u64;
+}
+
+machine division_edge(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    values: DivisionState,
+    parameters: DivisionState,
+    condition: u64,
+    loop_id: u64,
+    other: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = tables.ad_bindings.length;
+    let end: u64 = tables.ad_ops.length;
+    let first: u8 = |bridge_tables|::push_binding(tables, values.quotient.low, parameters.quotient.low, |abstract_ir|::SCALAR_TYPE_U64);
+    record_emission_status(state, first);
+    let second: u8 = |bridge_tables|::push_binding(tables, values.quotient.high, parameters.quotient.high, |abstract_ir|::SCALAR_TYPE_U64);
+    record_emission_status(state, second);
+    let third: u8 = |bridge_tables|::push_binding(tables, values.remainder.low, parameters.remainder.low, |abstract_ir|::SCALAR_TYPE_U64);
+    record_emission_status(state, third);
+    let fourth: u8 = |bridge_tables|::push_binding(tables, values.remainder.high, parameters.remainder.high, |abstract_ir|::SCALAR_TYPE_U64);
+    record_emission_status(state, fourth);
+    let fifth: u8 = |bridge_tables|::push_binding(tables, values.remaining, parameters.remaining, |abstract_ir|::SCALAR_TYPE_U64);
+    record_emission_status(state, fifth);
+    let status: u8 = match {
+        state.error_code != |bridge_tables|::BRIDGE_OK -> state.error_code,
+        start > 4294967295u64 || end > 4294967295u64 || condition > 4294967295u64 -> |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW,
+        _ ->
+            |bridge_tables|::push_block(
+                tables,
+                |abstract_ir|::AdmittedBlockInput {
+                    block_id: state.current_emitted_block_id,
+                    scalar_param_count: state.current_block_param_count,
+                    operations_start: state.current_block_ops_start,
+                    operations_len: (end as u32) -| state.current_block_ops_start,
+                    terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+                    terminator_value_id: condition as u32,
+                    true_target_block: loop_id,
+                    false_target_block: other,
+                    scalar_edges: |abstract_ir|::ScalarSuccessors {
+                        taken: |abstract_ir|::ScalarEdge { start: start as u32, count: 5u32 },
+                        ..
+                    },
+                    ..
+                }
+            )
+    };
+    record_emission_status(state, status);
+    match end <= 4294967295u64 {
+        true -> {
+            state.current_block_ops_start = end as u32;
+        },
+        false -> {
+            record_emission_status(state, |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW);
+        }
+    };
+}
+
+// The quotient starts as the dividend. Each iteration shifts out its
+// next bit and replaces it with one quotient bit. The partial remainder
+// never exceeds the prefix of the dividend already consumed.
+machine wide_division(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    numerator: WideWords,
+    denominator: WideWords,
+    signed: bool8,
+    remainder: bool8,
+    saturating: bool8
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let zero: u64 = word_constant(tables, state, 0u64);
+    let one: u64 = word_constant(tables, state, 1u64);
+    let top: u64 = word_constant(tables, state, 63u64);
+    let width: u64 = word_constant(tables, state, 128u64);
+    mutable dividend: WideWords = numerator;
+    mutable divisor: WideWords = denominator;
+    mutable sign: u64 = zero;
+    match signed {
+        true -> {
+            let left_sign: u64 = wide_mask_sign(tables, state, numerator.high, zero);
+            let right_sign: u64 = wide_mask_sign(tables, state, denominator.high, zero);
+            dividend = wide_apply_sign(tables, state, numerator, left_sign);
+            divisor = wide_apply_sign(tables, state, denominator, right_sign);
+            sign = match remainder {
+                true -> left_sign,
+                false -> word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, left_sign, right_sign)
+            };
+        },
+        false -> {}
+    };
+    let combined: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, divisor.low, divisor.high);
+    let valid: u64 = word_compare(tables, state, |abstract_ir|::COMPARE_LESS_THAN, zero, combined);
+    let crash_id: u64 = state.current_emitted_block_id +| 1u64;
+    let loop_id: u64 = crash_id +| 1u64;
+    let done_id: u64 = loop_id +| 1u64;
+    let initial: DivisionState = DivisionState {
+        quotient: dividend,
+        remainder: WideWords { low: zero, high: zero },
+        remaining: width
+    };
+    let quotient_low: u64 = |machine_state|::alloc_reg(state);
+    let quotient_high: u64 = |machine_state|::alloc_reg(state);
+    let remainder_low: u64 = |machine_state|::alloc_reg(state);
+    let remainder_high: u64 = |machine_state|::alloc_reg(state);
+    let remaining: u64 = |machine_state|::alloc_reg(state);
+    let parameters: DivisionState = DivisionState {
+        quotient: WideWords { low: quotient_low, high: quotient_high },
+        remainder: WideWords { low: remainder_low, high: remainder_high },
+        remaining: remaining
+    };
+    division_edge(tables, state, initial, parameters, valid, loop_id, crash_id);
+    let trap: u8 = |bridge_tables|::push_block(
+        tables,
+        |abstract_ir|::AdmittedBlockInput {
+            block_id: crash_id,
+            operations_start: state.current_block_ops_start,
+            terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH,
+            ..
+        }
+    );
+    record_emission_status(state, trap);
+    state.current_emitted_block_id = loop_id;
+    state.current_block_param_count = 5u64;
+    let incoming: u64 = word_shift(tables, state, quotient_high, top, true);
+    let carry: u64 = word_shift(tables, state, remainder_low, top, true);
+    let lower: u64 = word_shift(tables, state, remainder_low, one, false);
+    let upper: u64 = word_shift(tables, state, remainder_high, one, false);
+    let low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, lower, incoming);
+    let high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, upper, carry);
+    let candidate: WideWords = WideWords { low: low, high: high };
+    let less: u64 = wide_less(tables, state, candidate, divisor, false);
+    let bit: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, less, one);
+    let mask: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_SUB, zero, bit);
+    let remove_low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, divisor.low, mask);
+    let remove_high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, divisor.high, mask);
+    let rest: WideWords = wide_add_sub(tables, state, candidate, WideWords { low: remove_low, high: remove_high }, true);
+    let across: u64 = word_shift(tables, state, quotient_low, top, true);
+    let shifted_low: u64 = word_shift(tables, state, quotient_low, one, false);
+    let shifted_high: u64 = word_shift(tables, state, quotient_high, one, false);
+    let next_low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, shifted_low, bit);
+    let next_high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, shifted_high, across);
+    let quotient: WideWords = WideWords { low: next_low, high: next_high };
+    let count: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_SUB, remaining, one);
+    let more: u64 = word_compare(tables, state, |abstract_ir|::COMPARE_LESS_THAN, zero, count);
+    let next: DivisionState = DivisionState { quotient: quotient, remainder: rest, remaining: count };
+    division_edge(tables, state, next, parameters, more, loop_id, done_id);
+    state.current_emitted_block_id = done_id;
+    state.current_block_param_count = 0u64;
+    let magnitude: WideWords = match remainder {
+        true -> rest,
+        false -> quotient
+    };
+    let result_words: WideWords = match signed {
+        true -> wide_apply_sign(tables, state, magnitude, sign),
+        false -> magnitude
+    };
+    let outcome: WideWords = match signed && saturating && !remainder {
+        true -> {
+            // Only MIN / -1 has a nonnegative quotient whose top bit is set.
+            let positive: u64 = word_flag(tables, state, |abstract_ir|::COMPARE_EQUAL, sign, zero);
+            let top_bit: u64 = word_shift(tables, state, magnitude.high, top, true);
+            let overflow: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, positive, top_bit);
+            saturate_words(tables, state, result_words, overflow, zero, true)
+        },
+        false -> result_words
+    };
+    outcome
+}
+
+machine wide_cast(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    source: |machine_state|::ValueSlot,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let wide_source: bool8 = |types_and_layouts|::is_integer128(lowered, source.type_id);
+    let wide_target: bool8 = |types_and_layouts|::is_integer128(lowered, instruction.type_id);
+    let destination: u8 = |types_and_layouts|::scalar_type_for_type_id(lowered, instruction.type_id);
+    let outcome: u8 = match {
+        source.reg_a == 0u64 || instruction.imm_u64 != 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        wide_source && source.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        wide_source && wide_target -> {
+            mutable converted: |machine_state|::ValueSlot = source;
+            converted.type_id = instruction.type_id;
+            $out_val = converted;
+            |bridge_tables|::BRIDGE_OK
+        },
+        wide_source && |abstract_ir|::is_integer(destination) -> {
+            let result_reg: u64 = |machine_state|::alloc_reg(state);
+            let operation: u64 = |machine_state|::alloc_psi_op(state);
+            let bytes: u64 = |types_and_layouts|::scalar_byte_size(destination);
+            let status: u8 = |bridge_tables|::emit_load_field(tables, operation, source.reg_a, 0u64, bytes, !source.is_mutable_ref, result_reg, destination);
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                type_id: instruction.type_id,
+                reg_a: result_reg,
+                scalar_type: destination,
+                ..
+            };
+            status
+        },
+        wide_target && source.kind == |types_and_layouts|::VAL_KIND_SCALAR && |abstract_ir|::is_integer(source.scalar_type) -> {
+            let words: WideWords = extend_integer(tables, state, source);
+            wide_store(tables, state, words, instruction.type_id, out_val)
+        },
+        _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE
+    };
+    outcome
+}
+
+machine extend_integer(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    source: |machine_state|::ValueSlot
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let bits: u64 = |abstract_ir|::integer_bits(source.scalar_type) as u64;
+    let signed: bool8 = |abstract_ir|::signed_integer(source.scalar_type);
+    let low: u64 = word_extend(tables, state, source.reg_a, bits, signed, |abstract_ir|::SCALAR_TYPE_U64);
+    let zero: u64 = word_constant(tables, state, 0u64);
+    let high: u64 = match signed {
+        true -> wide_mask_sign(tables, state, low, zero),
+        false -> zero
+    };
+    WideWords { low: low, high: high }
+}
+
+machine comparison_words(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    value: |machine_state|::ValueSlot,
+    signed: @mutable bool8
+) -> WideWords
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WideWords = match {
+        value.reg_a != 0u64 && value.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL && |types_and_layouts|::is_integer128(lowered, value.type_id) -> {
+            let carrier: u32 = |types_and_layouts|::unwrap_policy_integer(@lowered.types.pool, value.type_id);
+            $signed = |lowered_types|::type_data_a(@lowered.types.pool, carrier) != 0u32;
+            wide_load(tables, state, value)
+        },
+        value.reg_a != 0u64 && value.kind == |types_and_layouts|::VAL_KIND_SCALAR && value.type_id != |lowered_types|::TYPE_ADDRESS && |abstract_ir|::is_integer(value.scalar_type) -> {
+            $signed = |abstract_ir|::signed_integer(value.scalar_type);
+            extend_integer(tables, state, value)
+        },
+        _ -> {
+            record_emission_status(state, |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND);
+            WideWords { .. }
+        }
+    };
+    outcome
+}
+
+machine wide_compare(
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    left: WideWords,
+    right: WideWords,
+    left_signed: bool8,
+    right_signed: bool8,
+    opcode: u8
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Mixed comparison has no common carrier. A negative signed operand
+    // is below every unsigned value, even with identical low 128 bits.
+    let mixed: bool8 = left_signed != right_signed;
+    let signed: bool8 = left_signed && right_signed;
+    let negative: u64 = match mixed {
+        true -> {
+            let high: u64 = match left_signed {
+                true -> left.high,
+                false -> right.high
+            };
+            let zero: u64 = word_constant(tables, state, 0u64);
+            wide_mask_sign(tables, state, high, zero)
+        },
+        false -> 0u64
+    };
+    let outcome: u64 = match opcode == |lowered_ir|::OP_EQ || opcode == |lowered_ir|::OP_NE {
+        true -> {
+            let low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, left.low, right.low);
+            let high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, left.high, right.high);
+            let bits: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, low, high);
+            let different: u64 = match mixed {
+                true -> word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_OR, bits, negative),
+                false -> bits
+            };
+            let zero: u64 = word_constant(tables, state, 0u64);
+            match opcode == |lowered_ir|::OP_EQ {
+                true -> word_compare(tables, state, |abstract_ir|::COMPARE_EQUAL, zero, different),
+                false -> word_compare(tables, state, |abstract_ir|::COMPARE_LESS_THAN, zero, different)
+            }
+        },
+        false -> {
+            let reverse: bool8 = opcode == |lowered_ir|::OP_GT || opcode == |lowered_ir|::OP_LE;
+            let order: u64 = match reverse {
+                true -> wide_less(tables, state, right, left, signed),
+                false -> wide_less(tables, state, left, right, signed)
+            };
+            let less: u64 = match mixed {
+                true -> {
+                    let sign_order: u64 = match left_signed != reverse {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let flag: u64 = word_constant(tables, state, sign_order);
+                    wide_select(tables, state, negative, flag, order)
+                },
+                false -> order
+            };
+            let expected: u64 = match opcode == |lowered_ir|::OP_LT || opcode == |lowered_ir|::OP_GT {
+                true -> word_constant(tables, state, 1u64),
+                false -> word_constant(tables, state, 0u64)
+            };
+            word_compare(tables, state, |abstract_ir|::COMPARE_EQUAL, less, expected)
+        }
+    };
+    outcome
+}
+
+machine wide_operation(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let opcode: u8 = instruction.op;
+    let first: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
+    let second: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_b);
+    let carrier: u32 = |types_and_layouts|::unwrap_policy_integer(@lowered.types.pool, first.type_id);
+    let signed: bool8 = |lowered_types|::type_data_a(@lowered.types.pool, carrier) != 0u32;
+    let comparison: bool8 = opcode >= |lowered_ir|::OP_EQ && opcode <= |lowered_ir|::OP_GE;
+    let shift: bool8 = opcode == |lowered_ir|::OP_SHL || opcode == |lowered_ir|::OP_SHR;
+    let outcome: u8 = match {
+        opcode == |lowered_ir|::OP_CAST -> wide_cast(lowered, tables, state, instruction, first, out_val),
+        !comparison && !|types_and_layouts|::is_integer128(lowered, instruction.type_id) -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        opcode == |lowered_ir|::OP_CONST_INTEGER128 || opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT -> {
+            let upper: u64 = match {
+                opcode == |lowered_ir|::OP_CONST_INTEGER128 -> (instruction.arg_a as u64) | ((instruction.arg_b as u64) <<% 32u64),
+                opcode == |lowered_ir|::OP_CONST_INT && instruction.imm_u64 >= 9223372036854775808u64 -> 18446744073709551615u64,
+                _ -> 0u64
+            };
+            let low: u64 = word_constant(tables, state, instruction.imm_u64);
+            let high: u64 = word_constant(tables, state, upper);
+            wide_store(tables, state, WideWords { low: low, high: high }, instruction.type_id, out_val)
+        },
+        comparison && !|lowered_types|::is_boolean_type(@lowered.types.pool, instruction.type_id) -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        comparison -> {
+            mutable left_signed: bool8 = false;
+            mutable right_signed: bool8 = false;
+            let left: WideWords = comparison_words(lowered, tables, state, first, @mutable left_signed);
+            let right: WideWords = comparison_words(lowered, tables, state, second, @mutable right_signed);
+            let result_reg: u64 = wide_compare(tables, state, left, right, left_signed, right_signed, opcode);
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_SCALAR,
+                reg_a: result_reg,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                type_id: instruction.type_id,
+                ..
+            };
+            state.error_code
+        },
+        first.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL || !|types_and_layouts|::is_integer128(lowered, first.type_id) ->
+            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        |types_and_layouts|::unwrap_policy_integer(@lowered.types.pool, instruction.type_id) != carrier -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        opcode == |lowered_ir|::OP_BIT_NOT -> {
+            let value: WideWords = wide_load(tables, state, first);
+            let mask: u64 = word_constant(tables, state, 18446744073709551615u64);
+            let low: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, value.low, mask);
+            let high: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_XOR, value.high, mask);
+            wide_store(tables, state, WideWords { low: low, high: high }, instruction.type_id, out_val)
+        },
+        (shift && instruction.imm_u64 > 1u64) || (opcode >= |lowered_ir|::OP_ADD && opcode <= |lowered_ir|::OP_MOD && instruction.imm_u64 > 2u64) ->
+            |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE,
+        shift && second.kind == |types_and_layouts|::VAL_KIND_SCALAR && |abstract_ir|::is_integer(second.scalar_type) -> {
+            let value: WideWords = wide_load(tables, state, first);
+            let mask: u64 = word_constant(tables, state, 127u64);
+            let count: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, second.reg_a, mask);
+            let shifted: WideWords = wide_shift(tables, state, value, count, opcode == |lowered_ir|::OP_SHR, signed);
+            wide_store(tables, state, shifted, instruction.type_id, out_val)
+        },
+        second.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL || |types_and_layouts|::unwrap_policy_integer(@lowered.types.pool, second.type_id) != carrier ->
+            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ -> {
+            let left: WideWords = wide_load(tables, state, first);
+            let right: WideWords = wide_load(tables, state, second);
+            let saturating: bool8 = instruction.imm_u64 == 2u64;
+            let words: WideWords = match {
+                saturating && (opcode == |lowered_ir|::OP_ADD || opcode == |lowered_ir|::OP_SUB) ->
+                    saturating_sum(tables, state, left, right, opcode == |lowered_ir|::OP_SUB, signed),
+                saturating && opcode == |lowered_ir|::OP_MUL -> saturating_product(tables, state, left, right, signed),
+                opcode == |lowered_ir|::OP_ADD || opcode == |lowered_ir|::OP_SUB -> wide_add_sub(tables, state, left, right, opcode == |lowered_ir|::OP_SUB),
+                opcode == |lowered_ir|::OP_MUL -> wide_multiply(tables, state, left, right),
+                opcode == |lowered_ir|::OP_DIV || opcode == |lowered_ir|::OP_MOD ->
+                    wide_division(tables, state, left, right, signed, opcode == |lowered_ir|::OP_MOD, saturating),
+                shift -> {
+                    let mask: u64 = word_constant(tables, state, 127u64);
+                    let count: u64 = word_op(tables, state, |abstract_ir|::ADMIT_OP_BIT_AND, right.low, mask);
+                    wide_shift(tables, state, left, count, opcode == |lowered_ir|::OP_SHR, signed)
+                },
+                opcode == |lowered_ir|::OP_BIT_AND || opcode == |lowered_ir|::OP_BIT_OR || opcode == |lowered_ir|::OP_BIT_XOR -> {
+                    let kind: u8 = match {
+                        opcode == |lowered_ir|::OP_BIT_AND -> |abstract_ir|::ADMIT_OP_BIT_AND,
+                        opcode == |lowered_ir|::OP_BIT_OR -> |abstract_ir|::ADMIT_OP_BIT_OR,
+                        _ -> |abstract_ir|::ADMIT_OP_BIT_XOR
+                    };
+                    let low: u64 = word_op(tables, state, kind, left.low, right.low);
+                    let high: u64 = word_op(tables, state, kind, left.high, right.high);
+                    WideWords { low: low, high: high }
+                },
+                _ -> {
+                    record_emission_status(state, |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_OPCODE);
+                    WideWords { .. }
+                }
+            };
+            wide_store(tables, state, words, instruction.type_id, out_val)
+        }
     };
     outcome
 }
@@ -1323,11 +2311,142 @@ machine lower_deref(
     reaches |virtual_memory|::OsPageMemory
 {
     let source: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
-    let outcome: u8 = match source.kind != |types_and_layouts|::VAL_KIND_REFERENCE || source.reg_a == 0u64 {
-        true -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
-        false -> |storage_ops|::emit_load_value_at(lowered, tables, state, source.reg_a, 0u64, !source.is_mutable_ref, instruction.type_id, out_val)
+    let outcome: u8 = match {
+        source.reg_a == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        source.kind == |types_and_layouts|::VAL_KIND_REFERENCE ->
+            |storage_ops|::emit_load_value_at(lowered, tables, state, source.reg_a, 0u64, !source.is_mutable_ref, instruction.type_id, out_val),
+        // A slice reference already holds the data pointer and length.
+        // Dereferencing it for a reborrow must not load a descriptor from the elements.
+        source.kind == |types_and_layouts|::VAL_KIND_SLICE && source.reg_b != 0u64 && |lowered_types|::type_kind(@lowered.types.pool, source.type_id) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_a(@lowered.types.pool, source.type_id) == instruction.type_id && |lowered_types|::type_kind(@lowered.types.pool, instruction.type_id) == |lowered_types|::TY_KIND_SLICE -> {
+            $out_val = |machine_state|::ValueSlot {
+                kind: |types_and_layouts|::VAL_KIND_SLICE,
+                type_id: instruction.type_id,
+                reg_a: source.reg_a,
+                reg_b: source.reg_b,
+                scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                is_mutable_ref: source.is_mutable_ref,
+                ..
+            };
+            |bridge_tables|::BRIDGE_OK
+        },
+        _ -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND
     };
     outcome
+}
+
+// A fixed-array reference carries the same pointer as a slice. Restore
+// the static extent when widening and check the dynamic extent before
+// narrowing on the direct route, which has no checked Psi certificate.
+machine recast_array_view(
+    lowered: @|lowered_ir|::LoweredProgram,
+    tables: @mutable |facade|::AdmittedInputTables,
+    state: @mutable |machine_state|::MachineLoweringState,
+    source: |machine_state|::ValueSlot,
+    instruction: |lowered_ir|::LoweredInst,
+    out_val: @mutable |machine_state|::ValueSlot
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let narrow: bool8 = source.kind == |types_and_layouts|::VAL_KIND_SLICE;
+    let array_ref: u32 = match narrow {
+        true -> instruction.type_id,
+        false -> source.type_id
+    };
+    let slice: u32 = match narrow {
+        true -> source.type_id,
+        false -> instruction.type_id
+    };
+    let array: u32 = |lowered_types|::reference_carrier(@lowered.types.pool, array_ref);
+    let element: u32 = |types_and_layouts|::slice_element_type(@lowered.types.pool, slice);
+    let access: u32 = |lowered_types|::type_data_b(@lowered.types.pool, source.type_id);
+    let target_access: u32 = |lowered_types|::type_data_b(@lowered.types.pool, instruction.type_id);
+    let exclusive: bool8 = |types_and_layouts|::is_reference_mutable(@lowered.types.pool, instruction.type_id);
+    let outcome: u8 = match {
+        source.reg_a == 0u64 || instruction.imm_u64 != 0u64 || (exclusive && !source.is_mutable_ref) -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        |lowered_types|::type_kind(@lowered.types.pool, slice) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_kind(@lowered.types.pool, array) != |lowered_types|::TY_KIND_ARRAY || element == 0u32 || |lowered_types|::type_data_a(@lowered.types.pool, array) != element ->
+            |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        access != target_access && (access != |lowered_types|::REF_ACCESS_MUTABLE || target_access != |lowered_types|::REF_ACCESS_SHARED) ->
+            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        narrow && (source.reg_b == 0u64 || !|types_and_layouts|::slice_to_array_cast(lowered, instruction)) -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        _ ->
+            match |lowered_types|::array_length(@lowered.types.pool, array) {
+                |lowered_types|::FixedArrayLength::Literal { value as count } -> {
+                    let length: u64 = word_constant(tables, state, count);
+                    match narrow {
+                        true -> {
+                            let equal: u64 = word_compare(tables, state, |abstract_ir|::COMPARE_EQUAL, source.reg_b, length);
+                            guard_extent(tables, state, equal);
+                        },
+                        false -> {}
+                    };
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: match narrow {
+                            true -> |types_and_layouts|::VAL_KIND_REFERENCE,
+                            false -> |types_and_layouts|::VAL_KIND_SLICE
+                        },
+                        type_id: instruction.type_id,
+                        reg_a: source.reg_a,
+                        reg_b: match narrow {
+                            true -> 0u64,
+                            false -> length
+                        },
+                        scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        is_mutable_ref: exclusive,
+                        ..
+                    };
+                    state.error_code
+                },
+                _ -> |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE
+            }
+    };
+    outcome
+
+    machine guard_extent(
+        tables: @mutable |facade|::AdmittedInputTables,
+        state: @mutable |machine_state|::MachineLoweringState,
+        equal: u64
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let end: u64 = tables.ad_ops.length;
+        let crash_id: u64 = state.current_emitted_block_id +| 1u64;
+        let done_id: u64 = crash_id +| 1u64;
+        match end <= 4294967295u64 && equal > 0u64 && equal <= 4294967295u64 {
+            false -> {
+                record_emission_status(state, |bridge_tables|::BRIDGE_ERR_SPAN_OVERFLOW);
+            },
+            true -> {
+                let branch: u8 = |bridge_tables|::push_block(
+                    tables,
+                    |abstract_ir|::AdmittedBlockInput {
+                        block_id: state.current_emitted_block_id,
+                        scalar_param_count: state.current_block_param_count,
+                        operations_start: state.current_block_ops_start,
+                        operations_len: (end as u32) -| state.current_block_ops_start,
+                        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+                        terminator_value_id: equal as u32,
+                        true_target_block: done_id,
+                        false_target_block: crash_id,
+                        ..
+                    }
+                );
+                record_emission_status(state, branch);
+                let trap: u8 = |bridge_tables|::push_block(
+                    tables,
+                    |abstract_ir|::AdmittedBlockInput {
+                        block_id: crash_id,
+                        operations_start: end as u32,
+                        terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH,
+                        ..
+                    }
+                );
+                record_emission_status(state, trap);
+                state.current_block_ops_start = end as u32;
+                state.current_emitted_block_id = done_id;
+                state.current_block_param_count = 0u64;
+            }
+        };
+    }
 }
 
 machine lower_cast(
@@ -1344,6 +2463,10 @@ machine lower_cast(
     let outcome: u8 = match {
         source.kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED || target_kind == |types_and_layouts|::VAL_KIND_UNSUPPORTED ->
             |bridge_tables|::BRIDGE_ERR_UNSUPPORTED_TYPE,
+        target_kind == |types_and_layouts|::VAL_KIND_STRUCTURAL && source.kind == target_kind && source.type_id == instruction.type_id && instruction.imm_u64 == 0u64 && source.reg_a != 0u64 -> {
+            $out_val = source;
+            |bridge_tables|::BRIDGE_OK
+        },
         target_kind == |types_and_layouts|::VAL_KIND_UNIT -> {
             $out_val = |machine_state|::ValueSlot {
                 kind: |types_and_layouts|::VAL_KIND_UNIT,
@@ -1352,6 +2475,8 @@ machine lower_cast(
             };
             |bridge_tables|::BRIDGE_OK
         },
+        (source.kind == |types_and_layouts|::VAL_KIND_SLICE && target_kind == |types_and_layouts|::VAL_KIND_REFERENCE) || (source.kind == |types_and_layouts|::VAL_KIND_REFERENCE && target_kind == |types_and_layouts|::VAL_KIND_SLICE) ->
+            recast_array_view(lowered, tables, state, source, instruction, out_val),
         source.kind == |types_and_layouts|::VAL_KIND_REFERENCE && target_kind == |types_and_layouts|::VAL_KIND_REFERENCE -> {
             $out_val = |machine_state|::ValueSlot {
                 kind: |types_and_layouts|::VAL_KIND_REFERENCE,
@@ -1555,10 +2680,12 @@ machine lower_field_read(
 {
     let base: |machine_state|::ValueSlot = |machine_state|::get_value_slot(state, instruction.arg_a);
     let field_ordinal: u64 = instruction.arg_b as u64;
+    // Destructuring an erased record projects witnesses without storage.
+    // Still resolve the member and reject a live projection from a unit.
+    let erased_base: bool8 = base.kind == |types_and_layouts|::VAL_KIND_UNIT && |lowered_types|::is_erased_data_type(@lowered.types, base.type_id);
+    let addressable: bool8 = base.reg_a != 0u64 && (base.kind == |types_and_layouts|::VAL_KIND_STRUCTURAL || base.kind == |types_and_layouts|::VAL_KIND_REFERENCE);
     let outcome: u8 = match {
-        base.kind != |types_and_layouts|::VAL_KIND_STRUCTURAL && base.kind != |types_and_layouts|::VAL_KIND_REFERENCE ->
-            |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
-        base.reg_a == 0u64 -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+        !addressable && !erased_base -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
         _ -> {
             let field_layout: |types_and_layouts|::FieldLayout = match instruction.imm_u64 != 0u64 {
                 true -> {
@@ -1568,7 +2695,8 @@ machine lower_field_read(
                 false -> |types_and_layouts|::compute_struct_field_layout(lowered, base.type_id, field_ordinal)
             };
             match {
-                !field_layout.ok -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
+                !field_layout.ok || (erased_base && (!field_layout.erased || !|lowered_types|::is_erased_data_type(@lowered.types, instruction.type_id))) ->
+                    |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
                 field_layout.erased -> {
                     $out_val = |machine_state|::ValueSlot {
                         kind: |types_and_layouts|::VAL_KIND_UNIT,
@@ -2652,15 +3780,19 @@ machine lower_block_param(
                     match frame_status != |bridge_tables|::BRIDGE_OK {
                         true -> frame_status,
                         false -> {
-                            let store_status: u8 = |storage_ops|::store_consecutive_leaves(
-                                tables,
-                                state,
-                                |storage_ops|::LEAF_SOURCE_BLOCK_PARAM,
-                                plan.param_leaf_start,
-                                plan.param_leaf_count,
-                                plan.param_reg_start,
-                                frame_reg
-                            );
+                            let store_status: u8 = match plan.indirect_param {
+                                true -> |storage_ops|::emit_copy_bytes(tables, state, plan.param_reg_start, frame_reg, layout.byte_size),
+                                false ->
+                                    |storage_ops|::store_consecutive_leaves(
+                                        tables,
+                                        state,
+                                        |storage_ops|::LEAF_SOURCE_BLOCK_PARAM,
+                                        plan.param_leaf_start,
+                                        plan.param_leaf_count,
+                                        plan.param_reg_start,
+                                        frame_reg
+                                    )
+                            };
                             match store_status != |bridge_tables|::BRIDGE_OK {
                                 true -> store_status,
                                 false -> {

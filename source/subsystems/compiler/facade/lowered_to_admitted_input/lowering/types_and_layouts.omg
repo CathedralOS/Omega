@@ -3,6 +3,7 @@
 // scalar flattening for structural machine parameters, returns, and joins.
 
 use {backend_target}/target_profile.omg;
+use {backend_calling_conventions}/vocabulary.omg as abi;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {lowered_program_names}/lowered_types.omg;
@@ -149,6 +150,32 @@ public machine scalar_type_for_type_id(
     outcome
 }
 
+// On x86-64 the hidden result address occupies the first integer argument
+// and is returned in the integer result register. Keep the frame extent
+// out of the selector's u16 record encoding. Other targets can dedicate a
+// separate register to the address and must use their own placement.
+// The internal call passes large by-value arguments as storage addresses.
+// The receiver copies the argument before executing its first operation.
+public machine indirect_storage_bytes(
+    lowered: @|lowered_ir|::LoweredProgram,
+    type_id: u32,
+    profile: u8,
+    arch: u8
+) -> u64 {
+    let bytes: u64 = match arch == |abstract_ir|::TARGET_ARCH_X86_64 && classify_value_type(lowered, type_id) == VAL_KIND_STRUCTURAL {
+        false -> 0u64,
+        true -> {
+            let layout: TypeLayout = compute_type_layout(lowered, type_id, LAYOUT_RECURSION_LIMIT);
+            let placement: |abi|::IntegerResult = |abi|::integer_result(profile, layout.byte_size);
+            match layout.ok && placement.indirect {
+                true -> layout.byte_size,
+                false -> 0u64
+            }
+        }
+    };
+    bytes
+}
+
 public machine scalar_byte_size(
     scalar_type: u8
 ) -> u64
@@ -198,6 +225,24 @@ public machine is_slice_type(
         kind == |lowered_types|::TY_KIND_REFERENCE ->
             |lowered_types|::type_kind(pool, |lowered_types|::type_data_a(pool, type_id)) == |lowered_types|::TY_KIND_SLICE,
         _ -> false
+    };
+    outcome
+}
+
+public machine slice_to_array_cast(
+    lowered: @|lowered_ir|::LoweredProgram,
+    instruction: |lowered_ir|::LoweredInst
+) -> bool8 {
+    let carrier: u32 = |lowered_types|::reference_carrier(@lowered.types.pool, instruction.type_id);
+    let outcome: bool8 = match instruction.arg_a > 0u32 && instruction.arg_a <= lowered.inst_count && |lowered_types|::type_kind(
+            @lowered.types.pool,
+            instruction.type_id
+        ) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_kind(@lowered.types.pool, carrier) == |lowered_types|::TY_KIND_ARRAY {
+        true -> {
+            let operand: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(lowered, (instruction.arg_a as u64) -| 1u64);
+            is_slice_type(@lowered.types.pool, operand.type_id)
+        },
+        false -> false
     };
     outcome
 }
@@ -408,6 +453,24 @@ machine next_live_field(
 
 // The scalar register tags stop at 64 bits. Wider values have addressable
 // storage and travel as byte chunks across structural calls and joins.
+public machine is_integer128(
+    lowered: @|lowered_ir|::LoweredProgram,
+    raw_type_id: u32
+) -> bool8 {
+    let type_id: u32 = unwrap_policy_integer(@lowered.types.pool, raw_type_id);
+    let outcome: bool8 = match |lowered_types|::type_kind(@lowered.types.pool, type_id) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_b(
+            @lowered.types.pool,
+            type_id
+        ) == 128u32 {
+        true -> {
+            let layout: TypeLayout = wide_integer_layout(@lowered.types.pool, type_id, false);
+            layout.ok && layout.byte_size == 16u64
+        },
+        false -> false
+    };
+    outcome
+}
+
 machine wide_integer_layout(
     pool: @|lowered_types|::TypePool,
     type_id: u32,
