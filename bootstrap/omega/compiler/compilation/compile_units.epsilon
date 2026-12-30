@@ -723,14 +723,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine scoped_demanded_item(index: i32) {
         transition (self.demand.types[index] == 1) && (self.parser.data_items[index].is_erased == 0) {
-            true -> scoped_demanded_unit(index)
+            true -> scoped_demanded_row(index, self.parser.data_items[index])
             _ -> check_scoped_demanded_data(index + 1)
-        }
-    }
-    machine scoped_demanded_unit(index: i32) {
-        transition self.select_construction_unit(source, self.construction.types[index].unit) {
-            1 -> scoped_demanded_row(index, self.parser.data_items[index])
-            _ -> audit_fail()
         }
     }
     machine scoped_demanded_row(index: i32, row: OmegaDataSyntax) {
@@ -765,13 +759,26 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition (self.is_generic_template_row(row) == 1) &&
             (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) == 0) {
             true -> check_scoped_demanded_data(index + 1)
-            _ -> incomplete(4, self.parser.static_parameters[row.first_static_parameter].name.start)
+            _ -> template_diagnostic(index, row.first_static_parameter)
+        }
+    }
+    // The binder spelling is local syntax. All other decisions in this pass
+    // use global data headers and the declaring file's scoped type coordinate.
+    machine template_diagnostic(index: i32, parameter: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> incomplete(4, self.parser.static_parameters[parameter].name.start)
+            _ -> audit_fail()
         }
     }
     machine field_scope(index: i32, row: OmegaDataSyntax) {
-        transition (self.parser.first_scoped_data_type >= row.start) &&
-            (self.parser.first_scoped_data_type < row.end) {
-            true -> incomplete(4, self.parser.first_scoped_data_type)
+        transition self.construction.active {
+            1 -> scoped_coordinate(index, row, self.construction.units[self.construction.types[index].unit].first_scoped_data_type)
+            _ -> scoped_coordinate(index, row, self.parser.first_scoped_data_type)
+        }
+    }
+    machine scoped_coordinate(index: i32, row: OmegaDataSyntax, coordinate: i32) {
+        transition (coordinate >= row.start) && (coordinate < row.end) {
+            true -> incomplete(4, coordinate)
             _ -> scoped_demanded_counts(index, row)
         }
     }
