@@ -4,6 +4,7 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/cleanup.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/owned_cleanup.rs (Catalog & checks)
 
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {omega_arena}/csr_table.omg;
 
 public const ABSENT_U64: u64 = 18446744073709551615u64;
@@ -1071,4 +1072,161 @@ public machine build_recast_use_csr(
         };
         outcome
     }
+}
+
+// =========================================================================
+// AtCleanupCall `BeforeCleanup` bindings (1:1 `cleanup.rs::AtCleanupCall`)
+// =========================================================================
+
+public const CLEANUP_BACKING_EXACT: u8 = 0u8;
+public const CLEANUP_BACKING_EMPTY_FAMILY: u8 = 1u8;
+public const CLEANUP_BACKING_REFUSED_FOREIGN: u8 = 2u8;
+public const CLEANUP_BACKING_REFUSED_UNSUPPORTED: u8 = 3u8;
+
+public const CLEANUP_BIND_OK: u8 = 0u8;
+public const CLEANUP_BIND_UNPROVED_CHANGED: u8 = 1u8;
+public const CLEANUP_BIND_UNPROVED_EMPTY: u8 = 2u8;
+public const CLEANUP_BIND_UNPROVED_UNKNOWN: u8 = 3u8;
+public const CLEANUP_BIND_REFUSED_FOREIGN: u8 = 4u8;
+public const CLEANUP_BIND_REFUSED_UNSUPPORTED: u8 = 5u8;
+
+public data AtCleanupCallContext [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+    block_id: u64;
+    up_to: u64;
+}
+
+public data CleanupBackingClassifyInput [copy] {
+    is_borrowed_arrival: bool8;
+    has_referent_segment: bool8;
+    suffix_has_referent_segment: bool8;
+    has_exact_descriptor_location: bool8;
+    captured_family_empty: bool8;
+    captured_family_foreign: bool8;
+    captured_family_unsupported: bool8;
+}
+
+public data CleanupBindingOutcome [copy] {
+    status: u8;
+    point: |lp_obl|::ProgramPoint;
+    observed_value_id: u64;
+}
+
+public machine before_cleanup_program_point(
+    edge_id: u64,
+    action_ordinal: u32
+) -> |lp_obl|::ProgramPoint {
+    |lp_obl|::ProgramPoint {
+        kind: |lp_obl|::PT_BEFORE_CLEANUP,
+        primary_id: edge_id,
+        action_ordinal: action_ordinal
+    }
+}
+
+public machine classify_optional_cleanup_backing(
+    input: CleanupBackingClassifyInput
+) -> u8 {
+    let outcome: u8 = match input.suffix_has_referent_segment {
+        true -> CLEANUP_BACKING_REFUSED_UNSUPPORTED,
+        false ->
+            match input.is_borrowed_arrival && input.has_referent_segment {
+                true ->
+                    match input.captured_family_foreign {
+                        true -> CLEANUP_BACKING_REFUSED_FOREIGN,
+                        false ->
+                            match input.captured_family_unsupported {
+                                true -> CLEANUP_BACKING_REFUSED_UNSUPPORTED,
+                                false ->
+                                    match input.captured_family_empty {
+                                        true -> CLEANUP_BACKING_EMPTY_FAMILY,
+                                        false -> CLEANUP_BACKING_EXACT
+                                    }
+                            }
+                    },
+                false ->
+                    match input.has_exact_descriptor_location {
+                        true -> CLEANUP_BACKING_EXACT,
+                        false -> CLEANUP_BACKING_REFUSED_UNSUPPORTED
+                    }
+            }
+    };
+    outcome
+}
+
+public machine at_cleanup_call_bind_before_cleanup(
+    context: AtCleanupCallContext,
+    prior_writes: @[CleanupWriteRow],
+    prior_write_count: u64,
+    watched_backing: BackingPlace,
+    segments: @[PathSeg],
+    backing_input: CleanupBackingClassifyInput,
+    value_at_block_end: u64,
+    value_known_at_block_end: bool8
+) -> CleanupBindingOutcome
+    requires prior_write_count <= prior_writes.length
+{
+    let point: |lp_obl|::ProgramPoint = before_cleanup_program_point(context.edge_id, context.action_ordinal);
+    let backing_class: u8 = classify_optional_cleanup_backing(backing_input);
+    let outcome: CleanupBindingOutcome = match backing_class == CLEANUP_BACKING_REFUSED_UNSUPPORTED {
+        true -> CleanupBindingOutcome {
+                status: CLEANUP_BIND_REFUSED_UNSUPPORTED,
+                point: point,
+                observed_value_id: ABSENT_U64
+            },
+        false ->
+            match backing_class == CLEANUP_BACKING_REFUSED_FOREIGN {
+                true -> CleanupBindingOutcome {
+                        status: CLEANUP_BIND_REFUSED_FOREIGN,
+                        point: point,
+                        observed_value_id: ABSENT_U64
+                    },
+                false ->
+                    match backing_class == CLEANUP_BACKING_EMPTY_FAMILY {
+                        true -> CleanupBindingOutcome {
+                                status: CLEANUP_BIND_UNPROVED_EMPTY,
+                                point: point,
+                                observed_value_id: ABSENT_U64
+                            },
+                        false ->
+                            match backing_class == CLEANUP_BACKING_EXACT {
+                                false -> CleanupBindingOutcome {
+                                        status: CLEANUP_BIND_REFUSED_UNSUPPORTED,
+                                        point: point,
+                                        observed_value_id: ABSENT_U64
+                                    },
+                                true ->
+                                    match !value_known_at_block_end {
+                                        true -> CleanupBindingOutcome {
+                                                status: CLEANUP_BIND_UNPROVED_UNKNOWN,
+                                                point: point,
+                                                observed_value_id: ABSENT_U64
+                                            },
+                                        false ->
+                                            match cleanup_untouched(
+                                                    prior_writes,
+                                                    prior_write_count,
+                                                    watched_backing,
+                                                    context.edge_id,
+                                                    context.action_ordinal as u64,
+                                                    segments
+                                                ) {
+                                                true -> CleanupBindingOutcome {
+                                                        status: CLEANUP_BIND_OK,
+                                                        point: point,
+                                                        observed_value_id: value_at_block_end
+                                                    },
+                                                false ->
+                                                    CleanupBindingOutcome {
+                                                        status: CLEANUP_BIND_UNPROVED_CHANGED,
+                                                        point: point,
+                                                        observed_value_id: ABSENT_U64
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
 }

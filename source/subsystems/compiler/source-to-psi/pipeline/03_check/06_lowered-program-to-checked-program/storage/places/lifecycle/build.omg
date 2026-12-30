@@ -1,15 +1,23 @@
-// Build plan for Stage 06 storage lifecycle cleanup epochs, owned-cleanup
-// materialization/write-ceiling verification, generic storage, and effect classification.
+// Build plan for Stage 06 storage lifecycle cleanup epochs, BeforeCleanup bindings,
+// owned-cleanup verification, consumption/window analysis, effect classification,
+// and whole-module affine ownership / reference-end planning.
 
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use lifecycle_test.omg as test_mod;
 use owned_cleanup_test.omg as owned_cleanup_test_mod;
+use lifecycle_wave2_test.omg as wave2_test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_lifecycle" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/lowered-program" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../../foundation/arena" }));
     _ = builder.tests.group::<|test_mod|::StorageLifecycleTests::run>();
     _ = builder.tests.group::<|owned_cleanup_test_mod|::OwnedCleanupTests::run>();
+    _ = builder.tests.group::<|wave2_test_mod|::LifecycleWave2Tests::run>();
 }

@@ -1,0 +1,1557 @@
+// Stage 06 unbounded projected-callable loan-origin propagation, inter-machine
+// module summary fixpoint, backward-live position collection, and local loan
+// escape refusal backed by flat growable `DynamicBuffer` CSR origin sets.
+//
+// 1:1 Omega port of:
+// - `source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/projected_callables.rs`
+//
+// Design invariants:
+// - ZERO 64-bit bitmask cap: every node's origin set is a flat sorted
+//   deduplicated span inside a growable `DynamicBuffer<CallableLoanOrigin>`
+//   so machines with arbitrarily many (>64) loans and parameters propagate
+//   without loss or truncation.
+// - Strict fail-closed tag classification on operation and origin tags.
+// - O(P) backward CFG liveness using `omega_arena/epoch_marks.omg` and a
+//   growable `DynamicBuffer<u64>` queue.
+
+use {omega_arena}/epoch_marks.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const PROJ_STATUS_OK: u8 = 0u8;
+public const PROJ_STATUS_LOCAL_LOAN_ESCAPED: u8 = 1u8;
+public const PROJ_STATUS_INVALID_INPUT: u8 = 2u8;
+public const PROJ_STATUS_UNSUPPORTED_OP: u8 = 3u8;
+public const PROJ_STATUS_OUT_OF_MEMORY: u8 = 4u8;
+
+// `CallableLoanOrigin` kinds (`projected_callables.rs`).
+public const ORIGIN_LOCAL_LOAN: u8 = 0u8;
+public const ORIGIN_INCOMING_STRUCTURAL: u8 = 1u8;
+public const ORIGIN_INCOMING_SCALAR: u8 = 2u8;
+
+// Operation classification tags for projected-callable use scanning.
+public const PROJ_OP_NONE: u8 = 0u8;
+public const PROJ_OP_MAKE_CLOSURE: u8 = 1u8;
+public const PROJ_OP_CALL_VALUE: u8 = 2u8;
+public const PROJ_OP_MOVE_PLACE: u8 = 3u8;
+public const PROJ_OP_LOAD_SCALAR: u8 = 4u8;
+public const PROJ_OP_STORE_SCALAR: u8 = 5u8;
+public const PROJ_OP_BORROW_PLACE: u8 = 6u8;
+public const PROJ_OP_PROJECT_FIELD: u8 = 7u8;
+public const PROJ_OP_RETURN: u8 = 8u8;
+
+// Operation use classification outcome flags.
+public const OP_USE_NONE: u8 = 0u8;
+public const OP_USE_SCALARS: u8 = 1u8;
+public const OP_USE_PLACES: u8 = 2u8;
+public const OP_USE_BOTH: u8 = 3u8;
+public const OP_USE_INVALID: u8 = 255u8;
+
+public data CallableLoanOrigin [copy] {
+    kind: u8;
+    origin_id: u64;
+}
+
+public data OriginSeedEntry [copy] {
+    node_id: u64;
+    origin: CallableLoanOrigin;
+}
+
+public data OriginFlowEdge [copy] {
+    source_node: u64;
+    target_node: u64;
+}
+
+public data OriginSetSpan [copy] {
+    start: u64;
+    length: u64;
+}
+
+public data OriginGraphResult [copy] {
+    status: u8;
+    node_count: u64;
+    total_origins: u64;
+}
+
+public data CallableSummaryRow [copy] {
+    machine_id: u64;
+    returned_start: u64;
+    returned_len: u64;
+    stored_start: u64;
+    stored_len: u64;
+}
+
+public data InterMachineCallEdge [copy] {
+    caller_machine: u64;
+    callee_machine: u64;
+    propagates_to_return: bool8;
+    propagates_to_stored: bool8;
+}
+
+public data MachineSeedSummary [copy] {
+    machine_id: u64;
+    returned_start: u64;
+    returned_len: u64;
+    stored_start: u64;
+    stored_len: u64;
+}
+
+public data ModuleSummaryResult [copy] {
+    status: u8;
+    machine_count: u64;
+    iterations: u64;
+}
+
+public data BackwardCfgEdge [copy] {
+    predecessor_pos: u64;
+    successor_pos: u64;
+}
+
+public data BackwardLiveResult [copy] {
+    status: u8;
+    live_position_count: u64;
+}
+
+public data LoanTouchPosition [copy] {
+    carrier_node: u64;
+    position_id: u64;
+}
+
+public data RetainProjectedCallableOutcome [copy] {
+    status: u8;
+    escaped_loan_count: u64;
+    live_extended_count: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Section 1: Origin ordering, validation, and arbitrary-width sorted set union
+// ---------------------------------------------------------------------------
+
+public machine origin_kind_is_valid(
+    origin_kind: u8
+) -> bool8
+    reaches none
+{
+    origin_kind == ORIGIN_LOCAL_LOAN || origin_kind == ORIGIN_INCOMING_STRUCTURAL || origin_kind == ORIGIN_INCOMING_SCALAR
+}
+
+public machine origin_eq(
+    left_origin: CallableLoanOrigin,
+    right_origin: CallableLoanOrigin
+) -> bool8
+    reaches none
+{
+    left_origin.kind == right_origin.kind && left_origin.origin_id == right_origin.origin_id
+}
+
+public machine origin_lt(
+    left_origin: CallableLoanOrigin,
+    right_origin: CallableLoanOrigin
+) -> bool8
+    reaches none
+{
+    left_origin.kind < right_origin.kind || (left_origin.kind == right_origin.kind && left_origin.origin_id < right_origin.origin_id)
+}
+
+public machine classify_operation_callable_uses(
+    operation_kind: u8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        operation_kind == PROJ_OP_NONE -> OP_USE_NONE,
+        operation_kind == PROJ_OP_LOAD_SCALAR || operation_kind == PROJ_OP_CALL_VALUE || operation_kind == PROJ_OP_RETURN -> OP_USE_SCALARS,
+        operation_kind == PROJ_OP_MOVE_PLACE || operation_kind == PROJ_OP_BORROW_PLACE || operation_kind == PROJ_OP_PROJECT_FIELD -> OP_USE_PLACES,
+        operation_kind == PROJ_OP_MAKE_CLOSURE || operation_kind == PROJ_OP_STORE_SCALAR -> OP_USE_BOTH,
+        _ -> OP_USE_INVALID
+    };
+    outcome
+}
+
+machine binary_search_origin_step(
+    pool: @[CallableLoanOrigin],
+    low: u64,
+    high: u64,
+    target: CallableLoanOrigin
+) -> bool8
+    requires low <= high && high <= pool.length
+    terminates by high - low
+    reaches none
+{
+    let outcome: bool8 = match low < high {
+        false -> false,
+        true -> {
+            let middle: u64 = low + ((high - low) / 2u64);
+            let candidate: CallableLoanOrigin = pool[middle];
+            match origin_eq(candidate, target) {
+                true -> true,
+                false ->
+                    match origin_lt(candidate, target) {
+                        true -> binary_search_origin_step(pool, middle + 1u64, high, target),
+                        false -> binary_search_origin_step(pool, low, middle, target)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine origin_set_contains_sorted(
+    pool: @[CallableLoanOrigin],
+    span: OriginSetSpan,
+    target: CallableLoanOrigin
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match span.start <= pool.length && span.length <= pool.length - span.start {
+        false -> false,
+        true -> binary_search_origin_step(pool, span.start, span.start + span.length, target)
+    };
+    outcome
+}
+
+machine push_unique_origin_sorted(
+    out_pool: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    out_start: u64,
+    item: CallableLoanOrigin
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_len: u64 = |dynamic_buffer|::len::<CallableLoanOrigin>(out_pool);
+    let is_duplicate: bool8 = match current_len > out_start {
+        false -> false,
+        true -> {
+            let slice_view: @[CallableLoanOrigin] = |dynamic_buffer|::as_slice::<CallableLoanOrigin>(out_pool);
+            origin_eq(slice_view[current_len - 1u64], item)
+        }
+    };
+    let outcome: bool8 = match is_duplicate {
+        true -> true,
+        false -> |dynamic_buffer|::push_in_place::<CallableLoanOrigin>(out_pool, item)
+    };
+    outcome
+}
+
+machine merge_origin_spans_step(
+    left_pool: @[CallableLoanOrigin],
+    left_cursor: u64,
+    left_end: u64,
+    right_pool: @[CallableLoanOrigin],
+    right_cursor: u64,
+    right_end: u64,
+    remaining: u64,
+    out_start: u64,
+    out_pool: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>
+) -> bool8
+    requires left_cursor <= left_end && left_end <= left_pool.length
+    requires right_cursor <= right_end && right_end <= right_pool.length
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match remaining == 0u64 {
+        true -> true,
+        false ->
+            match left_cursor < left_end && right_cursor < right_end {
+                true -> {
+                    let left_item: CallableLoanOrigin = left_pool[left_cursor];
+                    let right_item: CallableLoanOrigin = right_pool[right_cursor];
+                    match origin_lt(left_item, right_item) {
+                        true ->
+                            match push_unique_origin_sorted(out_pool, out_start, left_item) {
+                                false -> false,
+                                true ->
+                                    merge_origin_spans_step(
+                                        left_pool,
+                                        left_cursor + 1u64,
+                                        left_end,
+                                        right_pool,
+                                        right_cursor,
+                                        right_end,
+                                        remaining - 1u64,
+                                        out_start,
+                                        out_pool
+                                    )
+                            },
+                        false ->
+                            match origin_lt(right_item, left_item) {
+                                true ->
+                                    match push_unique_origin_sorted(out_pool, out_start, right_item) {
+                                        false -> false,
+                                        true ->
+                                            merge_origin_spans_step(
+                                                left_pool,
+                                                left_cursor,
+                                                left_end,
+                                                right_pool,
+                                                right_cursor + 1u64,
+                                                right_end,
+                                                remaining - 1u64,
+                                                out_start,
+                                                out_pool
+                                            )
+                                    },
+                                false ->
+                                    match push_unique_origin_sorted(out_pool, out_start, left_item) {
+                                        false -> false,
+                                        true ->
+                                            merge_origin_spans_step(
+                                                left_pool,
+                                                left_cursor + 1u64,
+                                                left_end,
+                                                right_pool,
+                                                right_cursor + 1u64,
+                                                right_end,
+                                                remaining - 1u64,
+                                                out_start,
+                                                out_pool
+                                            )
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match left_cursor < left_end {
+                        true ->
+                            match push_unique_origin_sorted(out_pool, out_start, left_pool[left_cursor]) {
+                                false -> false,
+                                true ->
+                                    merge_origin_spans_step(
+                                        left_pool,
+                                        left_cursor + 1u64,
+                                        left_end,
+                                        right_pool,
+                                        right_cursor,
+                                        right_end,
+                                        remaining - 1u64,
+                                        out_start,
+                                        out_pool
+                                    )
+                            },
+                        false ->
+                            match right_cursor < right_end {
+                                true ->
+                                    match push_unique_origin_sorted(out_pool, out_start, right_pool[right_cursor]) {
+                                        false -> false,
+                                        true ->
+                                            merge_origin_spans_step(
+                                                left_pool,
+                                                left_cursor,
+                                                left_end,
+                                                right_pool,
+                                                right_cursor + 1u64,
+                                                right_end,
+                                                remaining - 1u64,
+                                                out_start,
+                                                out_pool
+                                            )
+                                    },
+                                false -> true
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public data OriginUnionOutcome [copy] {
+    ok: bool8;
+    changed: bool8;
+    merged_span: OriginSetSpan;
+}
+
+// Merges two sorted `CallableLoanOrigin` spans into `out_pool`, returning the
+// merged deduplicated span and whether `target_span` grew (arbitrary width, >64!).
+public machine origin_set_union_sorted_dynamic(
+    pool: @[CallableLoanOrigin],
+    target_span: OriginSetSpan,
+    source_span: OriginSetSpan,
+    out_pool: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>
+) -> OriginUnionOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let spans_valid: bool8 = target_span.start <= pool.length && target_span.length <= pool.length - target_span.start && target_span.length <= 4611686018427387903u64
+        && source_span.start <= pool.length && source_span.length <= pool.length - source_span.start && source_span.length <= 4611686018427387903u64;
+    let outcome: OriginUnionOutcome = match spans_valid {
+        false -> OriginUnionOutcome { ok: false, changed: false, merged_span: target_span },
+        true -> {
+            let out_start: u64 = |dynamic_buffer|::len::<CallableLoanOrigin>(out_pool);
+            let merge_ok: bool8 = merge_origin_spans_step(
+                pool,
+                target_span.start,
+                target_span.start + target_span.length,
+                pool,
+                source_span.start,
+                source_span.start + source_span.length,
+                target_span.length + source_span.length,
+                out_start,
+                out_pool
+            );
+            let out_end: u64 = |dynamic_buffer|::len::<CallableLoanOrigin>(out_pool);
+            let merged_len: u64 = match out_end >= out_start {
+                true -> out_end - out_start,
+                false -> 0u64
+            };
+            match merge_ok {
+                false -> OriginUnionOutcome { ok: false, changed: false, merged_span: target_span },
+                true ->
+                    OriginUnionOutcome {
+                        ok: true,
+                        changed: merged_len > target_span.length,
+                        merged_span: OriginSetSpan { start: out_start, length: merged_len }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 2: Unbounded `propagate_origin_graph_dynamic` (ZERO 64-bit cap!)
+// ---------------------------------------------------------------------------
+
+machine validate_seeds_step(
+    seeds: @[OriginSeedEntry],
+    cursor: u64,
+    node_count: u64
+) -> bool8
+    requires cursor <= seeds.length
+    terminates by seeds.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < seeds.length {
+        false -> true,
+        true -> {
+            let entry: OriginSeedEntry = seeds[cursor];
+            match entry.node_id < node_count && origin_kind_is_valid(entry.origin.kind) {
+                false -> false,
+                true -> validate_seeds_step(seeds, cursor + 1u64, node_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_edges_step(
+    edges: @[OriginFlowEdge],
+    cursor: u64,
+    node_count: u64
+) -> bool8
+    requires cursor <= edges.length
+    terminates by edges.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < edges.length {
+        false -> true,
+        true -> {
+            let edge: OriginFlowEdge = edges[cursor];
+            match edge.source_node < node_count && edge.target_node < node_count {
+                false -> false,
+                true -> validate_edges_step(edges, cursor + 1u64, node_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine read_span_buf_at(
+    spans_buf: @|dynamic_buffer|::DynamicBuffer<OriginSetSpan>,
+    node_id: u64
+) -> OriginSetSpan
+    reaches none
+{
+    let spans_view: @[OriginSetSpan] = |dynamic_buffer|::as_slice::<OriginSetSpan>(spans_buf);
+    let outcome: OriginSetSpan = match node_id < spans_view.length {
+        true -> spans_view[node_id],
+        false -> OriginSetSpan { start: 0u64, length: 0u64 }
+    };
+    outcome
+}
+
+machine read_origin_buf_at(
+    pool_buf: @|dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    index: u64,
+    fallback: CallableLoanOrigin
+) -> CallableLoanOrigin
+    reaches none
+{
+    let pool_view: @[CallableLoanOrigin] = |dynamic_buffer|::as_slice::<CallableLoanOrigin>(pool_buf);
+    let outcome: CallableLoanOrigin = match index < pool_view.length {
+        true -> pool_view[index],
+        false -> fallback
+    };
+    outcome
+}
+
+machine pool_buf_contains_origin(
+    pool_buf: @|dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    span: OriginSetSpan,
+    item: CallableLoanOrigin
+) -> bool8
+    reaches none
+{
+    let pool_view: @[CallableLoanOrigin] = |dynamic_buffer|::as_slice::<CallableLoanOrigin>(pool_buf);
+    origin_set_contains_sorted(pool_view, span, item)
+}
+
+machine read_u64_buf_at(
+    buf: @|dynamic_buffer|::DynamicBuffer<u64>,
+    index: u64,
+    fallback: u64
+) -> u64
+    reaches none
+{
+    let view: @[u64] = |dynamic_buffer|::as_slice::<u64>(buf);
+    let outcome: u64 = match index < view.length {
+        true -> view[index],
+        false -> fallback
+    };
+    outcome
+}
+
+machine insert_single_origin_into_node(
+    pool_buf: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<OriginSetSpan>,
+    node_id: u64,
+    item: CallableLoanOrigin
+) -> OriginUnionOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_span: OriginSetSpan = read_span_buf_at(spans_buf, node_id);
+    let already_present: bool8 = pool_buf_contains_origin(pool_buf, current_span, item);
+    let outcome: OriginUnionOutcome = match already_present {
+        true -> OriginUnionOutcome { ok: true, changed: false, merged_span: current_span },
+        false -> {
+            let initial_pool_len: u64 = |dynamic_buffer|::len::<CallableLoanOrigin>(pool_buf);
+            match current_span.length == 0u64 {
+                true ->
+                    match |dynamic_buffer|::push_in_place::<CallableLoanOrigin>(pool_buf, item) {
+                        false -> OriginUnionOutcome { ok: false, changed: false, merged_span: current_span },
+                        true -> {
+                            let new_span: OriginSetSpan = OriginSetSpan { start: initial_pool_len, length: 1u64 };
+                            let spans_mut: @mutable [OriginSetSpan] = |dynamic_buffer|::as_mut_slice::<OriginSetSpan>(spans_buf);
+                            match node_id < spans_mut.length {
+                                true -> {
+                                    spans_mut[node_id] = new_span;
+                                },
+                                false -> {}
+                            };
+                            OriginUnionOutcome { ok: true, changed: true, merged_span: new_span }
+                        }
+                    },
+                false ->
+                    match current_span.start <= initial_pool_len && current_span.length <= initial_pool_len - current_span.start {
+                        false -> OriginUnionOutcome { ok: false, changed: false, merged_span: current_span },
+                        true -> {
+                            let out_start: u64 = initial_pool_len;
+                            let inserted_ok: bool8 = insert_sorted_copy_step(
+                                pool_buf,
+                                current_span.start,
+                                current_span.start + current_span.length,
+                                item,
+                                false
+                            );
+                            let out_end: u64 = |dynamic_buffer|::len::<CallableLoanOrigin>(pool_buf);
+                            let new_len: u64 = match out_end >= out_start {
+                                true -> out_end - out_start,
+                                false -> 0u64
+                            };
+                            match inserted_ok {
+                                false -> OriginUnionOutcome { ok: false, changed: false, merged_span: current_span },
+                                true -> {
+                                    let new_span: OriginSetSpan = OriginSetSpan { start: out_start, length: new_len };
+                                    let spans_mut: @mutable [OriginSetSpan] = |dynamic_buffer|::as_mut_slice::<OriginSetSpan>(spans_buf);
+                                    match node_id < spans_mut.length {
+                                        true -> {
+                                            spans_mut[node_id] = new_span;
+                                        },
+                                        false -> {}
+                                    };
+                                    OriginUnionOutcome { ok: true, changed: true, merged_span: new_span }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine insert_sorted_copy_step(
+        pool_buf: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+        cursor: u64,
+        end_pos: u64,
+        target_item: CallableLoanOrigin,
+        placed: bool8
+    ) -> bool8
+        requires cursor <= end_pos
+        terminates by end_pos - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: bool8 = match cursor < end_pos {
+            false ->
+                match placed {
+                    true -> true,
+                    false -> |dynamic_buffer|::push_in_place::<CallableLoanOrigin>(pool_buf, target_item)
+                },
+            true -> {
+                let existing: CallableLoanOrigin = read_origin_buf_at(pool_buf, cursor, target_item);
+                match !placed && origin_lt(target_item, existing) {
+                    true ->
+                        match |dynamic_buffer|::push_in_place::<CallableLoanOrigin>(pool_buf, target_item) {
+                            false -> false,
+                            true ->
+                                match |dynamic_buffer|::push_in_place::<CallableLoanOrigin>(pool_buf, existing) {
+                                    false -> false,
+                                    true -> insert_sorted_copy_step(pool_buf, cursor + 1u64, end_pos, target_item, true)
+                                }
+                        },
+                    false ->
+                        match |dynamic_buffer|::push_in_place::<CallableLoanOrigin>(pool_buf, existing) {
+                            false -> false,
+                            true -> insert_sorted_copy_step(pool_buf, cursor + 1u64, end_pos, target_item, placed)
+                        }
+                }
+            }
+        };
+        res
+    }
+}
+
+machine seed_all_nodes_step(
+    seeds: @[OriginSeedEntry],
+    cursor: u64,
+    pool_buf: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<OriginSetSpan>
+) -> bool8
+    requires cursor <= seeds.length
+    terminates by seeds.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < seeds.length {
+        false -> true,
+        true -> {
+            let entry: OriginSeedEntry = seeds[cursor];
+            let ins: OriginUnionOutcome = insert_single_origin_into_node(pool_buf, spans_buf, entry.node_id, entry.origin);
+            match ins.ok {
+                false -> false,
+                true -> seed_all_nodes_step(seeds, cursor + 1u64, pool_buf, spans_buf)
+            }
+        }
+    };
+    outcome
+}
+
+machine merge_source_into_target_node(
+    pool_buf: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<OriginSetSpan>,
+    source_node: u64,
+    target_node: u64
+) -> OriginUnionOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source_span: OriginSetSpan = read_span_buf_at(spans_buf, source_node);
+    let pool_len: u64 = |dynamic_buffer|::len::<CallableLoanOrigin>(pool_buf);
+    let outcome: OriginUnionOutcome = match source_span.length == 0u64 {
+        true -> OriginUnionOutcome { ok: true, changed: false, merged_span: source_span },
+        false ->
+            match source_span.start <= pool_len && source_span.length <= pool_len - source_span.start {
+                false -> OriginUnionOutcome { ok: false, changed: false, merged_span: source_span },
+                true -> merge_items_step(pool_buf, spans_buf, target_node, source_span.start, source_span.start + source_span.length, false)
+            }
+    };
+    outcome
+
+    machine merge_items_step(
+        pool_buf: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+        spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<OriginSetSpan>,
+        target_node: u64,
+        cursor: u64,
+        end_pos: u64,
+        any_changed: bool8
+    ) -> OriginUnionOutcome
+        requires cursor <= end_pos
+        terminates by end_pos - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: OriginUnionOutcome = match cursor < end_pos {
+            false -> {
+                let target_span: OriginSetSpan = read_span_buf_at(spans_buf, target_node);
+                OriginUnionOutcome { ok: true, changed: any_changed, merged_span: target_span }
+            },
+            true -> {
+                let pool_len: u64 = |dynamic_buffer|::len::<CallableLoanOrigin>(pool_buf);
+                match cursor < pool_len {
+                    false -> OriginUnionOutcome {
+                            ok: false,
+                            changed: any_changed,
+                            merged_span: OriginSetSpan { start: 0u64, length: 0u64 }
+                        },
+                    true -> {
+                        let fallback_item: CallableLoanOrigin = CallableLoanOrigin { kind: ORIGIN_LOCAL_LOAN, origin_id: 0u64 };
+                        let item: CallableLoanOrigin = read_origin_buf_at(pool_buf, cursor, fallback_item);
+                        let ins: OriginUnionOutcome = insert_single_origin_into_node(pool_buf, spans_buf, target_node, item);
+                        match ins.ok {
+                            false -> ins,
+                            true -> merge_items_step(pool_buf, spans_buf, target_node, cursor + 1u64, end_pos, any_changed || ins.changed)
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+machine propagate_edges_pass(
+    edges: @[OriginFlowEdge],
+    cursor: u64,
+    pool_buf: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<OriginSetSpan>,
+    any_changed: bool8
+) -> OriginUnionOutcome
+    requires cursor <= edges.length
+    terminates by edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: OriginUnionOutcome = match cursor < edges.length {
+        false -> OriginUnionOutcome {
+                ok: true,
+                changed: any_changed,
+                merged_span: OriginSetSpan { start: 0u64, length: 0u64 }
+            },
+        true -> {
+            let edge: OriginFlowEdge = edges[cursor];
+            let step: OriginUnionOutcome = merge_source_into_target_node(pool_buf, spans_buf, edge.source_node, edge.target_node);
+            match step.ok {
+                false -> step,
+                true -> propagate_edges_pass(edges, cursor + 1u64, pool_buf, spans_buf, any_changed || step.changed)
+            }
+        }
+    };
+    outcome
+}
+
+machine propagate_fixpoint_step(
+    edges: @[OriginFlowEdge],
+    pool_buf: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<OriginSetSpan>,
+    remaining_rounds: u64
+) -> u8
+    terminates by remaining_rounds
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match remaining_rounds == 0u64 {
+        true -> PROJ_STATUS_OK,
+        false -> {
+            let pass: OriginUnionOutcome = propagate_edges_pass(edges, 0u64, pool_buf, spans_buf, false);
+            match pass.ok {
+                false -> PROJ_STATUS_OUT_OF_MEMORY,
+                true ->
+                    match pass.changed {
+                        false -> PROJ_STATUS_OK,
+                        true -> propagate_fixpoint_step(edges, pool_buf, spans_buf, remaining_rounds - 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Propagates `CallableLoanOrigin` sets across an arbitrary-size `OriginFlowEdge`
+// graph in `DynamicBuffer` without any 64-bit bitmask ceiling.
+public machine propagate_origin_graph_dynamic(
+    node_count: u64,
+    seeds: @[OriginSeedEntry],
+    edges: @[OriginFlowEdge],
+    out_spans: @mutable |dynamic_buffer|::DynamicBuffer<OriginSetSpan>,
+    out_pool: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>
+) -> OriginGraphResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<OriginSetSpan>(out_spans);
+    |dynamic_buffer|::clear::<CallableLoanOrigin>(out_pool);
+    let inputs_ok: bool8 = validate_seeds_step(seeds, 0u64, node_count) && validate_edges_step(edges, 0u64, node_count);
+    let outcome: OriginGraphResult = match inputs_ok {
+        false -> OriginGraphResult {
+                status: PROJ_STATUS_INVALID_INPUT,
+                node_count: 0u64,
+                total_origins: 0u64
+            },
+        true ->
+            match |dynamic_buffer|::resize_zeroed_in_place::<OriginSetSpan>(out_spans, node_count) {
+                false -> OriginGraphResult {
+                        status: PROJ_STATUS_OUT_OF_MEMORY,
+                        node_count: 0u64,
+                        total_origins: 0u64
+                    },
+                true ->
+                    match seed_all_nodes_step(seeds, 0u64, out_pool, out_spans) {
+                        false -> OriginGraphResult {
+                                status: PROJ_STATUS_OUT_OF_MEMORY,
+                                node_count: 0u64,
+                                total_origins: 0u64
+                            },
+                        true -> {
+                            // Worst-case monotone chain length is bounded by `node_count + 1`.
+                            let rounds: u64 = node_count +| 1u64;
+                            let status: u8 = propagate_fixpoint_step(edges, out_pool, out_spans, rounds);
+                            OriginGraphResult {
+                                status: status,
+                                node_count: node_count,
+                                total_origins: |dynamic_buffer|::len::<CallableLoanOrigin>(out_pool)
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: Module-wide inter-machine callable summary fixpoint
+// ---------------------------------------------------------------------------
+
+machine validate_call_edges_step(
+    call_edges: @[InterMachineCallEdge],
+    cursor: u64,
+    machine_count: u64
+) -> bool8
+    requires cursor <= call_edges.length
+    terminates by call_edges.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < call_edges.length {
+        false -> true,
+        true -> {
+            let edge: InterMachineCallEdge = call_edges[cursor];
+            match edge.caller_machine < machine_count && edge.callee_machine < machine_count {
+                false -> false,
+                true -> validate_call_edges_step(call_edges, cursor + 1u64, machine_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine seed_machine_channel_step(
+    seed_pool: @[CallableLoanOrigin],
+    start_pos: u64,
+    count: u64,
+    offset: u64,
+    channel_node: u64,
+    out_pool: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    out_spans: @mutable |dynamic_buffer|::DynamicBuffer<OriginSetSpan>
+) -> bool8
+    requires start_pos <= seed_pool.length && count <= seed_pool.length - start_pos && offset <= count
+    terminates by count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true -> {
+            let item: CallableLoanOrigin = seed_pool[start_pos + offset];
+            match origin_kind_is_valid(item.kind) {
+                false -> false,
+                true -> {
+                    let ins: OriginUnionOutcome = insert_single_origin_into_node(out_pool, out_spans, channel_node, item);
+                    match ins.ok {
+                        false -> false,
+                        true -> seed_machine_channel_step(seed_pool, start_pos, count, offset + 1u64, channel_node, out_pool, out_spans)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine seed_module_summaries_step(
+    machines: @[MachineSeedSummary],
+    cursor: u64,
+    seed_pool: @[CallableLoanOrigin],
+    out_pool: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>,
+    out_spans: @mutable |dynamic_buffer|::DynamicBuffer<OriginSetSpan>
+) -> u8
+    requires cursor <= machines.length
+    terminates by machines.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor < machines.length {
+        false -> PROJ_STATUS_OK,
+        true -> {
+            let row: MachineSeedSummary = machines[cursor];
+            let bounds_ok: bool8 = row.returned_start <= seed_pool.length && row.returned_len <= seed_pool.length - row.returned_start && row.stored_start <= seed_pool.length
+                && row.stored_len <= seed_pool.length - row.stored_start;
+            match bounds_ok {
+                false -> PROJ_STATUS_INVALID_INPUT,
+                true -> {
+                    // Two channel nodes per machine: `2 * cursor` = returned, `2 * cursor + 1` = stored.
+                    let ret_node: u64 = cursor *| 2u64;
+                    let sto_node: u64 = ret_node +| 1u64;
+                    let ok_ret: bool8 = seed_machine_channel_step(seed_pool, row.returned_start, row.returned_len, 0u64, ret_node, out_pool, out_spans);
+                    let ok_sto: bool8 = match ok_ret {
+                        false -> false,
+                        true -> seed_machine_channel_step(seed_pool, row.stored_start, row.stored_len, 0u64, sto_node, out_pool, out_spans)
+                    };
+                    match ok_sto {
+                        false -> PROJ_STATUS_OUT_OF_MEMORY,
+                        true -> seed_module_summaries_step(machines, cursor + 1u64, seed_pool, out_pool, out_spans)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_call_flow_edges_step(
+    call_edges: @[InterMachineCallEdge],
+    cursor: u64,
+    flow_edges: @mutable |dynamic_buffer|::DynamicBuffer<OriginFlowEdge>
+) -> bool8
+    requires cursor <= call_edges.length
+    terminates by call_edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < call_edges.length {
+        false -> true,
+        true -> {
+            let call: InterMachineCallEdge = call_edges[cursor];
+            let callee_ret: u64 = call.callee_machine *| 2u64;
+            let callee_sto: u64 = callee_ret +| 1u64;
+            let caller_ret: u64 = call.caller_machine *| 2u64;
+            let caller_sto: u64 = caller_ret +| 1u64;
+            let ok1: bool8 = match call.propagates_to_return {
+                false -> true,
+                true -> |dynamic_buffer|::push_in_place::<OriginFlowEdge>(flow_edges, OriginFlowEdge { source_node: callee_ret, target_node: caller_ret })
+            };
+            let ok2: bool8 = match ok1 && call.propagates_to_stored {
+                false -> ok1,
+                true ->
+                    match |dynamic_buffer|::push_in_place::<OriginFlowEdge>(flow_edges, OriginFlowEdge { source_node: callee_ret, target_node: caller_sto }) {
+                        false -> false,
+                        true ->
+                            |dynamic_buffer|::push_in_place::<OriginFlowEdge>(flow_edges, OriginFlowEdge { source_node: callee_sto, target_node: caller_sto })
+                    }
+            };
+            match ok2 {
+                false -> false,
+                true -> push_call_flow_edges_step(call_edges, cursor + 1u64, flow_edges)
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_summary_rows_step(
+    machines: @[MachineSeedSummary],
+    cursor: u64,
+    spans_view: @[OriginSetSpan],
+    out_summaries: @mutable |dynamic_buffer|::DynamicBuffer<CallableSummaryRow>
+) -> bool8
+    requires cursor <= machines.length
+    terminates by machines.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < machines.length {
+        false -> true,
+        true -> {
+            let ret_node: u64 = cursor *| 2u64;
+            let sto_node: u64 = ret_node +| 1u64;
+            let ret_span: OriginSetSpan = match ret_node < spans_view.length {
+                true -> spans_view[ret_node],
+                false -> OriginSetSpan { start: 0u64, length: 0u64 }
+            };
+            let sto_span: OriginSetSpan = match sto_node < spans_view.length {
+                true -> spans_view[sto_node],
+                false -> OriginSetSpan { start: 0u64, length: 0u64 }
+            };
+            match |dynamic_buffer|::push_in_place::<CallableSummaryRow>(
+                    out_summaries,
+                    CallableSummaryRow {
+                        machine_id: machines[cursor].machine_id,
+                        returned_start: ret_span.start,
+                        returned_len: ret_span.length,
+                        stored_start: sto_span.start,
+                        stored_len: sto_span.length
+                    }
+                ) {
+                false -> false,
+                true -> emit_summary_rows_step(machines, cursor + 1u64, spans_view, out_summaries)
+            }
+        }
+    };
+    outcome
+}
+
+// Computes module-wide inter-machine callable loan summaries (`returned` and
+// `stored` origin sets per machine) via monotone fixpoint propagation.
+public machine compute_module_callable_summaries_dynamic(
+    machines: @[MachineSeedSummary],
+    seed_pool: @[CallableLoanOrigin],
+    call_edges: @[InterMachineCallEdge],
+    out_summaries: @mutable |dynamic_buffer|::DynamicBuffer<CallableSummaryRow>,
+    out_origin_pool: @mutable |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin>
+) -> ModuleSummaryResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<CallableSummaryRow>(out_summaries);
+    |dynamic_buffer|::clear::<CallableLoanOrigin>(out_origin_pool);
+    let machine_count: u64 = machines.length;
+    let outcome: ModuleSummaryResult = match validate_call_edges_step(call_edges, 0u64, machine_count) {
+        false -> ModuleSummaryResult {
+                status: PROJ_STATUS_INVALID_INPUT,
+                machine_count: 0u64,
+                iterations: 0u64
+            },
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<OriginSetSpan>(machine_count *| 2u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> ModuleSummaryResult {
+                        status: PROJ_STATUS_OUT_OF_MEMORY,
+                        machine_count: 0u64,
+                        iterations: 0u64
+                    },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_init } -> {
+                    mutable spans_buf: |dynamic_buffer|::DynamicBuffer<OriginSetSpan> = move spans_init;
+                    let seed_status: u8 = seed_module_summaries_step(machines, 0u64, seed_pool, out_origin_pool, @mutable spans_buf);
+                    let final_res: ModuleSummaryResult = match seed_status == PROJ_STATUS_OK {
+                        false -> ModuleSummaryResult { status: seed_status, machine_count: 0u64, iterations: 0u64 },
+                        true ->
+                            match |dynamic_buffer|::allocate::<OriginFlowEdge>(call_edges.length *| 3u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed ->
+                                    ModuleSummaryResult {
+                                        status: PROJ_STATUS_OUT_OF_MEMORY,
+                                        machine_count: 0u64,
+                                        iterations: 0u64
+                                    },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as edges_init } -> {
+                                    mutable flow_edges: |dynamic_buffer|::DynamicBuffer<OriginFlowEdge> = move edges_init;
+                                    let push_ok: bool8 = push_call_flow_edges_step(call_edges, 0u64, @mutable flow_edges);
+                                    let res: ModuleSummaryResult = match push_ok {
+                                        false -> ModuleSummaryResult {
+                                                status: PROJ_STATUS_OUT_OF_MEMORY,
+                                                machine_count: 0u64,
+                                                iterations: 0u64
+                                            },
+                                        true -> {
+                                            let edge_slice: @[OriginFlowEdge] = |dynamic_buffer|::as_slice::<OriginFlowEdge>(@flow_edges);
+                                            let prop_status: u8 = propagate_fixpoint_step(
+                                                edge_slice,
+                                                out_origin_pool,
+                                                @mutable spans_buf,
+                                                (machine_count *| 2u64) +| 1u64
+                                            );
+                                            match prop_status == PROJ_STATUS_OK {
+                                                false -> ModuleSummaryResult { status: prop_status, machine_count: 0u64, iterations: 0u64 },
+                                                true -> {
+                                                    let spans_view: @[OriginSetSpan] = |dynamic_buffer|::as_slice::<OriginSetSpan>(@spans_buf);
+                                                    match emit_summary_rows_step(machines, 0u64, spans_view, out_summaries) {
+                                                        false ->
+                                                            ModuleSummaryResult {
+                                                                status: PROJ_STATUS_OUT_OF_MEMORY,
+                                                                machine_count: 0u64,
+                                                                iterations: 0u64
+                                                            },
+                                                        true ->
+                                                            ModuleSummaryResult {
+                                                                status: PROJ_STATUS_OK,
+                                                                machine_count: machine_count,
+                                                                iterations: (machine_count *| 2u64) +| 1u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<OriginFlowEdge>(move flow_edges);
+                                    res
+                                }
+                            }
+                    };
+                    |dynamic_buffer|::release::<OriginSetSpan>(move spans_buf);
+                    final_res
+                }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 4: O(P) backward-live CFG BFS using `epoch_marks` + `DynamicBuffer`
+// ---------------------------------------------------------------------------
+
+machine validate_backward_edges_step(
+    edges: @[BackwardCfgEdge],
+    cursor: u64,
+    position_count: u64
+) -> bool8
+    requires cursor <= edges.length
+    terminates by edges.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < edges.length {
+        false -> true,
+        true -> {
+            let edge: BackwardCfgEdge = edges[cursor];
+            match edge.predecessor_pos < position_count && edge.successor_pos < position_count {
+                false -> false,
+                true -> validate_backward_edges_step(edges, cursor + 1u64, position_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine seed_backward_roots_step(
+    roots: @[u64],
+    cursor: u64,
+    position_count: u64,
+    marks: @mutable [u32],
+    epoch: u32,
+    queue_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    live_flags: @mutable [bool8],
+    marked_count: u64
+) -> BackwardLiveResult
+    requires cursor <= roots.length && marks.length >= position_count && live_flags.length >= position_count
+    terminates by roots.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BackwardLiveResult = match cursor < roots.length {
+        false -> BackwardLiveResult { status: PROJ_STATUS_OK, live_position_count: marked_count },
+        true -> {
+            let root_pos: u64 = roots[cursor];
+            match root_pos < position_count {
+                false -> BackwardLiveResult {
+                        status: PROJ_STATUS_INVALID_INPUT,
+                        live_position_count: marked_count
+                    },
+                true ->
+                    match marks[root_pos] == epoch {
+                        true -> seed_backward_roots_step(roots, cursor + 1u64, position_count, marks, epoch, queue_buf, live_flags, marked_count),
+                        false -> {
+                            marks[root_pos] = epoch;
+                            live_flags[root_pos] = true;
+                            match |dynamic_buffer|::push_in_place::<u64>(queue_buf, root_pos) {
+                                false -> BackwardLiveResult {
+                                        status: PROJ_STATUS_OUT_OF_MEMORY,
+                                        live_position_count: marked_count
+                                    },
+                                true ->
+                                    seed_backward_roots_step(roots, cursor + 1u64, position_count, marks, epoch, queue_buf, live_flags, marked_count +| 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine enqueue_predecessors_step(
+    edges: @[BackwardCfgEdge],
+    cursor: u64,
+    target_successor: u64,
+    position_count: u64,
+    marks: @mutable [u32],
+    epoch: u32,
+    queue_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    live_flags: @mutable [bool8],
+    marked_count: u64
+) -> BackwardLiveResult
+    requires cursor <= edges.length && marks.length >= position_count && live_flags.length >= position_count
+    terminates by edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BackwardLiveResult = match cursor < edges.length {
+        false -> BackwardLiveResult { status: PROJ_STATUS_OK, live_position_count: marked_count },
+        true -> {
+            let edge: BackwardCfgEdge = edges[cursor];
+            match edge.successor_pos == target_successor && edge.predecessor_pos < position_count && marks[edge.predecessor_pos] != epoch {
+                false -> enqueue_predecessors_step(edges, cursor + 1u64, target_successor, position_count, marks, epoch, queue_buf, live_flags, marked_count),
+                true -> {
+                    marks[edge.predecessor_pos] = epoch;
+                    live_flags[edge.predecessor_pos] = true;
+                    match |dynamic_buffer|::push_in_place::<u64>(queue_buf, edge.predecessor_pos) {
+                        false -> BackwardLiveResult {
+                                status: PROJ_STATUS_OUT_OF_MEMORY,
+                                live_position_count: marked_count
+                            },
+                        true ->
+                            enqueue_predecessors_step(
+                                edges,
+                                cursor + 1u64,
+                                target_successor,
+                                position_count,
+                                marks,
+                                epoch,
+                                queue_buf,
+                                live_flags,
+                                marked_count +| 1u64
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine drain_backward_queue_step(
+    edges: @[BackwardCfgEdge],
+    position_count: u64,
+    marks: @mutable [u32],
+    epoch: u32,
+    queue_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    queue_head: u64,
+    live_flags: @mutable [bool8],
+    marked_count: u64,
+    fuel: u64
+) -> BackwardLiveResult
+    requires marks.length >= position_count && live_flags.length >= position_count
+    terminates by fuel
+    reaches |virtual_memory|::OsPageMemory
+{
+    let queue_len: u64 = |dynamic_buffer|::len::<u64>(queue_buf);
+    let outcome: BackwardLiveResult = match fuel == 0u64 || queue_head >= queue_len {
+        true -> BackwardLiveResult { status: PROJ_STATUS_OK, live_position_count: marked_count },
+        false -> {
+            let current_pos: u64 = read_u64_buf_at(queue_buf, queue_head, 0u64);
+            let step: BackwardLiveResult = enqueue_predecessors_step(
+                edges,
+                0u64,
+                current_pos,
+                position_count,
+                marks,
+                epoch,
+                queue_buf,
+                live_flags,
+                marked_count
+            );
+            match step.status == PROJ_STATUS_OK {
+                false -> step,
+                true ->
+                    drain_backward_queue_step(
+                        edges,
+                        position_count,
+                        marks,
+                        epoch,
+                        queue_buf,
+                        queue_head +| 1u64,
+                        live_flags,
+                        step.live_position_count,
+                        fuel - 1u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+// Collects all CFG positions backward-reachable from `root_positions` using
+// generation-stamped `omega_arena/epoch_marks.omg` and a growable `DynamicBuffer` queue.
+public machine collect_backward_live_positions_dynamic(
+    position_count: u64,
+    edges: @[BackwardCfgEdge],
+    root_positions: @[u64],
+    out_live_flags: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+) -> BackwardLiveResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BackwardLiveResult = match validate_backward_edges_step(edges, 0u64, position_count) {
+        false -> BackwardLiveResult { status: PROJ_STATUS_INVALID_INPUT, live_position_count: 0u64 },
+        true ->
+            match |dynamic_buffer|::resize_zeroed_in_place::<bool8>(out_live_flags, position_count) {
+                false -> BackwardLiveResult { status: PROJ_STATUS_OUT_OF_MEMORY, live_position_count: 0u64 },
+                true ->
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(position_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> BackwardLiveResult { status: PROJ_STATUS_OUT_OF_MEMORY, live_position_count: 0u64 },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as marks_init } -> {
+                            mutable marks_buf: |dynamic_buffer|::DynamicBuffer<u32> = move marks_init;
+                            let res: BackwardLiveResult = match |dynamic_buffer|::allocate::<u64>(root_positions.length) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> BackwardLiveResult { status: PROJ_STATUS_OUT_OF_MEMORY, live_position_count: 0u64 },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as queue_init } -> {
+                                    mutable queue_buf: |dynamic_buffer|::DynamicBuffer<u64> = move queue_init;
+                                    mutable marks_header: |epoch_marks|::EpochMarksHeader = |epoch_marks|::epoch_marks_new_zeroed(position_count);
+                                    let marks_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable marks_buf);
+                                    let live_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(out_live_flags);
+                                    |epoch_marks|::epoch_marks_clear(@mutable marks_header, marks_slice);
+                                    let active_epoch: u32 = marks_header.epoch;
+                                    let seeded: BackwardLiveResult = seed_backward_roots_step(
+                                        root_positions,
+                                        0u64,
+                                        position_count,
+                                        marks_slice,
+                                        active_epoch,
+                                        @mutable queue_buf,
+                                        live_slice,
+                                        0u64
+                                    );
+                                    let inner_res: BackwardLiveResult = match seeded.status == PROJ_STATUS_OK {
+                                        false -> seeded,
+                                        true ->
+                                            drain_backward_queue_step(
+                                                edges,
+                                                position_count,
+                                                marks_slice,
+                                                active_epoch,
+                                                @mutable queue_buf,
+                                                0u64,
+                                                live_slice,
+                                                seeded.live_position_count,
+                                                position_count +| 1u64
+                                            )
+                                    };
+                                    |dynamic_buffer|::release::<u64>(move queue_buf);
+                                    inner_res
+                                }
+                            };
+                            |dynamic_buffer|::release::<u32>(move marks_buf);
+                            res
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 5: End-to-end `retain_projected_callables_dynamic`
+// ---------------------------------------------------------------------------
+
+machine collect_escaping_loans_from_span(
+    pool: @[CallableLoanOrigin],
+    cursor: u64,
+    end_pos: u64,
+    escaped_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires cursor <= end_pos && end_pos <= pool.length
+    terminates by end_pos - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < end_pos {
+        false -> true,
+        true -> {
+            let item: CallableLoanOrigin = pool[cursor];
+            match item.kind == ORIGIN_LOCAL_LOAN {
+                false -> collect_escaping_loans_from_span(pool, cursor + 1u64, end_pos, escaped_out),
+                true ->
+                    match |dynamic_buffer|::push_in_place::<u64>(escaped_out, item.origin_id) {
+                        false -> false,
+                        true -> collect_escaping_loans_from_span(pool, cursor + 1u64, end_pos, escaped_out)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_escaping_nodes_step(
+    escaping_nodes: @[u64],
+    cursor: u64,
+    spans_view: @[OriginSetSpan],
+    pool_view: @[CallableLoanOrigin],
+    escaped_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> u8
+    requires cursor <= escaping_nodes.length
+    terminates by escaping_nodes.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor < escaping_nodes.length {
+        false -> PROJ_STATUS_OK,
+        true -> {
+            let node_id: u64 = escaping_nodes[cursor];
+            match node_id < spans_view.length {
+                false -> PROJ_STATUS_INVALID_INPUT,
+                true -> {
+                    let span: OriginSetSpan = spans_view[node_id];
+                    match span.start <= pool_view.length && span.length <= pool_view.length - span.start {
+                        false -> PROJ_STATUS_INVALID_INPUT,
+                        true ->
+                            match collect_escaping_loans_from_span(pool_view, span.start, span.start + span.length, escaped_out) {
+                                false -> PROJ_STATUS_OUT_OF_MEMORY,
+                                true -> scan_escaping_nodes_step(escaping_nodes, cursor + 1u64, spans_view, pool_view, escaped_out)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine span_has_local_loan_step(
+    pool: @[CallableLoanOrigin],
+    cursor: u64,
+    end_pos: u64
+) -> bool8
+    requires cursor <= end_pos && end_pos <= pool.length
+    terminates by end_pos - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < end_pos {
+        false -> false,
+        true ->
+            match pool[cursor].kind == ORIGIN_LOCAL_LOAN {
+                true -> true,
+                false -> span_has_local_loan_step(pool, cursor + 1u64, end_pos)
+            }
+    };
+    outcome
+}
+
+machine collect_touch_roots_step(
+    touches: @[LoanTouchPosition],
+    cursor: u64,
+    spans_view: @[OriginSetSpan],
+    pool_view: @[CallableLoanOrigin],
+    roots_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> u8
+    requires cursor <= touches.length
+    terminates by touches.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor < touches.length {
+        false -> PROJ_STATUS_OK,
+        true -> {
+            let touch: LoanTouchPosition = touches[cursor];
+            match touch.carrier_node < spans_view.length {
+                false -> PROJ_STATUS_INVALID_INPUT,
+                true -> {
+                    let span: OriginSetSpan = spans_view[touch.carrier_node];
+                    let has_local: bool8 = span.start <= pool_view.length && span.length <= pool_view.length - span.start && span_has_local_loan_step(
+                        pool_view,
+                        span.start,
+                        span.start + span.length
+                    );
+                    match has_local {
+                        false -> collect_touch_roots_step(touches, cursor + 1u64, spans_view, pool_view, roots_out),
+                        true ->
+                            match |dynamic_buffer|::push_in_place::<u64>(roots_out, touch.position_id) {
+                                false -> PROJ_STATUS_OUT_OF_MEMORY,
+                                true -> collect_touch_roots_step(touches, cursor + 1u64, spans_view, pool_view, roots_out)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// End-to-end driver matching `projected_callables.rs::retain_projected_callables`:
+// 1. Propagates unbounded `CallableLoanOrigin` sets across the machine's flow graph.
+// 2. Checks all `escaping_nodes` (returned callables & caller-stored carriers): if
+//    any `ORIGIN_LOCAL_LOAN` escapes, records its obligation ID in `out_escaped_loans`
+//    and returns `PROJ_STATUS_LOCAL_LOAN_ESCAPED` (fail-closed!).
+// 3. Otherwise collects all CFG positions touching carriers that hold local loans
+//    and runs `collect_backward_live_positions_dynamic` to extend `out_extended_live`!
+public machine retain_projected_callables_dynamic(
+    node_count: u64,
+    seeds: @[OriginSeedEntry],
+    flow_edges: @[OriginFlowEdge],
+    escaping_nodes: @[u64],
+    position_count: u64,
+    cfg_edges: @[BackwardCfgEdge],
+    touches: @[LoanTouchPosition],
+    out_escaped_loans: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    out_extended_live: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+) -> RetainProjectedCallableOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u64>(out_escaped_loans);
+    |dynamic_buffer|::clear::<bool8>(out_extended_live);
+    let outcome: RetainProjectedCallableOutcome = match |dynamic_buffer|::allocate::<OriginSetSpan>(node_count) {
+        |dynamic_buffer|::CreateOutcome::Failed ->
+            RetainProjectedCallableOutcome {
+                status: PROJ_STATUS_OUT_OF_MEMORY,
+                escaped_loan_count: 0u64,
+                live_extended_count: 0u64
+            },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as spans_init } -> {
+            mutable spans_buf: |dynamic_buffer|::DynamicBuffer<OriginSetSpan> = move spans_init;
+            let res: RetainProjectedCallableOutcome = match |dynamic_buffer|::allocate::<CallableLoanOrigin>(seeds.length) {
+                |dynamic_buffer|::CreateOutcome::Failed ->
+                    RetainProjectedCallableOutcome {
+                        status: PROJ_STATUS_OUT_OF_MEMORY,
+                        escaped_loan_count: 0u64,
+                        live_extended_count: 0u64
+                    },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as pool_init } -> {
+                    mutable pool_buf: |dynamic_buffer|::DynamicBuffer<CallableLoanOrigin> = move pool_init;
+                    let prop: OriginGraphResult = propagate_origin_graph_dynamic(node_count, seeds, flow_edges, @mutable spans_buf, @mutable pool_buf);
+                    let inner: RetainProjectedCallableOutcome = match prop.status == PROJ_STATUS_OK {
+                        false -> RetainProjectedCallableOutcome {
+                                status: prop.status,
+                                escaped_loan_count: 0u64,
+                                live_extended_count: 0u64
+                            },
+                        true -> {
+                            let spans_view: @[OriginSetSpan] = |dynamic_buffer|::as_slice::<OriginSetSpan>(@spans_buf);
+                            let pool_view: @[CallableLoanOrigin] = |dynamic_buffer|::as_slice::<CallableLoanOrigin>(@pool_buf);
+                            let esc_status: u8 = scan_escaping_nodes_step(escaping_nodes, 0u64, spans_view, pool_view, out_escaped_loans);
+                            let escaped_count: u64 = |dynamic_buffer|::len::<u64>(out_escaped_loans);
+                            match esc_status == PROJ_STATUS_OK {
+                                false -> RetainProjectedCallableOutcome {
+                                        status: esc_status,
+                                        escaped_loan_count: escaped_count,
+                                        live_extended_count: 0u64
+                                    },
+                                true ->
+                                    match escaped_count > 0u64 {
+                                        true ->
+                                            RetainProjectedCallableOutcome {
+                                                status: PROJ_STATUS_LOCAL_LOAN_ESCAPED,
+                                                escaped_loan_count: escaped_count,
+                                                live_extended_count: 0u64
+                                            },
+                                        false ->
+                                            match |dynamic_buffer|::allocate::<u64>(touches.length) {
+                                                |dynamic_buffer|::CreateOutcome::Failed ->
+                                                    RetainProjectedCallableOutcome {
+                                                        status: PROJ_STATUS_OUT_OF_MEMORY,
+                                                        escaped_loan_count: 0u64,
+                                                        live_extended_count: 0u64
+                                                    },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as roots_init } -> {
+                                                    mutable roots_buf: |dynamic_buffer|::DynamicBuffer<u64> = move roots_init;
+                                                    let root_status: u8 = collect_touch_roots_step(touches, 0u64, spans_view, pool_view, @mutable roots_buf);
+                                                    let live_res: RetainProjectedCallableOutcome = match root_status == PROJ_STATUS_OK {
+                                                        false ->
+                                                            RetainProjectedCallableOutcome {
+                                                                status: root_status,
+                                                                escaped_loan_count: 0u64,
+                                                                live_extended_count: 0u64
+                                                            },
+                                                        true -> {
+                                                            let roots_view: @[u64] = |dynamic_buffer|::as_slice::<u64>(@roots_buf);
+                                                            let bw: BackwardLiveResult = collect_backward_live_positions_dynamic(
+                                                                position_count,
+                                                                cfg_edges,
+                                                                roots_view,
+                                                                out_extended_live
+                                                            );
+                                                            RetainProjectedCallableOutcome {
+                                                                status: bw.status,
+                                                                escaped_loan_count: 0u64,
+                                                                live_extended_count: bw.live_position_count
+                                                            }
+                                                        }
+                                                    };
+                                                    |dynamic_buffer|::release::<u64>(move roots_buf);
+                                                    live_res
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<CallableLoanOrigin>(move pool_buf);
+                    inner
+                }
+            };
+            |dynamic_buffer|::release::<OriginSetSpan>(move spans_buf);
+            res
+        }
+    };
+    outcome
+}

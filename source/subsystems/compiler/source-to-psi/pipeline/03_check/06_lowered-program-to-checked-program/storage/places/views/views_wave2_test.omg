@@ -1,0 +1,544 @@
+// Positive and fail-closed negative twin tests for Wave 2A dynamic views:
+// - `single_view_origin`, `captured_incoming_view_cell`, `captured_access_cell`
+// - `escaping_payload_backings_dynamic`, `record_view_writes_dynamic`
+// - `visit_incoming_storage_dynamic`
+// - `overlap_sorted_families_dynamic` at >64 depth (depth 100!)
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use alignment_and_arrivals.omg;
+use backing_and_writes.omg;
+use view_cells.omg;
+use views_dynamic.omg;
+
+public trait ViewsWave2Tests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_captured_access_cell_array_incoming_and_negative_twins()
+    satisfies ViewsWave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Segment pool:
+    // [0..1): Field(10) - incoming view path
+    // [1..4): Field(10), RuntimeIndex(99), Field(20) - selected path (descriptor_seg_count=1, tail=[Field(20)])
+    // [4..6): Field(1), FixedIndex(3) - fixed array cell base
+    let segment_pool: [|backing_and_writes|::BackingSegment; 6] = [
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_FIELD,
+            payload: 10u64
+        },
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_FIELD,
+            payload: 10u64
+        },
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_RUNTIME_INDEX,
+            payload: 99u64
+        },
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_FIELD,
+            payload: 20u64
+        },
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_FIELD,
+            payload: 1u64
+        },
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_FIXED_INDEX,
+            payload: 3u64
+        }
+    ];
+    let plain_u8: |view_cells|::ElementTypeSpec = |view_cells|::ElementTypeSpec {
+        requires_empty: true,
+        has_scalar_restriction: false,
+        is_primitive_integer: true,
+        is_address: false,
+        is_unsigned: true,
+        bits: 8u64
+    };
+    let origins: [|views_dynamic|::SymbolicSourceOriginRow; 2] = [
+        // 0: BackingArgument resolving to fixed array cell (root 7, [Field(1), FixedIndex(3)])
+        |views_dynamic|::SymbolicSourceOriginRow {
+            origin_kind: |view_cells|::SRC_ORIGIN_BACKING_ARG,
+            source_place: 7u64,
+            projection_empty: true,
+            query_has_exact_location: false,
+            backing_root_is_view_descriptor: false,
+            incoming_view_place: 0u64,
+            incoming_seg_start: 0u64,
+            incoming_seg_count: 0u64,
+            fixed_cell_resolved: true,
+            fixed_cell_root: 7u64,
+            fixed_cell_seg_start: 4u64,
+            fixed_cell_seg_count: 2u64,
+            fixed_cell_element_type: 55u64,
+            fixed_cell_element_spec: plain_u8
+        },
+        // 1: IncomingSlot resolving to incoming view place 88.[Field(10)]
+        |views_dynamic|::SymbolicSourceOriginRow {
+            origin_kind: |view_cells|::SRC_ORIGIN_INCOMING_SLOT,
+            source_place: 88u64,
+            projection_empty: true,
+            query_has_exact_location: true,
+            backing_root_is_view_descriptor: true,
+            incoming_view_place: 88u64,
+            incoming_seg_start: 0u64,
+            incoming_seg_count: 1u64,
+            fixed_cell_resolved: false,
+            fixed_cell_root: 0u64,
+            fixed_cell_seg_start: 0u64,
+            fixed_cell_seg_count: 0u64,
+            fixed_cell_element_type: 0u64,
+            fixed_cell_element_spec: plain_u8
+        }
+    ];
+
+    match |dynamic_buffer|::allocate::<|backing_and_writes|::BackingSegment>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as segs_init } -> {
+            mutable out_segs: |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment> = move segs_init;
+
+            // Positive 1: array cell with tail preservation -> root 7, [Field(1), FixedIndex(3), Field(20)].
+            let array_res: |views_dynamic|::CapturedCellResult = |views_dynamic|::captured_access_cell(
+                |views_dynamic|::CapturedAccessCellInput {
+                    descriptor_seg_count: 1u64,
+                    selected_seg_start: 1u64,
+                    selected_seg_count: 3u64,
+                    selector_has_fixed_literal: true,
+                    selector_fixed_index: 3u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_TYPED,
+                    is_typed_view_descriptor: true,
+                    is_element_view: true,
+                    viewed_element_type: 55u64,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 2u64,
+                    origin_start: 0u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: false,
+                    descriptor_has_single_backing: false,
+                    descriptor_single_backing_root: 0u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(array_res.status == |views_dynamic|::VIEW_DYN_OK && array_res.found);
+            assert_true(array_res.root_place == 7u64 && array_res.seg_count == 3u64);
+
+            // Positive 2: incoming view cell -> root 88, [Field(10), FixedIndex(4), Field(20)].
+            let incoming_res: |views_dynamic|::CapturedCellResult = |views_dynamic|::captured_access_cell(
+                |views_dynamic|::CapturedAccessCellInput {
+                    descriptor_seg_count: 1u64,
+                    selected_seg_start: 1u64,
+                    selected_seg_count: 3u64,
+                    selector_has_fixed_literal: true,
+                    selector_fixed_index: 4u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    is_element_view: false,
+                    viewed_element_type: 0u64,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 2u64,
+                    origin_start: 1u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 88u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 1u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(incoming_res.status == |views_dynamic|::VIEW_DYN_OK && incoming_res.found);
+            assert_true(incoming_res.root_place == 88u64 && incoming_res.seg_count == 3u64);
+            let out_slice: @[|backing_and_writes|::BackingSegment] = |dynamic_buffer|::as_slice::<|backing_and_writes|::BackingSegment>(@out_segs);
+            let inc_start: u64 = incoming_res.seg_start;
+            assert_true(inc_start <= 1000u64 && inc_start + 2u64 < out_slice.length);
+            assert_true(out_slice[inc_start + 1u64].segment_kind == |backing_and_writes|::SEGMENT_FIXED_INDEX);
+            assert_true(out_slice[inc_start + 1u64].payload == 4u64);
+            assert_true(out_slice[inc_start + 2u64].payload == 20u64);
+
+            // Negative twin: ambiguous 2-origin view must fail closed (found == false).
+            let ambiguous_res: |views_dynamic|::CapturedCellResult = |views_dynamic|::captured_access_cell(
+                |views_dynamic|::CapturedAccessCellInput {
+                    descriptor_seg_count: 1u64,
+                    selected_seg_start: 1u64,
+                    selected_seg_count: 3u64,
+                    selector_has_fixed_literal: true,
+                    selector_fixed_index: 4u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    is_element_view: false,
+                    viewed_element_type: 0u64,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 2u64,
+                    origin_start: 0u64,
+                    origin_count: 2u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 88u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 1u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(ambiguous_res.status == |views_dynamic|::VIEW_DYN_OK && !ambiguous_res.found);
+
+            |dynamic_buffer|::release::<|backing_and_writes|::BackingSegment>(move out_segs);
+        }
+    };
+}
+
+public machine test_escaping_backings_and_record_view_writes()
+    satisfies ViewsWave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Flow graph: 0 -> 1 -> 2, target at 2; seed exposed lineage 700 at node 0, incoming lineage 500.
+    let succ_offsets: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
+    let succ_edges: [|backing_and_writes|::EscapingFlowEdge; 2] = [
+        |backing_and_writes|::EscapingFlowEdge {
+            target_flow_index: 1u64,
+            missing_target_is_pending_target: false
+        },
+        |backing_and_writes|::EscapingFlowEdge {
+            target_flow_index: 2u64,
+            missing_target_is_pending_target: false
+        }
+    ];
+    let targets: [u64; 1] = [2u64];
+    let empty_u64: [u64; 0] = [];
+    let incoming: [u64; 1] = [500u64];
+    let seeds: [|views_dynamic|::ExposedRegionSeed; 1] = [|views_dynamic|::ExposedRegionSeed { lineage_id: 700u64, flow_position_index: 0u64, is_escaping_pointer_without_origins: false }];
+
+    match |dynamic_buffer|::allocate::<|backing_and_writes|::ExposedAliasWrite>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as alias_init } -> {
+            mutable alias_writes: |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite> = move alias_init;
+            let esc: |views_dynamic|::EscapingBackingsOutcome = |views_dynamic|::escaping_payload_backings_dynamic(
+                3u64,
+                @succ_offsets[..],
+                @succ_edges[..],
+                @targets[..],
+                @empty_u64[..],
+                @incoming[..],
+                @seeds[..],
+                @mutable alias_writes
+            );
+            assert_true(esc.status == |views_dynamic|::VIEW_DYN_OK && esc.emitted_count == 2u64);
+
+            // Negative twin: escaping pointer without origins fails closed with VIEW_DYN_UNESTABLISHED.
+            let bad_seeds: [|views_dynamic|::ExposedRegionSeed; 1] = [|views_dynamic|::ExposedRegionSeed { lineage_id: 700u64, flow_position_index: 0u64, is_escaping_pointer_without_origins: true }];
+            let bad_esc: |views_dynamic|::EscapingBackingsOutcome = |views_dynamic|::escaping_payload_backings_dynamic(
+                3u64,
+                @succ_offsets[..],
+                @succ_edges[..],
+                @targets[..],
+                @empty_u64[..],
+                @incoming[..],
+                @bad_seeds[..],
+                @mutable alias_writes
+            );
+            assert_true(bad_esc.status == |views_dynamic|::VIEW_DYN_UNESTABLISHED);
+            |dynamic_buffer|::release::<|backing_and_writes|::ExposedAliasWrite>(move alias_writes);
+        }
+    };
+
+    // Test record_view_writes_dynamic with nested element view worklist expansion + direct cell write.
+    let aliases: [u64; 1] = [900u64];
+    let descs: [|views_dynamic|::ViewWriteDescriptorRow; 2] = [
+        |views_dynamic|::ViewWriteDescriptorRow {
+            descriptor_place: 10u64,
+            backing_kind: |backing_and_writes|::PAYLOAD_BACKING_INLINE,
+            backing_place: 100u64,
+            carries_writable_referents: true,
+            has_exact_referent: true,
+            exact_referent_place: 101u64,
+            has_inner_view: true,
+            inner_view_descriptor_index: 1u64,
+            missing_exact_path: false
+        },
+        |views_dynamic|::ViewWriteDescriptorRow {
+            descriptor_place: 20u64,
+            backing_kind: |backing_and_writes|::PAYLOAD_BACKING_INCOMING_VIEW,
+            backing_place: 200u64,
+            carries_writable_referents: false,
+            has_exact_referent: false,
+            exact_referent_place: 0u64,
+            has_inner_view: false,
+            inner_view_descriptor_index: 0u64,
+            missing_exact_path: false
+        }
+    ];
+    let op_rows: [|views_dynamic|::ViewWriteOpRow; 2] = [
+        |views_dynamic|::ViewWriteOpRow {
+            block_id: 1u64,
+            position: 0u64,
+            operation_id: 5u64,
+            write_route: |backing_and_writes|::WRITE_ROUTE_CAPTURED_CELL_DIRECT,
+            direct_cell_root: 33u64,
+            direct_stored_value: 44u64,
+            is_wide_byte_write: false,
+            may_upgrade: false,
+            carried_view_referents: false,
+            descriptor_start: 0u64,
+            descriptor_count: 0u64,
+            unknown_contents_count: 0u64,
+            has_target_aliases: false,
+            alias_start: 0u64,
+            alias_count: 0u64
+        },
+        |views_dynamic|::ViewWriteOpRow {
+            block_id: 1u64,
+            position: 1u64,
+            operation_id: 6u64,
+            write_route: |backing_and_writes|::WRITE_ROUTE_CALL_ARGUMENTS,
+            direct_cell_root: 0u64,
+            direct_stored_value: 0u64,
+            is_wide_byte_write: false,
+            may_upgrade: false,
+            carried_view_referents: true,
+            descriptor_start: 0u64,
+            descriptor_count: 1u64,
+            unknown_contents_count: 0u64,
+            has_target_aliases: true,
+            alias_start: 0u64,
+            alias_count: 1u64
+        }
+    ];
+    match |dynamic_buffer|::allocate::<|views_dynamic|::LoggedViewWriteRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as writes_init } -> {
+            mutable writes_out: |dynamic_buffer|::DynamicBuffer<|views_dynamic|::LoggedViewWriteRow> = move writes_init;
+            let rec: |views_dynamic|::RecordViewWritesOutcome = |views_dynamic|::record_view_writes_dynamic(
+                @op_rows[..],
+                @descs[..],
+                @aliases[..],
+                @mutable writes_out
+            );
+            // Expect 4 writes: direct cell (33), exact referent (101), outer desc (100), expanded inner desc (200).
+            assert_true(rec.status == |views_dynamic|::VIEW_DYN_OK && rec.write_count == 4u64);
+            |dynamic_buffer|::release::<|views_dynamic|::LoggedViewWriteRow>(move writes_out);
+        }
+    };
+}
+
+public machine test_visit_incoming_storage_and_deep_100_overlap()
+    satisfies ViewsWave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let valid_edges: [|views_dynamic|::IncomingEdgeBindingSpec; 2] = [
+        |views_dynamic|::IncomingEdgeBindingSpec {
+            predecessor_block: 1u64,
+            edge_id: 10u64,
+            target_block: 5u64,
+            edge_argument_count: 2u64,
+            argument_access: |view_cells|::ACCESS_MUTABLE_BORROW,
+            argument_place: 100u64,
+            carrier_matches: true,
+            has_complete_binding_roster: true
+        },
+        |views_dynamic|::IncomingEdgeBindingSpec {
+            predecessor_block: 2u64,
+            edge_id: 11u64,
+            target_block: 5u64,
+            edge_argument_count: 2u64,
+            argument_access: |view_cells|::ACCESS_SHARED_BORROW,
+            argument_place: 200u64,
+            carrier_matches: true,
+            has_complete_binding_roster: true
+        }
+    ];
+    match |dynamic_buffer|::allocate::<|views_dynamic|::IncomingStorageSource>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as src_init } -> {
+            mutable sources_out: |dynamic_buffer|::DynamicBuffer<|views_dynamic|::IncomingStorageSource> = move src_init;
+            // Positive: formal requires SharedBorrow; both MutableBorrow and SharedBorrow cover SharedBorrow.
+            let ok_visit: |views_dynamic|::VisitIncomingOutcome = |views_dynamic|::visit_incoming_storage_dynamic(
+                5u64,
+                2u64,
+                |view_cells|::ACCESS_SHARED_BORROW,
+                @valid_edges[..],
+                @mutable sources_out
+            );
+            assert_true(ok_visit.status == |views_dynamic|::VIEW_DYN_OK && ok_visit.source_count == 2u64);
+
+            // Negative twin 1: formal requires MutableBorrow, edge 11 passes SharedBorrow -> refused!
+            let bad_access: |views_dynamic|::VisitIncomingOutcome = |views_dynamic|::visit_incoming_storage_dynamic(
+                5u64,
+                2u64,
+                |view_cells|::ACCESS_MUTABLE_BORROW,
+                @valid_edges[..],
+                @mutable sources_out
+            );
+            assert_true(bad_access.status == |views_dynamic|::VIEW_DYN_FOREIGN_IDENTITY && bad_access.failing_edge_id == 11u64);
+
+            // Negative twin 2: block formal with zero incoming bindings -> refused!
+            let no_incoming: |views_dynamic|::VisitIncomingOutcome = |views_dynamic|::visit_incoming_storage_dynamic(
+                99u64,
+                2u64,
+                |view_cells|::ACCESS_SHARED_BORROW,
+                @valid_edges[..],
+                @mutable sources_out
+            );
+            assert_true(no_incoming.status == |views_dynamic|::VIEW_DYN_FOREIGN_IDENTITY);
+
+            |dynamic_buffer|::release::<|views_dynamic|::IncomingStorageSource>(move sources_out);
+        }
+    };
+
+    // Depth-100 (>64!) sorted family overlap test proving ZERO 64-depth stack cap!
+    // Build 2 addresses on left and 2 on right, sharing a 99-deep identical field prefix and differing at depth 99!
+    match |dynamic_buffer|::allocate::<|backing_and_writes|::BackingSegment>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as l_init } -> {
+            mutable left_segs: |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment> = move l_init;
+            match |dynamic_buffer|::allocate::<|backing_and_writes|::BackingSegment>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|backing_and_writes|::BackingSegment>(move left_segs);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as r_init } -> {
+                    mutable right_segs: |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment> = move r_init;
+                    push_deep_path(@mutable left_segs, 99u64, 10u64);
+                    push_deep_path(@mutable left_segs, 99u64, 30u64);
+                    push_deep_path(@mutable right_segs, 99u64, 20u64);
+                    push_deep_path(@mutable right_segs, 99u64, 40u64);
+                    let offsets: [u64; 3] = [0u64, 100u64, 200u64];
+                    // Disjoint at depth 99 ({10, 30} vs {20, 40}) -> must return false (NOT fail-open true from a 64-frame overflow!).
+                    let disjoint_hit: bool8 = |views_dynamic|::overlap_sorted_families_dynamic(
+                        @offsets[..],
+                        |dynamic_buffer|::as_slice::<|backing_and_writes|::BackingSegment>(@left_segs),
+                        2u64,
+                        @offsets[..],
+                        |dynamic_buffer|::as_slice::<|backing_and_writes|::BackingSegment>(@right_segs),
+                        2u64
+                    );
+                    assert_true(!disjoint_hit);
+
+                    // Now mutate right address 1 leaf at depth 99 from 40 -> 30: must detect overlap at depth 99!
+                    set_seg_payload(@mutable right_segs, 199u64, 30u64);
+                    let matching_hit: bool8 = |views_dynamic|::overlap_sorted_families_dynamic(
+                        @offsets[..],
+                        |dynamic_buffer|::as_slice::<|backing_and_writes|::BackingSegment>(@left_segs),
+                        2u64,
+                        @offsets[..],
+                        |dynamic_buffer|::as_slice::<|backing_and_writes|::BackingSegment>(@right_segs),
+                        2u64
+                    );
+                    assert_true(matching_hit);
+
+                    |dynamic_buffer|::release::<|backing_and_writes|::BackingSegment>(move right_segs);
+                    |dynamic_buffer|::release::<|backing_and_writes|::BackingSegment>(move left_segs);
+                }
+            };
+        }
+    };
+
+    machine push_deep_path(
+        target: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment>,
+        prefix_depth: u64,
+        leaf_field: u64
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        push_prefix(target, 0u64, prefix_depth);
+        assert_true(|dynamic_buffer|::push_in_place::<|backing_and_writes|::BackingSegment>(
+            target,
+            |backing_and_writes|::BackingSegment {
+                segment_kind: |backing_and_writes|::SEGMENT_FIELD,
+                payload: leaf_field
+            }
+        ));
+
+        machine push_prefix(
+            buf: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment>,
+            step_index: u64,
+            total_depth: u64
+        )
+            requires step_index <= total_depth
+            terminates by total_depth - step_index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+        {
+            match step_index < total_depth {
+                false -> {},
+                true -> {
+                    assert_true(|dynamic_buffer|::push_in_place::<|backing_and_writes|::BackingSegment>(
+                        buf,
+                        |backing_and_writes|::BackingSegment {
+                            segment_kind: |backing_and_writes|::SEGMENT_FIELD,
+                            payload: step_index + 1u64
+                        }
+                    ));
+                    push_prefix(buf, step_index + 1u64, total_depth)
+                }
+            };
+        }
+    }
+
+    machine set_seg_payload(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment>,
+        slot_index: u64,
+        new_payload: u64
+    )
+        reaches none
+    {
+        let slice: @mutable [|backing_and_writes|::BackingSegment] = |dynamic_buffer|::as_mut_slice::<|backing_and_writes|::BackingSegment>(buf);
+        match slot_index < slice.length {
+            true -> {
+                slice[slot_index] = |backing_and_writes|::BackingSegment {
+                    segment_kind: |backing_and_writes|::SEGMENT_FIELD,
+                    payload: new_payload
+                };
+            },
+            false -> {}
+        };
+    }
+}
