@@ -166,20 +166,15 @@ public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_re
         one_edge_writes[0u64],
         make_cleanup_write(11u64, 0u64, root_place, |cleanup|::CONTENT_ESTABLISHED, false)
     ];
-    mutable scratch: [bool8; 4];
 
     // Only edge 10 restores root_place: Window stays open (REACHED_NONE), Contents becomes REACHED_UNKNOWN.
-    assert_true(query_arrival_to_99(@one_edge_writes[..], |cleanup|::ASKED_WINDOW, root_place, @edges[..], 3u64, @segments[..], @mutable scratch[..]) == |cleanup|::REACHED_NONE);
-    assert_true(query_arrival_to_99(@one_edge_writes[..], |cleanup|::ASKED_CONTENTS, root_place, @edges[..], 3u64, @segments[..], @mutable scratch[..]) == |cleanup|::REACHED_UNKNOWN);
+    assert_true(query_arrival_to_99(@one_edge_writes[..], |cleanup|::ASKED_WINDOW, root_place, @edges[..], 3u64, @segments[..]) == |cleanup|::REACHED_NONE);
+    assert_true(query_arrival_to_99(@one_edge_writes[..], |cleanup|::ASKED_CONTENTS, root_place, @edges[..], 3u64, @segments[..]) == |cleanup|::REACHED_UNKNOWN);
 
     // Both incoming edges (10 and 11) restore root_place: Window is CLOSED!
-    assert_true(query_arrival_to_99(@both_edge_writes[..], |cleanup|::ASKED_WINDOW, root_place, @edges[..], 3u64, @segments[..], @mutable scratch[..]) == |cleanup|::REACHED_CLOSED);
+    assert_true(query_arrival_to_99(@both_edge_writes[..], |cleanup|::ASKED_WINDOW, root_place, @edges[..], 3u64, @segments[..]) == |cleanup|::REACHED_CLOSED);
 
-    // Empty edges returns REACHED_NONE; non-window query leaves scratch untouched.
-    scratch[0u64] = true;
-    assert_true(query_arrival_to_99(@both_edge_writes[..], |cleanup|::ASKED_WINDOW, root_place, @edges[..], 0u64, @segments[..], @mutable scratch[..]) == |cleanup|::REACHED_NONE);
-    assert_true(query_arrival_to_99(@one_edge_writes[..], |cleanup|::ASKED_CONTENTS, root_place, @edges[..], 3u64, @segments[..], @mutable scratch[..]) == |cleanup|::REACHED_UNKNOWN);
-    assert_true(scratch[0u64]);
+    assert_true(query_arrival_to_99(@both_edge_writes[..], |cleanup|::ASKED_WINDOW, root_place, @edges[..], 0u64, @segments[..]) == |cleanup|::REACHED_NONE);
 
     machine query_arrival_to_99(
         writes: @[|cleanup|::CleanupWriteRow],
@@ -187,12 +182,11 @@ public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_re
         place: |cleanup|::BackingPlace,
         edge_rows: @[|cleanup|::SuccessorEdgeRow],
         edge_count: u64,
-        path_segments: @[|cleanup|::PathSeg],
-        restored: @mutable [bool8]
+        path_segments: @[|cleanup|::PathSeg]
     ) -> u64
-        requires edge_count <= edge_rows.length && edge_count <= restored.length
+        requires edge_count <= edge_rows.length
     {
-        |cleanup|::cleanup_arrival(writes, writes.length, asked, place, edge_rows, edge_count, 99u64, path_segments, restored)
+        |cleanup|::cleanup_arrival_indexed(writes, writes.length, asked, place, edge_rows, edge_count, 99u64, path_segments)
     }
 }
 
@@ -345,24 +339,12 @@ public machine test_cleanup_fails_closed_on_unknown_asked_and_content_tags()
     assert_true(|cleanup|::cleanup_write_ends(99u64, root_place, backing_place, @segments[..]));
 
     // Unknown write content tag (> CONTENT_VACATED) must fail closed as REACHED_UNESTABLISHED
-    // across cleanup_at_point, cleanup_arrival, and cleanup_arrival_indexed.
+    // across cleanup_at_point and cleanup_arrival_indexed.
     let bad_writes: [|cleanup|::CleanupWriteRow; 1] = [make_cleanup_write(10u64, 0u64, backing_place, 99u64, true)];
     let cleanup_point: |cleanup|::CleanupPoint = make_cleanup_point(|cleanup|::POINT_EDGE, 1u64, 10u64, 0u64);
     assert_true(|cleanup|::cleanup_at_point(@bad_writes[..], 1u64, |cleanup|::ASKED_CASE, root_place, 1u64, cleanup_point, @segments[..]) == |cleanup|::REACHED_UNESTABLISHED);
 
     let edges: [|cleanup|::SuccessorEdgeRow; 1] = [make_successor_edge(10u64, 99u64)];
-    mutable restored: [bool8; 1] = [false];
-    assert_true(|cleanup|::cleanup_arrival(
-        @bad_writes[..],
-        1u64,
-        |cleanup|::ASKED_CASE,
-        root_place,
-        @edges[..],
-        1u64,
-        99u64,
-        @segments[..],
-        @mutable restored[..]
-    ) == |cleanup|::REACHED_UNESTABLISHED);
     assert_true(|cleanup|::cleanup_arrival_indexed(@bad_writes[..], 1u64, |cleanup|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segments[..]) == |cleanup|::REACHED_UNESTABLISHED);
 }
 

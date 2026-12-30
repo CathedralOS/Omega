@@ -316,7 +316,13 @@ public machine test_assembly_label_uniqueness_and_jump_targets(
         has_no_local_post_state: false,
         has_ensures: false
     };
-    let valid: u8 = |control_flow_and_exits|::validate_asm_block_labels_and_jumps(@blocks[..]);
+    mutable labels: [u64; 2];
+    mutable pairs: [u64; 2];
+    let valid: |control_flow_and_exits|::AsmBlockValidationIndexedResult = |control_flow_and_exits|::validate_asm_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable labels[..],
+        @mutable pairs[..]
+    );
 
     // Jump to undeclared label 99 must refuse.
     blocks[0u64] = |control_flow_and_exits|::AsmBlockSummary {
@@ -327,7 +333,11 @@ public machine test_assembly_label_uniqueness_and_jump_targets(
         has_no_local_post_state: false,
         has_ensures: false
     };
-    let bad_jump: u8 = |control_flow_and_exits|::validate_asm_block_labels_and_jumps(@blocks[..]);
+    let bad_jump: |control_flow_and_exits|::AsmBlockValidationIndexedResult = |control_flow_and_exits|::validate_asm_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable labels[..],
+        @mutable pairs[..]
+    );
 
     // The same label may occur under different parents. Siblings share a namespace.
     blocks[0u64] = |control_flow_and_exits|::AsmBlockSummary {
@@ -346,9 +356,17 @@ public machine test_assembly_label_uniqueness_and_jump_targets(
         has_no_local_post_state: false,
         has_ensures: false
     };
-    let mach_diff_parent: u8 = |control_flow_and_exits|::validate_asm_block_labels_and_jumps(@blocks[..]);
+    let mach_diff_parent: |control_flow_and_exits|::AsmBlockValidationIndexedResult = |control_flow_and_exits|::validate_asm_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable labels[..],
+        @mutable pairs[..]
+    );
     blocks[1u64].parent_index = |control_flow_and_exits|::ASM_PARENT_NONE;
-    let sibling_dup: u8 = |control_flow_and_exits|::validate_asm_block_labels_and_jumps(@blocks[..]);
+    let sibling_dup: |control_flow_and_exits|::AsmBlockValidationIndexedResult = |control_flow_and_exits|::validate_asm_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable labels[..],
+        @mutable pairs[..]
+    );
 
     // Ensures on block with no local post-state must refuse.
     blocks[1u64] = |control_flow_and_exits|::AsmBlockSummary {
@@ -359,10 +377,15 @@ public machine test_assembly_label_uniqueness_and_jump_targets(
         has_no_local_post_state: true,
         has_ensures: true
     };
-    let bad_ensures: u8 = |control_flow_and_exits|::validate_asm_block_labels_and_jumps(@blocks[..]);
+    let bad_ensures: |control_flow_and_exits|::AsmBlockValidationIndexedResult = |control_flow_and_exits|::validate_asm_block_labels_and_jumps_indexed(
+        @blocks[..],
+        @mutable labels[..],
+        @mutable pairs[..]
+    );
 
-    let check_passed: bool8 = valid == |control_flow_and_exits|::ASM_CFG_OK && bad_jump == |control_flow_and_exits|::ASM_CFG_ERR_UNDECLARED_JUMP_LABEL
-        && mach_diff_parent == |control_flow_and_exits|::ASM_CFG_OK && sibling_dup == |control_flow_and_exits|::ASM_CFG_ERR_DUPLICATE_LABEL && bad_ensures == |control_flow_and_exits|::ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE;
+    let check_passed: bool8 = valid.served && valid.status == |control_flow_and_exits|::ASM_CFG_OK && bad_jump.served && bad_jump.status == |control_flow_and_exits|::ASM_CFG_ERR_UNDECLARED_JUMP_LABEL
+        && mach_diff_parent.served && mach_diff_parent.status == |control_flow_and_exits|::ASM_CFG_OK && sibling_dup.served && sibling_dup.status == |control_flow_and_exits|::ASM_CFG_ERR_DUPLICATE_LABEL
+        && bad_ensures.served && bad_ensures.status == |control_flow_and_exits|::ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE;
     require_true(check_passed);
 }
 
@@ -704,7 +727,6 @@ public machine test_unbounded_clobber_slices_and_indexed_block_validation(
     fill_dirty_u64_slots(@mutable exact_labels[..], 0u64);
     fill_dirty_u64_slots(@mutable exact_pairs[..], 0u64);
 
-    let reference_valid: u8 = |control_flow_and_exits|::validate_asm_block_labels_and_jumps(@blocks[..]);
     let index_valid_prime: |control_flow_and_exits|::AsmBlockValidationIndexedResult = |assembly|::asm_validate_block_labels_and_jumps_indexed(
         @blocks[..],
         @mutable prime_labels[..],
@@ -715,43 +737,39 @@ public machine test_unbounded_clobber_slices_and_indexed_block_validation(
         @mutable exact_labels[..],
         @mutable exact_pairs[..]
     );
-    require_true(reference_valid == |control_flow_and_exits|::ASM_CFG_OK && index_valid_prime.served && index_valid_prime.status == reference_valid
-        && index_valid_exact.served && index_valid_exact.status == reference_valid);
+    require_true(index_valid_prime.served && index_valid_prime.status == |control_flow_and_exits|::ASM_CFG_OK && index_valid_exact.served && index_valid_exact.status == |control_flow_and_exits|::ASM_CFG_OK);
 
     // Undeclared jump target at block 119.
     blocks[119u64].jump_target_label_id = 999u32;
     fill_dirty_u64_slots(@mutable exact_labels[..], 0u64);
     fill_dirty_u64_slots(@mutable exact_pairs[..], 0u64);
-    let reference_jump: u8 = |control_flow_and_exits|::validate_asm_block_labels_and_jumps(@blocks[..]);
     let index_jump: |control_flow_and_exits|::AsmBlockValidationIndexedResult = |assembly|::asm_validate_block_labels_and_jumps_indexed(
         @blocks[..],
         @mutable exact_labels[..],
         @mutable exact_pairs[..]
     );
-    require_true(reference_jump == |control_flow_and_exits|::ASM_CFG_ERR_UNDECLARED_JUMP_LABEL && index_jump.served && index_jump.status == reference_jump);
+    require_true(index_jump.served && index_jump.status == |control_flow_and_exits|::ASM_CFG_ERR_UNDECLARED_JUMP_LABEL);
 
     // Duplicate sibling label takes precedence over undeclared jump on block 119.
     blocks[119u64].label_id = 100u32;
     fill_dirty_u64_slots(@mutable prime_labels[..], 0u64);
     fill_dirty_u64_slots(@mutable prime_pairs[..], 0u64);
-    let reference_duplicate: u8 = |control_flow_and_exits|::validate_asm_block_labels_and_jumps(@blocks[..]);
     let index_duplicate: |control_flow_and_exits|::AsmBlockValidationIndexedResult = |assembly|::asm_validate_block_labels_and_jumps_indexed(
         @blocks[..],
         @mutable prime_labels[..],
         @mutable prime_pairs[..]
     );
-    require_true(reference_duplicate == |control_flow_and_exits|::ASM_CFG_ERR_DUPLICATE_LABEL && index_duplicate.served && index_duplicate.status == reference_duplicate);
+    require_true(index_duplicate.served && index_duplicate.status == |control_flow_and_exits|::ASM_CFG_ERR_DUPLICATE_LABEL);
 
     // Ensures-without-local-post-state takes precedence over duplicate label on block 119.
     blocks[119u64].has_no_local_post_state = true;
     blocks[119u64].has_ensures = true;
-    let reference_ens: u8 = |control_flow_and_exits|::validate_asm_block_labels_and_jumps(@blocks[..]);
     let index_ens: |control_flow_and_exits|::AsmBlockValidationIndexedResult = |assembly|::asm_validate_block_labels_and_jumps_indexed(
         @blocks[..],
         @mutable prime_labels[..],
         @mutable prime_pairs[..]
     );
-    require_true(reference_ens == |control_flow_and_exits|::ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE && index_ens.served && index_ens.status == reference_ens);
+    require_true(index_ens.served && index_ens.status == |control_flow_and_exits|::ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE);
 
     // Fail-closed negative twins: undersized label_slots (59 < 60), undersized pair_slots (119 < 120), empty scratch.
     build_cfg_blocks_loop(@mutable blocks[..], 0u64);

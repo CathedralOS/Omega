@@ -161,7 +161,8 @@ machine prove_product_field_fallback(
     direct_remaining_steps: u64,
     unproved_field_path_out: @mutable [u64],
     search_steps: u64,
-    proof_steps_total: u64
+    proof_steps_total: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> ProductStackStepOutcome
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -187,7 +188,8 @@ machine prove_product_field_fallback(
                 right_handle,
                 citations,
                 citation_count,
-                search_steps
+                search_steps,
+                workspace
             );
             match sum_result.status == |declarations|::SEARCH_STATUS_PROVED {
                 true -> {
@@ -287,7 +289,8 @@ machine prove_product_field_step(
     frame: |declarations|::ProductDecomposeFrame,
     unproved_field_path_out: @mutable [u64],
     search_steps: u64,
-    proof_steps_total: u64
+    proof_steps_total: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> ProductStackStepOutcome
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -360,7 +363,7 @@ machine prove_product_field_step(
                                         next_proof_steps: proof_steps_total
                                     },
                                 true -> {
-                                    let direct: |declarations|::EqualitySearchResult = |search|::run_search_equality_local(
+                                    let direct: |declarations|::EqualitySearchResult = |search|::search_equality(
                                         nodes,
                                         right_field.next_len,
                                         0u64,
@@ -370,7 +373,8 @@ machine prove_product_field_step(
                                         citation_count,
                                         licenses,
                                         license_count,
-                                        search_steps
+                                        search_steps,
+                                        workspace
                                     );
                                     match {
                                         direct.status == |declarations|::SEARCH_STATUS_PROVED -> {
@@ -417,7 +421,8 @@ machine prove_product_field_step(
                                                 direct.remaining_steps,
                                                 unproved_field_path_out,
                                                 search_steps,
-                                                proof_steps_total
+                                                proof_steps_total,
+                                                workspace
                                             )
                                     }
                                 }
@@ -452,7 +457,8 @@ machine prove_product_stack_step(
     unproved_field_path_out: @mutable [u64],
     search_steps: u64,
     proof_steps_total: u64,
-    remaining_work: u64
+    remaining_work: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::IdentityProveResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -503,7 +509,8 @@ machine prove_product_stack_step(
                         stack[top_index],
                         unproved_field_path_out,
                         search_steps,
-                        proof_steps_total
+                        proof_steps_total,
+                        workspace
                     );
                     match step.done {
                         true -> step.result,
@@ -529,7 +536,8 @@ machine prove_product_stack_step(
                                 unproved_field_path_out,
                                 search_steps,
                                 step.next_proof_steps,
-                                remaining_work - 1u64
+                                remaining_work - 1u64,
+                                workspace
                             )
                     }
                 }
@@ -604,7 +612,8 @@ public machine prove_identity_with_decomposition_slice(
     search_steps: u64,
     unproved_field_path_out: @mutable [u64],
     stack: @mutable [|declarations|::ProductDecomposeFrame],
-    max_stack_steps: u64
+    max_stack_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::IdentityProveResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -615,7 +624,7 @@ public machine prove_identity_with_decomposition_slice(
     requires total_sum_case_count <= sum_cases.length
     ensures result.next_node_count <= nodes.length
 {
-    let direct: |declarations|::EqualitySearchResult = |search|::run_search_equality_local(
+    let direct: |declarations|::EqualitySearchResult = |search|::search_equality(
         nodes,
         node_count,
         carrier_term,
@@ -625,7 +634,8 @@ public machine prove_identity_with_decomposition_slice(
         citation_count,
         licenses,
         license_count,
-        search_steps
+        search_steps,
+        workspace
     );
     let outcome: |declarations|::IdentityProveResult = match direct.status != |declarations|::SEARCH_STATUS_NO_PROOF {
         true ->
@@ -653,7 +663,8 @@ public machine prove_identity_with_decomposition_slice(
                         right_term,
                         citations,
                         citation_count,
-                        search_steps
+                        search_steps,
+                        workspace
                     );
                     |declarations|::IdentityProveResult {
                         status: sum_result.status,
@@ -706,7 +717,8 @@ public machine prove_identity_with_decomposition_slice(
                                 unproved_field_path_out,
                                 search_steps,
                                 0u64,
-                                max_stack_steps
+                                max_stack_steps,
+                                workspace
                             )
                         }
                     }
@@ -747,7 +759,8 @@ public machine prove_identity_with_quotient_fallback(
     search_steps: u64,
     unproved_field_path_out: @mutable [u64],
     stack: @mutable [|declarations|::ProductDecomposeFrame],
-    max_stack_steps: u64
+    max_stack_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::IdentityProveResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -781,7 +794,8 @@ public machine prove_identity_with_quotient_fallback(
         search_steps,
         unproved_field_path_out,
         stack,
-        max_stack_steps
+        max_stack_steps,
+        workspace
     );
     let outcome: |declarations|::IdentityProveResult = match primary.status == |declarations|::SEARCH_STATUS_NO_PROOF && has_quotient_soundness {
         false -> primary,
@@ -809,7 +823,8 @@ public machine prove_identity_with_quotient_fallback(
                 search_steps,
                 unproved_field_path_out,
                 stack,
-                max_stack_steps
+                max_stack_steps,
+                workspace
             );
             |declarations|::IdentityProveResult {
                 status: related.status,

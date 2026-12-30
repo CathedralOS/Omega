@@ -1,6 +1,6 @@
 // 1:1 port of `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/static_operand_binding/`
 // (`static_operand_binding.rs`, `nominal_callback.rs`, `requirement.rs`).
-// Covers `Identity` ranking & total ordering, O(1) indexed parameter lookup with fallback,
+// Covers `Identity` ranking & total ordering, O(1) parameter-symbol lookup,
 // lazy shared `operand_type_bindings` demand analysis, multiplicity bound validation,
 // nominal callback selection, lifetime inference conflict detection, and requirement prep gating.
 // `Identity` variant ranks matching `Identity::rank` in `static_operand_binding.rs`.
@@ -242,70 +242,63 @@ public machine identity_cmp(
     }
 }
 
-// 1:1 port of `Operand::find_operand_parameter`: O(1) index fast path with linear fallback.
-// Returns `parameters.length` when the parameter symbol is missing (fail-closed defect).
-public machine find_operand_parameter(
-    parameters: @[TypeParamSummary],
-    hint_index: u64,
-    parameter: u32
-) -> u64
-    reaches none
-{
-    let outcome: u64 = match hint_index < parameters.length {
-        true -> {
-            match parameters[hint_index].symbol == parameter {
-                true -> hint_index,
-                false -> scan(parameters, parameter, 0u64)
-            }
-        },
-        false -> scan(parameters, parameter, 0u64)
-    };
-    outcome
-
-    machine scan(
-        params: @[TypeParamSummary],
-        target: u32,
-        index: u64
-    ) -> u64
-        requires index <= params.length
-        reaches none
-        terminates by params.length - index
-    {
-        let outcome: u64 = match index < params.length {
-            false -> params.length,
-            true ->
-                match params[index].symbol == target {
-                    true -> index,
-                    false -> scan(params, target, index + 1u64)
-                }
-        };
-        outcome
-    }
-}
-
 // 1:1 port of our unified lazy-bindings dispatch across `require_nominal_callbacks_with_lifetimes`
 // and `require_static_records_with_bindings`. Computes `needs_bindings_table = true` only when at
 // least one operand is a nominal callback or a const static-record binder, while preserving the
 // fail-closed missing-parameter and lost-declaration checks on every operand.
 public machine plan_operand_post_checks(
     parameters: @[TypeParamSummary],
-    operands: @[OperandSummary]
+    operands: @[OperandSummary],
+    positions: @mutable [u64]
 ) -> BindingPassPlan
     reaches none
 {
-    transition operands.length == 0u64 {
+    let plan: BindingPassPlan = match operands.length == 0u64 {
         true -> BindingPassPlan {
                 status: BIND_OK,
                 needs_bindings_table: false,
                 nominal_checks: 0u64,
                 static_record_checks: 0u64
             },
-        false -> walk(parameters, operands, 0u64, false, 0u64, 0u64)
+        false -> {
+            let indexed: bool8 = index_parameters(parameters, positions, parameters.length);
+            match indexed {
+                true -> walk(parameters, operands, @positions[..], 0u64, false, 0u64, 0u64),
+                false -> BindingPassPlan {
+                        status: BIND_DEFECT_MISSING_PARAM,
+                        needs_bindings_table: false,
+                        nominal_checks: 0u64,
+                        static_record_checks: 0u64
+                    }
+            }
+        }
+    };
+    plan
+
+    machine index_parameters(
+        params: @[TypeParamSummary],
+        positions: @mutable [u64],
+        remaining: u64
+    ) -> bool8
+        requires remaining <= params.length
+        reaches none
+        terminates by remaining
+    {
+        let indexed: bool8 = match {
+            remaining == 0u64 -> true,
+            (params[remaining - 1u64].symbol as u64) >= positions.length -> false,
+            _ -> {
+                positions[params[remaining - 1u64].symbol as u64] = remaining;
+                index_parameters(params, positions, remaining - 1u64)
+            }
+        };
+        indexed
     }
 
     machine walk(
         params: @[TypeParamSummary],
         ops: @[OperandSummary],
+        positions: @[u64],
         index: u64,
         needs_bindings: bool8,
         nom_count: u64,
@@ -324,8 +317,13 @@ public machine plan_operand_post_checks(
                 },
             true -> {
                 let operation: OperandSummary = ops[index];
-                let parameter_index: u64 = find_operand_parameter(params, index, operation.parameter);
-                match parameter_index < params.length {
+                let slot: u64 = operation.parameter as u64;
+                let handle: u64 = match slot < positions.length {
+                    true -> positions[slot],
+                    false -> 0u64
+                };
+                let parameter_index: u64 = handle -| 1u64;
+                match handle > 0u64 && parameter_index < params.length && params[parameter_index].symbol == operation.parameter {
                     false ->
                         BindingPassPlan {
                             status: BIND_DEFECT_MISSING_PARAM,
@@ -345,13 +343,13 @@ public machine plan_operand_post_checks(
                                             nominal_checks: nom_count,
                                             static_record_checks: rec_count
                                         },
-                                    true -> walk(params, ops, index + 1u64, true, nom_count + 1u64, rec_count)
+                                    true -> walk(params, ops, positions, index + 1u64, true, nom_count + 1u64, rec_count)
                                 }
                             },
                             false -> {
                                 match parameter_entry.kind == PARAM_CONST && parameter_entry.has_static_record_schema {
-                                    true -> walk(params, ops, index + 1u64, true, nom_count, rec_count + 1u64),
-                                    false -> walk(params, ops, index + 1u64, needs_bindings, nom_count, rec_count)
+                                    true -> walk(params, ops, positions, index + 1u64, true, nom_count, rec_count + 1u64),
+                                    false -> walk(params, ops, positions, index + 1u64, needs_bindings, nom_count, rec_count)
                                 }
                             }
                         }

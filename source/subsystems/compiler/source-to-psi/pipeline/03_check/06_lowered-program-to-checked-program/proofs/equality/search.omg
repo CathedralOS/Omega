@@ -7,18 +7,6 @@ use abstraction.omg;
 use rearrangement.omg;
 use declarations.omg;
 
-machine local_compare_term_order(
-    nodes: @[|abstraction|::TermNode],
-    node_count: u64,
-    left_term: u64,
-    right_term: u64
-) -> u8
-    requires node_count <= nodes.length
-{
-    mutable stack: [|declarations|::OrderPair; 64];
-    compare_term_order_slice(nodes, node_count, left_term, right_term, @mutable stack[..])
-}
-
 // ---------------------------------------------------------------------------
 // Section 3: Term ordering, occurs check, plug, rewrite search, and completion
 // ---------------------------------------------------------------------------
@@ -28,7 +16,8 @@ public machine occurs_proper_subterm(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
     needle: u64,
-    term: u64
+    term: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> bool8
     requires node_count <= nodes.length
 {
@@ -39,11 +28,22 @@ public machine occurs_proper_subterm(
             match term_node.kind == |abstraction|::TERM_APPLY || term_node.kind == |abstraction|::TERM_LAMBDA {
                 false -> false,
                 true ->
-                    |declarations|::local_mentions(nodes, node_count, needle, term_node.left) || |declarations|::local_mentions(
+                    |abstraction|::mentions_with_scratch(
                         nodes,
                         node_count,
                         needle,
-                        term_node.right
+                        term_node.left,
+                        |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths),
+                        |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable terms.visited)
+                    ) || |abstraction|::mentions_with_scratch(
+                        nodes,
+                        node_count,
+                        needle,
+                        term_node.right,
+                        |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths),
+                        |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable terms.visited)
                     )
             }
         }
@@ -253,12 +253,23 @@ public machine is_larger_term_slice(
     node_count: u64,
     left_term: u64,
     right_term: u64,
-    stack: @mutable [|declarations|::OrderPair]
+    stack: @mutable [|declarations|::OrderPair],
+    terms: @mutable |declarations|::TermScratch
 ) -> bool8
     requires node_count <= nodes.length
 {
-    let left_size: u64 = |declarations|::local_term_size(nodes, node_count, left_term);
-    let right_size: u64 = |declarations|::local_term_size(nodes, node_count, right_term);
+    let left_size: u64 = |abstraction|::term_size_with_scratch(
+        nodes,
+        node_count,
+        left_term,
+        |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths)
+    );
+    let right_size: u64 = |abstraction|::term_size_with_scratch(
+        nodes,
+        node_count,
+        right_term,
+        |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths)
+    );
     let outcome: bool8 = match left_size > right_size {
         true -> true,
         false ->
@@ -276,7 +287,8 @@ machine plug_surrounding_step(
     path: @[|declarations|::SurroundingFrame],
     frame_index: u64,
     current_value: u64,
-    extra_binders: u64
+    extra_binders: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires frame_index <= path.length
@@ -315,7 +327,8 @@ machine plug_surrounding_step(
                                         node_count,
                                         parent_node.right,
                                         right_cutoff,
-                                        extra_binders
+                                        extra_binders,
+                                        terms
                                     );
                                     match shifted_sibling.ok && shifted_sibling.next_len < nodes.length {
                                         false -> |abstraction|::ArenaWriteResult {
@@ -331,7 +344,7 @@ machine plug_surrounding_step(
                                                 left: current_value,
                                                 right: shifted_sibling.handle
                                             };
-                                            plug_surrounding_step(nodes, write_position + 1u64, path, previous_index, write_position, extra_binders)
+                                            plug_surrounding_step(nodes, write_position + 1u64, path, previous_index, write_position, extra_binders, terms)
                                         }
                                     }
                                 },
@@ -341,7 +354,8 @@ machine plug_surrounding_step(
                                         node_count,
                                         parent_node.left,
                                         frame.depth,
-                                        extra_binders
+                                        extra_binders,
+                                        terms
                                     );
                                     match shifted_sibling.ok && shifted_sibling.next_len < nodes.length {
                                         false -> |abstraction|::ArenaWriteResult {
@@ -357,7 +371,7 @@ machine plug_surrounding_step(
                                                 left: shifted_sibling.handle,
                                                 right: current_value
                                             };
-                                            plug_surrounding_step(nodes, write_position + 1u64, path, previous_index, write_position, extra_binders)
+                                            plug_surrounding_step(nodes, write_position + 1u64, path, previous_index, write_position, extra_binders, terms)
                                         }
                                     }
                                 }
@@ -375,7 +389,8 @@ machine maybe_shift_sibling(
     node_count: u64,
     sibling_term: u64,
     cutoff: u64,
-    extra_binders: u64
+    extra_binders: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires cutoff <= (|declarations|::NO_INDEX / 4u64)
@@ -385,7 +400,15 @@ machine maybe_shift_sibling(
     let outcome: |abstraction|::ArenaWriteResult = match extra_binders == 0u64 {
         true -> |abstraction|::ArenaWriteResult { ok: true, handle: sibling_term, next_len: node_count },
         false -> {
-            let shifted: |abstraction|::ArenaWriteResult = |declarations|::local_shift_term(nodes, node_count, sibling_term, cutoff, extra_binders);
+            let shifted: |abstraction|::ArenaWriteResult = |abstraction|::shift_term_with_scratch(
+                nodes,
+                node_count,
+                sibling_term,
+                cutoff,
+                extra_binders,
+                |dynamic_buffer|::as_mut_slice::<|abstraction|::WalkFrame>(@mutable terms.shifts),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable terms.results)
+            );
             match shifted.ok && shifted.next_len <= nodes.length {
                 true -> shifted,
                 false -> |abstraction|::ArenaWriteResult {
@@ -406,14 +429,15 @@ public machine plug_surrounding(
     path: @[|declarations|::SurroundingFrame],
     path_length: u64,
     replacement: u64,
-    extra_binders: u64
+    extra_binders: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires path_length <= path.length
     requires extra_binders <= (|declarations|::NO_INDEX / 4u64)
     ensures result.next_len <= nodes.length
 {
-    plug_surrounding_step(nodes, node_count, path, path_length, replacement, extra_binders)
+    plug_surrounding_step(nodes, node_count, path, path_length, replacement, extra_binders, terms)
 }
 
 machine find_matching_rule_step(
@@ -422,7 +446,8 @@ machine find_matching_rule_step(
     rules: @[|declarations|::EqualityRule],
     rule_count: u64,
     rule_index: u64,
-    focus_term: u64
+    focus_term: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> u64
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -432,9 +457,16 @@ machine find_matching_rule_step(
     let outcome: u64 = match rule_index < rule_count {
         false -> |declarations|::NO_INDEX,
         true ->
-            match |declarations|::local_structurally_equal_shifted(nodes, node_count, rules[rule_index].from_term, focus_term, 0u64) {
+            match |abstraction|::structurally_equal_shifted_with_scratch(
+                    nodes,
+                    node_count,
+                    rules[rule_index].from_term,
+                    focus_term,
+                    0u64,
+                    |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
+                ) {
                 true -> rule_index,
-                false -> find_matching_rule_step(nodes, node_count, rules, rule_count, rule_index + 1u64, focus_term)
+                false -> find_matching_rule_step(nodes, node_count, rules, rule_count, rule_index + 1u64, focus_term, terms)
             }
     };
     outcome
@@ -466,7 +498,8 @@ machine step_rewrite_frame_state_0(
     stack: @mutable [|declarations|::RewriteWalkFrame],
     top_index: u64,
     slots_out: @mutable [u8],
-    slot_count: u64
+    slot_count: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> RewriteStepOutcome
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -475,7 +508,7 @@ machine step_rewrite_frame_state_0(
     ensures result.next_stack_count <= stack.length
     ensures result.next_slot_count <= slots_out.length
 {
-    let matched_rule: u64 = find_matching_rule_step(nodes, node_count, rules, rule_count, 0u64, frame.node);
+    let matched_rule: u64 = find_matching_rule_step(nodes, node_count, rules, rule_count, 0u64, frame.node, terms);
     let outcome: RewriteStepOutcome = match matched_rule < rule_count {
         true ->
             RewriteStepOutcome {
@@ -573,7 +606,8 @@ machine find_first_rewrite_step(
     stack_count: u64,
     slots_out: @mutable [u8],
     slot_count: u64,
-    remaining_visits: u64
+    remaining_visits: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::RewriteMatch
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -605,7 +639,8 @@ machine find_first_rewrite_step(
                                         stack,
                                         top_index,
                                         slots_out,
-                                        slot_count
+                                        slot_count,
+                                        terms
                                     ),
                                 false ->
                                     match frame.state == 1u8 {
@@ -636,7 +671,8 @@ machine find_first_rewrite_step(
                                         outcome.next_stack_count,
                                         slots_out,
                                         outcome.next_slot_count,
-                                        remaining_visits - 1u64
+                                        remaining_visits - 1u64,
+                                        terms
                                     )
                             }
                         }
@@ -656,7 +692,8 @@ public machine find_first_rewrite_slice(
     rule_count: u64,
     root_term: u64,
     slots_out: @mutable [u8],
-    stack: @mutable [|declarations|::RewriteWalkFrame]
+    stack: @mutable [|declarations|::RewriteWalkFrame],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::RewriteMatch
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -669,7 +706,18 @@ public machine find_first_rewrite_slice(
             },
         false -> {
             stack[0u64] = |declarations|::RewriteWalkFrame { node: root_term, tree_depth: 0u64, state: 0u8 };
-            find_first_rewrite_step(nodes, node_count, rules, rule_count, stack, 1u64, slots_out, 0u64, |abstraction|::compute_term_step_budget(node_count))
+            find_first_rewrite_step(
+                nodes,
+                node_count,
+                rules,
+                rule_count,
+                stack,
+                1u64,
+                slots_out,
+                0u64,
+                |abstraction|::compute_term_step_budget(node_count),
+                terms
+            )
         }
     };
     outcome
@@ -722,7 +770,8 @@ public machine apply_slot_rewrite_slice(
     slots: @[u8],
     slot_count: u64,
     replacement: u64,
-    path: @mutable [|declarations|::SurroundingFrame]
+    path: @mutable [|declarations|::SurroundingFrame],
+    terms: @mutable |declarations|::TermScratch
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
@@ -745,7 +794,7 @@ public machine apply_slot_rewrite_slice(
                                 handle: |abstraction|::NO_TERM,
                                 next_len: node_count
                             },
-                        true -> plug_surrounding(nodes, node_count, @path[..], slot_count, replacement, 0u64)
+                        true -> plug_surrounding(nodes, node_count, @path[..], slot_count, replacement, 0u64, terms)
                     }
                 }
             }
@@ -766,7 +815,8 @@ machine instantiate_second_argument_step(
     subterm_count: u64,
     subterm_index: u64,
     instances_out: @mutable [u64],
-    instance_count: u64
+    instance_count: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
@@ -780,7 +830,14 @@ machine instantiate_second_argument_step(
         false -> |declarations|::InstantiationResult { count: instance_count, next_node_count: node_count },
         true -> {
             let candidate: |declarations|::TypedSubterm = subterms[subterm_index];
-            match |declarations|::local_structurally_equal_shifted(@nodes[..], node_count, candidate.type_handle, second_domain_type, 0u64) {
+            match |abstraction|::structurally_equal_shifted_with_scratch(
+                    @nodes[..],
+                    node_count,
+                    candidate.type_handle,
+                    second_domain_type,
+                    0u64,
+                    |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
+                ) {
                 false ->
                     instantiate_second_argument_step(
                         nodes,
@@ -791,7 +848,8 @@ machine instantiate_second_argument_step(
                         subterm_count,
                         subterm_index + 1u64,
                         instances_out,
-                        instance_count
+                        instance_count,
+                        terms
                     ),
                 true -> {
                     let applied: |abstraction|::ArenaWriteResult = |declarations|::insert_apply_node(nodes, node_count, partial_proof, candidate.term);
@@ -808,7 +866,8 @@ machine instantiate_second_argument_step(
                                 subterm_count,
                                 subterm_index + 1u64,
                                 instances_out,
-                                instance_count + 1u64
+                                instance_count + 1u64,
+                                terms
                             )
                         }
                     }
@@ -827,7 +886,8 @@ machine instantiate_single_citation_step(
     subterm_count: u64,
     subterm_index: u64,
     instances_out: @mutable [u64],
-    instance_count: u64
+    instance_count: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
@@ -841,9 +901,26 @@ machine instantiate_single_citation_step(
         false -> |declarations|::InstantiationResult { count: instance_count, next_node_count: node_count },
         true -> {
             let candidate: |declarations|::TypedSubterm = subterms[subterm_index];
-            match |declarations|::local_structurally_equal_shifted(@nodes[..], node_count, candidate.type_handle, citation.domain_type, 0u64) {
+            match |abstraction|::structurally_equal_shifted_with_scratch(
+                    @nodes[..],
+                    node_count,
+                    candidate.type_handle,
+                    citation.domain_type,
+                    0u64,
+                    |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
+                ) {
                 false ->
-                    instantiate_single_citation_step(nodes, node_count, citation, subterms, subterm_count, subterm_index + 1u64, instances_out, instance_count),
+                    instantiate_single_citation_step(
+                        nodes,
+                        node_count,
+                        citation,
+                        subterms,
+                        subterm_count,
+                        subterm_index + 1u64,
+                        instances_out,
+                        instance_count,
+                        terms
+                    ),
                 true -> {
                     let applied: |abstraction|::ArenaWriteResult = |declarations|::insert_apply_node(nodes, node_count, citation.proof_handle, candidate.term);
                     match applied.ok {
@@ -860,7 +937,8 @@ machine instantiate_single_citation_step(
                                         subterm_count,
                                         0u64,
                                         instances_out,
-                                        instance_count
+                                        instance_count,
+                                        terms
                                     );
                                     instantiate_single_citation_step(
                                         nodes,
@@ -870,7 +948,8 @@ machine instantiate_single_citation_step(
                                         subterm_count,
                                         subterm_index + 1u64,
                                         instances_out,
-                                        chained.count
+                                        chained.count,
+                                        terms
                                     )
                                 },
                                 false -> {
@@ -883,7 +962,8 @@ machine instantiate_single_citation_step(
                                         subterm_count,
                                         subterm_index + 1u64,
                                         instances_out,
-                                        instance_count + 1u64
+                                        instance_count + 1u64,
+                                        terms
                                     )
                                 }
                             }
@@ -904,7 +984,8 @@ machine instantiate_quantified_citations_step(
     quantified_count: u64,
     quantified_index: u64,
     instances_out: @mutable [u64],
-    instance_count: u64
+    instance_count: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
@@ -926,7 +1007,8 @@ machine instantiate_quantified_citations_step(
                 subterm_count,
                 0u64,
                 instances_out,
-                instance_count
+                instance_count,
+                terms
             );
             instantiate_quantified_citations_step(
                 nodes,
@@ -937,7 +1019,8 @@ machine instantiate_quantified_citations_step(
                 quantified_count,
                 quantified_index + 1u64,
                 instances_out,
-                after_one.count
+                after_one.count,
+                terms
             )
         }
     };
@@ -952,7 +1035,8 @@ public machine instantiate_quantified_citations(
     subterm_count: u64,
     quantified: @[|declarations|::QuantifiedCitation],
     quantified_count: u64,
-    instances_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    instances_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::InstantiationResult
     requires node_count <= nodes.length
     requires subterm_count <= subterms.length
@@ -973,7 +1057,8 @@ public machine instantiate_quantified_citations(
                 quantified_count,
                 0u64,
                 |dynamic_buffer|::as_mut_slice::<u64>(instances_out),
-                0u64
+                0u64,
+                terms
             )
     };
     outcome
@@ -990,7 +1075,8 @@ machine canonicalize_term_under_licenses_step(
     license_count: u64,
     license_index: u64,
     current_term: u64,
-    operands_buffer: @mutable [u64]
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
@@ -1002,19 +1088,37 @@ machine canonicalize_term_under_licenses_step(
         false -> |abstraction|::ArenaWriteResult { ok: true, handle: current_term, next_len: node_count },
         true -> {
             let license: |declarations|::OperationLicense = licenses[license_index];
-            let matched: |abstraction|::BinaryOperands = |declarations|::local_operands_of(@nodes[..], node_count, license.operation, current_term);
+            let matched: |abstraction|::BinaryOperands = |abstraction|::operands_of_with_scratch(
+                @nodes[..],
+                node_count,
+                license.operation,
+                current_term,
+                |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
+            );
             match matched.found {
-                false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, license_index + 1u64, current_term, operands_buffer),
+                false ->
+                    canonicalize_term_under_licenses_step(
+                        nodes,
+                        node_count,
+                        licenses,
+                        license_count,
+                        license_index + 1u64,
+                        current_term,
+                        operands_buffer,
+                        terms
+                    ),
                 true ->
                     match license.has_associates {
                         true -> {
-                            let canonical: |rearrangement|::AcCanonicalResult = |declarations|::local_canonicalize_ac_operands(
+                            let canonical: |rearrangement|::AcCanonicalResult = |rearrangement|::canonicalize_ac_operands_with_scratch(
                                 nodes,
                                 node_count,
                                 license.operation,
                                 license.has_commutes,
                                 current_term,
-                                operands_buffer
+                                operands_buffer,
+                                |dynamic_buffer|::as_mut_slice::<|rearrangement|::FlattenFrame>(@mutable terms.flatten),
+                                |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
                             );
                             match canonical.ok && canonical.next_len <= nodes.length {
                                 true ->
@@ -1025,7 +1129,8 @@ machine canonicalize_term_under_licenses_step(
                                         license_count,
                                         license_index + 1u64,
                                         canonical.root,
-                                        operands_buffer
+                                        operands_buffer,
+                                        terms
                                     ),
                                 false ->
                                     canonicalize_term_under_licenses_step(
@@ -1035,12 +1140,19 @@ machine canonicalize_term_under_licenses_step(
                                         license_count,
                                         license_index + 1u64,
                                         current_term,
-                                        operands_buffer
+                                        operands_buffer,
+                                        terms
                                     )
                             }
                         },
                         false ->
-                            match license.has_commutes && local_compare_term_order(@nodes[..], node_count, matched.second, matched.first) == |declarations|::ORDER_LESS {
+                            match license.has_commutes && compare_term_order_slice(
+                                    @nodes[..],
+                                    node_count,
+                                    matched.second,
+                                    matched.first,
+                                    |dynamic_buffer|::as_mut_slice::<|declarations|::OrderPair>(@mutable terms.order)
+                                ) == |declarations|::ORDER_LESS {
                                 true -> {
                                     let swapped: |abstraction|::ArenaWriteResult = |declarations|::insert_binary_apply_node(
                                         nodes,
@@ -1058,7 +1170,8 @@ machine canonicalize_term_under_licenses_step(
                                                 license_count,
                                                 license_index + 1u64,
                                                 swapped.handle,
-                                                operands_buffer
+                                                operands_buffer,
+                                                terms
                                             ),
                                         false ->
                                             canonicalize_term_under_licenses_step(
@@ -1068,7 +1181,8 @@ machine canonicalize_term_under_licenses_step(
                                                 license_count,
                                                 license_index + 1u64,
                                                 current_term,
-                                                operands_buffer
+                                                operands_buffer,
+                                                terms
                                             )
                                     }
                                 },
@@ -1080,7 +1194,8 @@ machine canonicalize_term_under_licenses_step(
                                         license_count,
                                         license_index + 1u64,
                                         current_term,
-                                        operands_buffer
+                                        operands_buffer,
+                                        terms
                                     )
                             }
                     }
@@ -1096,7 +1211,8 @@ machine canonicalize_term_under_licenses_slice(
     licenses: @[|declarations|::OperationLicense],
     license_count: u64,
     term: u64,
-    operands_buffer: @mutable [u64]
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
@@ -1104,23 +1220,8 @@ machine canonicalize_term_under_licenses_slice(
 {
     transition license_count == 0u64 {
         true -> |abstraction|::ArenaWriteResult { ok: true, handle: term, next_len: node_count },
-        false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, 0u64, term, operands_buffer)
+        false -> canonicalize_term_under_licenses_step(nodes, node_count, licenses, license_count, 0u64, term, operands_buffer, terms)
     }
-}
-
-machine canonicalize_term_under_licenses(
-    nodes: @mutable [|abstraction|::TermNode],
-    node_count: u64,
-    licenses: @[|declarations|::OperationLicense],
-    license_count: u64,
-    term: u64
-) -> |abstraction|::ArenaWriteResult
-    requires node_count <= nodes.length
-    requires license_count <= licenses.length
-    ensures result.next_len <= nodes.length
-{
-    mutable operands_buffer: [u64; 32];
-    canonicalize_term_under_licenses_slice(nodes, node_count, licenses, license_count, term, @mutable operands_buffer[..])
 }
 
 // ---------------------------------------------------------------------------
@@ -1134,7 +1235,8 @@ machine build_usable_rules_step(
     citation_count: u64,
     citation_index: u64,
     usable_out: @mutable [|declarations|::EqualityRule],
-    usable_count: u64
+    usable_count: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> u64
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -1153,9 +1255,9 @@ machine build_usable_rules_step(
                 to_term: forward.from_term,
                 proof_id: forward.proof_id
             };
-            let after_forward: u64 = append_usable_rule_if_non_embedding(nodes, node_count, forward, usable_out, usable_count);
-            let after_backward: u64 = append_usable_rule_if_non_embedding(nodes, node_count, backward, usable_out, after_forward);
-            build_usable_rules_step(nodes, node_count, citations, citation_count, citation_index + 1u64, usable_out, after_backward)
+            let after_forward: u64 = append_usable_rule_if_non_embedding(nodes, node_count, forward, usable_out, usable_count, terms);
+            let after_backward: u64 = append_usable_rule_if_non_embedding(nodes, node_count, backward, usable_out, after_forward, terms);
+            build_usable_rules_step(nodes, node_count, citations, citation_count, citation_index + 1u64, usable_out, after_backward, terms)
         }
     };
     outcome
@@ -1166,16 +1268,24 @@ machine append_usable_rule_if_non_embedding(
     node_count: u64,
     rule: |declarations|::EqualityRule,
     usable_out: @mutable [|declarations|::EqualityRule],
-    usable_count: u64
+    usable_count: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> u64
     requires node_count <= nodes.length
     requires usable_count <= usable_out.length
     ensures result <= usable_out.length
 {
-    let outcome: u64 = match |declarations|::local_structurally_equal_shifted(nodes, node_count, rule.from_term, rule.to_term, 0u64) {
+    let outcome: u64 = match |abstraction|::structurally_equal_shifted_with_scratch(
+            nodes,
+            node_count,
+            rule.from_term,
+            rule.to_term,
+            0u64,
+            |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
+        ) {
         true -> usable_count,
         false ->
-            match occurs_proper_subterm(nodes, node_count, rule.from_term, rule.to_term) {
+            match occurs_proper_subterm(nodes, node_count, rule.from_term, rule.to_term, terms) {
                 true -> usable_count,
                 false ->
                     match usable_count < usable_out.length {
@@ -1204,7 +1314,8 @@ machine lookup_reached_step(
     reached_count: u64,
     reached_index: u64,
     candidate_term: u64,
-    remaining_steps: u64
+    remaining_steps: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> LookupReachedResult
     requires node_count <= nodes.length
     requires reached_count <= reached.length
@@ -1228,7 +1339,14 @@ machine lookup_reached_step(
                         budget_exhausted: true
                     },
                 false ->
-                    match |declarations|::local_structurally_equal_shifted(nodes, node_count, reached[reached_index].term, candidate_term, 0u64) {
+                    match |abstraction|::structurally_equal_shifted_with_scratch(
+                            nodes,
+                            node_count,
+                            reached[reached_index].term,
+                            candidate_term,
+                            0u64,
+                            |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
+                        ) {
                         true ->
                             LookupReachedResult {
                                 found: true,
@@ -1236,7 +1354,8 @@ machine lookup_reached_step(
                                 remaining_steps: remaining_steps - 1u64,
                                 budget_exhausted: false
                             },
-                        false -> lookup_reached_step(nodes, node_count, reached, reached_count, reached_index + 1u64, candidate_term, remaining_steps - 1u64)
+                        false ->
+                            lookup_reached_step(nodes, node_count, reached, reached_count, reached_index + 1u64, candidate_term, remaining_steps - 1u64, terms)
                     }
             }
     };
@@ -1310,7 +1429,9 @@ machine try_single_rule_at_focus(
     right_reached_count: u64,
     waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
-    steps_after_charge: u64
+    steps_after_charge: u64,
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
@@ -1325,16 +1446,17 @@ machine try_single_rule_at_focus(
     ensures result.waiting_count <= waiting.length
     ensures result.remaining_steps <= steps_after_charge
 {
-    let outcome: |declarations|::FrontierExpandResult = match |declarations|::local_structurally_equal_shifted(
+    let outcome: |declarations|::FrontierExpandResult = match |abstraction|::structurally_equal_shifted_with_scratch(
             @nodes[..],
             node_count,
             rule.from_term,
             focus_term,
-            binder_depth
+            binder_depth,
+            |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
         ) {
         false -> no_proof_frontier_result(node_count, left_reached_count, right_reached_count, waiting_count, steps_after_charge),
         true -> {
-            let shifted_replacement: |abstraction|::ArenaWriteResult = maybe_shift_sibling(nodes, node_count, rule.to_term, 0u64, binder_depth);
+            let shifted_replacement: |abstraction|::ArenaWriteResult = maybe_shift_sibling(nodes, node_count, rule.to_term, 0u64, binder_depth, terms);
             match shifted_replacement.ok {
                 false -> no_proof_frontier_result(node_count, left_reached_count, right_reached_count, waiting_count, steps_after_charge),
                 true -> {
@@ -1344,7 +1466,8 @@ machine try_single_rule_at_focus(
                         path,
                         path_length,
                         shifted_replacement.handle,
-                        0u64
+                        0u64,
+                        terms
                     );
                     match plugged.ok {
                         false ->
@@ -1366,7 +1489,9 @@ machine try_single_rule_at_focus(
                                 right_reached_count,
                                 waiting,
                                 waiting_count,
-                                steps_after_charge
+                                steps_after_charge,
+                                operands_buffer,
+                                terms
                             )
                     }
                 }
@@ -1399,7 +1524,9 @@ machine try_rules_at_focus_step(
     waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64,
-    max_remaining_steps: u64
+    max_remaining_steps: u64,
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
@@ -1457,7 +1584,9 @@ machine try_rules_at_focus_step(
                         right_reached_count,
                         waiting,
                         waiting_count,
-                        steps_after_charge
+                        steps_after_charge,
+                        operands_buffer,
+                        terms
                     );
                     match recorded.status == |declarations|::SEARCH_STATUS_PROVED || recorded.status == |declarations|::SEARCH_STATUS_BUDGET {
                         true -> recorded,
@@ -1485,7 +1614,9 @@ machine try_rules_at_focus_step(
                                 waiting,
                                 recorded.waiting_count,
                                 recorded.remaining_steps,
-                                max_remaining_steps
+                                max_remaining_steps,
+                                operands_buffer,
+                                terms
                             )
                     }
                 }
@@ -1506,7 +1637,8 @@ machine record_rewritten_opposite_or_enqueue(
     right_reached_count: u64,
     waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
-    remaining_steps: u64
+    remaining_steps: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires left_reached_count <= left_reached.length
@@ -1531,7 +1663,8 @@ machine record_rewritten_opposite_or_enqueue(
         @right_reached[..],
         right_reached_count,
         rewritten_term,
-        remaining_steps
+        remaining_steps,
+        terms
     );
     let outcome: |declarations|::FrontierExpandResult = match opposite_lookup.budget_exhausted {
         true ->
@@ -1586,7 +1719,8 @@ machine record_rewritten_opposite_or_enqueue(
                         right_reached_count,
                         waiting,
                         waiting_count,
-                        opposite_lookup.remaining_steps
+                        opposite_lookup.remaining_steps,
+                        terms
                     )
             }
     };
@@ -1609,7 +1743,9 @@ machine record_rewritten_term(
     right_reached_count: u64,
     waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
-    remaining_steps: u64
+    remaining_steps: u64,
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
@@ -1631,7 +1767,8 @@ machine record_rewritten_term(
         @right_reached[..],
         right_reached_count,
         rewritten_term,
-        remaining_steps
+        remaining_steps,
+        terms
     );
     let outcome: |declarations|::FrontierExpandResult = match seen_lookup.budget_exhausted {
         true ->
@@ -1665,12 +1802,13 @@ machine record_rewritten_term(
                         true -> base_depth + 1u64,
                         false -> base_depth
                     };
-                    let direct_close: bool8 = side == 0u8 && |declarations|::local_structurally_equal_shifted(
+                    let direct_close: bool8 = side == 0u8 && |abstraction|::structurally_equal_shifted_with_scratch(
                         @nodes[..],
                         node_count,
                         rewritten_term,
                         right_term,
-                        0u64
+                        0u64,
+                        |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
                     );
                     match direct_close {
                         true ->
@@ -1692,15 +1830,18 @@ machine record_rewritten_term(
                                 node_count,
                                 licenses,
                                 license_count,
-                                rewritten_term
+                                rewritten_term,
+                                operands_buffer,
+                                terms
                             );
                             let after_canon_length: u64 = canonical_check.next_len;
-                            let ac_closed: bool8 = side == 0u8 && license_count > 0u64 && canonical_check.ok && |declarations|::local_structurally_equal_shifted(
+                            let ac_closed: bool8 = side == 0u8 && license_count > 0u64 && canonical_check.ok && |abstraction|::structurally_equal_shifted_with_scratch(
                                 @nodes[..],
                                 after_canon_length,
                                 canonical_check.handle,
                                 canonical_right,
-                                0u64
+                                0u64,
+                                |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
                             );
                             match ac_closed {
                                 true ->
@@ -1728,7 +1869,8 @@ machine record_rewritten_term(
                                         right_reached_count,
                                         waiting,
                                         waiting_count,
-                                        seen_lookup.remaining_steps
+                                        seen_lookup.remaining_steps,
+                                        terms
                                     )
                             }
                         }
@@ -1748,7 +1890,8 @@ machine lookup_side_reached(
     right_reached: @[|declarations|::ReachedEntry],
     right_reached_count: u64,
     candidate_term: u64,
-    remaining_steps: u64
+    remaining_steps: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> LookupReachedResult
     requires node_count <= nodes.length
     requires left_reached_count <= left_reached.length
@@ -1756,8 +1899,8 @@ machine lookup_side_reached(
     ensures result.remaining_steps <= remaining_steps
 {
     transition side == 0u8 {
-        true -> lookup_reached_step(nodes, node_count, left_reached, left_reached_count, 0u64, candidate_term, remaining_steps),
-        false -> lookup_reached_step(nodes, node_count, right_reached, right_reached_count, 0u64, candidate_term, remaining_steps)
+        true -> lookup_reached_step(nodes, node_count, left_reached, left_reached_count, 0u64, candidate_term, remaining_steps, terms),
+        false -> lookup_reached_step(nodes, node_count, right_reached, right_reached_count, 0u64, candidate_term, remaining_steps, terms)
     }
 }
 
@@ -1767,16 +1910,19 @@ machine maybe_canonicalize_for_left(
     node_count: u64,
     licenses: @[|declarations|::OperationLicense],
     license_count: u64,
-    term: u64
+    term: u64,
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
     ensures result.next_len <= nodes.length
 {
-    transition side == 0u8 && license_count > 0u64 {
-        true -> canonicalize_term_under_licenses(nodes, node_count, licenses, license_count, term),
+    let outcome: |abstraction|::ArenaWriteResult = match side == 0u8 && license_count > 0u64 {
+        true -> canonicalize_term_under_licenses_slice(nodes, node_count, licenses, license_count, term, operands_buffer, terms),
         false -> |abstraction|::ArenaWriteResult { ok: true, handle: term, next_len: node_count }
-    }
+    };
+    outcome
 }
 
 machine read_opposite_depth(
@@ -1817,7 +1963,8 @@ machine enqueue_new_reached_term(
     right_reached_count: u64,
     waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
-    remaining_steps: u64
+    remaining_steps: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires left_reached_count <= left_reached.length
@@ -1829,7 +1976,12 @@ machine enqueue_new_reached_term(
     ensures result.waiting_count <= waiting.length
     ensures result.remaining_steps == remaining_steps
 {
-    let rewritten_size: u64 = |declarations|::local_term_size(nodes, node_count, rewritten_term);
+    let rewritten_size: u64 = |abstraction|::term_size_with_scratch(
+        nodes,
+        node_count,
+        rewritten_term,
+        |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths)
+    );
     let outcome: |declarations|::FrontierExpandResult = match side == 0u8 {
         true ->
             match left_reached_count < left_reached.length && waiting_count < waiting.length {
@@ -1968,7 +2120,9 @@ machine expand_subterm_state_0(
     waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64,
-    max_remaining_steps: u64
+    max_remaining_steps: u64,
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> SubtermStepOutcome
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
@@ -2011,7 +2165,9 @@ machine expand_subterm_state_0(
         waiting,
         waiting_count,
         remaining_steps,
-        max_remaining_steps
+        max_remaining_steps,
+        operands_buffer,
+        terms
     );
     let outcome: SubtermStepOutcome = match tried.status == |declarations|::SEARCH_STATUS_PROVED || tried.status == |declarations|::SEARCH_STATUS_BUDGET {
         true ->
@@ -2187,7 +2343,9 @@ machine expand_subterm_step_dispatch(
     waiting: @mutable [|declarations|::WaitingEntry],
     waiting_count: u64,
     remaining_steps: u64,
-    max_remaining_steps: u64
+    max_remaining_steps: u64,
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> SubtermStepOutcome
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
@@ -2233,7 +2391,9 @@ machine expand_subterm_step_dispatch(
                 waiting,
                 waiting_count,
                 remaining_steps,
-                max_remaining_steps
+                max_remaining_steps,
+                operands_buffer,
+                terms
             ),
         false ->
             match frame.state == 1u8 {
@@ -2299,7 +2459,9 @@ machine expand_subterms_step(
     waiting_count: u64,
     remaining_steps: u64,
     max_remaining_steps: u64,
-    remaining_visits: u64
+    remaining_visits: u64,
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::FrontierExpandResult
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
@@ -2386,7 +2548,9 @@ machine expand_subterms_step(
                                 waiting,
                                 waiting_count,
                                 remaining_steps,
-                                max_remaining_steps
+                                max_remaining_steps,
+                                operands_buffer,
+                                terms
                             );
                             match outcome.done {
                                 true ->
@@ -2425,7 +2589,9 @@ machine expand_subterms_step(
                                         outcome.next_waiting,
                                         outcome.next_remaining_steps,
                                         max_remaining_steps,
-                                        remaining_visits - 1u64
+                                        remaining_visits - 1u64,
+                                        operands_buffer,
+                                        terms
                                     )
                             }
                         }
@@ -2455,7 +2621,9 @@ machine search_frontier_step(
     walk_stack: @mutable [|declarations|::SubtermWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
     remaining_steps: u64,
-    remaining_frontier_pops: u64
+    remaining_frontier_pops: u64,
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires usable_count <= usable_rules.length
@@ -2521,7 +2689,9 @@ machine search_frontier_step(
                 next_waiting_count,
                 remaining_steps,
                 remaining_steps,
-                |abstraction|::compute_term_step_budget(node_count)
+                |abstraction|::compute_term_step_budget(node_count),
+                operands_buffer,
+                terms
             );
             match expanded.status == |declarations|::SEARCH_STATUS_PROVED || expanded.status == |declarations|::SEARCH_STATUS_BUDGET {
                 true ->
@@ -2552,7 +2722,9 @@ machine search_frontier_step(
                         walk_stack,
                         path,
                         expanded.remaining_steps,
-                        remaining_frontier_pops - 1u64
+                        remaining_frontier_pops - 1u64,
+                        operands_buffer,
+                        terms
                     )
             }
         }
@@ -2605,7 +2777,8 @@ public machine search_equality_bounded_slice(
     walk_stack: @mutable [|declarations|::SubtermWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
     operands_buffer: @mutable [u64],
-    max_frontier_pops: u64
+    max_frontier_pops: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -2613,12 +2786,13 @@ public machine search_equality_bounded_slice(
     ensures result.next_node_count <= nodes.length
 {
     let _unused_carrier: u64 = carrier;
-    let outcome: |declarations|::EqualitySearchResult = match |declarations|::local_structurally_equal_shifted(
+    let outcome: |declarations|::EqualitySearchResult = match |abstraction|::structurally_equal_shifted_with_scratch(
             @nodes[..],
             node_count,
             left_term,
             right_term,
-            0u64
+            0u64,
+            |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
         ) {
         true ->
             |declarations|::EqualitySearchResult {
@@ -2636,7 +2810,8 @@ public machine search_equality_bounded_slice(
                 licenses,
                 license_count,
                 right_term,
-                operands_buffer
+                operands_buffer,
+                terms
             );
             let canon_left: |abstraction|::ArenaWriteResult = canonicalize_term_under_licenses_slice(
                 nodes,
@@ -2644,15 +2819,17 @@ public machine search_equality_bounded_slice(
                 licenses,
                 license_count,
                 left_term,
-                operands_buffer
+                operands_buffer,
+                terms
             );
             let after_canon_length: u64 = canon_left.next_len;
-            let closed_by_ac: bool8 = license_count > 0u64 && canon_right.ok && canon_left.ok && |declarations|::local_structurally_equal_shifted(
+            let closed_by_ac: bool8 = license_count > 0u64 && canon_right.ok && canon_left.ok && |abstraction|::structurally_equal_shifted_with_scratch(
                 @nodes[..],
                 after_canon_length,
                 canon_left.handle,
                 canon_right.handle,
-                0u64
+                0u64,
+                |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
             );
             match closed_by_ac {
                 true ->
@@ -2676,7 +2853,16 @@ public machine search_equality_bounded_slice(
                                 met_term: |abstraction|::NO_TERM
                             },
                         false -> {
-                            let usable_count: u64 = build_usable_rules_step(@nodes[..], after_canon_length, citations, citation_count, 0u64, usable_rules, 0u64);
+                            let usable_count: u64 = build_usable_rules_step(
+                                @nodes[..],
+                                after_canon_length,
+                                citations,
+                                citation_count,
+                                0u64,
+                                usable_rules,
+                                0u64,
+                                terms
+                            );
                             match usable_count == 0u64 {
                                 true ->
                                     |declarations|::EqualitySearchResult {
@@ -2691,12 +2877,22 @@ public machine search_equality_bounded_slice(
                                     left_reached[0u64] = |declarations|::ReachedEntry { term: left_term, proof_depth: 0u64 };
                                     right_reached[0u64] = |declarations|::ReachedEntry { term: right_term, proof_depth: 0u64 };
                                     waiting[0u64] = |declarations|::WaitingEntry {
-                                        term_size: |declarations|::local_term_size(@nodes[..], after_canon_length, left_term),
+                                        term_size: |abstraction|::term_size_with_scratch(
+                                            @nodes[..],
+                                            after_canon_length,
+                                            left_term,
+                                            |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths)
+                                        ),
                                         side: 0u8,
                                         reached_index: 0u64
                                     };
                                     waiting[1u64] = |declarations|::WaitingEntry {
-                                        term_size: |declarations|::local_term_size(@nodes[..], after_canon_length, right_term),
+                                        term_size: |abstraction|::term_size_with_scratch(
+                                            @nodes[..],
+                                            after_canon_length,
+                                            right_term,
+                                            |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths)
+                                        ),
                                         side: 1u8,
                                         reached_index: 0u64
                                     };
@@ -2718,7 +2914,9 @@ public machine search_equality_bounded_slice(
                                         walk_stack,
                                         path,
                                         search_steps,
-                                        max_frontier_pops
+                                        max_frontier_pops,
+                                        operands_buffer,
+                                        terms
                                     )
                                 }
                             }
@@ -2731,7 +2929,10 @@ public machine search_equality_bounded_slice(
 }
 
 // 1:1 with `search.rs::search`: bidirectional smallest-first congruence/transitivity search.
-public machine run_search_equality_local(
+// Frontier pops and rewrite steps are independent of scratch capacity.
+const DEFAULT_FRONTIER_POPS: u64 = 128u64;
+
+public machine search_equality(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     carrier: u64,
@@ -2741,40 +2942,62 @@ public machine run_search_equality_local(
     citation_count: u64,
     licenses: @[|declarations|::OperationLicense],
     license_count: u64,
-    search_steps: u64
+    search_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
 {
-    mutable usable_rules: [|declarations|::EqualityRule; 64];
-    mutable left_reached: [|declarations|::ReachedEntry; 64];
-    mutable right_reached: [|declarations|::ReachedEntry; 64];
-    mutable waiting: [|declarations|::WaitingEntry; 128];
-    mutable walk_stack: [|declarations|::SubtermWalkFrame; 32];
-    mutable path: [|declarations|::SurroundingFrame; 32];
-    mutable operands_buffer: [u64; 32];
-    search_equality_bounded_slice(
-        nodes,
-        node_count,
-        carrier,
-        left_term,
-        right_term,
-        citations,
-        citation_count,
-        licenses,
-        license_count,
-        search_steps,
-        @mutable usable_rules[..],
-        @mutable left_reached[..],
-        @mutable right_reached[..],
-        @mutable waiting[..],
-        @mutable walk_stack[..],
-        @mutable path[..],
-        @mutable operands_buffer[..],
-        128u64
-    )
+    let frames: u64 = (nodes.length +| 1u64) *| 2u64;
+    let ready: bool8 = |declarations|::reserve_term_scratch(@mutable workspace.terms, nodes.length) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::EqualityRule>(
+        @mutable workspace.rules,
+        citation_count *| 2u64
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::ReachedEntry>(@mutable workspace.left_reached, nodes.length) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::ReachedEntry>(
+        @mutable workspace.right_reached,
+        nodes.length
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::WaitingEntry>(@mutable workspace.waiting, nodes.length *| 2u64) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::SubtermWalkFrame>(
+        @mutable workspace.subterms,
+        frames
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::SurroundingFrame>(@mutable workspace.path, frames) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable workspace.operands,
+        frames
+    );
+    let outcome: |declarations|::EqualitySearchResult = match ready {
+        false ->
+            |declarations|::EqualitySearchResult {
+                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |declarations|::no_budget_limit(),
+                remaining_steps: search_steps,
+                proof_steps_used: 0u64,
+                next_node_count: node_count,
+                met_term: |abstraction|::NO_TERM
+            },
+        true ->
+            search_equality_bounded_slice(
+                nodes,
+                node_count,
+                carrier,
+                left_term,
+                right_term,
+                citations,
+                citation_count,
+                licenses,
+                license_count,
+                search_steps,
+                |dynamic_buffer|::as_mut_slice::<|declarations|::EqualityRule>(@mutable workspace.rules),
+                |dynamic_buffer|::as_mut_slice::<|declarations|::ReachedEntry>(@mutable workspace.left_reached),
+                |dynamic_buffer|::as_mut_slice::<|declarations|::ReachedEntry>(@mutable workspace.right_reached),
+                |dynamic_buffer|::as_mut_slice::<|declarations|::WaitingEntry>(@mutable workspace.waiting),
+                |dynamic_buffer|::as_mut_slice::<|declarations|::SubtermWalkFrame>(@mutable workspace.subterms),
+                |dynamic_buffer|::as_mut_slice::<|declarations|::SurroundingFrame>(@mutable workspace.path),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.operands),
+                DEFAULT_FRONTIER_POPS,
+                @mutable workspace.terms
+            )
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -2795,7 +3018,8 @@ machine settle_term_step(
     slots_buffer: @mutable [u8],
     walk_stack: @mutable [|declarations|::RewriteWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
-    operands_buffer: @mutable [u64]
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -2821,7 +3045,8 @@ machine settle_term_step(
                 licenses,
                 license_count,
                 current_term,
-                operands_buffer
+                operands_buffer,
+                terms
             );
             let arranged_term: u64 = match arranged.ok {
                 true -> arranged.handle,
@@ -2835,7 +3060,8 @@ machine settle_term_step(
                 rule_count,
                 arranged_term,
                 slots_buffer,
-                walk_stack
+                walk_stack,
+                terms
             );
             match !rewrite_match.found || !(rewrite_match.rule_index < rule_count) {
                 true ->
@@ -2877,7 +3103,8 @@ machine settle_term_step(
                                         @slots_buffer[..],
                                         rewrite_match.slot_count,
                                         rules[rewrite_match.rule_index].to_term,
-                                        path
+                                        path,
+                                        terms
                                     );
                                     match rewritten.ok {
                                         false ->
@@ -2908,7 +3135,8 @@ machine settle_term_step(
                                                 slots_buffer,
                                                 walk_stack,
                                                 path,
-                                                operands_buffer
+                                                operands_buffer,
+                                                terms
                                             )
                                         }
                                     }
@@ -2935,7 +3163,8 @@ public machine settle_term_with_rules_slice(
     slots_buffer: @mutable [u8],
     walk_stack: @mutable [|declarations|::RewriteWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
-    operands_buffer: @mutable [u64]
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -2968,7 +3197,8 @@ public machine settle_term_with_rules_slice(
                 slots_buffer,
                 walk_stack,
                 path,
-                operands_buffer
+                operands_buffer,
+                terms
             )
     };
     outcome
@@ -3011,7 +3241,8 @@ machine partition_overlapping_rules_step(
     scan_index: u64,
     kept_count: u64,
     queue: @mutable [|declarations|::EqualityRule],
-    queue_tail: u64
+    queue_tail: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> PartitionRulesResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -3026,8 +3257,14 @@ machine partition_overlapping_rules_step(
         false -> PartitionRulesResult { kept_count: kept_count, queue_tail: queue_tail },
         true -> {
             let known: |declarations|::EqualityRule = rules[scan_index];
-            let overlaps: bool8 = |declarations|::local_structurally_equal_shifted(nodes, node_count, known.from_term, new_rule.from_term, 0u64)
-                || occurs_proper_subterm(nodes, node_count, new_rule.from_term, known.from_term);
+            let overlaps: bool8 = |abstraction|::structurally_equal_shifted_with_scratch(
+                nodes,
+                node_count,
+                known.from_term,
+                new_rule.from_term,
+                0u64,
+                |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
+            ) || occurs_proper_subterm(nodes, node_count, new_rule.from_term, known.from_term, terms);
             match overlaps {
                 true ->
                     match queue_tail < queue.length {
@@ -3042,15 +3279,38 @@ machine partition_overlapping_rules_step(
                                 scan_index + 1u64,
                                 kept_count,
                                 queue,
-                                queue_tail + 1u64
+                                queue_tail + 1u64,
+                                terms
                             )
                         },
                         false ->
-                            partition_overlapping_rules_step(nodes, node_count, new_rule, rules, rule_count, scan_index + 1u64, kept_count, queue, queue_tail)
+                            partition_overlapping_rules_step(
+                                nodes,
+                                node_count,
+                                new_rule,
+                                rules,
+                                rule_count,
+                                scan_index + 1u64,
+                                kept_count,
+                                queue,
+                                queue_tail,
+                                terms
+                            )
                     },
                 false -> {
                     rules[kept_count] = known;
-                    partition_overlapping_rules_step(nodes, node_count, new_rule, rules, rule_count, scan_index + 1u64, kept_count + 1u64, queue, queue_tail)
+                    partition_overlapping_rules_step(
+                        nodes,
+                        node_count,
+                        new_rule,
+                        rules,
+                        rule_count,
+                        scan_index + 1u64,
+                        kept_count + 1u64,
+                        queue,
+                        queue_tail,
+                        terms
+                    )
                 }
             }
         }
@@ -3082,7 +3342,8 @@ machine settle_completion_equality(
     slots_buffer: @mutable [u8],
     walk_stack: @mutable [|declarations|::RewriteWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
-    operands_buffer: @mutable [u64]
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> SettledPairOutcome
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -3106,7 +3367,8 @@ machine settle_completion_equality(
         slots_buffer,
         walk_stack,
         path,
-        operands_buffer
+        operands_buffer,
+        terms
     );
     let outcome: SettledPairOutcome = match settled_right.status != |declarations|::SEARCH_STATUS_PROVED {
         true ->
@@ -3140,7 +3402,8 @@ machine settle_completion_equality(
                 slots_buffer,
                 walk_stack,
                 path,
-                operands_buffer
+                operands_buffer,
+                terms
             );
             SettledPairOutcome {
                 failed: settled_left.status != |declarations|::SEARCH_STATUS_PROVED,
@@ -3180,7 +3443,8 @@ machine completion_loop_step(
     walk_stack: @mutable [|declarations|::RewriteWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
     order_stack: @mutable [|declarations|::OrderPair],
-    operands_buffer: @mutable [u64]
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::CompletionStepResult
     requires node_count <= nodes.length
     requires license_count <= licenses.length
@@ -3235,13 +3499,21 @@ machine completion_loop_step(
                         slots_buffer,
                         walk_stack,
                         path,
-                        operands_buffer
+                        operands_buffer,
+                        terms
                     );
                     match settled.failed {
                         true -> settled.early,
                         false -> {
                             let after_settle_length: u64 = settled.next_node_count;
-                            match |declarations|::local_structurally_equal_shifted(@nodes[..], after_settle_length, settled.left_met, settled.right_met, 0u64) {
+                            match |abstraction|::structurally_equal_shifted_with_scratch(
+                                    @nodes[..],
+                                    after_settle_length,
+                                    settled.left_met,
+                                    settled.right_met,
+                                    0u64,
+                                    |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
+                                ) {
                                 true ->
                                     completion_loop_step(
                                         nodes,
@@ -3260,7 +3532,8 @@ machine completion_loop_step(
                                         walk_stack,
                                         path,
                                         order_stack,
-                                        operands_buffer
+                                        operands_buffer,
+                                        terms
                                     ),
                                 false -> {
                                     let orient_reversed: bool8 = is_larger_term_slice(
@@ -3268,7 +3541,8 @@ machine completion_loop_step(
                                         after_settle_length,
                                         settled.right_met,
                                         settled.left_met,
-                                        order_stack
+                                        order_stack,
+                                        terms
                                     );
                                     let oriented_rule: |declarations|::EqualityRule = orient_equality_rule(
                                         equality.carrier,
@@ -3286,7 +3560,8 @@ machine completion_loop_step(
                                         0u64,
                                         0u64,
                                         queue,
-                                        queue_tail
+                                        queue_tail,
+                                        terms
                                     );
                                     let next_rule_count: u64 = maybe_append_oriented_rule(rules, partitioned.kept_count, oriented_rule);
                                     match next_head <= partitioned.queue_tail {
@@ -3318,7 +3593,8 @@ machine completion_loop_step(
                                                 walk_stack,
                                                 path,
                                                 order_stack,
-                                                operands_buffer
+                                                operands_buffer,
+                                                terms
                                             )
                                     }
                                 }
@@ -3390,7 +3666,8 @@ public machine complete_equality_bounded_slice(
     walk_stack: @mutable [|declarations|::RewriteWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
     order_stack: @mutable [|declarations|::OrderPair],
-    operands_buffer: @mutable [u64]
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires stated_count <= stated.length
@@ -3432,7 +3709,8 @@ public machine complete_equality_bounded_slice(
                 walk_stack,
                 path,
                 order_stack,
-                operands_buffer
+                operands_buffer,
+                terms
             );
             match built.status != |declarations|::SEARCH_STATUS_PROVED {
                 true ->
@@ -3458,7 +3736,8 @@ public machine complete_equality_bounded_slice(
                         slots_buffer,
                         walk_stack,
                         path,
-                        operands_buffer
+                        operands_buffer,
+                        terms
                     );
                     match settled_left.status != |declarations|::SEARCH_STATUS_PROVED {
                         true -> settled_left,
@@ -3476,17 +3755,19 @@ public machine complete_equality_bounded_slice(
                                 slots_buffer,
                                 walk_stack,
                                 path,
-                                operands_buffer
+                                operands_buffer,
+                                terms
                             );
                             match settled_right.status != |declarations|::SEARCH_STATUS_PROVED {
                                 true -> settled_right,
                                 false ->
-                                    match |declarations|::local_structurally_equal_shifted(
+                                    match |abstraction|::structurally_equal_shifted_with_scratch(
                                             @nodes[..],
                                             settled_right.next_node_count,
                                             settled_left.met_term,
                                             settled_right.met_term,
-                                            0u64
+                                            0u64,
+                                            |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
                                         ) {
                                         true ->
                                             |declarations|::EqualitySearchResult {
@@ -3518,7 +3799,7 @@ public machine complete_equality_bounded_slice(
 }
 
 // 1:1 with `search.rs::completed`.
-machine run_complete_equality_local(
+machine complete_equality(
     nodes: @mutable [|abstraction|::TermNode],
     node_count: u64,
     carrier: u64,
@@ -3528,39 +3809,61 @@ machine run_complete_equality_local(
     stated_count: u64,
     licenses: @[|declarations|::OperationLicense],
     license_count: u64,
-    search_steps: u64
+    search_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires stated_count <= stated.length
     requires license_count <= licenses.length
     ensures result.next_node_count <= nodes.length
 {
-    mutable queue: [|declarations|::EqualityRule; 128];
-    mutable rules: [|declarations|::EqualityRule; 64];
-    mutable slots_buffer: [u8; 32];
-    mutable walk_stack: [|declarations|::RewriteWalkFrame; 64];
-    mutable path: [|declarations|::SurroundingFrame; 32];
-    mutable order_stack: [|declarations|::OrderPair; 64];
-    mutable operands_buffer: [u64; 32];
-    complete_equality_bounded_slice(
-        nodes,
-        node_count,
-        carrier,
-        left_term,
-        right_term,
-        stated,
-        stated_count,
-        licenses,
-        license_count,
-        search_steps,
-        @mutable queue[..],
-        @mutable rules[..],
-        @mutable slots_buffer[..],
-        @mutable walk_stack[..],
-        @mutable path[..],
-        @mutable order_stack[..],
-        @mutable operands_buffer[..]
-    )
+    let frames: u64 = (nodes.length +| 1u64) *| 2u64;
+    let ready: bool8 = |declarations|::reserve_term_scratch(@mutable workspace.terms, nodes.length) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::EqualityRule>(
+        @mutable workspace.queue,
+        stated_count +| search_steps
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::EqualityRule>(@mutable workspace.rules, stated_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+        @mutable workspace.slots,
+        frames
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::RewriteWalkFrame>(@mutable workspace.rewrites, frames) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::SurroundingFrame>(
+        @mutable workspace.path,
+        frames
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|declarations|::OrderPair>(@mutable workspace.order, frames) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        @mutable workspace.operands,
+        frames
+    );
+    let outcome: |declarations|::EqualitySearchResult = match ready {
+        false ->
+            |declarations|::EqualitySearchResult {
+                status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                budget_limit: |declarations|::no_budget_limit(),
+                remaining_steps: search_steps,
+                proof_steps_used: 0u64,
+                next_node_count: node_count,
+                met_term: |abstraction|::NO_TERM
+            },
+        true ->
+            complete_equality_bounded_slice(
+                nodes,
+                node_count,
+                carrier,
+                left_term,
+                right_term,
+                stated,
+                stated_count,
+                licenses,
+                license_count,
+                search_steps,
+                |dynamic_buffer|::as_mut_slice::<|declarations|::EqualityRule>(@mutable workspace.queue),
+                |dynamic_buffer|::as_mut_slice::<|declarations|::EqualityRule>(@mutable workspace.rules),
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.slots),
+                |dynamic_buffer|::as_mut_slice::<|declarations|::RewriteWalkFrame>(@mutable workspace.rewrites),
+                |dynamic_buffer|::as_mut_slice::<|declarations|::SurroundingFrame>(@mutable workspace.path),
+                |dynamic_buffer|::as_mut_slice::<|declarations|::OrderPair>(@mutable workspace.order),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable workspace.operands),
+                @mutable workspace.terms
+            )
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -3578,7 +3881,8 @@ machine attempt_mentions_any_outer_step(
     left_term: u64,
     right_term: u64,
     citations: @[|declarations|::EqualityRule],
-    citation_count: u64
+    citation_count: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> bool8
     requires node_count <= nodes.length
     requires distribution_count <= distributions.length
@@ -3604,17 +3908,37 @@ machine attempt_mentions_any_outer_step(
                         left_term,
                         right_term,
                         citations,
-                        citation_count
+                        citation_count,
+                        terms
                     ),
                 true -> {
                     let outer_operator: u64 = distributions[law_index].outer_op;
-                    let mentioned_in_goal: bool8 = |declarations|::local_mentions(nodes, node_count, outer_operator, left_term) || |declarations|::local_mentions(
+                    let mentioned_in_goal: bool8 = |abstraction|::mentions_with_scratch(
                         nodes,
                         node_count,
                         outer_operator,
-                        right_term
+                        left_term,
+                        |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths),
+                        |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable terms.visited)
+                    ) || |abstraction|::mentions_with_scratch(
+                        nodes,
+                        node_count,
+                        outer_operator,
+                        right_term,
+                        |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths),
+                        |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable terms.visited)
                     );
-                    let mentioned_in_citations: bool8 = citations_mention_operator_step(nodes, node_count, citations, citation_count, 0u64, outer_operator);
+                    let mentioned_in_citations: bool8 = citations_mention_operator_step(
+                        nodes,
+                        node_count,
+                        citations,
+                        citation_count,
+                        0u64,
+                        outer_operator,
+                        terms
+                    );
                     match mentioned_in_goal || mentioned_in_citations {
                         true -> true,
                         false ->
@@ -3629,7 +3953,8 @@ machine attempt_mentions_any_outer_step(
                                 left_term,
                                 right_term,
                                 citations,
-                                citation_count
+                                citation_count,
+                                terms
                             )
                     }
                 }
@@ -3645,7 +3970,8 @@ machine citations_mention_operator_step(
     citations: @[|declarations|::EqualityRule],
     citation_count: u64,
     citation_index: u64,
-    operator_term: u64
+    operator_term: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> bool8
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -3656,14 +3982,25 @@ machine citations_mention_operator_step(
         false -> false,
         true -> {
             let rule: |declarations|::EqualityRule = citations[citation_index];
-            match |declarations|::local_mentions(nodes, node_count, operator_term, rule.from_term) || |declarations|::local_mentions(
+            match |abstraction|::mentions_with_scratch(
                     nodes,
                     node_count,
                     operator_term,
-                    rule.to_term
+                    rule.from_term,
+                    |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths),
+                    |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs),
+                    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable terms.visited)
+                ) || |abstraction|::mentions_with_scratch(
+                    nodes,
+                    node_count,
+                    operator_term,
+                    rule.to_term,
+                    |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths),
+                    |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs),
+                    |dynamic_buffer|::as_mut_slice::<bool8>(@mutable terms.visited)
                 ) {
                 true -> true,
-                false -> citations_mention_operator_step(nodes, node_count, citations, citation_count, citation_index + 1u64, operator_term)
+                false -> citations_mention_operator_step(nodes, node_count, citations, citation_count, citation_index + 1u64, operator_term, terms)
             }
         }
     };
@@ -3779,7 +4116,8 @@ machine should_skip_expansion_attempt(
     left_term: u64,
     right_term: u64,
     citations: @[|declarations|::EqualityRule],
-    citation_count: u64
+    citation_count: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> bool8
     requires node_count <= nodes.length
     requires distribution_count <= distributions.length
@@ -3799,7 +4137,8 @@ machine should_skip_expansion_attempt(
                 left_term,
                 right_term,
                 citations,
-                citation_count
+                citation_count,
+                terms
             )
     };
     outcome
@@ -3860,7 +4199,8 @@ machine run_licensed_attempt_body(
     allowance: u64,
     remaining_steps: u64,
     had_budget_exhaustion: bool8,
-    exhausted_limit: |declarations|::BudgetLimitInfo
+    exhausted_limit: |declarations|::BudgetLimitInfo,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> LicensedAttemptOutcome
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -3870,7 +4210,7 @@ machine run_licensed_attempt_body(
 {
     let outcome: LicensedAttemptOutcome = match had_budget_exhaustion {
         true -> {
-            let completed_result: |declarations|::EqualitySearchResult = run_complete_equality_local(
+            let completed_result: |declarations|::EqualitySearchResult = complete_equality(
                 nodes,
                 node_count,
                 carrier,
@@ -3880,7 +4220,8 @@ machine run_licensed_attempt_body(
                 citation_count,
                 licenses,
                 license_count,
-                allowance
+                allowance,
+                workspace
             );
             LicensedAttemptOutcome {
                 proved: completed_result.status == |declarations|::SEARCH_STATUS_PROVED,
@@ -3892,7 +4233,7 @@ machine run_licensed_attempt_body(
             }
         },
         false -> {
-            let searched: |declarations|::EqualitySearchResult = run_search_equality_local(
+            let searched: |declarations|::EqualitySearchResult = search_equality(
                 nodes,
                 node_count,
                 carrier,
@@ -3902,7 +4243,8 @@ machine run_licensed_attempt_body(
                 citation_count,
                 licenses,
                 license_count,
-                remaining_steps
+                remaining_steps,
+                workspace
             );
             match searched.status == |declarations|::SEARCH_STATUS_PROVED {
                 true ->
@@ -3926,7 +4268,7 @@ machine run_licensed_attempt_body(
                                 next_exhausted_limit: |declarations|::no_budget_limit()
                             },
                         false -> {
-                            let completed_result: |declarations|::EqualitySearchResult = run_complete_equality_local(
+                            let completed_result: |declarations|::EqualitySearchResult = complete_equality(
                                 nodes,
                                 searched.next_node_count,
                                 carrier,
@@ -3936,7 +4278,8 @@ machine run_licensed_attempt_body(
                                 citation_count,
                                 licenses,
                                 license_count,
-                                allowance
+                                allowance,
+                                workspace
                             );
                             LicensedAttemptOutcome {
                                 proved: completed_result.status == |declarations|::SEARCH_STATUS_PROVED,
@@ -3974,7 +4317,8 @@ machine prove_licensed_attempts_step(
     allowance: u64,
     remaining_steps: u64,
     had_budget_exhaustion: bool8,
-    exhausted_limit: |declarations|::BudgetLimitInfo
+    exhausted_limit: |declarations|::BudgetLimitInfo,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -4021,7 +4365,8 @@ machine prove_licensed_attempts_step(
                 left_term,
                 right_term,
                 citations,
-                citation_count
+                citation_count,
+                @mutable workspace.terms
             );
             match skip_attempt {
                 true ->
@@ -4045,7 +4390,8 @@ machine prove_licensed_attempts_step(
                         allowance,
                         remaining_steps,
                         had_budget_exhaustion,
-                        exhausted_limit
+                        exhausted_limit,
+                        workspace
                     ),
                 false -> {
                     let expansion_check: |declarations|::BudgetLimitInfo = maybe_check_attempt_expansion_budget(
@@ -4084,7 +4430,8 @@ machine prove_licensed_attempts_step(
                                 allowance,
                                 remaining_steps,
                                 had_budget_exhaustion,
-                                exhausted_limit
+                                exhausted_limit,
+                                workspace
                             );
                             match outcome.proved {
                                 true -> outcome.result,
@@ -4109,7 +4456,8 @@ machine prove_licensed_attempts_step(
                                         allowance,
                                         outcome.next_remaining_steps,
                                         outcome.next_had_budget,
-                                        outcome.next_exhausted_limit
+                                        outcome.next_exhausted_limit,
+                                        workspace
                                     )
                             }
                         }
@@ -4139,7 +4487,8 @@ public machine prove_equality_licensed_slice(
     offsets: @mutable [u64],
     entries: @mutable [u64],
     one_way_scratch: @mutable [u64],
-    dirs_scratch: @mutable [u64]
+    dirs_scratch: @mutable [u64],
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -4149,7 +4498,7 @@ public machine prove_equality_licensed_slice(
 {
     let outcome: |declarations|::EqualitySearchResult = match distribution_count == 0u64 {
         true -> {
-            let direct: |declarations|::EqualitySearchResult = run_search_equality_local(
+            let direct: |declarations|::EqualitySearchResult = search_equality(
                 nodes,
                 node_count,
                 carrier,
@@ -4159,11 +4508,12 @@ public machine prove_equality_licensed_slice(
                 citation_count,
                 licenses,
                 license_count,
-                search_steps
+                search_steps,
+                workspace
             );
             match direct.status == |declarations|::SEARCH_STATUS_BUDGET {
                 true -> {
-                    let completed_result: |declarations|::EqualitySearchResult = run_complete_equality_local(
+                    let completed_result: |declarations|::EqualitySearchResult = complete_equality(
                         nodes,
                         direct.next_node_count,
                         carrier,
@@ -4173,7 +4523,8 @@ public machine prove_equality_licensed_slice(
                         citation_count,
                         licenses,
                         license_count,
-                        search_steps
+                        search_steps,
+                        workspace
                     );
                     match completed_result.status == |declarations|::SEARCH_STATUS_PROVED {
                         true -> completed_result,
@@ -4204,7 +4555,7 @@ public machine prove_equality_licensed_slice(
                     );
                     match plan.ok && plan.attempt_count < offsets.length {
                         false ->
-                            run_search_equality_local(
+                            search_equality(
                                 nodes,
                                 node_count,
                                 carrier,
@@ -4214,7 +4565,8 @@ public machine prove_equality_licensed_slice(
                                 citation_count,
                                 licenses,
                                 license_count,
-                                search_steps
+                                search_steps,
+                                workspace
                             ),
                         true ->
                             prove_licensed_attempts_step(
@@ -4237,7 +4589,8 @@ public machine prove_equality_licensed_slice(
                                 search_steps,
                                 search_steps,
                                 false,
-                                |declarations|::no_budget_limit()
+                                |declarations|::no_budget_limit(),
+                                workspace
                             )
                     }
                 }
@@ -4257,7 +4610,8 @@ machine rule_list_contains_step(
     rule_count: u64,
     rule_index: u64,
     candidate_from: u64,
-    candidate_to: u64
+    candidate_to: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> bool8
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -4268,15 +4622,23 @@ machine rule_list_contains_step(
         false -> false,
         true -> {
             let existing: |declarations|::EqualityRule = rules[rule_index];
-            match |declarations|::local_structurally_equal_shifted(nodes, node_count, existing.from_term, candidate_from, 0u64) && |declarations|::local_structurally_equal_shifted(
+            match |abstraction|::structurally_equal_shifted_with_scratch(
+                    nodes,
+                    node_count,
+                    existing.from_term,
+                    candidate_from,
+                    0u64,
+                    |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
+                ) && |abstraction|::structurally_equal_shifted_with_scratch(
                     nodes,
                     node_count,
                     existing.to_term,
                     candidate_to,
-                    0u64
+                    0u64,
+                    |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs)
                 ) {
                 true -> true,
-                false -> rule_list_contains_step(nodes, node_count, rules, rule_count, rule_index + 1u64, candidate_from, candidate_to)
+                false -> rule_list_contains_step(nodes, node_count, rules, rule_count, rule_index + 1u64, candidate_from, candidate_to, terms)
             }
         }
     };
@@ -4288,13 +4650,14 @@ machine append_unique_equality_rule(
     node_count: u64,
     rules_out: @mutable [|declarations|::EqualityRule],
     rule_count: u64,
-    new_rule: |declarations|::EqualityRule
+    new_rule: |declarations|::EqualityRule,
+    terms: @mutable |declarations|::TermScratch
 ) -> u64
     requires node_count <= nodes.length
     requires rule_count <= rules_out.length
     ensures result <= rules_out.length
 {
-    let outcome: u64 = match rule_list_contains_step(nodes, node_count, @rules_out[..], rule_count, 0u64, new_rule.from_term, new_rule.to_term) {
+    let outcome: u64 = match rule_list_contains_step(nodes, node_count, @rules_out[..], rule_count, 0u64, new_rule.from_term, new_rule.to_term, terms) {
         true -> rule_count,
         false ->
             match rule_count < rules_out.length {
@@ -4314,7 +4677,8 @@ machine maybe_append_unique_equality_rule(
     node_count: u64,
     rules_out: @mutable [|declarations|::EqualityRule],
     rule_count: u64,
-    new_rule: |declarations|::EqualityRule
+    new_rule: |declarations|::EqualityRule,
+    terms: @mutable |declarations|::TermScratch
 ) -> u64
     requires node_count <= nodes.length
     requires rule_count <= rules_out.length
@@ -4322,7 +4686,7 @@ machine maybe_append_unique_equality_rule(
 {
     transition should_append {
         false -> rule_count,
-        true -> append_unique_equality_rule(nodes, node_count, rules_out, rule_count, new_rule)
+        true -> append_unique_equality_rule(nodes, node_count, rules_out, rule_count, new_rule, terms)
     }
 }
 
@@ -4339,7 +4703,8 @@ machine collect_integer_bridges_step(
     citations: @[|declarations|::EqualityRule],
     citation_count: u64,
     bridged_rules_out: @mutable [|declarations|::EqualityRule],
-    bridged_count: u64
+    bridged_count: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::IntegerBridgeResult
     requires node_count <= nodes.length
     requires comparison_count <= comparisons.length
@@ -4369,7 +4734,8 @@ machine collect_integer_bridges_step(
                         citations,
                         citation_count,
                         bridged_rules_out,
-                        bridged_count
+                        bridged_count,
+                        workspace
                     ),
                 true -> {
                     let left_refl: |abstraction|::ArenaWriteResult = |declarations|::insert_binary_apply_node(
@@ -4390,7 +4756,8 @@ machine collect_integer_bridges_step(
                             from_term: left_refl.handle,
                             to_term: two_zero_term,
                             proof_id: |declarations|::BUILTIN_INTEGER_REFLEXIVITY
-                        }
+                        },
+                        @mutable workspace.terms
                     );
                     let right_refl: |abstraction|::ArenaWriteResult = |declarations|::insert_binary_apply_node(
                         nodes,
@@ -4410,10 +4777,11 @@ machine collect_integer_bridges_step(
                             from_term: right_refl.handle,
                             to_term: two_zero_term,
                             proof_id: |declarations|::BUILTIN_INTEGER_REFLEXIVITY
-                        }
+                        },
+                        @mutable workspace.terms
                     );
                     mutable empty_licenses: [|declarations|::OperationLicense; 1];
-                    let proved_true: |declarations|::EqualitySearchResult = run_search_equality_local(
+                    let proved_true: |declarations|::EqualitySearchResult = search_equality(
                         nodes,
                         right_refl.next_len,
                         boolean_carrier,
@@ -4423,7 +4791,8 @@ machine collect_integer_bridges_step(
                         citation_count,
                         @empty_licenses[..],
                         0u64,
-                        |declarations|::INTEGER_BRIDGE_SEARCH_STEPS
+                        |declarations|::INTEGER_BRIDGE_SEARCH_STEPS,
+                        workspace
                     );
                     let after_bridge_count: u64 = maybe_append_unique_equality_rule(
                         proved_true.status == |declarations|::SEARCH_STATUS_PROVED,
@@ -4436,7 +4805,8 @@ machine collect_integer_bridges_step(
                             from_term: comparison.left_term,
                             to_term: comparison.right_term,
                             proof_id: |declarations|::BUILTIN_INTEGER_IDENTITY
-                        }
+                        },
+                        @mutable workspace.terms
                     );
                     collect_integer_bridges_step(
                         nodes,
@@ -4451,7 +4821,8 @@ machine collect_integer_bridges_step(
                         citations,
                         citation_count,
                         bridged_rules_out,
-                        after_bridge_count
+                        after_bridge_count,
+                        workspace
                     )
                 }
             }
@@ -4471,7 +4842,8 @@ public machine collect_integer_bridge_rules(
     comparison_count: u64,
     citations: @[|declarations|::EqualityRule],
     citation_count: u64,
-    bridged_rules_out: @mutable [|declarations|::EqualityRule]
+    bridged_rules_out: @mutable [|declarations|::EqualityRule],
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::IntegerBridgeResult
     requires node_count <= nodes.length
     requires comparison_count <= comparisons.length
@@ -4496,7 +4868,8 @@ public machine collect_integer_bridge_rules(
                 citations,
                 citation_count,
                 bridged_rules_out,
-                0u64
+                0u64,
+                workspace
             )
     }
 }

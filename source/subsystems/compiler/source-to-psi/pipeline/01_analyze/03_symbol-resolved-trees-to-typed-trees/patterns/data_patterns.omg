@@ -126,77 +126,6 @@ machine bit_set_pos(
     mask | bit_u64(position)
 }
 
-// Checks uniqueness of `target_symbol` in `defs` with early exit on duplicate (`defined_record`).
-public machine check_defined_record(
-    defs: @[DataDefSummary],
-    members: @[DeclaredField],
-    target_symbol: u32,
-    member_start: u32,
-    member_len: u32
-) -> DefinedRecordCheck {
-    let count: u8 = count_matching_defs(defs, target_symbol, 0u64, 0u8);
-    transition count != 1u8 {
-        true -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 },
-        _ -> scan_members(members, member_start as u64, member_len as u64, 0u64)
-    }
-
-    machine count_matching_defs(
-        defs: @[DataDefSummary],
-        target_symbol: u32,
-        index: u64,
-        found: u8
-    ) -> u8
-        requires index <= defs.length
-        terminates by defs.length - index
-    {
-        let outcome: u8 = match index < defs.length {
-            true ->
-                match defs[index].symbol == target_symbol {
-                    true ->
-                        match found >= 1u8 {
-                            true -> 2u8,
-                            _ -> count_matching_defs(defs, target_symbol, index + 1u64, 1u8)
-                        },
-                    _ -> count_matching_defs(defs, target_symbol, index + 1u64, found)
-                },
-            _ -> found
-        };
-        outcome
-    }
-
-    machine scan_members(
-        members: @[DeclaredField],
-        start: u64,
-        byte_length: u64,
-        index: u64
-    ) -> DefinedRecordCheck
-        requires start <= 4294967295u64 && byte_length <= 4294967295u64 && index <= byte_length
-        terminates by byte_length - index
-    {
-        let outcome: DefinedRecordCheck = match index < byte_length {
-            true -> {
-                let position: u64 = start + index;
-                match position < members.length {
-                    true -> {
-                        let mask: DeclaredField = members[position];
-                        match mask.is_variant {
-                            true -> DefinedRecordCheck { subject_kind: SUBJECT_SUM, field_count: 0u64 },
-                            _ ->
-                                match mask.exact_owner {
-                                    true -> scan_members(members, start, byte_length, index + 1u64),
-                                    _ -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 }
-                                }
-                        }
-                    },
-                    _ -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 }
-                }
-            },
-            _ -> DefinedRecordCheck { subject_kind: SUBJECT_RECORD, field_count: byte_length }
-        };
-        outcome
-    }
-}
-
 data NameLookup [copy] {
     match_count: u8;
     position: u64;
@@ -678,7 +607,7 @@ machine scan_defined_members_indexed(
     outcome
 }
 
-// O(1) indexed counterpart to `check_defined_record` mirroring `defined_record`
+// Resolve the unique declaration in O(1)
 // using `DataDefinitions::symbol_position` instead of scanning all definitions.
 public machine check_defined_record_indexed(
     symbol_positions: @[DataSymbolPosition],
