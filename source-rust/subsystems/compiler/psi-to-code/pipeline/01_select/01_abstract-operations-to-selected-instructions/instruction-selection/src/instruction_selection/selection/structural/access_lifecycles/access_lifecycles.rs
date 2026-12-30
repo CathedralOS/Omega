@@ -13,9 +13,10 @@
 
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
-    SelectedInstructionKind, VirtualRegisterId, fragmented_scalar,
+    Builder, LegalizedScalarInstructionKind, PlaceId, SelectedInstructionKind, VirtualRegisterId,
+    fragmented_scalar,
 };
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input;
 #[cfg(test)]
 use layout_plans::LayoutPlacementReport;
@@ -53,12 +54,12 @@ fn offset(base: u32, displacement: u64) -> Result<u32, SelectedInstructionError>
 
 pub(crate) fn emit(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::AccessLifecycle {
         boundary, operands, ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(failure("resident emitter requires a lifecycle operation"));
     };
@@ -96,7 +97,7 @@ fn operand_indices<'indices>(
 
 fn owner_word(
     types: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     plan: &TerminalAccessLifecyclePlan,
     home: ImageHome,
@@ -131,7 +132,7 @@ pub(crate) struct ImageHome<'indices> {
 impl ImageHome<'_> {
     fn scratch(
         builder: &mut Builder<'_>,
-        row: &LegalizedScalarInstruction,
+        row: &EmissionRow<'_>,
         anchor: PlaceId,
         byte_size: u32,
     ) -> Result<Self, SelectedInstructionError> {
@@ -285,7 +286,7 @@ fn aggregate_chunks(
 #[cfg(test)]
 fn decode_scalar(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     owner: PlaceId,
     backing: VirtualRegisterId,
     width: u32,
@@ -369,10 +370,12 @@ impl ScalarImageCodec {
                             || !container_width.is_multiple_of(8)
                             || destination_lsb
                                 .checked_add(bit_count)
-                                .is_none_or(|end| end > container_width)
+                                .map(|end| end > container_width)
+                                .unwrap_or(true)
                             || source_lsb
                                 .checked_add(bit_count)
-                                .is_none_or(|end| end > u64::from(width) * 8)
+                                .map(|end| end > u64::from(width) * 8)
+                                .unwrap_or(true)
                         {
                             return Err(failure(
                                 "resident scalar fragment exceeds its container or carrier",
@@ -396,7 +399,7 @@ impl ScalarImageCodec {
     fn read(
         &self,
         builder: &mut Builder<'_>,
-        row: &LegalizedScalarInstruction,
+        row: &EmissionRow<'_>,
         home: ImageHome,
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         let target = fragmented_scalar::StorageTarget {
@@ -430,7 +433,7 @@ impl ScalarImageCodec {
     fn write(
         &self,
         builder: &mut Builder<'_>,
-        row: &LegalizedScalarInstruction,
+        row: &EmissionRow<'_>,
         home: ImageHome,
         bits: VirtualRegisterId,
     ) -> Result<(), SelectedInstructionError> {

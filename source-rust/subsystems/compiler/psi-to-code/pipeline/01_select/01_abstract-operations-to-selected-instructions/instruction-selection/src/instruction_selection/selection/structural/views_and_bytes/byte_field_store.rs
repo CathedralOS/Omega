@@ -8,23 +8,23 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, IntegerSign, IntegerType, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    ScalarType, SelectedInstructionKind, SelectedMemoryAccessRole, StructuralAccess,
-    VirtualRegisterId, memory,
+    Builder, IntegerSign, IntegerType, LegalizedScalarInstructionKind, ScalarType,
+    SelectedInstructionKind, SelectedMemoryAccessRole, StructuralAccess, VirtualRegisterId, memory,
 };
 use crate::instruction_selection::selection::primitive_local_input::read_parameter;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn replace(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let _signature = function.structural.as_ref().ok_or_else(|| invalid())?;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (destination, field, source, length, obligation, accepted_fact) = match &row.kind {
+    let (destination, field, source, length, obligation, accepted_fact) = match row.payload() {
         LegalizedScalarInstructionKind::ByteSequenceStore {
             destination,
             source,
@@ -268,7 +268,7 @@ pub(crate) fn replace(
 pub(crate) fn replace_byte(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore {
         destination,
@@ -278,7 +278,7 @@ pub(crate) fn replace_byte(
         length,
         obligation,
         accepted_fact,
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

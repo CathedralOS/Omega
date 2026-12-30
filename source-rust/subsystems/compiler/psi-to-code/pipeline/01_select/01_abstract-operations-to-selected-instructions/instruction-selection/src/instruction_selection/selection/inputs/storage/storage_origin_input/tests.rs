@@ -210,6 +210,52 @@ fn origins(
 }
 
 #[test]
+fn normalized_foreign_selection_reuses_the_worker_resolver_per_catalog() {
+    use legalized_operations::native_geometry::{FrozenNativeGeometries, PhysicalInput};
+
+    let slabs = [8, 32].map(|bits| crate::test_support::fixture_slab(fixture(bits)));
+    let inputs = || {
+        slabs
+            .iter()
+            .map(|slab| slab.header().native_layout_inputs())
+    };
+    let frozen = FrozenNativeGeometries::new_parallel::<crate::test_support::SingleRange>(
+        inputs(),
+        target::NativeTarget::linux_x64(),
+    )
+    .unwrap();
+    let mut worker = frozen.worker(inputs()).unwrap();
+    for index in [0, 1, 0] {
+        let slab = &slabs[index];
+        let row = slab.rows(0).at(0);
+        let call = row.foreign_call().unwrap();
+        assert!(std::ptr::eq(call, slab.cold_foreign_calls[0].as_ref()));
+        let geometry = worker.for_selection(slab).unwrap();
+        let PhysicalInput::Borrowed(resolver) = geometry.physical() else {
+            panic!("the worker must retain the foreign ABI resolver");
+        };
+        let result = result();
+        assert_eq!(
+            geometry.shape(result.structural_type),
+            resolver.shape(result.structural_type)
+        );
+        let (rows, inputs) = slab.header().native_layout_inputs();
+        let independent =
+            legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
+                rows,
+                inputs,
+                target::NativeTarget::linux_x64(),
+            )
+            .unwrap();
+        let layout = &call.result.structural_home().unwrap().layout;
+        assert_eq!(
+            layout.checked_shape(result.structural_type, resolver),
+            layout.checked_shape(result.structural_type, &independent.physical())
+        );
+    }
+}
+
+#[test]
 fn foreign_reference_origin_uses_only_the_retained_canonical_storage_width() {
     for (bits, width) in [(8, 1), (32, 4)] {
         let function = fixture(bits);

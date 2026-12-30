@@ -8,15 +8,15 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::scaled_element_index;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, IntegerSign, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    SelectedMemoryAccessRole, memory,
+    Builder, IntegerSign, LegalizedScalarInstructionKind, SelectedMemoryAccessRole, memory,
 };
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use terminal_psi::StructuralTypeShape;
 
 pub(crate) fn write(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ElementViewWrite {
         ref path,
@@ -27,7 +27,7 @@ pub(crate) fn write(
         length,
         obligation,
         accepted_fact,
-    } = row.kind
+    } = *row.payload()
     else {
         return Err(invalid());
     };

@@ -1,8 +1,9 @@
 // Computes element shapes, strided byte offsets, and live lengths for
 // `EstablishStructuralArray` rows.
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use calling_conventions::ValueShape;
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use terminal_psi::{StructuralAccess, StructuralTypeShape};
 
 pub(crate) struct Elements {
@@ -13,13 +14,13 @@ pub(crate) struct Elements {
 
 pub(crate) fn elements(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Option<Elements> {
     let LegalizedScalarInstructionKind::EstablishStructuralArray {
         result,
         elements,
         shape,
-    } = &row.kind
+    } = row.payload()
     else {
         return None;
     };

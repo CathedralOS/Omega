@@ -19,8 +19,8 @@
 // `cleanup_call`.
 
 use super::super::{
-    Builder, LegalizedScalarInstructionKind, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, VirtualRegisterId,
+    Builder, SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
+    VirtualRegisterId,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::row;
@@ -28,8 +28,8 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::scalar_call_abi::{
     incoming_float_transfer, outgoing_float_transfer, scalar_shape,
 };
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use calling_conventions::ValueLocation;
-use legalized_operations::LegalizedScalarInstruction;
 use selected_instructions::{
     LocalStorageSlotId, SelectedLocalStorageSlot, SelectedNormalizedForeignCall,
 };
@@ -39,7 +39,7 @@ pub(crate) mod descriptor_input;
 pub(crate) mod scalar_result_buffer;
 
 pub(crate) enum Invocation<'source> {
-    Operation(&'source LegalizedScalarInstruction),
+    Operation(&'source EmissionRow<'source>),
     ExternalCompletion {
         edge: semantic_vocabulary::EdgeId,
         effect: operation_evidence::provenance::EffectLink,
@@ -51,11 +51,11 @@ pub(crate) enum Invocation<'source> {
 pub(crate) fn emit(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::NormalizedForeignCall(call) = &operation.kind else {
+    let Some(call) = operation.foreign_call() else {
         return Err(SelectedInstructionError::custody());
     };
     if operation.result.is_some() != call.result.scalar_home().is_some() {
@@ -84,8 +84,8 @@ pub(crate) fn emit_invocation(
             operation.operation.into(),
             Some(operation),
             operation.effect,
-            operation.ownership.as_ref(),
-            operation.work.as_ref(),
+            operation.ownership,
+            operation.work,
         ),
         Invocation::ExternalCompletion {
             edge,

@@ -9,6 +9,7 @@ use super::super::{
     provenance_for, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     self as geometry, ReferenceSourceGeometry,
 };
@@ -123,14 +124,14 @@ pub(crate) fn completed_view_words(
 pub(crate) fn upgrade(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &legalized_operations::LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let legalized_operations::LegalizedScalarInstructionKind::UpgradeMutability {
         result,
         source,
         indices,
         shape,
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

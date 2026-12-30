@@ -4,8 +4,9 @@ use super::super::super::scalar_stack::address_register;
 use super::super::super::{Builder, SelectedInstructionProvenance, VirtualRegisterId};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use calling_conventions::ValueLocation;
-use legalized_operations::{LegalizedNormalizedForeignCall, LegalizedScalarInstruction};
+use legalized_operations::LegalizedNormalizedForeignCall;
 use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId, SelectedLocalStorageSlot};
 
 pub(crate) fn is_indirect(call: &LegalizedNormalizedForeignCall) -> bool {
@@ -25,7 +26,7 @@ pub(crate) fn is_indirect(call: &LegalizedNormalizedForeignCall) -> bool {
 }
 
 fn address(
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let result = operation
@@ -50,7 +51,7 @@ fn address(
 
 pub(crate) fn prepare(
     call: &LegalizedNormalizedForeignCall,
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let placement = call
@@ -79,7 +80,7 @@ pub(crate) fn prepare(
 
 pub(crate) fn load(
     call: &LegalizedNormalizedForeignCall,
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let result = operation

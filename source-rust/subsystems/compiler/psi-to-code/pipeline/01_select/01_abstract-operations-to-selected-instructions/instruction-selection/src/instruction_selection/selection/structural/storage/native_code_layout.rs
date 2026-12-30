@@ -1,20 +1,19 @@
 // Materializes a 24-byte NativeCodeLayout descriptor from its read-only image address into a local storage slot.
 
 use super::super::local_storage::{address, store};
-use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
-};
+use super::super::{Builder, LegalizedScalarInstructionKind, SelectedInstructionKind};
 use super::super::{invalid, provenance, transport_register};
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::EstablishNativeCodeLayout {
         result, machine, ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

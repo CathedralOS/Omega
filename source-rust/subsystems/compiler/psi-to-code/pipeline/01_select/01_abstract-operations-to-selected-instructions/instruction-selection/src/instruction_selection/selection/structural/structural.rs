@@ -1,3 +1,4 @@
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 // We select place-backed structural operations in the ordinary instruction stream,
 // managing per-function `Transport` state and dispatching record, case, array,
 // local-storage, reference, runtime-address, activation-claim, and native-code-layout
@@ -30,7 +31,6 @@ pub(crate) use crate::instruction_selection::selection::construction::scalar_gra
 };
 pub(crate) use crate::instruction_selection::selection::element_view_homes::ElementViewHomes;
 pub(crate) use calling_conventions::IndirectPointerLocation;
-pub(crate) use legalized_operations::LegalizedScalarInstruction;
 pub(crate) use optimization_core::AcceptedObligationFactIdentity;
 pub(crate) use selected_instructions::{
     SelectedBoundarySettlement, SelectedCallContract, SelectedMemoryAccess,
@@ -89,7 +89,7 @@ pub(crate) use element_views::element_observation;
 
 pub(crate) fn establish_atomic_outcome(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     observed: VirtualRegisterId,
     expected: VirtualRegisterId,
@@ -384,7 +384,8 @@ impl Transport<'_> {
         if self
             .views
             .last()
-            .is_none_or(|last| last.place <= view.place)
+            .map(|last| last.place <= view.place)
+            .unwrap_or(true)
         {
             self.views.push(view);
         } else {
@@ -399,7 +400,8 @@ impl Transport<'_> {
         if self
             .element_views
             .last()
-            .is_none_or(|last| last.place <= view.place)
+            .map(|last| last.place <= view.place)
+            .unwrap_or(true)
         {
             self.element_views.push(view);
         } else {
@@ -562,7 +564,7 @@ pub(crate) fn scaled_element_index(
     length: ValueId,
     obligation: ObligationId,
     accepted_fact: AcceptedObligationFactIdentity,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let scaled_index = if stride == 1 {
         index_register
@@ -722,18 +724,16 @@ pub(crate) fn operation(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     block: SelectedBlockId,
     block_start: usize,
-    row: &LegalizedScalarInstruction,
-    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    row: &EmissionRow<'_>,
     immediate_constants: &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::ImmediateConstants<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<bool, SelectedInstructionError> {
-    use crate::instruction_selection::selection::scalar_graph::{normalized_foreign, unit_call};
     use LegalizedScalarInstructionKind as Kind;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match row.payload() {
         Kind::InstallStaticInterrupt { .. } => {
             interrupt_installation::emit(function, source, row, builder)?
         }
@@ -808,9 +808,7 @@ pub(crate) fn operation(
         Kind::ElementViewFixedArray { .. } => {
             reference::establish_view_window(source, row, builder)?
         }
-        Kind::NormalizedForeignCall(_) => {
-            normalized_foreign::emit(function, source, row, environment, builder)?
-        }
+        Kind::NormalizedForeignCall(_) | Kind::Call(_) => return Err(invalid()),
         Kind::ReleaseReference { .. }
         | Kind::DecomposeStructuralValue { .. }
         | Kind::EstablishTrivialAffineLocal { .. } => {
@@ -822,8 +820,8 @@ pub(crate) fn operation(
             if row.result.is_some()
                 || row.operation != settlement.operation
                 || row.effect != settlement.effect
-                || row.ownership != settlement.ownership
-                || row.work != settlement.work
+                || row.ownership != settlement.ownership.as_ref()
+                || row.work != settlement.work.as_ref()
             {
                 return Err(invalid());
             }
@@ -845,7 +843,7 @@ pub(crate) fn operation(
                 });
         }
         _ if row.result.is_some() => return Ok(false),
-        Kind::Call(_) => unit_call::emit(function, source, row, environment, builder)?,
+
         _ => return Err(invalid()),
     }
     Ok(true)
@@ -866,7 +864,7 @@ pub(crate) fn provenance_for(
 }
 
 pub(crate) fn operation_provenance(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     values: impl AsRef<[ValueId]>,
 ) -> SelectedInstructionProvenance {
     let mut evidence = SelectedInstructionProvenance::from_operation(row.operation);
@@ -876,7 +874,7 @@ pub(crate) fn operation_provenance(
 }
 
 pub(crate) fn obligation_provenance(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     values: &[ValueId],
     obligations: &[ObligationId],
 ) -> SelectedInstructionProvenance {
@@ -888,7 +886,7 @@ pub(crate) fn obligation_provenance(
 /// Store the scalar's exact byte extent, including unrounded three- through seven-byte words.
 pub(in crate::instruction_selection::selection::structural) fn store_scalar_to_place(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     pointer: VirtualRegisterId,
     offset: u32,
@@ -1055,7 +1053,7 @@ pub(crate) fn transport_at_byte_offset(
 pub(crate) fn storage_address(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     primitive_locals::address(source, builder, row)
 }

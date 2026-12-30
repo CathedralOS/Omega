@@ -47,7 +47,7 @@ pub(crate) fn prepare(
     function: &mut SelectedFunction,
     constraints: &SelectedConstraintKeys,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
-    edge_work: Vec<super::EdgeWork>,
+    edge_work: &mut Vec<super::EdgeWork>,
     allow_vector128_copy: bool,
     x86_deployment_features: target::X86FeatureSet,
 ) -> Result<(), SelectedInstructionError> {
@@ -68,7 +68,7 @@ pub(crate) fn prepare(
             })
         });
     let source_count = function.blocks.len();
-    let mut next_instruction = instruction_count(function, &edge_work);
+    let mut next_instruction = instruction_count(function, edge_work);
     let mut bridges = Vec::new();
     let entry_block = function.entry_block;
     let has_conditional_branch = function
@@ -542,7 +542,7 @@ struct EdgeWorkTable {
 impl EdgeWorkTable {
     const LINEAR_LIMIT: usize = 8;
 
-    fn new(mut edge_work: Vec<super::EdgeWork>) -> Self {
+    fn new(edge_work: &mut Vec<super::EdgeWork>) -> Self {
         let edge_work_count = edge_work.len();
         let keys = if edge_work_count > Self::LINEAR_LIMIT {
             if !edge_work.is_sorted_by_key(|work| work.edge) {
@@ -552,7 +552,7 @@ impl EdgeWorkTable {
         } else {
             Vec::new()
         };
-        let entries = edge_work.into_iter().map(Some).collect();
+        let entries = edge_work.drain(..).map(Some).collect();
         Self {
             entries,
             keys,
@@ -1509,7 +1509,7 @@ mod tests {
         maybe_invert_branch_for_fallthrough(
             &mut block,
             entry,
-            &EdgeWorkTable::new(Vec::new()),
+            &EdgeWorkTable::new(&mut Vec::new()),
             &chains,
             &heat,
         );
@@ -1568,7 +1568,7 @@ mod tests {
         maybe_invert_branch_for_fallthrough(
             &mut block,
             entry,
-            &EdgeWorkTable::new(Vec::new()),
+            &EdgeWorkTable::new(&mut Vec::new()),
             &chains,
             &heat,
         );
@@ -1603,7 +1603,7 @@ mod tests {
         maybe_invert_branch_for_fallthrough(
             &mut block,
             entry,
-            &EdgeWorkTable::new(Vec::new()),
+            &EdgeWorkTable::new(&mut Vec::new()),
             &chains,
             &heat,
         );
@@ -1666,7 +1666,7 @@ mod tests {
         maybe_invert_branch_for_fallthrough(
             &mut block,
             entry,
-            &EdgeWorkTable::new(Vec::new()),
+            &EdgeWorkTable::new(&mut Vec::new()),
             &chains,
             &heat,
         );
@@ -1727,7 +1727,7 @@ mod tests {
         maybe_invert_branch_for_fallthrough(
             &mut both_exit,
             entry,
-            &EdgeWorkTable::new(Vec::new()),
+            &EdgeWorkTable::new(&mut Vec::new()),
             &chains,
             &both_exit_heat,
         );
@@ -1755,7 +1755,7 @@ mod tests {
         maybe_invert_branch_for_fallthrough(
             &mut backedge,
             entry,
-            &EdgeWorkTable::new(Vec::new()),
+            &EdgeWorkTable::new(&mut Vec::new()),
             &chains,
             &backedge_heat,
         );
@@ -1850,7 +1850,7 @@ mod tests {
         maybe_invert_branch_for_fallthrough(
             &mut header,
             SelectedBlockId(0),
-            &EdgeWorkTable::new(Vec::new()),
+            &EdgeWorkTable::new(&mut Vec::new()),
             &chains,
             &heat,
         );
@@ -1868,7 +1868,7 @@ mod tests {
         maybe_invert_branch_for_fallthrough(
             &mut latch,
             SelectedBlockId(0),
-            &EdgeWorkTable::new(Vec::new()),
+            &EdgeWorkTable::new(&mut Vec::new()),
             &chains,
             &heat,
         );
@@ -2051,7 +2051,7 @@ mod tests {
                 &mut function,
                 &constraints,
                 &environment,
-                Vec::new(),
+                &mut Vec::new(),
                 true,
                 target::X86FeatureSet::EMPTY,
             )
@@ -2112,7 +2112,7 @@ mod tests {
             entries.push(make_work(edge_raw, edge_raw == 5));
         }
         entries.push(make_work(5, false));
-        let mut table = EdgeWorkTable::new(entries);
+        let mut table = EdgeWorkTable::new(&mut entries);
         assert!(!table.is_empty());
 
         let mut succ_five = plain_successor(0);

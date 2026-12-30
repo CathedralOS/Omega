@@ -9,6 +9,7 @@ use super::integer_arithmetic::{
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use legalized_operations::LegalizedScalarComparison;
 
 fn compare_capabilities(state: &Builder<'_>) -> ImmediateCapabilities {
@@ -30,7 +31,7 @@ fn compare_capabilities(state: &Builder<'_>) -> ImmediateCapabilities {
 }
 
 pub(crate) fn emit(
-    operation: &legalized_operations::LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     immediate_constants: &ImmediateConstants<'_>,
     state: &mut Builder<'_>,
     prefer_less_than_flags: bool,
@@ -49,7 +50,7 @@ pub(crate) fn emit(
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
     let (comparison, comparison_key, operands, operand_len, provenance, materialize) =
-        match operation.kind {
+        match *operation.payload() {
             LegalizedScalarInstructionKind::Compare {
                 predicate,
                 operand_type,
@@ -228,7 +229,7 @@ pub(crate) fn emit(
 
 pub(crate) fn emit_branch_comparison(
     function: usize,
-    operation: &legalized_operations::LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     immediate_constants: &ImmediateConstants<'_>,
     builder: &mut Builder<'_>,
     allow_static_fold: bool,
@@ -242,7 +243,7 @@ pub(crate) fn emit_branch_comparison(
         right_operand_type,
         left,
         right,
-    } = &operation.kind
+    } = operation.payload()
     else {
         return Err(invalid());
     };
@@ -413,7 +414,7 @@ pub(super) fn comparison_signedness(
 }
 
 fn mixed_integer(
-    operation: &legalized_operations::LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     state: &mut Builder<'_>,
     left_register: VirtualRegisterId,
     right_register: VirtualRegisterId,
@@ -438,7 +439,7 @@ fn mixed_integer(
     let result = operation
         .result
         .ok_or(SelectedInstructionError::custody())?;
-    let LegalizedScalarInstructionKind::Compare { left, right, .. } = operation.kind else {
+    let LegalizedScalarInstructionKind::Compare { left, right, .. } = *operation.payload() else {
         return Err(SelectedInstructionError::custody());
     };
     let mut sequence = super::super::ValueSequence {

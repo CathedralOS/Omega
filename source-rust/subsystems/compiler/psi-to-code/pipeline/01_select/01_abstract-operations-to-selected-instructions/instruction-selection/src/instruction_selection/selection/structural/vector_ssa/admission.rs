@@ -630,8 +630,8 @@ pub(super) fn multi_field_vector_record_sources<'op>(
     spec: VectorSsaSpec,
 ) -> Option<([PlaceId; MAX_VECTOR_CHUNKS], usize)> {
     let row = row.into();
-    let kind = row.kind();
-    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = &*kind else {
+    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = row.structural()?
+    else {
         return None;
     };
     let chunk_count = spec.chunk_count();
@@ -962,7 +962,6 @@ pub(super) fn instruction_admits_vector_place<'op>(
     lookup: impl Fn(PlaceId) -> Option<(VectorSsaSpec, CandidateKind)>,
 ) -> Result<(), VectorMemoryReason> {
     let instruction = instruction.into();
-    let kind = instruction.kind();
     let VectorPlaceTarget {
         source,
         target_env,
@@ -973,7 +972,88 @@ pub(super) fn instruction_admits_vector_place<'op>(
     let check = |condition: bool, reason: VectorMemoryReason| {
         if condition { Ok(()) } else { Err(reason) }
     };
-    match &*kind {
+    if let Some(call) = instruction.call_ref() {
+        if spec.total_bytes != 16 || spec.chunk_bytes != 16 {
+            return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+        }
+        if call
+            .structural_result
+            .as_ref()
+            .is_some_and(|result| result.place == place)
+        {
+            return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+        }
+        if call.descriptor_origins.iter().any(|origin| match origin {
+            target_vocabulary::LegalizedDescriptorOrigin::Argument {
+                source: origin_argument,
+                ..
+            } => origin_argument.place == place,
+            target_vocabulary::LegalizedDescriptorOrigin::Literal {
+                place: origin_place,
+                ..
+            } => *origin_place == place,
+            target_vocabulary::LegalizedDescriptorOrigin::Empty
+            | target_vocabulary::LegalizedDescriptorOrigin::Opaque => false,
+        }) {
+            return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+        }
+        let mut matched_argument = false;
+        for (argument_index, argument) in call.arguments.iter().enumerate() {
+            let target_vocabulary::LegalizedScalarArgument::Structural {
+                semantic,
+                target,
+                indices,
+            } = argument
+            else {
+                continue;
+            };
+            if semantic.place != place && target.place != place {
+                continue;
+            }
+            matched_argument = true;
+            if semantic.place != place
+                || target.place != place
+                || semantic.access != StructuralAccess::Owned
+                || target.access != StructuralAccess::Owned
+                || !semantic.path.is_empty()
+                || !target.path.is_empty()
+                || !indices.is_empty()
+                || target.source_byte_offset != 0
+                || target.shape.byte_size != 16
+                || target.destination.shape.byte_size != 16
+                || target.destination.shape.class != calling_conventions::ValueClass::Vector128
+                || target.shape.alignment != target.destination.shape.alignment
+                || !matches!(
+                    target.source,
+                    target_vocabulary::TargetStructuralArgumentSource::StructuralHome { .. }
+                        | target_vocabulary::TargetStructuralArgumentSource::BlockParameter { .. }
+                        | target_vocabulary::TargetStructuralArgumentSource::Placement(_)
+                )
+                || !matches!(
+                    target.destination.locations.as_slice(),
+                    [calling_conventions::ValueLocation::Register {
+                        value_byte_offset: 0,
+                        byte_size: 16,
+                        ..
+                    }]
+                )
+                || call
+                    .access_bindings
+                    .iter()
+                    .any(|binding| usize::try_from(binding.argument_index) == Ok(argument_index))
+            {
+                return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
+            }
+        }
+        return check(
+            matched_argument,
+            VectorMemoryReason::UnsupportedConsumerInstruction,
+        );
+    }
+    let kind = instruction
+        .structural()
+        .ok_or(VectorMemoryReason::UnsupportedConsumerInstruction)?;
+    match kind {
         LegalizedScalarInstructionKind::ReleaseReference { .. }
         | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. } => Ok(()),
 
@@ -1296,84 +1376,6 @@ pub(super) fn instruction_admits_vector_place<'op>(
             VectorMemoryReason::UnsupportedPackedOperation,
         ),
 
-        LegalizedScalarInstructionKind::Call(call) => {
-            if spec.total_bytes != 16 || spec.chunk_bytes != 16 {
-                return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
-            }
-            if call
-                .structural_result
-                .as_ref()
-                .is_some_and(|result| result.place == place)
-            {
-                return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
-            }
-            if call.descriptor_origins.iter().any(|origin| match origin {
-                target_vocabulary::LegalizedDescriptorOrigin::Argument {
-                    source: origin_argument,
-                    ..
-                } => origin_argument.place == place,
-                target_vocabulary::LegalizedDescriptorOrigin::Literal {
-                    place: origin_place,
-                    ..
-                } => *origin_place == place,
-                target_vocabulary::LegalizedDescriptorOrigin::Empty
-                | target_vocabulary::LegalizedDescriptorOrigin::Opaque => false,
-            }) {
-                return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
-            }
-            let mut matched_argument = false;
-            for (argument_index, argument) in call.arguments.iter().enumerate() {
-                let target_vocabulary::LegalizedScalarArgument::Structural {
-                    semantic,
-                    target,
-                    indices,
-                } = argument
-                else {
-                    continue;
-                };
-                if semantic.place != place && target.place != place {
-                    continue;
-                }
-                matched_argument = true;
-                if semantic.place != place
-                    || target.place != place
-                    || semantic.access != StructuralAccess::Owned
-                    || target.access != StructuralAccess::Owned
-                    || !semantic.path.is_empty()
-                    || !target.path.is_empty()
-                    || !indices.is_empty()
-                    || target.source_byte_offset != 0
-                    || target.shape.byte_size != 16
-                    || target.destination.shape.byte_size != 16
-                    || target.destination.shape.class != calling_conventions::ValueClass::Vector128
-                    || target.shape.alignment != target.destination.shape.alignment
-                    || !matches!(
-                        target.source,
-                        target_vocabulary::TargetStructuralArgumentSource::StructuralHome { .. }
-                            | target_vocabulary::TargetStructuralArgumentSource::BlockParameter { .. }
-                            | target_vocabulary::TargetStructuralArgumentSource::Placement(_)
-                    )
-                    || !matches!(
-                        target.destination.locations.as_slice(),
-                        [calling_conventions::ValueLocation::Register {
-                            value_byte_offset: 0,
-                            byte_size: 16,
-                            ..
-                        }]
-                    )
-                    || call.access_bindings.iter().any(|binding| {
-                        usize::try_from(binding.argument_index) == Ok(argument_index)
-                    })
-                {
-                    return Err(VectorMemoryReason::UnsupportedConsumerInstruction);
-                }
-            }
-            check(
-                matched_argument,
-                VectorMemoryReason::UnsupportedConsumerInstruction,
-            )
-        }
-
         LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
         | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. } => {
             let Some((read_place, byte_offset, pointer_slots)) =
@@ -1385,8 +1387,7 @@ pub(super) fn instruction_admits_vector_place<'op>(
                 return Err(VectorMemoryReason::UnsupportedScalarLaneRead);
             };
             let indices_empty =
-                if let LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. } = &*kind
-                {
+                if let LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. } = kind {
                     indices.is_empty()
                 } else {
                     true
@@ -1511,6 +1512,7 @@ pub(super) fn instruction_admits_vector_place<'op>(
         | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
         | LegalizedScalarInstructionKind::IntegerExactCast { .. }
         | LegalizedScalarInstructionKind::BoundarySettlement(_)
+        | LegalizedScalarInstructionKind::Call(_)
         | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
         | LegalizedScalarInstructionKind::SaturatingBinary { .. }
         | LegalizedScalarInstructionKind::TrappingBinary { .. }
@@ -1547,24 +1549,26 @@ pub(super) fn packed_op_admits_vector_input<'op>(
     constraints: &SelectedConstraintKeys,
 ) -> bool {
     let instruction = instruction.into();
-    let kind = instruction.kind();
+    let Some(kind) = instruction.structural() else {
+        return false;
+    };
     if argument.place != place || argument.access != StructuralAccess::SharedBorrow {
         return false;
     }
-    if is_int256_op(&kind) {
+    if is_int256_op(kind) {
         if !argument_projects_vector_whole_zero(source, argument, spec.total_bytes) {
             return false;
         }
         // 64B ZMM ops expect 64B chunks; AVX2 ops expect 32B chunks except
         // 16B-input widen/concat/f16 ops (16B chunks), MovemaskU8x32 (32B when
         // `packed_movemask_u8x32_reg` is present, else 16B), and memory-only ops.
-        let uses_zmm = packed_op_uses_zmm(&kind, block_features.chunk);
+        let uses_zmm = packed_op_uses_zmm(kind, block_features.chunk);
         if uses_zmm {
             return spec.chunk_bytes == 64;
         }
         if constraints.packed_load_256.is_some() {
             return avx2_packed_input_chunk_bytes(
-                &kind,
+                kind,
                 constraints.packed_movemask_u8x32_reg.is_some(),
             ) == Some(spec.chunk_bytes);
         }
@@ -1605,17 +1609,17 @@ pub(super) fn packed_op_admits_vector_input<'op>(
         }
         return spec.chunk_bytes == 16;
     }
-    if is_f32x8_op(&kind) {
+    if is_f32x8_op(kind) {
         if !argument_projects_vector_whole_zero(source, argument, spec.total_bytes) {
             return false;
         }
-        let uses_zmm = packed_op_uses_zmm(&kind, block_features.chunk);
+        let uses_zmm = packed_op_uses_zmm(kind, block_features.chunk);
         if uses_zmm {
             return spec.chunk_bytes == 64;
         }
         if constraints.packed_load_256.is_some() {
             return avx2_packed_input_chunk_bytes(
-                &kind,
+                kind,
                 constraints.packed_movemask_u8x32_reg.is_some(),
             ) == Some(spec.chunk_bytes);
         }
@@ -1657,9 +1661,9 @@ pub(super) fn staged_scalar_lane_read_chunk<'op>(
     constraints: &SelectedConstraintKeys,
 ) -> Option<usize> {
     let instruction = instruction.into();
-    let kind = instruction.kind();
+    let kind = instruction.structural()?;
     if !matches!(
-        &*kind,
+        kind,
         LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
             | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
     ) {

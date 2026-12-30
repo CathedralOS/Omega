@@ -1,26 +1,27 @@
 // Lowers activation claim establishment, release, split, and merge operations into stack-backed local slots.
 
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    SelectedMemoryAccessRole, memory, provenance, transport_register,
+    Builder, LegalizedScalarInstructionKind, SelectedInstructionKind, SelectedMemoryAccessRole,
+    memory, provenance, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use semantic_vocabulary::IntegerValue;
 
 pub(crate) fn emit(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = SelectedInstructionError::custody;
     if matches!(
-        row.kind,
+        *row.payload(),
         LegalizedScalarInstructionKind::SplitActivationClaim { .. }
             | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
     ) {
         return emit_division(builder, row);
     }
-    if let LegalizedScalarInstructionKind::ReleaseActivationClaim { source, .. } = &row.kind {
+    if let LegalizedScalarInstructionKind::ReleaseActivationClaim { source, .. } = row.payload() {
         // Release has no runtime deallocation (the backing lives in the frame slot),
         // so we emit a zero materialization solely to anchor the row's provenance and work.
         let anchor = transport_register(builder, source.place, 0)?;
@@ -36,7 +37,7 @@ pub(crate) fn emit(
         rejected_case,
         layout,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };
@@ -147,14 +148,14 @@ pub(crate) fn emit(
 
 fn emit_division(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = SelectedInstructionError::custody;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (result, source, layout) = match &row.kind {
+    let (result, source, layout) = match row.payload() {
         LegalizedScalarInstructionKind::SplitActivationClaim {
             result,
             source,
@@ -226,7 +227,7 @@ fn emit_division(
     // Split populates both output claim fields with the parent descriptor; merge
     // populates only the single combined claim field.
     let fields = if matches!(
-        row.kind,
+        *row.payload(),
         LegalizedScalarInstructionKind::SplitActivationClaim { .. }
     ) {
         &layout.cases[0].fields

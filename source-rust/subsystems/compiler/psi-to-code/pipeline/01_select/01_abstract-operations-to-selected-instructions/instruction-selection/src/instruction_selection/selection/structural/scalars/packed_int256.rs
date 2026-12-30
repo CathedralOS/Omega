@@ -6,6 +6,7 @@ use super::packed_f32x8::{
 };
 use crate::instruction_selection::native_geometry::NativeFunction;
 use crate::instruction_selection::selection::reference_input;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use selected_instructions::MachineSemanticKind;
 use semantic_vocabulary::{
     PackedFloatUnaryOperation as Float, PackedIntegerTernaryOperation as Tern,
@@ -205,11 +206,15 @@ type PackedInput = (Option<VirtualRegisterId>, PlaceId, u32, u32);
 
 fn read_chunk_128(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     (pointer, place, base, bytes): PackedInput,
     byte_offset: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    if byte_offset.checked_add(16).is_none_or(|end| end > bytes) {
+    if byte_offset
+        .checked_add(16)
+        .map(|end| end > bytes)
+        .unwrap_or(true)
+    {
         return Err(invalid());
     }
     let place_offset = base.checked_add(byte_offset).ok_or_else(invalid)?;
@@ -242,7 +247,7 @@ fn read_chunk_128(
 // 16 bytes, and a pair of resident 128-bit chunks can forward one unchanged.
 fn read_integer_half(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     input: PackedInput,
     operation: Un,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -283,15 +288,15 @@ fn read_integer_half(
 
 pub(super) fn emit_int256(
     source: &NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let wide_feature =
-        crate::instruction_selection::selection::scalar_graph::wide_x86_feature(&row.kind);
+        crate::instruction_selection::selection::scalar_graph::wide_x86_feature(row.payload());
     let vector_bytes = if matches!(
         wide_feature,
         Some(target::X86TargetFeature::Avx512f | target::X86TargetFeature::Avx512Vnni)
-    ) || matches!(row.kind, LegalizedScalarInstructionKind::PackedIntegerBinary {operation, ..} if binary_input_bytes(operation) == 64)
+    ) || matches!(*row.payload(), LegalizedScalarInstructionKind::PackedIntegerBinary {operation, ..} if binary_input_bytes(operation) == 64)
     {
         64
     } else {
@@ -306,7 +311,7 @@ pub(super) fn emit_int256(
         &terminal_psi::StructuralOperationResult,
         [Option<(&terminal_psi::StructuralArgument, u32, PackedArrayRole)>; 3],
         usize,
-    ) = match &row.kind {
+    ) = match row.payload() {
         LegalizedScalarInstructionKind::PackedIntegerBinary {
             result,
             operation,
@@ -433,7 +438,7 @@ pub(super) fn emit_int256(
         .shape(result.structural_type)
         .map_err(|_| invalid())?;
     let half_result = matches!(
-        row.kind,
+        *row.payload(),
         LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::LowHalfU8x32
                 | Un::HighHalfU8x32
@@ -448,7 +453,7 @@ pub(super) fn emit_int256(
         }
     );
     let movemask_u8x32 = matches!(
-        row.kind,
+        *row.payload(),
         LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::MovemaskU8x32,
             ..
@@ -497,7 +502,7 @@ pub(super) fn emit_int256(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let valid_type = match &row.kind {
+        let valid_type = match row.payload() {
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
                 terminal_semantics::packed_integer_array_type(
                     geometry.indexed(),
@@ -606,7 +611,8 @@ pub(super) fn emit_int256(
         );
     }
     if vector_bytes == 64
-        && let LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } = row.kind
+        && let LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } =
+            *row.payload()
     {
         use selected_instructions::instructions::IntegerBinary512 as Binary;
         use target::X86TargetFeature::{Avx512bw, Avx512f};
@@ -790,7 +796,7 @@ pub(super) fn emit_int256(
         let ssa_128 = result_vector_ssa.is_some_and(|spec| {
             spec.total_bytes == result_shape.byte_size && spec.chunk_bytes == 16
         }) && !matches!(
-            row.kind,
+            *row.payload(),
             LegalizedScalarInstructionKind::PackedFloatUnary {
                 operation: Float::ConvertF32x8ToF16x8,
                 ..
@@ -853,7 +859,7 @@ pub(super) fn emit_int256(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let vout = match &row.kind {
+        let vout = match row.payload() {
             LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
                 let (kind, semantic) = if *operation == Tern::SdotAddI8x32ToI32x8 {
                     (
@@ -1586,7 +1592,7 @@ pub(super) fn emit_int256(
 
 fn broadcast_u32(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     value: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let scalar = push_typed_scratch(
@@ -1619,7 +1625,7 @@ fn broadcast_u32(
 
 fn emit_integer_chunks_128(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     result: &terminal_psi::StructuralOperationResult,
     input_ptrs: &[PackedInput; 3],
     destination: Option<VirtualRegisterId>,
@@ -1659,7 +1665,7 @@ fn emit_integer_chunks_128(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match row.payload() {
         LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
             let (kind, sem) = if *operation == Tern::SdotAddI8x32ToI32x8 {
                 (
@@ -2756,8 +2762,7 @@ mod tests {
         with_builder(NativeTarget::linux_arm64(), |builder, row| {
             let source = PlaceId::new(1).unwrap();
             let result = chunk_result();
-            let mut row = row.clone();
-            row.kind = LegalizedScalarInstructionKind::PackedIntegerUnary {
+            let kind = LegalizedScalarInstructionKind::PackedIntegerUnary {
                 operation: Un::BitcastI16x16ToU8x32,
                 source: terminal_psi::StructuralArgument {
                     place: source,
@@ -2766,11 +2771,14 @@ mod tests {
                 },
                 result: result.clone(),
             };
+            let mut row = row.with_kind(&kind);
+
             let settlement = WorkSettlement {
                 site: row.operation.into(),
                 units: 4,
             };
-            row.work = vec![settlement].into();
+            let work = [settlement];
+            row.work = &work;
             let key = builder.constraints.packed_load_128.unwrap();
             for offset in [0, 16] {
                 let half = push_typed_scratch(builder, key, 1, vec_u128_scalar_type()).unwrap();
@@ -2816,13 +2824,14 @@ mod tests {
                 access: StructuralAccess::SharedBorrow,
                 path: Vec::new().into(),
             };
-            let mut row = row.clone();
-            row.kind = LegalizedScalarInstructionKind::PackedIntegerBinary {
+            let kind = LegalizedScalarInstructionKind::PackedIntegerBinary {
                 operation: Bin::PermuteVarI32x8,
                 result: result.clone(),
                 left: argument(values),
                 right: argument(indices),
             };
+            let row = row.with_kind(&kind);
+
             let mut operand = |place| {
                 (
                     Some(transport_register(builder, place, 0).unwrap()),

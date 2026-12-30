@@ -2,13 +2,14 @@
 // allocates local storage, skips zero-fill on fully covered elements, writes any live-length header, and copies elements.
 
 use super::super::Builder;
+use super::super::LegalizedScalarInstructionKind;
 use super::super::record;
-use super::super::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let input =
@@ -18,7 +19,7 @@ pub(crate) fn establish(
         result,
         elements,
         shape,
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(super::super::invalid());
     };

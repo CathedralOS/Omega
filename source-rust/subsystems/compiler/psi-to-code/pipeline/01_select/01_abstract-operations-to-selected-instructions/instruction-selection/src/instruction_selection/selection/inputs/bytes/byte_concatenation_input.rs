@@ -3,8 +3,9 @@
 
 use crate::instruction_selection::selection::aggregate_result_input::call_result;
 use crate::instruction_selection::selection::place_declaration::declares_operation_result;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use terminal_psi::control_flow::ByteSequenceOperand;
 use terminal_psi::{
@@ -66,14 +67,14 @@ pub(crate) fn owner_layout_type(
 
 pub(crate) fn capacity(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Option<u32> {
     let LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
         result,
         left,
         right,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return None;
     };

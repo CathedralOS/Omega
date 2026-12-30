@@ -300,14 +300,14 @@ fn vector_record_sources<'op>(
     spec: VectorSsaSpec,
 ) -> Option<std::rc::Rc<[PlaceId]>> {
     let row = row.into();
-    let kind = row.kind();
     if spec.chunk_count() < u8::BITS as usize {
         let (sources, count) = multi_field_vector_record_sources(source, row, spec)?;
         return Some(std::rc::Rc::from(&sources[..count]));
     }
     // A full eight-row record has no spare bit for the admission helper's
     // (1 << count) sentinel. Validate its exact cover by slot instead.
-    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = &*kind else {
+    let LegalizedScalarInstructionKind::EstablishRecord { fields, shape, .. } = row.structural()?
+    else {
         return None;
     };
     let layout = crate::instruction_selection::selection::record_input::fields(
@@ -792,7 +792,9 @@ impl VectorSsaPlan {
                 }
                 let mut features = proved;
                 for instruction in block.instructions.iter() {
-                    if let Some(feature) = packed_transport_feature(&instruction.kind()) {
+                    if let Some(feature) =
+                        instruction.structural().and_then(packed_transport_feature)
+                    {
                         features =
                             features.union(X86FeatureSet::from_feature(feature).with_implied());
                         if feature == X86TargetFeature::Avx2 {
@@ -838,6 +840,9 @@ impl VectorSsaPlan {
         // chunks when a single wider transfer can carry multiple rows.
         for block in &source.blocks {
             for row in block.instructions.iter() {
+                if row.is_call() || row.foreign_call().is_some() {
+                    continue;
+                }
                 match &*row.kind() {
                     LegalizedScalarInstructionKind::PackedIntegerUnary {
                         result,
@@ -1433,7 +1438,22 @@ impl VectorSsaPlan {
             }
 
             for row in block.instructions.iter() {
-                match &*row.kind() {
+                let Some(kind) = row.structural() else {
+                    let output = row
+                        .call_ref()
+                        .and_then(|call| call.structural_result.as_ref().map(|result| result.place))
+                        .or_else(|| {
+                            row.foreign_call()?
+                                .result
+                                .structural_home()
+                                .map(|home| home.place())
+                        });
+                    if let Some(place) = output {
+                        record_rejection(place, VectorMemoryReason::NonVectorProducerInstruction);
+                    }
+                    continue;
+                };
+                match kind {
                     LegalizedScalarInstructionKind::PackedIntegerUnary { result, .. }
                     | LegalizedScalarInstructionKind::PackedIntegerBinary { result, .. }
                     | LegalizedScalarInstructionKind::PackedIntegerTernary { result, .. }
@@ -1465,20 +1485,20 @@ impl VectorSsaPlan {
                         }
                         if constraints.packed_load_256.is_none()
                             && (matches!(
-                                *row.kind(),
+                                *kind,
                                 LegalizedScalarInstructionKind::PackedFloatUnary {
                                     operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8,
                                     ..
                                 }
                             ) || (matches!(
-                                *row.kind(),
+                                *kind,
                                 LegalizedScalarInstructionKind::PackedIntegerBinary {
                                     operation: semantic_vocabulary::PackedIntegerBinaryOperation::PermuteVarI32x8,
                                     ..
                                 }
                             ) && constraints.for_semantic(MachineSemanticKind::PackedTableLookup2U8x16Reg).is_none())
                              || (matches!(
-                                *row.kind(),
+                                *kind,
                                 LegalizedScalarInstructionKind::PackedFloatUnary {
                                     operation: semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8,
                                     ..
@@ -1496,7 +1516,7 @@ impl VectorSsaPlan {
                         let planes = if let LegalizedScalarInstructionKind::PackedIntegerUnary {
                             operation,
                             ..
-                        } = *row.kind()
+                        } = *kind
                         {
                             deinterleave_spec(
                                 operation,
@@ -1509,16 +1529,13 @@ impl VectorSsaPlan {
                         } else {
                             None
                         };
-                        if !is_int256_op(&row.kind())
-                            && !is_f32x8_op(&row.kind())
-                            && planes.is_none()
-                        {
+                        if !is_int256_op(kind) && !is_f32x8_op(kind) && planes.is_none() {
                             // The generic register path produces one XMM/NEON value.
                             if shape.byte_size != 16
                                 || !super::scalars::packed_primitive_map::packed_register_path_supported(
                                     target_env,
                                     proved_block_features[block_index],
-                                    &row.kind(),
+                                    kind,
                                 )
                             {
                                 record_rejection(
@@ -1529,7 +1546,7 @@ impl VectorSsaPlan {
                             }
                         }
                         let prefer_zmm = shape.byte_size == 64
-                            && packed_op_uses_zmm(&row.kind(), block_features[block_index]);
+                            && packed_op_uses_zmm(kind, block_features[block_index]);
                         let spec = planes
                             .or_else(|| choose_spec(shape.byte_size, block_index, prefer_zmm));
                         if let Some(spec) = spec {
@@ -2258,21 +2275,9 @@ impl VectorSsaPlan {
                             );
                         }
                     }
-                    LegalizedScalarInstructionKind::Call(call) => {
-                        if let Some(result_place) = &call.structural_result {
-                            record_rejection(
-                                result_place.place,
-                                VectorMemoryReason::NonVectorProducerInstruction,
-                            );
-                        }
-                    }
-                    LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
-                        if let Some(home) = call.result.structural_home() {
-                            record_rejection(
-                                home.place(),
-                                VectorMemoryReason::NonVectorProducerInstruction,
-                            );
-                        }
+                    LegalizedScalarInstructionKind::Call(_)
+                    | LegalizedScalarInstructionKind::NormalizedForeignCall(_) => {
+                        unreachable!("calls use separate columns")
                     }
                     LegalizedScalarInstructionKind::EstablishTrivialAffineLocal {
                         place, ..
@@ -2671,14 +2676,16 @@ impl VectorSsaPlan {
                                     .map(|(_, other_spec, other_kind)| (other_spec, other_kind))
                             },
                         ) && !(reason == VectorMemoryReason::UnsupportedPackedOperation
-                            && admits_wide_vector_operand(
-                                source,
-                                &instruction.kind(),
-                                place,
-                                spec,
-                                block_features[block_index],
-                                constraints,
-                            ))
+                            && instruction.structural().is_some_and(|kind| {
+                                admits_wide_vector_operand(
+                                    source,
+                                    kind,
+                                    place,
+                                    spec,
+                                    block_features[block_index],
+                                    constraints,
+                                )
+                            }))
                         {
                             reject_reason = Some(reason);
                             break;

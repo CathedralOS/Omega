@@ -1,15 +1,15 @@
 // Lowers `AccessLifecycleOperands::View`: validates the runtime profile and base congruence and writes the borrowed base pointer on Ready without touching backing bytes.
 
 use super::{
-    Builder, ImageHome, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    TerminalAccessLifecyclePlan, failure, fragmented_scalar, operand_indices, outcome, owner_word,
-    resource_profile, result_layout,
+    Builder, ImageHome, LegalizedScalarInstructionKind, TerminalAccessLifecyclePlan, failure,
+    fragmented_scalar, operand_indices, outcome, owner_word, resource_profile, result_layout,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn emit(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     plan: &TerminalAccessLifecyclePlan,
 ) -> Result<(), SelectedInstructionError> {
@@ -23,7 +23,7 @@ pub(crate) fn emit(
         indices,
         result,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(failure(
             "borrowed placement emitter lost its exact operands",

@@ -28,23 +28,22 @@ pub(super) fn function_clobbers_all_xmm(
             )
             || block.instructions.iter().any(|instruction| {
                 matches!(
-                    &*instruction.kind(),
-                    LegalizedScalarInstructionKind::Call(call)
+                    instruction.call_ref(),
+                    Some(call)
                         if !win64
                             || call.call_plan.policy
                                 != calling_conventions::CallingPolicy::MicrosoftX64
-                ) || matches!(
-                    *instruction.kind(),
-                    LegalizedScalarInstructionKind::NormalizedForeignCall(_)
-                        if !win64
-                ) || matches!(
-                    *instruction.kind(),
-                    LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
-                        | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
-                        | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
-                        | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
-                        | LegalizedScalarInstructionKind::RegisterAccess { .. }
-                )
+                ) || (!win64 && instruction.foreign_call().is_some())
+                    || matches!(
+                        instruction.structural(),
+                        Some(
+                            LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                                | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                                | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                                | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                                | LegalizedScalarInstructionKind::RegisterAccess { .. }
+                        )
+                    )
             })
     })
 }
@@ -124,12 +123,14 @@ pub(super) fn analyze_float64_values(
         for (def_index, instruction) in block.instructions.iter().enumerate() {
             let def_u32 = def_index as u32;
             let is_fp_candidate = matches!(
-                classify_supported_float_op(&instruction.kind(), target),
+                instruction
+                    .structural()
+                    .and_then(|kind| classify_supported_float_op(kind, target)),
                 Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
             );
             let is_call_candidate = matches!(
-                &*instruction.kind(),
-                LegalizedScalarInstructionKind::Call(call)
+                instruction.call_ref(),
+                Some(call)
                     if call.structural_result.is_none()
                         && call
                             .result_placement
@@ -178,19 +179,26 @@ pub(super) fn analyze_float64_values(
                 continue;
             }
             let inst_u32 = index as u32;
-            let is_supported_fp =
-                classify_supported_float_op(&instruction.kind(), target).is_some();
+            let is_supported_fp = instruction
+                .structural()
+                .and_then(|kind| classify_supported_float_op(kind, target))
+                .is_some();
             let call_ref = instruction.call();
+            let kind = instruction.structural();
             let is_supported_float_store = matches!(
-                *instruction.kind(),
-                LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
-                    | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+                kind,
+                Some(
+                    LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
+                        | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+                )
             );
             let is_supported_gpr_store = matches!(
-                *instruction.kind(),
-                LegalizedScalarInstructionKind::EstablishRecord { .. }
-                    | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
-                    | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                kind,
+                Some(
+                    LegalizedScalarInstructionKind::EstablishRecord { .. }
+                        | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                        | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                )
             );
             instruction.visit_scalar_operands(|value| {
                 let Ok(slot) = candidates.binary_search_by_key(&value, |candidate| candidate.value)

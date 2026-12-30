@@ -1,5 +1,6 @@
 // Establishes element-view and borrowed byte-view descriptors from whole collections, representation-scaled views, or byte subranges.
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage::{address, store};
@@ -11,7 +12,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::scale_by_stride_lazy;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+    Builder, LegalizedScalarInstructionKind,
     SelectedInstructionKind, VirtualRegisterId,
 };
 use crate::instruction_selection::selection::primitive_local_input::read_parameter;
@@ -23,7 +24,7 @@ use terminal_psi::{StructuralAccess, StructuralTypeShape};
 pub(crate) fn establish(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::EstablishElementView {
         result,
@@ -33,7 +34,7 @@ pub(crate) fn establish(
         region,
         accepted_fact,
         indices,
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };
@@ -635,11 +636,12 @@ pub(crate) fn establish(
 
 fn constant(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     offset: u32,
     value: u64,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::EstablishElementView { destination, .. } = &row.kind else {
+    let LegalizedScalarInstructionKind::EstablishElementView { destination, .. } = row.payload()
+    else {
         return Err(invalid());
     };
     let register = transport_register(builder, *destination, offset)?;

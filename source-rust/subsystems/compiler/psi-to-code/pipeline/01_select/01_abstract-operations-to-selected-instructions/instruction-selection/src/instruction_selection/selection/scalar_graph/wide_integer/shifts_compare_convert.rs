@@ -6,9 +6,8 @@ use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::{
     Builder, IntegerSign, SelectedInstructionKind, VirtualRegisterId, operation_control,
 };
-use legalized_operations::{
-    LegalizedScalarComparison, LegalizedScalarInstruction, LegalizedValueDefinition,
-};
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
+use legalized_operations::{LegalizedScalarComparison, LegalizedValueDefinition};
 use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType, ValueId};
 
 /// Reduce or validate a shift count for a `W`-bit wide integer (`65..=4096`).
@@ -306,7 +305,7 @@ fn u64_mod_width(
 }
 
 pub(crate) fn emit_shift(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     value: ValueId,
     count: ValueId,
     is_left: bool,
@@ -582,7 +581,7 @@ pub(crate) fn emit_shift(
 /// Compare two integers (where at least one is wide `> 64` bits) across ANY
 /// width pair and sign pair (`i200 < u257`, `u129 == u129`, `i64 < u128`, etc.).
 pub(crate) fn emit_compare(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     comparison: LegalizedScalarComparison,
     left: ValueId,
     right: ValueId,
@@ -754,7 +753,7 @@ pub(crate) fn emit_compare(
 }
 
 pub(crate) fn emit_convert_with_policy(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     operand: ValueId,
     policy: WidePolicy,
     result: LegalizedValueDefinition,

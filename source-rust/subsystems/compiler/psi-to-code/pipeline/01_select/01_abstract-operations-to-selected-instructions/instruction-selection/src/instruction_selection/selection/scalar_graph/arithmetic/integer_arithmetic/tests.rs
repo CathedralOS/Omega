@@ -459,7 +459,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     other_slab.op_meta[1].operation = other_definition.operation;
     assert!(!aarch64.is_folded_constant(other_slab.rows(0).at(1)));
     let folded_shift = aarch64
-        .shift_immediate(&function.blocks[0].instructions[2])
+        .shift_immediate(&EmissionRow::fixture(&function.blocks[0].instructions[2]))
         .unwrap();
     assert_eq!(folded_shift.shift, 13);
     assert!(folded_shift.folded_constant.is_some());
@@ -475,7 +475,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     );
     assert!(!pinned.is_folded_constant(function_slab.rows(0).at(1)));
     let pinned_shift = pinned
-        .shift_immediate(&function.blocks[0].instructions[2])
+        .shift_immediate(&EmissionRow::fixture(&function.blocks[0].instructions[2]))
         .unwrap();
     assert_eq!(pinned_shift.shift, 13);
     assert!(pinned_shift.folded_constant.is_none());
@@ -484,7 +484,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(!aarch64.is_folded_constant(function_slab.rows(0).at(3)));
     let and1 = aarch64
         .bitwise_and_mask(
-            &function.blocks[0].instructions[4],
+            &EmissionRow::fixture(&function.blocks[0].instructions[4]),
             target::Architecture::Aarch64,
         )
         .unwrap();
@@ -493,7 +493,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(and1.folded_constant.is_none());
     let and2 = aarch64
         .bitwise_and_mask(
-            &function.blocks[0].instructions[5],
+            &EmissionRow::fixture(&function.blocks[0].instructions[5]),
             target::Architecture::Aarch64,
         )
         .unwrap();
@@ -506,7 +506,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(aarch64.is_folded_constant(function_slab.rows(0).at(7)));
     let two_consts = aarch64
         .bitwise_and_mask(
-            &function.blocks[0].instructions[8],
+            &EmissionRow::fixture(&function.blocks[0].instructions[8]),
             target::Architecture::Aarch64,
         )
         .unwrap();
@@ -517,7 +517,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     // Self-referencing `c << c` has 2 uses, so `c` is NOT skipped, while shift still uses immediate 3.
     assert!(!aarch64.is_folded_constant(function_slab.rows(0).at(9)));
     let self_shift = aarch64
-        .shift_immediate(&function.blocks[0].instructions[10])
+        .shift_immediate(&EmissionRow::fixture(&function.blocks[0].instructions[10]))
         .unwrap();
     assert_eq!(self_shift.shift, 3);
     assert!(self_shift.folded_constant.is_none());
@@ -533,7 +533,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     );
     assert!(
         x86.bitwise_and_mask(
-            &function.blocks[0].instructions[12],
+            &EmissionRow::fixture(&function.blocks[0].instructions[12]),
             target::Architecture::X86_64
         )
         .is_none()
@@ -541,7 +541,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
     assert!(
         aarch64
             .bitwise_and_mask(
-                &function.blocks[0].instructions[12],
+                &EmissionRow::fixture(&function.blocks[0].instructions[12]),
                 target::Architecture::Aarch64
             )
             .is_some()
@@ -699,7 +699,10 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     // v_neg5 + v_x folds to ExactSubtractI64Immediate(5) and elides v_neg5.
     assert!(analyzed.is_folded_constant(function_slab.rows(0).at(1)));
     let add_neg = analyzed
-        .exact_add_subtract_immediate(&function.blocks[0].instructions[2], caps)
+        .exact_add_subtract_immediate(
+            &EmissionRow::fixture(&function.blocks[0].instructions[2]),
+            caps,
+        )
         .unwrap();
     assert!(!add_neg.emit_add);
     assert_eq!(add_neg.immediate, 5);
@@ -721,7 +724,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     };
     let subtract_negative = subtract(v_neg5);
     let folded = analyzed
-        .exact_add_subtract_immediate(&subtract_negative, caps)
+        .exact_add_subtract_immediate(&EmissionRow::fixture(&subtract_negative), caps)
         .unwrap();
     assert!(folded.emit_add);
     assert_eq!(folded.constant, v_neg5);
@@ -732,13 +735,13 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     };
     assert!(
         analyzed
-            .exact_add_subtract_immediate(&subtract_negative, subtract_only)
+            .exact_add_subtract_immediate(&EmissionRow::fixture(&subtract_negative), subtract_only)
             .is_none()
     );
     // A u8 literal cannot be elided for an i32 result.
     assert!(
         analyzed
-            .exact_add_subtract_immediate(&subtract(v_space), caps)
+            .exact_add_subtract_immediate(&EmissionRow::fixture(&subtract(v_space)), caps)
             .is_none()
     );
 
@@ -746,7 +749,10 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(3)));
     assert!(
         analyzed
-            .exact_add_subtract_immediate(&function.blocks[0].instructions[4], caps)
+            .exact_add_subtract_immediate(
+                &EmissionRow::fixture(&function.blocks[0].instructions[4]),
+                caps
+            )
             .is_none()
     );
 
@@ -754,7 +760,10 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(5)));
     assert!(
         analyzed
-            .exact_add_subtract_immediate(&function.blocks[0].instructions[6], caps)
+            .exact_add_subtract_immediate(
+                &EmissionRow::fixture(&function.blocks[0].instructions[6]),
+                caps
+            )
             .is_none()
     );
 
@@ -762,7 +771,11 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(7)));
     assert!(analyzed.is_folded_constant(function_slab.rows(0).at(8)));
     let cmp_eq = analyzed
-        .compare_immediate(&function.blocks[0].instructions[9], caps, false)
+        .compare_immediate(
+            &EmissionRow::fixture(&function.blocks[0].instructions[9]),
+            caps,
+            false,
+        )
         .unwrap();
     assert_eq!(cmp_eq.operand, v_byte);
     assert_eq!(cmp_eq.immediate, 32);
@@ -771,14 +784,22 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
     // Branch-suffix LessOrEqual folds left constant 10 (and does NOT fold as non-branch compare).
     assert!(analyzed.is_folded_constant(function_slab.rows(0).at(10)));
     let cmp_le = analyzed
-        .compare_immediate(&function.blocks[0].instructions[11], caps, true)
+        .compare_immediate(
+            &EmissionRow::fixture(&function.blocks[0].instructions[11]),
+            caps,
+            true,
+        )
         .unwrap();
     assert_eq!(cmp_le.operand, v_x);
     assert_eq!(cmp_le.immediate, 10);
     assert!(cmp_le.folded_constant.is_some());
     assert!(
         analyzed
-            .compare_immediate(&function.blocks[0].instructions[11], caps, false)
+            .compare_immediate(
+                &EmissionRow::fixture(&function.blocks[0].instructions[11]),
+                caps,
+                false
+            )
             .is_none()
     );
     let _ = (v_sub_left, v_add_big, v_cmp_eq, v_cmp_le);
@@ -882,20 +903,32 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
 
     // Positive: `20 < x` folds to `!(x < 21)` for branch compares only.
     let left_lt = analyzed
-        .compare_immediate(&function.blocks[0].instructions[1], caps, true)
+        .compare_immediate(
+            &EmissionRow::fixture(&function.blocks[0].instructions[1]),
+            caps,
+            true,
+        )
         .unwrap();
     assert_eq!(left_lt.operand, v_x);
     assert_eq!(left_lt.immediate, 21);
     assert!(left_lt.invert_branch);
     assert!(
         analyzed
-            .compare_immediate(&function.blocks[0].instructions[1], caps, false)
+            .compare_immediate(
+                &EmissionRow::fixture(&function.blocks[0].instructions[1]),
+                caps,
+                false
+            )
             .is_none()
     );
 
     // Positive: `-1 < x` folds to `!(x < 0)` for signed branch compares.
     let neg_lt = analyzed
-        .compare_immediate(&function.blocks[0].instructions[3], caps, true)
+        .compare_immediate(
+            &EmissionRow::fixture(&function.blocks[0].instructions[3]),
+            caps,
+            true,
+        )
         .unwrap();
     assert_eq!(neg_lt.operand, v_x);
     assert_eq!(neg_lt.immediate, 0);
@@ -908,21 +941,25 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
     };
     let instructions = &function.blocks[0].instructions;
     let zero = analyzed
-        .compare_immediate(&instructions[3], zero_only, true)
+        .compare_immediate(&EmissionRow::fixture(&instructions[3]), zero_only, true)
         .unwrap();
     assert_eq!(zero.constant, v_km1);
     assert_eq!(zero.immediate, 0);
     assert!(zero.invert_branch);
     assert!(
         analyzed
-            .compare_immediate(&instructions[1], zero_only, true)
+            .compare_immediate(&EmissionRow::fixture(&instructions[1]), zero_only, true)
             .is_none()
     );
 
     // A matching literal cannot justify changing the result or operand types.
     let mut invalid = instructions[1].clone();
     invalid.result.as_mut().unwrap().scalar_type = i64_type;
-    assert!(analyzed.compare_immediate(&invalid, caps, true).is_none());
+    assert!(
+        analyzed
+            .compare_immediate(&EmissionRow::fixture(&invalid), caps, true)
+            .is_none()
+    );
     let mut mixed = instructions[1].clone();
     if let LegalizedScalarInstructionKind::Compare {
         right_operand_type, ..
@@ -930,19 +967,31 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
     {
         *right_operand_type = u64_type;
     }
-    assert!(analyzed.compare_immediate(&mixed, caps, true).is_none());
+    assert!(
+        analyzed
+            .compare_immediate(&EmissionRow::fixture(&mixed), caps, true)
+            .is_none()
+    );
 
     // Positive: `u <= 4094` folds to `u < 4095` with `invert_branch` canceling `LessOrEqual`'s
     // normal `(when_false, when_true)` polarity swap.
     let right_le = analyzed
-        .compare_immediate(&function.blocks[0].instructions[5], caps, true)
+        .compare_immediate(
+            &EmissionRow::fixture(&function.blocks[0].instructions[5]),
+            caps,
+            true,
+        )
         .unwrap();
     assert_eq!(right_le.operand, v_u);
     assert_eq!(right_le.immediate, 4095);
     assert!(right_le.invert_branch);
     // Non-branch `u <= 4094` uses `4094` directly with `MaterializeBooleanU64LessOrEqual`.
     let non_branch_le = analyzed
-        .compare_immediate(&function.blocks[0].instructions[5], caps, false)
+        .compare_immediate(
+            &EmissionRow::fixture(&function.blocks[0].instructions[5]),
+            caps,
+            false,
+        )
         .unwrap();
     assert_eq!(non_branch_le.operand, v_u);
     assert_eq!(non_branch_le.immediate, 4094);
@@ -951,7 +1000,11 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
     // Negative: `u <= 4095` would need `4096`, exceeding the 12-bit immediate range.
     assert!(
         analyzed
-            .compare_immediate(&function.blocks[0].instructions[7], caps, true)
+            .compare_immediate(
+                &EmissionRow::fixture(&function.blocks[0].instructions[7]),
+                caps,
+                true
+            )
             .is_none()
     );
 }
@@ -1123,14 +1176,14 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
 
     // Positive: subslice indices 0 and 15 fold and elide their single-use constants.
     let zero = analyzed
-        .byte_subslice_index(&function.blocks[0].instructions[2])
+        .byte_subslice_index(&EmissionRow::fixture(&function.blocks[0].instructions[2]))
         .unwrap();
     assert_eq!(zero.immediate, 0);
     assert!(zero.folded_constant.is_some());
     assert!(analyzed.is_folded_constant(function_slab.rows(0).at(1)));
 
     let fifteen = analyzed
-        .byte_subslice_index(&function.blocks[0].instructions[4])
+        .byte_subslice_index(&EmissionRow::fixture(&function.blocks[0].instructions[4]))
         .unwrap();
     assert_eq!(fifteen.immediate, 15);
     assert!(fifteen.folded_constant.is_some());
@@ -1139,7 +1192,7 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
     // Negative: 4096 exceeds u12, and unsliced root_place is not elided.
     assert!(
         analyzed
-            .byte_subslice_index(&function.blocks[0].instructions[6])
+            .byte_subslice_index(&EmissionRow::fixture(&function.blocks[0].instructions[6]))
             .is_none()
     );
     assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(5)));
@@ -1357,7 +1410,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
     );
 
     let exact_mul = analyzed
-        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[3])
+        .power_of_two_multiply_or_divide(&EmissionRow::fixture(&function.blocks[0].instructions[3]))
         .unwrap();
     assert_eq!(
         (exact_mul.other, exact_mul.shift, exact_mul.is_divide),
@@ -1367,7 +1420,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
     assert!(analyzed.is_folded_constant(function_slab.rows(0).at(2)));
 
     let wrap_mul = analyzed
-        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[5])
+        .power_of_two_multiply_or_divide(&EmissionRow::fixture(&function.blocks[0].instructions[5]))
         .unwrap();
     assert_eq!(
         (wrap_mul.other, wrap_mul.shift, wrap_mul.is_divide),
@@ -1377,7 +1430,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
     assert!(analyzed.is_folded_constant(function_slab.rows(0).at(4)));
 
     let udiv = analyzed
-        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[7])
+        .power_of_two_multiply_or_divide(&EmissionRow::fixture(&function.blocks[0].instructions[7]))
         .unwrap();
     assert_eq!((udiv.other, udiv.shift, udiv.is_divide), (v_x, 3, true));
     assert!(udiv.folded_constant.is_some());
@@ -1385,20 +1438,26 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
 
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[9])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[9]
+            ))
             .is_none()
     );
     assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(8)));
 
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[11])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[11]
+            ))
             .is_none()
     );
     assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(10)));
 
     let smul = analyzed
-        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[13])
+        .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+            &function.blocks[0].instructions[13],
+        ))
         .unwrap();
     assert_eq!((smul.other, smul.shift, smul.is_divide), (v_sx, 2, false));
     assert!(smul.folded_constant.is_some());
@@ -1406,7 +1465,9 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
 
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[15])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[15]
+            ))
             .is_none()
     );
     assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(14)));
@@ -1705,7 +1766,9 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         );
 
         let sdiv_pos = analyzed
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[1])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[1],
+            ))
             .unwrap();
         assert_eq!(
             (sdiv_pos.other, sdiv_pos.shift, sdiv_pos.is_divide),
@@ -1716,13 +1779,15 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
 
         assert!(
             analyzed
-                .power_of_two_multiply_or_divide(&function.blocks[0].instructions[3])
+                .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                    &function.blocks[0].instructions[3]
+                ))
                 .is_none()
         );
         assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(2)));
 
         let srem_pos = analyzed
-            .power_of_two_remainder(&function.blocks[0].instructions[5])
+            .power_of_two_remainder(&EmissionRow::fixture(&function.blocks[0].instructions[5]))
             .unwrap();
         assert_eq!((srem_pos.dividend, srem_pos.shift), (v_nonneg, 3));
         assert!(srem_pos.folded_constant.is_some());
@@ -1730,13 +1795,15 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
 
         assert!(
             analyzed
-                .power_of_two_remainder(&function.blocks[0].instructions[7])
+                .power_of_two_remainder(&EmissionRow::fixture(&function.blocks[0].instructions[7]))
                 .is_none()
         );
         assert!(!analyzed.is_folded_constant(function_slab.rows(0).at(6)));
 
         let wdiv32 = analyzed
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[9])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[9],
+            ))
             .unwrap();
         assert_eq!(
             (wdiv32.other, wdiv32.shift, wdiv32.is_divide),
@@ -1745,27 +1812,27 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
         assert!(wdiv32.folded_constant.is_some());
 
         let wrem32 = analyzed
-            .power_of_two_remainder(&function.blocks[0].instructions[11])
+            .power_of_two_remainder(&EmissionRow::fixture(&function.blocks[0].instructions[11]))
             .unwrap();
         assert_eq!((wrem32.dividend, wrem32.shift), (v_nonneg32, 2));
         assert!(wrem32.folded_constant.is_some());
 
         let lt0 = analyzed
-            .static_compare(&function.blocks[0].instructions[13])
+            .static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[13]))
             .unwrap();
         assert!(!lt0.result);
         assert!(lt0.folded_constant.is_some());
         assert!(analyzed.is_folded_constant(function_slab.rows(0).at(12)));
 
         let gt255 = analyzed
-            .static_compare(&function.blocks[0].instructions[15])
+            .static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[15]))
             .unwrap();
         assert!(!gt255.result);
         assert!(gt255.folded_constant.is_some());
         assert!(analyzed.is_folded_constant(function_slab.rows(0).at(14)));
 
         let ge0 = analyzed
-            .static_compare(&function.blocks[0].instructions[17])
+            .static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[17]))
             .unwrap();
         assert!(ge0.result);
         assert!(ge0.folded_constant.is_some());
@@ -1773,17 +1840,17 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
 
         assert!(
             analyzed
-                .static_compare(&function.blocks[0].instructions[19])
+                .static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[19]))
                 .is_none()
         );
         assert!(
             analyzed
-                .static_compare(&function.blocks[0].instructions[21])
+                .static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[21]))
                 .is_none()
         );
 
         let ranged = analyzed
-            .static_compare(&function.blocks[0].instructions[22])
+            .static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[22]))
             .unwrap();
         assert!(ranged.result);
         assert!(ranged.folded_constant.is_none());
@@ -2028,7 +2095,8 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                     ..ImmediateFoldingPolicy::default()
                 },
             );
-            let folded = analysis.static_compare(&function.blocks[0].instructions[3]);
+            let folded =
+                analysis.static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[3]));
             assert_eq!(
                 folded.map(|comparison| comparison.result),
                 expected,
@@ -2150,7 +2218,7 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
     );
 
     let div_pos = analyzed
-        .power_of_two_multiply_or_divide(&function.blocks[0].instructions[3])
+        .power_of_two_multiply_or_divide(&EmissionRow::fixture(&function.blocks[0].instructions[3]))
         .unwrap();
     assert_eq!(
         (div_pos.other, div_pos.shift, div_pos.is_divide),
@@ -2158,14 +2226,16 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
     );
 
     let rem_pos = analyzed
-        .power_of_two_remainder(&function.blocks[0].instructions[5])
+        .power_of_two_remainder(&EmissionRow::fixture(&function.blocks[0].instructions[5]))
         .unwrap();
     assert_eq!((rem_pos.dividend, rem_pos.shift), (v_masked, 3));
 
     // Negative twin: unmasked `x / 8` must NOT strength-reduce.
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[7])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[7]
+            ))
             .is_none()
     );
 }
@@ -2311,13 +2381,31 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         scoped_ranges: proved,
         ..ImmediateConstants::default()
     };
-    assert!(constants.static_compare(&comparisons[0]).is_none());
-    assert!(!constants.static_compare(&comparisons[2]).unwrap().result);
-    assert!(!constants.static_compare(&comparisons[3]).unwrap().result);
-    assert!(constants.static_compare(&comparisons[4]).is_none());
     assert!(
         constants
-            .static_compare(&function.blocks[1].instructions[0])
+            .static_compare(&EmissionRow::fixture(&comparisons[0]))
+            .is_none()
+    );
+    assert!(
+        !constants
+            .static_compare(&EmissionRow::fixture(&comparisons[2]))
+            .unwrap()
+            .result
+    );
+    assert!(
+        !constants
+            .static_compare(&EmissionRow::fixture(&comparisons[3]))
+            .unwrap()
+            .result
+    );
+    assert!(
+        constants
+            .static_compare(&EmissionRow::fixture(&comparisons[4]))
+            .is_none()
+    );
+    assert!(
+        constants
+            .static_compare(&EmissionRow::fixture(&function.blocks[1].instructions[0]))
             .is_none()
     );
 
@@ -2389,7 +2477,9 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
     };
     assert!(
         !exact
-            .static_compare(&with_literal.blocks[0].instructions[6])
+            .static_compare(&EmissionRow::fixture(
+                &with_literal.blocks[0].instructions[6]
+            ))
             .unwrap()
             .result
     );
@@ -2847,8 +2937,17 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
         ..ImmediateConstants::default()
     };
     let comparisons = &function.blocks[3].instructions;
-    assert!(constants.static_compare(&comparisons[1]).unwrap().result);
-    assert!(constants.static_compare(&comparisons[2]).is_none());
+    assert!(
+        constants
+            .static_compare(&EmissionRow::fixture(&comparisons[1]))
+            .unwrap()
+            .result
+    );
+    assert!(
+        constants
+            .static_compare(&EmissionRow::fixture(&comparisons[2]))
+            .is_none()
+    );
 
     // A Boolean match branches on equality with a literal. Inverting the
     // literal changes which arm receives the strict order.
@@ -2979,12 +3078,16 @@ fn scoped_boolean_outcomes_cross_parallel_bindings_only_when_every_edge_agrees()
         let comparisons = &function.blocks[1].instructions[1..];
         assert_eq!(
             constants
-                .static_compare(&comparisons[0])
+                .static_compare(&EmissionRow::fixture(&comparisons[0]))
                 .map(|fold| fold.result),
             Some(expected)
         );
         for comparison in &comparisons[1..] {
-            assert!(constants.static_compare(comparison).is_none());
+            assert!(
+                constants
+                    .static_compare(&EmissionRow::fixture(comparison))
+                    .is_none()
+            );
         }
     }
 }
@@ -3406,23 +3509,23 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
 
     // Inside `then` arm (B3): both clamp bounds fold away!
     let then_lt0 = analyzed
-        .static_compare(&function.blocks[2].instructions[1])
+        .static_compare(&EmissionRow::fixture(&function.blocks[2].instructions[1]))
         .unwrap();
     assert!(!then_lt0.result);
     let then_gt255 = analyzed
-        .static_compare(&function.blocks[2].instructions[3])
+        .static_compare(&EmissionRow::fixture(&function.blocks[2].instructions[3]))
         .unwrap();
     assert!(!then_gt255.result);
 
     // Inside `else` arm (B4) and post-merge join (B5): must stay dynamic!
     assert!(
         analyzed
-            .static_compare(&function.blocks[3].instructions[1])
+            .static_compare(&EmissionRow::fixture(&function.blocks[3].instructions[1]))
             .is_none()
     );
     assert!(
         analyzed
-            .static_compare(&function.blocks[4].instructions[1])
+            .static_compare(&EmissionRow::fixture(&function.blocks[4].instructions[1]))
             .is_none()
     );
 }
@@ -3579,17 +3682,17 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
     // Header compare `i_phi < 64` must NOT be statically folded (i_phi in [0, 64]).
     assert!(
         analyzed
-            .static_compare(&function.blocks[1].instructions[1])
+            .static_compare(&EmissionRow::fixture(&function.blocks[1].instructions[1]))
             .is_none()
     );
 
     // Body `i_phi / 4` and `i_phi % 4` MUST strength-reduce (i_phi in [0, 63]).
     let div = analyzed
-        .power_of_two_multiply_or_divide(&function.blocks[2].instructions[1])
+        .power_of_two_multiply_or_divide(&EmissionRow::fixture(&function.blocks[2].instructions[1]))
         .unwrap();
     assert_eq!((div.other, div.shift, div.is_divide), (v_i_phi, 2, true));
     let rem = analyzed
-        .power_of_two_remainder(&function.blocks[2].instructions[3])
+        .power_of_two_remainder(&EmissionRow::fixture(&function.blocks[2].instructions[3]))
         .unwrap();
     assert_eq!((rem.dividend, rem.shift), (v_i_phi, 2));
 }
@@ -3725,12 +3828,14 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
     // values, so signed `/ 8` must NOT strength-reduce to unsigned shift.
     assert!(
         analyzed
-            .power_of_two_multiply_or_divide(&function.blocks[3].instructions[1])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[3].instructions[1]
+            ))
             .is_none()
     );
     // Upper bound 20 IS preserved across the union.
     let le20 = analyzed
-        .static_compare(&function.blocks[3].instructions[3])
+        .static_compare(&EmissionRow::fixture(&function.blocks[3].instructions[3]))
         .unwrap();
     assert!(le20.result);
 }
@@ -3903,17 +4008,21 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     );
     assert!(
         empty_policy
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[1])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[1]
+            ))
             .is_none()
     );
     assert!(
         empty_policy
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[2])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[2]
+            ))
             .is_none()
     );
     assert!(
         empty_policy
-            .static_compare(&function.blocks[0].instructions[4])
+            .static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[4]))
             .is_none()
     );
 
@@ -3935,19 +4044,23 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     );
     assert_eq!(
         fusion_only
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[1])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[1]
+            ))
             .map(|folded| (folded.shift, folded.is_divide)),
         Some((3, false))
     );
     assert_eq!(
         fusion_only
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[2])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[2]
+            ))
             .map(|folded| (folded.shift, folded.is_divide)),
         Some((3, true))
     );
     assert!(
         fusion_only
-            .static_compare(&function.blocks[0].instructions[4])
+            .static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[4]))
             .is_none()
     );
 
@@ -3969,17 +4082,21 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
     );
     assert!(
         cleanup_only
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[1])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[1]
+            ))
             .is_none()
     );
     assert!(
         cleanup_only
-            .power_of_two_multiply_or_divide(&function.blocks[0].instructions[2])
+            .power_of_two_multiply_or_divide(&EmissionRow::fixture(
+                &function.blocks[0].instructions[2]
+            ))
             .is_none()
     );
     assert_eq!(
         cleanup_only
-            .static_compare(&function.blocks[0].instructions[4])
+            .static_compare(&EmissionRow::fixture(&function.blocks[0].instructions[4]))
             .map(|folded| folded.result),
         Some(true)
     );
@@ -4269,7 +4386,10 @@ fn bitwise_and_two_constants_folds_mask_operand_matching_emit_precedence() {
             "right logical-immediate-only constant must stay materialized for {architecture:?}"
         );
         let folded = immediate
-            .bitwise_and_mask(&function.blocks[0].instructions[2], architecture)
+            .bitwise_and_mask(
+                &EmissionRow::fixture(&function.blocks[0].instructions[2]),
+                architecture,
+            )
             .expect("bitwise_and_mask should match left constant");
         assert_eq!(folded.constant, v_left);
         assert_eq!(folded.other, v_right);

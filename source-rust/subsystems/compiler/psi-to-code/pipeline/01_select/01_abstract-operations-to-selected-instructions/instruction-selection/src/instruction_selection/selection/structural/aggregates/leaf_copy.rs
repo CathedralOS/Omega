@@ -1,11 +1,12 @@
 // Lowers `StructuralLeafCopy`, `StoreStructuralField` (`reseat`), and owned-operand projections/copies, applying zero-copy aliasing when custody and mutability permit.
 
 use super::super::runtime_address::{cross_references, footprint, projection_origin, scale};
-use super::super::{Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use super::super::{Builder, LegalizedScalarInstructionKind};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::aggregate_result_input::block_home;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     ReferenceSourceGeometry, case_projection, leaf_copy_geometry, reference_formation_geometry_at,
     reference_source_geometry_at,
@@ -84,7 +85,7 @@ impl<'input> CopyLookup<'input> {
 
 pub(crate) fn copy(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StructuralLeafCopy {
@@ -95,7 +96,7 @@ pub(crate) fn copy(
         indices,
         path,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };
@@ -453,7 +454,7 @@ pub(crate) fn copy(
 /// candidate `shared_parameters::share` may dissolve.
 fn owned_parameter_copy<'input>(
     function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     lookup: &mut CopyLookup<'input>,
 ) -> bool {
     let LegalizedScalarInstructionKind::StructuralLeafCopy {
@@ -463,7 +464,7 @@ fn owned_parameter_copy<'input>(
         indices,
         path,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return false;
     };
@@ -520,7 +521,7 @@ fn unique_pointer(
 /// transfer (see `descriptors::store_direct`).
 fn shared_parameter_alias<'input>(
     function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &Builder<'_>,
     lookup: &mut CopyLookup<'input>,
 ) -> Option<VirtualRegisterId> {
@@ -531,7 +532,7 @@ fn shared_parameter_alias<'input>(
         indices,
         path,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return None;
     };
@@ -571,7 +572,7 @@ fn shared_parameter_alias<'input>(
 /// non-zero) instead of allocating a fresh stack slot and copying its bytes.
 fn immutable_copy_alias<'input>(
     function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     lookup: &mut CopyLookup<'input>,
 ) -> Result<Option<(VirtualRegisterId, bool)>, SelectedInstructionError> {
@@ -583,7 +584,7 @@ fn immutable_copy_alias<'input>(
         indices,
         path,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Ok(None);
     };
@@ -642,7 +643,8 @@ fn immutable_copy_alias<'input>(
             || geometry.byte_offset != *byte_offset
             || byte_offset
                 .checked_add(shape.byte_size)
-                .is_none_or(|end| end > src_shape.byte_size)
+                .map(|end| end > src_shape.byte_size)
+                .unwrap_or(true)
             || src_shape.alignment < shape.alignment
             || !byte_offset.is_multiple_of(u32::from(shape.alignment))
         {
@@ -671,7 +673,7 @@ fn immutable_copy_alias<'input>(
 /// local stack slot and the intermediate byte copy.
 fn same_block_leaf_copy_alias<'input>(
     function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     lookup: &mut CopyLookup<'input>,
 ) -> Result<Option<(VirtualRegisterId, bool)>, SelectedInstructionError> {
@@ -683,7 +685,7 @@ fn same_block_leaf_copy_alias<'input>(
         indices,
         path,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Ok(None);
     };
@@ -837,7 +839,7 @@ fn same_block_leaf_copy_alias<'input>(
 /// source's register fragments directly when the copy itself needs no memory home.
 fn fragment_copy_alias(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> bool {
     let LegalizedScalarInstructionKind::StructuralLeafCopy {
@@ -848,7 +850,7 @@ fn fragment_copy_alias(
         indices,
         path,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return false;
     };
@@ -953,7 +955,7 @@ fn fragment_copy_alias(
 
 pub(crate) fn reseat(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StoreStructuralField {
@@ -966,7 +968,7 @@ pub(crate) fn reseat(
         shape,
         indices,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };
@@ -1177,7 +1179,7 @@ pub(crate) use super::super::byte_copy::CopyEnd;
 
 pub(crate) fn copy_operand(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     argument: &terminal_psi::StructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
@@ -1240,7 +1242,7 @@ pub(crate) struct ProjectedOperand<'indices> {
 
 pub(crate) fn project_operand<'indices>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     argument: &terminal_psi::StructuralArgument,
     indices: &'indices [legalized_operations::LegalizedRuntimeIndexOperand],
@@ -1333,7 +1335,7 @@ pub(crate) fn project_operand<'indices>(
 
 fn copy_bytes(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     from: CopyEnd<'_>,
     to: CopyEnd<'_>,
     byte_size: u32,
@@ -1353,7 +1355,7 @@ fn copy_bytes(
 
 fn copy_from_fragments(
     _source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: &semantic_vocabulary::PlaceId,
     destination: CopyEnd<'_>,
     byte_offset: u32,

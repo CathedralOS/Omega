@@ -10,6 +10,7 @@
 // (3) arrival-table vector/frame parity and dedicated IST stack bounds/alignment/disjointness (`stacks`),
 // and (4) pairwise disjointness of stacks that can be simultaneously active (`pairs`).
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::operation_control::{
     self as control, RefusalRegion,
@@ -18,7 +19,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
     self as scalar, StorageAccess,
 };
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, PlaceId,
+    Builder, LegalizedScalarInstructionKind, PlaceId,
     SelectedInstructionKind, VirtualRegisterId, provenance, transport_register,
 };
 use crate::instruction_selection::structural_inputs::structural_reference_input as geometry;
@@ -74,7 +75,7 @@ fn failure(reason: &'static str) -> SelectedInstructionError {
 
 pub(crate) fn with_validated(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     control_home: VirtualRegisterId,
     entries: &[GuardEntry<'_>],
@@ -86,7 +87,7 @@ pub(crate) fn with_validated(
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::InstallStaticInterrupt {
         arguments, indices, ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(failure(
             "installation guards received a different operation",
@@ -111,7 +112,8 @@ pub(crate) fn with_validated(
             || entry
                 .gate_byte_offset
                 .checked_add(16)
-                .is_none_or(|end| end > layout.table_bytes)
+                .map(|end| end > layout.table_bytes)
+                .unwrap_or(true)
         {
             return Err(failure(
                 "installed entry lost its exact operation, target, stack or gate association",

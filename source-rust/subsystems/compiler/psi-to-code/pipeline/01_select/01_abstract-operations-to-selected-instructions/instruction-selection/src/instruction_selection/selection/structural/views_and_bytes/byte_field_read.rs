@@ -1,5 +1,6 @@
 // Lowers indexed byte reads from structural byte-sequence fields and resolves inline or descriptor-backed payload pointers.
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
@@ -9,7 +10,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 };
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, IntegerSign, IntegerType, LegalizedScalarInstruction,
+    Builder, IntegerSign, IntegerType,
     LegalizedScalarInstructionKind, ScalarType, SelectedInstructionKind,
     SelectedMemoryAccessRole, VirtualRegisterId, memory,
 };
@@ -17,7 +18,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 pub(crate) fn read_byte(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead {
         source,
@@ -27,7 +28,7 @@ pub(crate) fn read_byte(
         obligation,
         accepted_fact,
         indices,
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };
@@ -82,7 +83,7 @@ pub(crate) fn read_byte(
 pub(crate) fn payload_pointer(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: semantic_vocabulary::PlaceId,
     geometry: crate::instruction_selection::selection::field_bytes::FieldBytes,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],

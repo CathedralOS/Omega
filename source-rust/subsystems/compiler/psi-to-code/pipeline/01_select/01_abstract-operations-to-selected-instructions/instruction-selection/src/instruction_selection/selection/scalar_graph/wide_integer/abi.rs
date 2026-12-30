@@ -6,12 +6,12 @@ use super::{
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::aggregate_result_input::indirect_result;
 use crate::instruction_selection::selection::construction::scalar_graph::{
-    Builder, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    SelectedInstructionProvenance, ValueLocation, VirtualRegister, VirtualRegisterId,
-    VirtualRegisterOrigin, call_arguments, cleanup_call, next_index, row, value_provenance,
+    Builder, SelectedInstructionKind, SelectedInstructionProvenance, ValueLocation,
+    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin, call_arguments, cleanup_call,
+    next_index, row, value_provenance,
 };
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use calling_conventions::{IndirectPointerLocation, ValuePlacement};
-use legalized_operations::LegalizedScalarInstruction;
 use selected_instructions::{
     FrameStorageSlotId, OutgoingArgumentSlotId, OutgoingArgumentSlotRole,
     SelectedOutgoingArgumentSlot, SelectedTerminator,
@@ -479,13 +479,13 @@ pub(crate) fn marshal_call_argument(
 pub(crate) fn emit_wide_call(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     integer: ClosedIntegerType,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
-    let LegalizedScalarInstructionKind::Call(call) = &operation.kind else {
+    let Some(call) = operation.call_ref() else {
         return Err(invalid());
     };
     let result = operation.result.ok_or_else(invalid)?;
@@ -560,7 +560,11 @@ pub(crate) fn emit_wide_call(
     call_arguments::emit_call(
         builder,
         target_vocabulary::CallSiteOwner::Operation(operation.operation),
-        std::sync::Arc::clone(call),
+        std::sync::Arc::clone(
+            operation
+                .call_contract()
+                .ok_or_else(SelectedInstructionError::custody)?,
+        ),
         operation.effect,
         operation.ownership.to_vec(),
         SelectedInstructionKind::CallAggregate {

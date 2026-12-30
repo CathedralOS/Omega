@@ -4,8 +4,8 @@ use super::super::runtime_address::{
     cross_references, footprint, projection_origin, scalar_reference, scale,
 };
 use super::super::{
-    Builder, IntegerSign, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    SelectedMemoryAccessRole, VirtualRegisterId, memory,
+    Builder, IntegerSign, LegalizedScalarInstructionKind, SelectedMemoryAccessRole,
+    VirtualRegisterId, memory,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
@@ -15,18 +15,19 @@ use crate::instruction_selection::selection::primitive_local_input::{
     read_geometry_parts, read_storage_codec_parts, read_storage_fragments,
 };
 use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use selected_instructions::{LocalStorageSlotId, SelectedInstructionKind};
 
 pub(crate) fn write(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (place, value, establishing) = match &row.kind {
+    let (place, value, establishing) = match row.payload() {
         LegalizedScalarInstructionKind::EstablishPrimitiveLocal { result, value, .. } => {
             (result.place, *value, true)
         }
@@ -102,14 +103,14 @@ pub(crate) fn write(
 pub(crate) fn read(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let (place, byte_offset, pointer_slots) =
-        read_geometry_parts(source, &row.kind, row.result).ok_or_else(|| invalid())?;
+        read_geometry_parts(source, row.payload(), row.result).ok_or_else(|| invalid())?;
     let definition = row.result.ok_or_else(|| invalid())?;
     // Reading the length of a view with an empty path inspects the descriptor header
     // itself rather than dereferencing its backing data pointer.
-    let observes_descriptor_home = matches!(&row.kind,
+    let observes_descriptor_home = matches!(row.payload(),
         LegalizedScalarInstructionKind::ElementViewLength { source, .. }
         | LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
         if source.path.is_empty());
@@ -129,10 +130,10 @@ pub(crate) fn read(
     if !observes_descriptor_home
         && pointer_slots.is_empty()
         && (matches!(
-            &row.kind,
+            row.payload(),
             LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
         ) || matches!(
-            &row.kind,
+            row.payload(),
             LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. } if indices.is_empty()
         ))
         && let Some(spec) = builder.transport.vector_ssa.spec(place)
@@ -307,7 +308,7 @@ pub(crate) fn read(
     let Some(pointer) = pointer else {
         return read_from_fragments(source, builder, row, place, byte_offset, pointer_slots);
     };
-    let pointer = if matches!(&row.kind,
+    let pointer = if matches!(row.payload(),
         LegalizedScalarInstructionKind::StructuralScalarFieldRead { source, .. }
         if matches!(source.path.first(), Some(terminal_psi::StructuralPathSegment::Referent)))
     {
@@ -319,7 +320,7 @@ pub(crate) fn read(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let indices: &[legalized_operations::LegalizedRuntimeIndexOperand] = match &row.kind {
+    let indices: &[legalized_operations::LegalizedRuntimeIndexOperand] = match row.payload() {
         LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. }
         | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength { indices, .. }
         | LegalizedScalarInstructionKind::ElementViewLength { indices, .. }
@@ -328,7 +329,7 @@ pub(crate) fn read(
     };
     if pointer_slots
         .last()
-        .is_none_or(|slot| !slot.scalar_descriptor)
+        .map(|slot| !slot.scalar_descriptor).unwrap_or(true)
         && byte_offset == 0
         && let Some(codec) = crate::instruction_selection::selection::reference_input::uniform_block_parameter_scalar_codec(
             source,
@@ -371,7 +372,7 @@ pub(crate) fn read(
     let (pointer, leaf_index) =
         cross_references(builder, row, place, pointer, indices, pointer_slots)?;
     let indices = &indices[leaf_index..];
-    if let Some(fragments) = read_storage_fragments(source, &row.kind) {
+    if let Some(fragments) = read_storage_fragments(source, row.payload()) {
         let pointer = scale(builder, row, place, byte_offset, pointer, indices)?;
         return super::super::fragmented_scalar::read(
             builder,
@@ -381,7 +382,8 @@ pub(crate) fn read(
             fragments,
         );
     }
-    let codec = read_storage_codec_parts(source, &row.kind, row.result).ok_or_else(|| invalid())?;
+    let codec =
+        read_storage_codec_parts(source, row.payload(), row.result).ok_or_else(|| invalid())?;
     let canonical =
         runtime_abi::ScalarStorageCodec::from_scalar(definition.scalar_type.as_checking())
             .ok_or_else(|| invalid())?;
@@ -495,7 +497,7 @@ pub(crate) fn read(
 fn read_from_fragments(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: semantic_vocabulary::PlaceId,
     byte_offset: u32,
     pointer_slots: &[crate::instruction_selection::structural_inputs::structural_reference_input::PointerSlot],
@@ -504,7 +506,7 @@ fn read_from_fragments(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let eligible_read = match &row.kind {
+    let eligible_read = match row.payload() {
         LegalizedScalarInstructionKind::StructuralScalarFieldRead {
             source: argument,
             case: None,
@@ -521,10 +523,10 @@ fn read_from_fragments(
         return Err(invalid());
     }
     let definition = row.result.ok_or_else(invalid)?;
-    if read_storage_fragments(source, &row.kind).is_some() {
+    if read_storage_fragments(source, row.payload()).is_some() {
         return Err(invalid());
     }
-    let codec = read_storage_codec_parts(source, &row.kind, row.result).ok_or_else(invalid)?;
+    let codec = read_storage_codec_parts(source, row.payload(), row.result).ok_or_else(invalid)?;
     let canonical =
         runtime_abi::ScalarStorageCodec::from_scalar(definition.scalar_type.as_checking())
             .ok_or_else(invalid)?;
@@ -815,14 +817,14 @@ pub(crate) fn normalize_storage_load(
 pub(crate) fn address(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ObserveStorageLocation {
         query,
         source: place,
         path,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };
@@ -878,9 +880,9 @@ pub(crate) fn address(
 fn projected_address(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let (place, byte_offset, slots) = read_geometry_parts(source, &row.kind, row.result)
+    let (place, byte_offset, slots) = read_geometry_parts(source, row.payload(), row.result)
         .ok_or_else(|| {
             SelectedInstructionError::custody_because(
                 "storage address lost its checked referent geometry",
@@ -890,7 +892,7 @@ fn projected_address(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let indices = match &row.kind {
+    let indices = match row.payload() {
         LegalizedScalarInstructionKind::ObserveStorageLocation { indices, .. }
         | LegalizedScalarInstructionKind::GlobalDescriptorTable { indices, .. }
         | LegalizedScalarInstructionKind::FxState { indices, .. } => indices,
@@ -902,7 +904,7 @@ fn projected_address(
 pub(crate) fn borrowed_storage_address(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     argument: &terminal_psi::StructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
 ) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
@@ -938,7 +940,7 @@ pub(crate) fn borrowed_storage_address(
 fn resolve_projected_address(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: semantic_vocabulary::PlaceId,
     byte_offset: u32,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
@@ -967,13 +969,13 @@ fn resolve_projected_address(
 pub(crate) fn global_descriptor_table(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<bool, SelectedInstructionError> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let Some((operation, place, key, byte_count, role)) = (match row.kind {
+    let Some((operation, place, key, byte_count, role)) = (match *row.payload() {
         LegalizedScalarInstructionKind::GlobalDescriptorTable {
             operation,
             source: place,
@@ -1029,7 +1031,8 @@ pub(crate) fn global_descriptor_table(
         return Err(invalid());
     }
     let address = projected_address(source, builder, row)?;
-    let (_, offset, _) = read_geometry_parts(source, &row.kind, row.result).ok_or_else(invalid)?;
+    let (_, offset, _) =
+        read_geometry_parts(source, row.payload(), row.result).ok_or_else(invalid)?;
     memory(builder, row, place, offset, byte_count, role)?;
     let access_prov = super::super::provenance_for(builder, row);
     builder.emit(

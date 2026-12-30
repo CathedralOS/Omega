@@ -114,15 +114,38 @@ pub(crate) struct PlaceAliasingFacts {
 }
 
 impl PlaceAliasingFacts {
+    #[cfg(test)]
     pub(crate) fn analyze(
         source: &NativeFunction<'_>,
         has_non_escaping_vector_places: bool,
     ) -> Self {
+        Self::analyze_in(
+            source,
+            has_non_escaping_vector_places,
+            &mut Default::default(),
+            &mut Default::default(),
+        )
+    }
+
+    pub(crate) fn recycle(self) -> (Vec<PlaceId>, Vec<PlaceId>) {
+        (self.mutated, self.needs_memory_home)
+    }
+
+    pub(crate) fn analyze_in(
+        source: &NativeFunction<'_>,
+        has_non_escaping_vector_places: bool,
+        mutations: &mut Vec<PlaceId>,
+        homes: &mut Vec<PlaceId>,
+    ) -> Self {
+        let mut mutated = std::mem::take(mutations);
+        let mut needs_memory_home = std::mem::take(homes);
         if source.structural.is_none() {
-            return Self::default();
+            return Self {
+                mutated,
+                needs_memory_home,
+                ..Self::default()
+            };
         }
-        let mut mutated: Vec<PlaceId> = Vec::new();
-        let mut needs_memory_home: Vec<PlaceId> = Vec::new();
         let mut pointer_backed: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
         let mut stored_places: Vec<PlaceId> = Vec::new();
         let mut other_mutated: Vec<PlaceId> = Vec::new();
@@ -1724,7 +1747,7 @@ impl PlaceAliasingFacts {
                     let last_row = block.instructions.at(last_use);
                     let last_use_safe = if !instruction_may_mutate_existing_memory(last_row) {
                         true
-                    } else if let Kind::Call(call) = &*last_row.kind() {
+                    } else if let Some(call) = last_row.call_ref() {
                         // `Owned` call arguments are copied into outgoing call storage
                         // or registers before the call executes, so aliasing `result`
                         // to `copy_src` remains valid even if the callee mutates memory.

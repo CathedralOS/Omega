@@ -10,7 +10,7 @@ use semantic_vocabulary::{BlockId, ClosedScalarType, InvocationSite, OperationId
 const DENSE_RANGE_LIMIT: u64 = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OperationCut {
+pub(crate) enum OperationCut {
     Missing,
     Unique {
         block_index: u32,
@@ -23,17 +23,14 @@ enum OperationCut {
 enum ScalarTypeMap {
     Dense {
         base: u64,
-        slots: Box<[Option<ClosedScalarType>]>,
+        slots: Vec<Option<ClosedScalarType>>,
     },
     Sorted(Box<[(ValueId, ClosedScalarType)]>),
 }
 
 #[derive(Debug)]
 enum OperationCutMap {
-    Dense {
-        base: u64,
-        slots: Box<[OperationCut]>,
-    },
+    Dense { base: u64, slots: Vec<OperationCut> },
     Sorted(Box<[(OperationId, OperationCut)]>),
 }
 
@@ -51,7 +48,29 @@ impl FunctionCallTables {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn new(source: &NativeFunction<'_>) -> Self {
+        Self::build(source, &mut Vec::new(), &mut Vec::new())
+    }
+
+    pub(crate) fn recycle(
+        self,
+        types: &mut Vec<Option<ClosedScalarType>>,
+        cuts: &mut Vec<OperationCut>,
+    ) {
+        if let ScalarTypeMap::Dense { slots, .. } = self.scalar_types {
+            *types = slots;
+        }
+        if let OperationCutMap::Dense { slots, .. } = self.operation_cuts {
+            *cuts = slots;
+        }
+    }
+
+    pub(crate) fn build(
+        source: &NativeFunction<'_>,
+        types: &mut Vec<Option<ClosedScalarType>>,
+        cuts: &mut Vec<OperationCut>,
+    ) -> Self {
         let mut min_value = u64::MAX;
         let mut max_value = 0u64;
         let mut value_count = 0usize;
@@ -94,7 +113,8 @@ impl FunctionCallTables {
             ScalarTypeMap::Sorted(Box::new([]))
         } else if max_value - min_value < DENSE_RANGE_LIMIT {
             let span = (max_value - min_value + 1) as usize;
-            let mut slots = vec![None; span].into_boxed_slice();
+            let mut slots = std::mem::take(types);
+            slots.resize(span, None);
             for parameter in &source.parameters {
                 let slot = &mut slots[(parameter.value.get() - min_value) as usize];
                 if slot.is_none() {
@@ -158,7 +178,8 @@ impl FunctionCallTables {
             OperationCutMap::Sorted(Box::new([]))
         } else if max_op - min_op < DENSE_RANGE_LIMIT {
             let span = (max_op - min_op + 1) as usize;
-            let mut slots = vec![OperationCut::Missing; span].into_boxed_slice();
+            let mut slots = std::mem::take(cuts);
+            slots.resize(span, OperationCut::Missing);
             for (block_index, block) in source.blocks.iter().enumerate() {
                 for (instruction_index, instruction) in block.instructions.iter().enumerate() {
                     let slot = &mut slots[(instruction.operation.get() - min_op) as usize];

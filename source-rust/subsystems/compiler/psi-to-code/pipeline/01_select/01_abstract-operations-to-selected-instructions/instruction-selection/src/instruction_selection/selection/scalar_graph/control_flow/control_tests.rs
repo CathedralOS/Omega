@@ -1307,7 +1307,9 @@ fn materialized_branch_compare_reuses_live_flags_on_aarch64_and_x86_64() {
             );
             let compare_row = &function.blocks[0].instructions[1];
             let cond_register = boolean_value::emit(
-                compare_row,
+                &crate::instruction_selection::selection::scalar_graph::EmissionRow::fixture(
+                    compare_row,
+                ),
                 &immediate_constants,
                 builder,
                 branch.materialized_compare == Some(1),

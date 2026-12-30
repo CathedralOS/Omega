@@ -5,17 +5,18 @@ use super::super::{
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use selected_instructions::{FloatResultPolicyForm, FloatResultPolicyKind, MachineSemanticKind};
 use semantic_vocabulary::ScalarType;
 use terminal_psi::FloatResultPolicy;
 pub(crate) fn emit(
-    operation: &legalized_operations::LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     state: &mut Builder<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let result = operation
         .result
         .ok_or(SelectedInstructionError::custody())?;
-    let LegalizedScalarInstructionKind::FloatResultPolicy { format, policy } = operation.kind
+    let LegalizedScalarInstructionKind::FloatResultPolicy { format, policy } = *operation.payload()
     else {
         return Err(SelectedInstructionError::custody());
     };

@@ -8,7 +8,7 @@ use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 
 pub(crate) fn with_builder(
     target: NativeTarget,
-    test: impl FnOnce(&mut Builder<'_>, &LegalizedScalarInstruction),
+    test: impl FnOnce(&mut Builder<'_>, &EmissionRow<'_>),
 ) {
     let environment = register_environment::baseline_target_register_environment(target).unwrap();
     let constraints = environment.selected_keys();
@@ -80,7 +80,7 @@ pub(crate) fn with_builder(
         branch_compare_inverted: false,
         static_branch_result: None,
     };
-    let row = LegalizedScalarInstruction {
+    let row = legalized_operations::LegalizedScalarInstruction {
         operation: OperationId::new(71).unwrap(),
         result: None,
         kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0)),
@@ -91,7 +91,7 @@ pub(crate) fn with_builder(
         },
         ownership: vec![].into(),
     };
-    test(&mut builder, &row);
+    test(&mut builder, &EmissionRow::fixture(&row));
 }
 
 fn declaration(id: StructuralTypeId, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
@@ -1024,7 +1024,7 @@ fn placement_decision_geometry_handles_high_addresses_and_nonzero_residue() {
 
 fn decide_constants(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     owner: PlaceId,
     base: VirtualRegisterId,
     available: VirtualRegisterId,

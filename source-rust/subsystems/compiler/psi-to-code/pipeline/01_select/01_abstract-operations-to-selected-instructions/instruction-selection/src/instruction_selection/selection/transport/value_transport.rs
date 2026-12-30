@@ -81,35 +81,7 @@ impl RequiredValues {
 pub(crate) fn is_elidable_pure_scalar<'row>(
     instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
 ) -> bool {
-    let instruction = instruction.into();
-    if !instruction.ownership.is_empty() {
-        return false;
-    }
-    let Some(result) = instruction.result else {
-        return false;
-    };
-    if matches!(result.scalar_type, ClosedScalarType::Integer(integer) if integer.bits() > 64) {
-        return false;
-    }
-    matches!(
-        *instruction.kind(),
-        LegalizedScalarInstructionKind::BooleanNot { .. }
-            | LegalizedScalarInstructionKind::Compare { .. }
-            | LegalizedScalarInstructionKind::Constant(_)
-            | LegalizedScalarInstructionKind::BitwiseAnd { .. }
-            | LegalizedScalarInstructionKind::BitwiseOr { .. }
-            | LegalizedScalarInstructionKind::BitwiseXor { .. }
-            | LegalizedScalarInstructionKind::BitwiseNot { .. }
-            | LegalizedScalarInstructionKind::BitOp { .. }
-            | LegalizedScalarInstructionKind::WrappingAdd { .. }
-            | LegalizedScalarInstructionKind::WrappingSubtract { .. }
-            | LegalizedScalarInstructionKind::WrappingMultiply { .. }
-            | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
-            | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
-            | LegalizedScalarInstructionKind::SaturatingBinary { .. }
-            | LegalizedScalarInstructionKind::IntegerWiden { .. }
-            | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
-    )
+    instruction.into().is_elidable_pure_scalar()
 }
 
 #[inline]
@@ -139,10 +111,12 @@ pub(crate) fn is_pooled_scalar_array<'row>(
 ) -> bool {
     let instruction = instruction.into();
     matches!(
-        *instruction.kind(),
-        LegalizedScalarInstructionKind::EstablishScalarArray { .. }
-            | LegalizedScalarInstructionKind::EstablishRecord { .. }
-            | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
+        instruction.structural(),
+        Some(
+            LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                | LegalizedScalarInstructionKind::EstablishRecord { .. }
+                | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
+        )
     ) && publication.is_some_and(|pub_fn| pub_fn.byte_literal(instruction.operation).is_some())
 }
 
@@ -167,12 +141,22 @@ impl Default for DemandInputs<'_> {
 }
 
 #[derive(Default)]
-struct Worklist {
-    required: RequiredValues,
+pub(crate) struct Worklist {
+    pub(crate) required: RequiredValues,
     pending: Vec<ValueId>,
 }
 
 impl Worklist {
+    pub(crate) fn reset(&mut self) -> usize {
+        self.required.words.clear();
+        self.required.overflow.clear();
+        self.required.bitwise_sources.clear();
+        self.pending.clear();
+        self.required.words.capacity() * size_of::<u64>()
+            + (self.pending.capacity() + self.required.overflow.capacity()) * size_of::<ValueId>()
+            + self.required.bitwise_sources.capacity() * size_of::<(ValueId, ValueId)>()
+    }
+
     // Mark on enqueue, including pinned and effectful roots. A value can
     // occupy at most one slot even with repeated uses or cyclic bindings.
     fn enqueue(&mut self, value: ValueId) {
@@ -181,9 +165,9 @@ impl Worklist {
         }
     }
 
-    fn propagate(mut self, mut incoming: Vec<(ValueId, ValueId)>) -> RequiredValues {
+    fn propagate(&mut self, incoming: &mut [(ValueId, ValueId)]) -> RequiredValues {
         if self.pending.is_empty() || incoming.is_empty() {
-            return self.required;
+            return std::mem::take(&mut self.required);
         }
         if !incoming.is_sorted_by_key(|&(value, _)| value) {
             incoming.sort_unstable_by_key(|&(value, _)| value);
@@ -197,7 +181,7 @@ impl Worklist {
                 self.enqueue(operand);
             }
         }
-        self.required
+        std::mem::take(&mut self.required)
     }
 }
 
@@ -209,10 +193,27 @@ impl Extend<ValueId> for Worklist {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn required_values(
     function: &legalized_operations::native_geometry::NativeBody<'_>,
     pinned: &[ValueId],
     inputs: DemandInputs<'_>,
+) -> RequiredValues {
+    analyze_demand(
+        function,
+        pinned,
+        inputs,
+        &mut Worklist::default(),
+        &mut Vec::new(),
+    )
+}
+
+pub(crate) fn analyze_demand(
+    function: &legalized_operations::native_geometry::NativeBody<'_>,
+    pinned: &[ValueId],
+    inputs: DemandInputs<'_>,
+    roots: &mut Worklist,
+    incoming: &mut Vec<(ValueId, ValueId)>,
 ) -> RequiredValues {
     let DemandInputs {
         publication,
@@ -220,9 +221,7 @@ pub(crate) fn required_values(
         ranges,
         allow_scalar_cleanup,
     } = inputs;
-    let mut roots = Worklist::default();
     roots.extend(pinned.iter().copied());
-    let mut incoming: Vec<(ValueId, ValueId)> = Vec::new();
     for block in &function.blocks {
         // A cleanup edge can require a real comparison. Boolean comparisons
         // may also turn into branch polarity changes that still use an input.
@@ -244,8 +243,10 @@ pub(crate) fn required_values(
                 // every other use, including pinned and effectful producers.
                 if allow_scalar_cleanup
                     && can_fold
+                    && instruction.is_compare()
+                    && let kind = instruction.kind()
                     && matches!(
-                        *instruction.kind(),
+                        *kind,
                         LegalizedScalarInstructionKind::Compare {
                             operand_type: ClosedScalarType::Integer(_),
                             right_operand_type: ClosedScalarType::Integer(_),
@@ -254,7 +255,7 @@ pub(crate) fn required_values(
                     )
                     && ranges.is_some_and(|ranges| {
                         ranges
-                            .decided_comparison(&instruction.kind(), instruction.result)
+                            .decided_comparison(&kind, instruction.result)
                             .is_some()
                     })
                 {
@@ -308,11 +309,11 @@ pub(crate) fn required_values(
             }
         };
         for (_, call) in block.terminator.cleanup_calls() {
-            record_call(call, &mut roots);
+            record_call(call, roots);
         }
         match &block.terminator {
             Terminator::InvokeNoNormal { call, .. } => {
-                record_call(call, &mut roots);
+                record_call(call, roots);
             }
             Terminator::ExternalCompletion {
                 arguments,
@@ -336,7 +337,7 @@ pub(crate) fn required_values(
                     roots.enqueue(value);
                 }
             }
-            Terminator::Jump { successor, .. } => bind(successor, &mut roots),
+            Terminator::Jump { successor, .. } => bind(successor, roots),
             Terminator::Conditional {
                 condition,
                 when_true,
@@ -344,8 +345,8 @@ pub(crate) fn required_values(
                 ..
             } => {
                 roots.enqueue(*condition);
-                bind(when_true, &mut roots);
-                bind(when_false, &mut roots);
+                bind(when_true, roots);
+                bind(when_false, roots);
             }
             Terminator::StructuralCase { cases, indices, .. } => {
                 roots.extend(indices.iter().map(|index| index.operand.value));
@@ -412,7 +413,7 @@ mod tests {
         roots.extend([high, high, low, low, high]);
         assert_eq!(roots.pending, [high, low]);
         assert_eq!(roots.required.words.len(), 1);
-        let required = roots.propagate(vec![
+        let required = roots.propagate(&mut [
             (sparse, last_dense),
             (high, sparse),
             (dead, high),

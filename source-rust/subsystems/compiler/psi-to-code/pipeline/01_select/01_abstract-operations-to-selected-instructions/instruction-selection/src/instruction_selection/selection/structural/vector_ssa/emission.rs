@@ -3,13 +3,14 @@
 use super::super::runtime_address::{Written, footprint_at_origin};
 use super::super::views_and_bytes::byte_copy::CopyEnd;
 use super::super::{
-    Builder, IntegerSign, IntegerType, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    PlaceId, ScalarType, SelectedInstructionKind, SelectedInstructionProvenance,
-    SelectedMemoryAccessRole, ValueId, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
-    admits_memory_displacement, displaced_memory_pointer, invalid, provenance,
+    Builder, IntegerSign, IntegerType, LegalizedScalarInstructionKind, PlaceId, ScalarType,
+    SelectedInstructionKind, SelectedInstructionProvenance, SelectedMemoryAccessRole, ValueId,
+    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin, admits_memory_displacement,
+    displaced_memory_pointer, invalid, provenance,
 };
 use super::{MAX_VECTOR_CHUNKS, PackedVectorChunk, VectorSsaSpec};
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use register_model::RegisterConstraintKey;
 use selected_instructions::{MachineSemanticKind, SelectedMemoryAccessOrigin};
 use target::Architecture;
@@ -229,7 +230,7 @@ pub(crate) fn emit_store_from_packed_vectors(
 
 pub(crate) fn emit_splat_into_packed_vectors(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     dest_place: PlaceId,
     spec: VectorSsaSpec,
     element_value: ValueId,
@@ -281,7 +282,7 @@ pub(crate) fn emit_splat_into_packed_vectors(
 
 pub(crate) fn emit_splat_into_stack_slot(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     destination_place: PlaceId,
     destination_pointer: VirtualRegisterId,
     storage: calling_conventions::terminal_layout::ScalarArrayStorage,
@@ -404,7 +405,7 @@ pub(crate) fn emit_splat_into_stack_slot(
 
 pub(crate) fn emit_gpr64_pair_into_packed_vectors(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     dest_place: PlaceId,
     spec: VectorSsaSpec,
     elements: &[ValueId],
@@ -490,7 +491,7 @@ pub(crate) fn emit_gpr64_pair_into_packed_vectors(
 
 pub(crate) fn emit_zero_into_packed_vectors(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     dest_place: PlaceId,
     spec: VectorSsaSpec,
 ) -> Result<bool, SelectedInstructionError> {

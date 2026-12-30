@@ -1,8 +1,9 @@
 // Shared zero-fill lowering for structural homes: emits straight-line 256/128-bit vector or
 // scalar zero stores up to the inline budget and falls back to `ZeroBytes` loops for larger extents.
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use super::super::{
-    Builder, LegalizedScalarInstruction, SelectedInstructionKind, SelectedMemoryAccessRole, memory,
+    Builder, SelectedInstructionKind, SelectedMemoryAccessRole, memory,
     transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
@@ -115,7 +116,7 @@ fn vector_zero_register(
 
 pub(crate) fn emit_zero_chunks(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     pointer: VirtualRegisterId,
     chunks: &[(u32, u8)],
@@ -208,7 +209,7 @@ pub(crate) fn emit_zero_chunks(
 
 pub(crate) fn whole_home(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     pointer: VirtualRegisterId,
     byte_size: u32,
@@ -260,7 +261,7 @@ pub(crate) fn whole_home(
 /// without staging through a temporary stack home.
 pub(crate) fn zero_copy_end(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     destination: super::super::byte_copy::CopyEnd<'_>,
     byte_size: u32,
 ) -> Result<(), SelectedInstructionError> {

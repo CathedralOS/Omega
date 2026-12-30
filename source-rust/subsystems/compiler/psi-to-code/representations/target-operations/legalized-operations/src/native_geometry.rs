@@ -452,23 +452,38 @@ impl FrozenNativeGeometries {
         catalogs: impl Iterator<Item = (&'a [StructuralTypeDeclaration], StorageLayoutInputs<'a>)>,
         target: NativeTarget,
     ) -> Result<Self, NonDenseIdentities> {
+        Self::new_parallel::<crate::function_ranges::SingleRange>(catalogs, target)
+    }
+
+    pub fn new_parallel<'a, Workers: crate::function_ranges::FunctionRanges>(
+        catalogs: impl Iterator<Item = (&'a [StructuralTypeDeclaration], StorageLayoutInputs<'a>)>,
+        target: NativeTarget,
+    ) -> Result<Self, NonDenseIdentities> {
         let mut catalogs: Vec<_> = catalogs.collect();
         catalogs.sort_unstable_by_key(|(declarations, inputs)| {
             NativeGeometries::key(declarations, *inputs)
         });
         catalogs
             .dedup_by_key(|(declarations, inputs)| NativeGeometries::key(declarations, *inputs));
-        let layouts = catalogs
-            .into_iter()
-            .map(|(declarations, inputs)| {
-                let layouts =
-                    calling_conventions::terminal_layout::StructuralLayouts::with_storage_inputs(
-                        declarations,
-                        inputs,
-                    )?;
-                Self::freeze::<crate::function_ranges::SingleRange>(declarations, inputs, &layouts)
+        let freeze = |position: usize| {
+            let (declarations, inputs) = catalogs[position];
+            let layouts =
+                calling_conventions::terminal_layout::StructuralLayouts::with_storage_inputs(
+                    declarations,
+                    inputs,
+                )?;
+            Self::freeze::<Workers>(declarations, inputs, &layouts)
+        };
+        let layouts = if catalogs.len() == 1 {
+            Box::new([freeze(0)?]) as Box<[_]>
+        } else {
+            crate::function_ranges::map_ranges::<Workers, _>(catalogs.len(), |range| {
+                range.map(freeze).collect::<Vec<_>>()
             })
-            .collect::<Result<_, NonDenseIdentities>>()?;
+            .into_iter()
+            .flatten()
+            .collect::<Result<_, NonDenseIdentities>>()?
+        };
         Ok(Self {
             layouts,
             carriers: runtime_abi::target_carrier_layout(target),
@@ -588,6 +603,21 @@ impl FrozenNativeGeometries {
         })
     }
 
+    /// Worker-local views share all frozen columns. Concrete ABI resolvers
+    /// contain mutable recursive scratch and must stay on the worker.
+    pub fn worker<'a>(
+        &'a self,
+        catalogs: impl Iterator<Item = (&'a [StructuralTypeDeclaration], StorageLayoutInputs<'a>)>,
+    ) -> Option<NativeGeometries<'a>> {
+        let mut catalogs = catalogs
+            .map(|(rows, inputs)| self.get(rows, inputs))
+            .collect::<Option<Vec<_>>>()?;
+        catalogs.sort_unstable_by_key(|geometry| {
+            NativeGeometries::key(geometry.declarations, geometry.inputs)
+        });
+        Some(NativeGeometries { catalogs })
+    }
+
     pub fn get<'a>(
         &'a self,
         declarations: &'a [StructuralTypeDeclaration],
@@ -690,6 +720,29 @@ impl<'a> NativeGeometries<'a> {
         )
     }
 
+    pub fn for_selection(&mut self, slab: &crate::LegalizedSlab) -> Option<&NativeGeometry<'a>> {
+        let (rows, inputs) = slab.header().native_layout_inputs();
+        let key = Self::key(rows, inputs);
+        let position = self
+            .catalogs
+            .binary_search_by_key(&key, |geometry| {
+                Self::key(geometry.declarations, geometry.inputs)
+            })
+            .ok()?;
+        let geometry = &mut self.catalogs[position];
+        if geometry.physical.is_none()
+            && slab.cold_foreign_calls.iter().any(|call| {
+                !call.structural_arguments.is_empty() || call.result.structural_home().is_some()
+            })
+        {
+            geometry.physical = Some(
+                PhysicalGeometry::with_storage_inputs(geometry.declarations, geometry.inputs)
+                    .ok()?,
+            );
+        }
+        Some(geometry)
+    }
+
     pub fn get(
         &self,
         declarations: &[StructuralTypeDeclaration],
@@ -725,7 +778,7 @@ pub fn exact_cast_has_native_carriers(
 /// A plan input together with the layouts prepared for its structural
 /// declarations. It carries no type membership: every scalar a consumer
 /// needs is already closed on the value, parameter or operation it types.
-pub use crate::control_flow::slab::{EmissionScratch, NativeRow, NativeRows};
+pub use crate::control_flow::slab::{NativeRow, NativeRows};
 
 pub struct NativeBlock<'a> {
     header: &'a crate::LegalizedScalarBlock,
