@@ -314,3 +314,206 @@ public machine main() {{
         "well-typed body replacement must change the saved mathematical definition bytes"
     );
 }
+
+#[test]
+fn dependent_mathematical_match_specializes_constructors_and_recursive_hypotheses() {
+    let at_first_source = |sort: &str, nil_arm: &str, cons_arm: &str| {
+        format!(
+            r#"
+use {{omega}}/language/core/proof/foundation.omg as proof;
+
+public data Items<X> {{
+    case Nil;
+    case Cons(head: X, tail: Items<X>);
+}}
+
+let first<u: |proof|::Level, X: |proof|::Type<u>>(z: X, xs: Items<X>): X =
+    match xs {{
+        Items::Nil -> z,
+        Items::Cons {{ head, tail }} -> head
+    }};
+
+public let at_first<u: |proof|::Level, v: |proof|::Level, X: |proof|::Type<u>>(
+    P: X -> |proof|::{sort}<v>, all: (x: X) -> P(x), z: X, xs: Items<X>
+): P(first::<u, X>(z, xs)) =
+    match xs {{
+        Items::Nil -> {nil_arm},
+        Items::Cons {{ head, tail }} -> {cons_arm}
+    }};
+"#
+        )
+    };
+
+    for sort in ["Strict", "Type"] {
+        // Specialized branches check cleanly for both strict and relevant results.
+        let specialized = at_first_source(sort, "all(z)", "all(head)");
+        for flags in [&["--check"][..], &["--check", "--verify"]] {
+            let (output, report) = invoke(&specialized, flags);
+            assert!(output.status.success(), "{sort}: {report}");
+        }
+
+        // Constant motive remains valid when all arms check against unspecialized P(first(z, xs)).
+        let constant_motive = at_first_source(
+            sort,
+            "all(first::<u, X>(z, xs))",
+            "all(first::<u, X>(z, xs))",
+        );
+        let (output, report) = invoke(&constant_motive, &["--check"]);
+        assert!(output.status.success(), "{sort} constant motive: {report}");
+
+        // Wrong nonempty arm `all(z)` must still be rejected by the kernel.
+        let wrong_cons = at_first_source(sort, "all(z)", "all(z)");
+        let (output, report) = invoke(&wrong_cons, &["--check"]);
+        assert_eq!(output.status.code(), Some(1), "{sort} wrong cons: {report}");
+        assert!(
+            report.contains("mathematical declaration `at_first` is not well formed"),
+            "{sort} wrong cons: {report}"
+        );
+    }
+
+    // Unsupported dependency on a non-final matched parameter is diagnosed at the match.
+    let non_final_dep = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Items<X> {
+    case Nil;
+    case Cons(head: X, tail: Items<X>);
+}
+
+let first<u: |proof|::Level, X: |proof|::Type<u>>(z: X, xs: Items<X>): X =
+    match xs {
+        Items::Nil -> z,
+        Items::Cons { head, tail } -> head
+    };
+
+public let at_first_non_final<u: |proof|::Level, v: |proof|::Level, X: |proof|::Type<u>>(
+    P: X -> |proof|::Strict<v>, all: (x: X) -> P(x), xs: Items<X>, z: X
+): P(first::<u, X>(z, xs)) =
+    match xs {
+        Items::Nil -> all(z),
+        Items::Cons { head, tail } -> all(head)
+    };
+"#;
+    let (output, report) = invoke(non_final_dep, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("mathematical match result depends on a non-final parameter"),
+        "{report}"
+    );
+
+    // Dependent recursive fold-compatibility proof (`erase`) and its negative controls + saved Psi.
+    let erase_source = |cons_arm: &str| {
+        format!(
+            r#"
+use {{omega}}/language/core/proof/foundation.omg as proof;
+
+public data Items<I> {{
+    case Nil;
+    case Cons(head: I, tail: Items<I>);
+}}
+
+public let fold<u: |proof|::Level, w: |proof|::Level,
+    X: |proof|::Type<u>, I: |proof|::Type<w>>(
+    seed: X, step: I -> X -> X, xs: Items<I>
+): X =
+    match xs {{
+        Items::Nil -> seed,
+        Items::Cons {{ head, tail }} -> step(head, fold::<u, w, X, I>(seed, step, tail))
+    }};
+
+public let erase<u: |proof|::Level, w: |proof|::Level, v: |proof|::Level,
+    X: |proof|::Type<u>, W: |proof|::Type<u>, I: |proof|::Type<w>>(
+    seed: W, one: X, extend: I -> W -> W, mul: I -> X -> X,
+    value: W -> X, same: X -> X -> |proof|::Strict<v>,
+    base: same(value(seed), one),
+    next: (j: I) -> (t: W) -> (y: X) ->
+        same(value(t), y) -> same(value(extend(j, t)), mul(j, y)),
+    xs: Items<I>
+): same(value(fold::<u, w, W, I>(seed, extend, xs)), fold::<u, w, X, I>(one, mul, xs)) =
+    match xs {{
+        Items::Nil -> base,
+        Items::Cons {{ head, tail }} -> {cons_arm}
+    }};
+
+public data Envelope {{
+    case Zero;
+    case Succ(pred: Envelope);
+}}
+
+public machine envelope_refl(value: Envelope)
+ensures |proof|::Identity::<Envelope>(value, value)
+{{
+}}
+
+public machine main() {{
+}}
+"#
+        )
+    };
+
+    let valid_erase = erase_source(
+        "next(head, fold::<u, w, W, I>(seed, extend, tail), fold::<u, w, X, I>(one, mul, tail), \
+         erase::<u, w, v, X, W, I>(seed, one, extend, mul, value, same, base, next, tail))",
+    );
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(&valid_erase, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "dependent-math-match-saved",
+        false,
+    )
+    .unwrap();
+    let psi_path = scratch.path().join("erase.psi");
+    let (output, report) = invoke(&valid_erase, &["--emit-psi", psi_path.to_str().unwrap()]);
+    assert!(output.status.success(), "{report}");
+    let bytes = std::fs::read(&psi_path).expect("emit-psi writes artifact");
+    let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+        .expect("saved artifact decodes");
+    let module = saved.semantic_module();
+    let carrier = module
+        .types
+        .mathematical_carriers
+        .iter()
+        .find(|carrier| {
+            module
+                .identities
+                .text(carrier.type_identity)
+                .is_some_and(|text| text.contains("Envelope"))
+        })
+        .expect("envelope carrier retained");
+    let decoded = terminal_codec::decode_mathematical_proof_evidence(&carrier.carrier_key)
+        .expect("saved mathematical evidence decodes");
+    assert!(
+        decoded
+            .proof_evidence
+            .signature
+            .iter()
+            .any(|decl| decl.level_arity == 3 && decl.body.is_some()),
+        "saved signature must contain checked dependent `erase` proof definition"
+    );
+
+    // Wrong nonempty arm (`base`) must be rejected by the kernel.
+    let wrong_erase_arm = erase_source("base");
+    let (output, report) = invoke(&wrong_erase_arm, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("mathematical declaration `erase` is not well formed"),
+        "{report}"
+    );
+
+    // Invalid cycle on `xs` must stay rejected at the recursion rule.
+    let cyclic_erase = erase_source(
+        "next(head, fold::<u, w, W, I>(seed, extend, tail), fold::<u, w, X, I>(one, mul, tail), \
+         erase::<u, w, v, X, W, I>(seed, one, extend, mul, value, same, base, next, xs))",
+    );
+    let (output, report) = invoke(&cyclic_erase, &["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains(
+            "recursive mathematical call must use a recursive field and its original parameters"
+        ),
+        "{report}"
+    );
+}

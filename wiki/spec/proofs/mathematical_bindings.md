@@ -151,6 +151,16 @@ truncate large terms explicitly. Missing source information or an incomplete
 rendering preserves the original refusal and its kind. Reporting consumes
 no additional proof budget and cannot change acceptance.
 
+When a mathematical definition matches its final parameter `x` of a uniformly
+parameterized, unindexed family and the expected type is `R(x)`, the compiler
+elaborates the recursor motive by abstracting `x` from `R(x)`. In the branch
+for constructor `C` with fields `a`, the expected type specializes to
+`R(C(a))`, and a structural recursive call on recursive field `t` has type
+`R(t)`. Substitution respects binders and preserves strict-vs-relevant boxing.
+A constant motive remains valid when all arms check against the unspecialized
+type `R(x)`. An unsupported dependency on a non-final matched parameter is
+diagnosed at the match.
+
 These types are mathematical, not successive runtime states:
 
 ```text
