@@ -525,45 +525,35 @@ fn direct_intervals(
     intervals
 }
 
-fn proposition_contains_disjunction(proposition: &Proposition) -> bool {
-    fn walk(prop: &Proposition, depth: u8) -> bool {
-        if depth == 0 {
-            return true;
-        }
-        match prop {
-            Proposition::Disjunction(_) => true,
-            Proposition::Conjunction(parts) => parts.iter().any(|part| walk(part, depth - 1)),
-            Proposition::Implication {
-                premise,
-                conclusion,
-            } => walk(premise, depth - 1) || walk(conclusion, depth - 1),
-            Proposition::Truth
-            | Proposition::Falsehood
-            | Proposition::Atom(_)
-            | Proposition::CpuSupports(_)
-            | Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)
-            | Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-            | Proposition::IeeeFloatComparison { .. }
-            | Proposition::ScalarIeeeFloatComparison { .. }
-            | Proposition::StructuralCaseMembership { .. }
-            | Proposition::ContentConservation(_)
-            | Proposition::FloatIntegerConversion(_)
-            | Proposition::IeeeFloatIntegerExact { .. }
-            | Proposition::IntegerIeeeFloatExact { .. }
-            | Proposition::DeclarationIdentity(_)
-            | Proposition::IsMere(_)
-            | Proposition::Squash(_)
-            | Proposition::Boxed(_)
-            | Proposition::Universal { .. }
-            | Proposition::PortWritten { .. }
-            | Proposition::ModelSpecificWritten { .. } => false,
-        }
+fn needs_separate_bounds(
+    tables: &MachineTables,
+    fact: terminal_check_tables::PropId,
+    depth: u8,
+) -> bool {
+    use terminal_check_tables::FactView;
+    if depth == 0 {
+        return true;
     }
-    walk(proposition, 8)
+    let Some(view) = tables.propositions.view(fact) else {
+        return true;
+    };
+    match view {
+        FactView::Disjunction(_) | FactView::Implication(..) | FactView::Falsehood => true,
+        FactView::Conjunction(parts) => parts
+            .iter()
+            .any(|&part| needs_separate_bounds(tables, part, depth - 1)),
+        FactView::Truth
+        | FactView::CpuSupports(_)
+        | FactView::Atom(_)
+        | FactView::Equal(..)
+        | FactView::LessThan(..)
+        | FactView::LessOrEqual(..)
+        | FactView::MathEqual(..)
+        | FactView::MathLessThan(..)
+        | FactView::MathLessOrEqual(..)
+        | FactView::Case { .. }
+        | FactView::Other => false,
+    }
 }
 
 /// Computes literal integer bounds for each incoming argument and states them on its
@@ -582,6 +572,7 @@ pub(super) fn argument_bounds(
     at_edge: ProgramPoint,
     arguments: &[ValueId],
     used: Option<&crate::places::InlineBitset>,
+    dominating_rows: &[(terminal_check_tables::KnowledgeId, bool)],
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<Proposition> {
     let mut bounds = Vec::new();
@@ -650,14 +641,23 @@ pub(super) fn argument_bounds(
             combined_buf.extend_from_slice(&unique_overflow);
             &combined_buf
         };
-        if let Ok(known) = knowledge.narrowed_for_values(
-            graph,
-            tables,
-            id,
-            Construct::Edge(edge),
-            at_edge,
-            combined,
-        ) {
+        // The description pass has already enumerated the dominating rows.
+        let has_disjunction_or_implication = dominating_rows.iter().any(|&(row, _)| {
+            let Some(entry) = tables.knowledge.get(row) else {
+                return true;
+            };
+            needs_separate_bounds(tables, entry.proposition, 8)
+        });
+        if !has_disjunction_or_implication
+            && let Ok(known) = knowledge.narrowed_for_values(
+                graph,
+                tables,
+                id,
+                Construct::Edge(edge),
+                at_edge,
+                combined,
+            )
+        {
             let intervals = direct_intervals(combined, tables, &known.assumptions, &known.axioms);
             let mut unresolved = Vec::new();
             for &argument in combined {
@@ -671,33 +671,76 @@ pub(super) fn argument_bounds(
                 }
             }
             if unresolved.len() >= 2 && known.assumptions.len() <= 256 {
-                let has_disjunction_or_implication = known
-                    .assumptions
-                    .iter()
-                    .chain(known.axioms.iter())
-                    .any(|prop| {
-                        matches!(
-                            prop,
-                            Proposition::Falsehood
-                                | Proposition::Disjunction(_)
-                                | Proposition::Implication { .. }
-                        ) || proposition_contains_disjunction(prop)
-                    });
-                if !has_disjunction_or_implication {
-                    let mut prover = crate::prove::Prover::from_slice(
-                        context,
-                        crate::prove::PropositionSlice::Borrowed(&known.assumptions),
-                        crate::prove::PropositionSlice::Borrowed(&known.axioms),
-                        &tables.values,
-                        activity,
-                    );
-                    for &argument in &unresolved {
-                        let computed = prover.literal_bounds(argument);
-                        seen.insert(argument, computed);
-                    }
-                    prover.recycle_scratch();
+                let mut prover = crate::prove::Prover::from_slice(
+                    context,
+                    crate::prove::PropositionSlice::Borrowed(&known.assumptions),
+                    crate::prove::PropositionSlice::Borrowed(&known.axioms),
+                    &tables.values,
+                    activity,
+                );
+                for argument in unresolved {
+                    seen.insert(argument, prover.literal_bounds(argument));
                 }
+                prover.recycle_scratch();
             }
+        }
+        // Narrow independently on conditional edges. Compare the ordered row
+        // IDs in both domains, so premise ordinals remain identical. Only the
+        // IDs survive the next mutable query on the knowledge index.
+        let mut groups = Vec::new();
+        for &argument in combined {
+            if seen.get(argument).is_some() {
+                continue;
+            }
+            let Ok(known) = knowledge.narrowed_for_values(
+                graph,
+                tables,
+                id,
+                Construct::Edge(edge),
+                at_edge,
+                &[argument],
+            ) else {
+                seen.insert(argument, (None, None));
+                continue;
+            };
+            if let Some(bounds) =
+                direct_intervals(&[argument], tables, &known.assumptions, &known.axioms)
+                    .get(argument.get())
+                    .and_then(|interval| interval.closed())
+            {
+                seen.insert(argument, bounds);
+                continue;
+            }
+            let key = (known.assumption_rows, known.axiom_rows);
+            if let Some(position) = groups.iter().position(|(existing, _)| existing == &key) {
+                let members: &mut Vec<ValueId> = &mut groups[position].1;
+                members.push(argument);
+            } else {
+                groups.push((key, vec![argument]));
+            }
+        }
+        for (_, members) in groups {
+            let Ok(known) = knowledge.narrowed_for_values(
+                graph,
+                tables,
+                id,
+                Construct::Edge(edge),
+                at_edge,
+                &members[..1],
+            ) else {
+                continue;
+            };
+            let mut prover = crate::prove::Prover::from_slice(
+                context,
+                crate::prove::PropositionSlice::Borrowed(&known.assumptions),
+                crate::prove::PropositionSlice::Borrowed(&known.axioms),
+                &tables.values,
+                activity,
+            );
+            for argument in members {
+                seen.insert(argument, prover.literal_bounds(argument));
+            }
+            prover.recycle_scratch();
         }
     }
     for (parameter, argument) in join.parameters.iter().zip(arguments) {

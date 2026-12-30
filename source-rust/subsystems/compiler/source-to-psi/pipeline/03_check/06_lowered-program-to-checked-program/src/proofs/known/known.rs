@@ -35,7 +35,60 @@ mod flattening;
 mod normalization;
 mod transport;
 pub(crate) use transport::IncrementalBranchState;
-mod value_rows;
+mod value_rows {
+    impl ValueFamily {
+        // Keep large machine namespaces sparse. For a compact dense namespace
+        // the immutable slot roster depends only on the first ID and length.
+        pub(super) fn compact(values: ProofValues<'_>, cached: &mut Option<Self>) -> Option<Self> {
+            let count = values.count();
+            if count > SMALL_DENSE_MAX_SPAN {
+                return None;
+            }
+            let first = values.identity(0)?.get();
+            // Offset namespaces expose only named members through ValueRows.
+            if first != 1 {
+                return None;
+            }
+            let end = first.checked_add(count as u64)?;
+            if values.identity(count - 1)?.get() != end - 1 {
+                return None;
+            }
+            let namespace = first..end;
+            if let Some(family) = cached
+                && family.namespace == namespace
+            {
+                return Some(family.clone());
+            }
+            let family = Self {
+                members: namespace
+                    .clone()
+                    .map(|raw| ValueId::new(raw).expect("dense proof identity"))
+                    .collect(),
+                namespace,
+                index: FamilyIndex::Contiguous(first),
+            };
+            *cached = Some(family.clone());
+            Some(family)
+        }
+
+        pub(super) fn definitions(self, mut rows: Vec<Option<usize>>) -> ValueRows<Option<usize>> {
+            rows.resize(self.len(), None);
+            ValueRows {
+                family: self,
+                rows,
+                overflow: arena::InlineProbeTable::new(),
+                default: None,
+            }
+        }
+    }
+
+    impl ValueRows<Option<usize>> {
+        pub(super) fn into_empty_rows(self) -> Vec<Option<usize>> {
+            super::cleared(self.rows)
+        }
+    }
+    include!("value_rows.rs");
+}
 
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
@@ -204,6 +257,12 @@ const _: () = assert!(std::mem::size_of::<FactHashSlot>() == 16);
 
 #[derive(Default)]
 pub(crate) struct KnownScratch {
+    spare_facts: Vec<Fact<'static>>,
+    spare_equations: Vec<usize>,
+    spare_arrivals: Vec<usize>,
+    spare_definitions: Vec<Option<usize>>,
+    spare_transport: TransportInputs,
+    compact_family: Option<ValueFamily>,
     conjuncts: Vec<usize>,
     pending_implications: Vec<usize>,
     discharged_implications: Vec<bool>,
@@ -274,4 +333,40 @@ pub(crate) struct FactUserIndex {
     pub(crate) base_len: usize,
     heads: ValueRows<u32>,
     nodes: Vec<(u32, u32)>,
+}
+
+fn cleared<T>(mut buffer: Vec<T>) -> Vec<T> {
+    if buffer.capacity() > 8192 {
+        return Vec::new();
+    }
+    buffer.clear();
+    buffer
+}
+
+impl KnownScratch {
+    pub(crate) fn recycle(
+        &mut self,
+        facts: Vec<Fact<'_>>,
+        equations: Vec<usize>,
+        arrivals: Vec<usize>,
+        definitions: ValueRows<Option<usize>>,
+        transport: TransportInputs,
+    ) {
+        // Clearing drops every borrowed proposition. The in-place collector
+        // can then reuse the allocation with a fresh source lifetime.
+        self.spare_facts = cleared(facts)
+            .into_iter()
+            .map(|_| unreachable!("cleared fact buffer"))
+            .collect();
+        self.spare_equations = cleared(equations);
+        self.spare_arrivals = cleared(arrivals);
+        self.spare_definitions = definitions.into_empty_rows();
+        self.spare_transport = TransportInputs {
+            used: cleared(transport.used),
+            selected: cleared(transport.selected),
+            pending: cleared(transport.pending),
+            applications: cleared(transport.applications),
+            ..Default::default()
+        };
+    }
 }
