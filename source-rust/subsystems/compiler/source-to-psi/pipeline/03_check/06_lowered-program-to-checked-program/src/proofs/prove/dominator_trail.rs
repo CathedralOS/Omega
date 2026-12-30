@@ -68,8 +68,16 @@ struct BoolValUndo {
 #[derive(Clone, Copy)]
 struct BoolDef {
     bool_slot: u32,
-    rhs: TermId,
+    previous: u32,
+    rhs: BoolRule,
     source: u32,
+}
+
+#[derive(Clone, Copy)]
+enum BoolRule {
+    Comparison(TermId),
+    Operand(ValueId, TermId),
+    Join(PropId),
 }
 
 #[derive(Clone, Copy)]
@@ -84,6 +92,8 @@ struct GuardEdge {
     observation_source: u32,
     definition_source: u32,
     is_negated: bool,
+    // A comparison key and its previous binding, when this edge records disequality.
+    binding: Option<(TermId, u32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +105,7 @@ struct CaseEntry {
 
 // High bit flags a boolean-guard-derived relational edge indexing `guard_edges`.
 const GUARD_SOURCE_BIT: u32 = 1 << 31;
+const ARITHMETIC_EDGE: u32 = 1 << 29;
 // Bit 30 marks a `CastDef` index in `cast_defs` stored in `BoundStep::source`.
 const CAST_STEP_FLAG: u32 = 1 << 30;
 
@@ -157,8 +168,10 @@ pub(crate) struct DominatorTrailState {
     bool_val: Vec<u8>,
     bool_source: Vec<u32>,
     bool_undo: Vec<BoolValUndo>,
+    bool_heads: Box<[u32]>,
     bool_defs: Vec<BoolDef>,
     guard_edges: Vec<GuardEdge>,
+    unequal: Box<[u32]>,
     cast_defs: Vec<CastDef>,
     cases: Vec<CaseEntry>,
     prop_seen_bits: Vec<u64>,
@@ -221,6 +234,9 @@ impl DominatorTrailState {
         self.bool_source.clear();
         self.bool_source.resize(values, NONE);
         self.bool_undo.clear();
+        if self.bool_heads.len() < values {
+            self.bool_heads = vec![NONE; values].into_boxed_slice();
+        }
         self.bool_defs.clear();
         self.guard_edges.clear();
         self.cast_defs.clear();
@@ -282,10 +298,16 @@ impl DominatorTrailState {
         self.arith_defs_u64.truncate(mark.adds as usize);
         self.arith_defs_i64.truncate(mark.signed_adds as usize);
         self.nonval_eqs.truncate(mark.equalities as usize);
-        self.bool_defs.truncate(mark.bool_defs as usize);
+        for def in self.bool_defs.drain(mark.bool_defs as usize..).rev() {
+            self.bool_heads[def.bool_slot as usize] = def.previous;
+        }
         self.cast_defs.truncate(mark.casts as usize);
         self.cases.truncate(mark.cases as usize);
-        self.guard_edges.truncate(mark.guards as usize);
+        for edge in self.guard_edges.drain(mark.guards as usize..).rev() {
+            if let Some((term, old)) = edge.binding {
+                self.unequal[term.offset()] = old;
+            }
+        }
     }
     fn seen(&self, id: PropId) -> Option<u32> {
         let index = id.offset();
@@ -418,16 +440,16 @@ impl DominatorTrailState {
         });
         self.set(slot, upper, bits, step);
     }
-    fn set_bool_value(&mut self, value_id: ValueId, truth: bool, source: u32) -> bool {
+    fn set_bool_value(&mut self, value_id: ValueId, truth: bool, source: u32) {
         let Some(slot) = usize::try_from(value_id.get().wrapping_sub(1)).ok() else {
-            return false;
+            return;
         };
         let Some(current) = self.bool_val.get_mut(slot) else {
-            return false;
+            return;
         };
         let encoded = if truth { 2 } else { 1 };
-        if *current == encoded {
-            return false;
+        if *current != 0 {
+            return;
         }
         let old_val = *current;
         let old_source = self.bool_source[slot];
@@ -438,7 +460,6 @@ impl DominatorTrailState {
         });
         *current = encoded;
         self.bool_source[slot] = source;
-        true
     }
     fn get_bool_value(&self, value_id: ValueId) -> Option<(bool, u32)> {
         let slot = usize::try_from(value_id.get().wrapping_sub(1)).ok()?;
@@ -470,6 +491,7 @@ impl DominatorTrailState {
                     observation_source,
                     definition_source,
                     is_negated: !positive,
+                    binding: None,
                 });
                 let tagged = GUARD_SOURCE_BIT | guard_index;
                 if positive {
@@ -487,6 +509,7 @@ impl DominatorTrailState {
                     observation_source,
                     definition_source,
                     is_negated: !positive,
+                    binding: None,
                 });
                 let tagged = GUARD_SOURCE_BIT | guard_index;
                 if positive {
@@ -495,7 +518,7 @@ impl DominatorTrailState {
                     self.relation(&second, &first, tagged, true);
                 }
             }
-            ScalarTermView::IntegerEqual(_, left, right) if positive => {
+            ScalarTermView::IntegerEqual(_, left, right) => {
                 let (Some(first), Some(second)) = (leaf(left), leaf(right)) else {
                     return;
                 };
@@ -503,11 +526,60 @@ impl DominatorTrailState {
                 self.guard_edges.push(GuardEdge {
                     observation_source,
                     definition_source,
-                    is_negated: false,
+                    is_negated: !positive,
+                    binding: if positive {
+                        None
+                    } else {
+                        let index = comparison_term.offset();
+                        if self.unequal.len() <= index {
+                            let mut heads =
+                                vec![NONE; (index + 1).next_power_of_two()].into_boxed_slice();
+                            heads[..self.unequal.len()].copy_from_slice(&self.unequal);
+                            self.unequal = heads;
+                        }
+                        Some((
+                            comparison_term,
+                            std::mem::replace(&mut self.unequal[index], guard_index),
+                        ))
+                    },
                 });
                 let tagged = GUARD_SOURCE_BIT | guard_index;
+                if !positive {
+                    return;
+                }
                 self.relation(&first, &second, tagged, false);
                 self.relation(&second, &first, tagged, false);
+            }
+            ScalarTermView::BooleanEqual(left, right) => {
+                for (target, known) in [(left, right), (right, left)] {
+                    let Some(ScalarTermView::Value(
+                        target,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    )) = arena.scalar_view(target)
+                    else {
+                        continue;
+                    };
+                    let known = match arena.scalar_view(known) {
+                        Some(ScalarTermView::Value(
+                            id,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        )) => self.get_bool_value(id).map(|pair| pair.0),
+                        Some(ScalarTermView::Boolean(value)) => Some(value),
+                        _ => None,
+                    };
+                    if let Some(value) = known
+                        && self.get_bool_value(target).is_none()
+                    {
+                        let tagged = GUARD_SOURCE_BIT | length(self.guard_edges.len());
+                        self.guard_edges.push(GuardEdge {
+                            observation_source,
+                            definition_source,
+                            is_negated: !positive,
+                            binding: None,
+                        });
+                        self.set_bool_value(target, value == positive, tagged);
+                    }
+                }
             }
             ScalarTermView::BooleanNot(inner) => {
                 if let Some(ScalarTermView::Value(
@@ -520,11 +592,10 @@ impl DominatorTrailState {
                         observation_source,
                         definition_source,
                         is_negated: true,
+                        binding: None,
                     });
                     let tagged = GUARD_SOURCE_BIT | guard_index;
-                    if self.set_bool_value(inner_id, !positive, tagged) {
-                        self.propagate_bool_value(arena, inner_id, !positive, tagged);
-                    }
+                    self.set_bool_value(inner_id, !positive, tagged);
                 }
             }
             ScalarTermView::Value(..)
@@ -532,29 +603,85 @@ impl DominatorTrailState {
             | ScalarTermView::Boolean(_)
             | ScalarTermView::ExactAdd(..)
             | ScalarTermView::ExactSub(..)
-            | ScalarTermView::IntegerEqual(..)
-            | ScalarTermView::BooleanEqual(..)
             | ScalarTermView::Other => {}
         }
     }
-    fn propagate_bool_value(
+    fn propagate_join(
         &mut self,
         arena: &MachinePropositions,
-        value_id: ValueId,
+        join: PropId,
+        source: u32,
         truth: bool,
-        observation_source: u32,
+        observation: u32,
     ) {
-        let Some(slot) = usize::try_from(value_id.get().wrapping_sub(1)).ok() else {
+        let Some(FactView::Disjunction([first, second])) = arena.view(join) else {
             return;
         };
-        let slot_u32 = length(slot);
-        let defs_len = self.bool_defs.len();
-        for index in 0..defs_len {
-            let def = self.bool_defs[index];
-            if def.bool_slot != slot_u32 {
-                continue;
+        for (rejected, survivor) in [(first, second), (second, first)] {
+            if let Some(FactView::Conjunction([assignment, _])) = arena.view(*rejected)
+                && let Some(FactView::Equal(subject, constant)) = arena.view(*assignment)
+                && let Some(ScalarTermView::Boolean(opposite)) = arena.scalar_view(constant)
+                && opposite != truth
+                && let Some(FactView::Conjunction([alias, guard])) = arena.view(*survivor)
+                && let Some(FactView::Equal(result, other)) = arena.view(*alias)
+                && result == subject
+                && let Some(ScalarTermView::Value(
+                    other,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )) = arena.scalar_view(other)
+                && let Some(FactView::Equal(condition, expected)) = arena.view(*guard)
+                && let Some(ScalarTermView::Value(
+                    condition,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                )) = arena.scalar_view(condition)
+                && let Some(ScalarTermView::Boolean(expected)) = arena.scalar_view(expected)
+            {
+                let tagged = GUARD_SOURCE_BIT | length(self.guard_edges.len());
+                self.guard_edges.push(GuardEdge {
+                    observation_source: observation,
+                    definition_source: source,
+                    is_negated: !truth,
+                    binding: None,
+                });
+                for (id, value) in [(condition, expected), (other, truth)] {
+                    self.set_bool_value(id, value, tagged);
+                }
+                return;
             }
-            self.record_guard_comparison(arena, def.rhs, truth, observation_source, def.source);
+        }
+    }
+    fn watch_bool(&mut self, id: ValueId, rhs: BoolRule, source: u32) {
+        let slot = id.get() as usize - 1;
+        if let Some(head) = self.bool_heads.get_mut(slot) {
+            let previous = std::mem::replace(head, length(self.bool_defs.len()));
+            self.bool_defs.push(BoolDef {
+                bool_slot: length(slot),
+                previous,
+                rhs,
+                source,
+            });
+        }
+    }
+    fn propagate_bool_value(&mut self, arena: &MachinePropositions, slot: usize) {
+        let truth = self.bool_val[slot] == 2;
+        let observation_source = self.bool_source[slot];
+        let mut index = self.bool_heads[slot];
+        while index != NONE {
+            let def = self.bool_defs[index as usize];
+            index = def.previous;
+            match def.rhs {
+                BoolRule::Comparison(term) => {
+                    self.record_guard_comparison(arena, term, truth, observation_source, def.source)
+                }
+                BoolRule::Operand(outer, term) => {
+                    if let Some((positive, obs)) = self.get_bool_value(outer) {
+                        self.record_guard_comparison(arena, term, positive, obs, def.source);
+                    }
+                }
+                BoolRule::Join(join) => {
+                    self.propagate_join(arena, join, def.source, truth, observation_source)
+                }
+            }
         }
     }
     fn relation(&mut self, left: &ScalarTerm, right: &ScalarTerm, source: u32, strict: bool) {
@@ -604,6 +731,7 @@ impl DominatorTrailState {
         row: u32,
         axiom: bool,
     ) {
+        let mut pending = self.bool_undo.len();
         self.active_rows.push(row);
         self.flatten(
             arena,
@@ -616,6 +744,13 @@ impl DominatorTrailState {
             axiom,
             0,
         );
+        // First observations are immutable until rollback. Use their undo
+        // records as the work queue, so equivalence cycles terminate.
+        while pending < self.bool_undo.len() {
+            let slot = self.bool_undo[pending].value_slot as usize;
+            self.propagate_bool_value(arena, slot);
+            pending += 1;
+        }
     }
     fn flatten(
         &mut self,
@@ -658,6 +793,28 @@ impl DominatorTrailState {
             return;
         }
 
+        if let FactView::Disjunction([first, second]) = view {
+            for arm in [first, second] {
+                if let Some(FactView::Conjunction([assignment, _])) = arena.view(*arm)
+                    && let Some(FactView::Equal(subject, constant)) = arena.view(*assignment)
+                    && let Some(ScalarTermView::Value(
+                        result,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    )) = arena.scalar_view(subject)
+                    && matches!(
+                        arena.scalar_view(constant),
+                        Some(ScalarTermView::Boolean(_))
+                    )
+                {
+                    self.watch_bool(result, BoolRule::Join(id), source);
+                    if let Some((truth, observation)) = self.get_bool_value(result) {
+                        self.propagate_join(arena, id, source, truth, observation);
+                    }
+                    break;
+                }
+            }
+            return;
+        }
         if let FactView::Case { subject_row, case } = view {
             self.cases.push(CaseEntry {
                 subject_row,
@@ -693,10 +850,14 @@ impl DominatorTrailState {
                 } else {
                     None
                 };
-                if let Some((bool_id, truth)) = bool_obs
-                    && self.set_bool_value(bool_id, truth, source)
+                if let Some((bool_id, truth)) = bool_obs {
+                    self.set_bool_value(bool_id, truth, source);
+                } else if arena
+                    .scalar_view(eq_left)
+                    .and_then(|term| term.leaf())
+                    .is_some_and(|term| term.scalar_type().as_integer().is_some())
                 {
-                    self.propagate_bool_value(arena, bool_id, truth, source);
+                    self.nonval_eqs.push(source);
                 }
             }
             return;
@@ -791,9 +952,7 @@ impl DominatorTrailState {
                     None
                 };
                 if let Some((bool_id, truth)) = bool_assign {
-                    if self.set_bool_value(bool_id, truth, source) {
-                        self.propagate_bool_value(arena, bool_id, truth, source);
-                    }
+                    self.set_bool_value(bool_id, truth, source);
                     self.nonval_eqs.push(source);
                     return;
                 }
@@ -816,6 +975,7 @@ impl DominatorTrailState {
                     ScalarTermView::IntegerLessThan(..)
                         | ScalarTermView::IntegerLessOrEqual(..)
                         | ScalarTermView::IntegerEqual(..)
+                        | ScalarTermView::BooleanEqual(..)
                         | ScalarTermView::BooleanNot(_)
                 )
             )
@@ -823,11 +983,19 @@ impl DominatorTrailState {
             if let Ok(slot) = usize::try_from(result_id.get().wrapping_sub(1))
                 && slot < self.bool_val.len()
             {
-                self.bool_defs.push(BoolDef {
-                    bool_slot: length(slot),
-                    rhs: right,
-                    source,
-                });
+                self.watch_bool(result_id, BoolRule::Comparison(right), source);
+                if let Some(ScalarTermView::BooleanEqual(first, second)) = arena.scalar_view(right)
+                {
+                    for operand in [first, second] {
+                        if let Some(ScalarTermView::Value(
+                            id,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        )) = arena.scalar_view(operand)
+                        {
+                            self.watch_bool(id, BoolRule::Operand(result_id, right), source);
+                        }
+                    }
+                }
                 if let Some((truth, obs_source)) = self.get_bool_value(result_id) {
                     self.record_guard_comparison(arena, right, truth, obs_source, source);
                 }
@@ -848,6 +1016,31 @@ impl DominatorTrailState {
             if let ScalarType::Integer(target_type) = result_type
                 && let Some(Proposition::Equal(_, ref rhs_term)) = arena.get(id)
             {
+                if let ScalarTerm::SaturatingIntegerAdd {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::SaturatingIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                } = rhs_term
+                    && *scalar_type == target_type
+                    && target_type.is_computational()
+                    && target_type.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                    && matches!(left.as_ref(), ScalarTerm::Value { .. })
+                    && right.scalar_type() == result_type
+                    && scalar_bits(right).is_some()
+                {
+                    let result = ScalarTerm::value(result_id, result_type);
+                    if matches!(rhs_term, ScalarTerm::SaturatingIntegerAdd { .. }) {
+                        self.relation(left, &result, ARITHMETIC_EDGE | source, false);
+                    } else {
+                        self.relation(&result, left, ARITHMETIC_EDGE | source, false);
+                    }
+                    return;
+                }
                 let operand = if let ScalarTerm::IntegerWiden {
                     source_type,
                     target_type: cast_target,
@@ -923,6 +1116,25 @@ impl DominatorTrailState {
         } else {
             return;
         };
+        if second == NONE
+            && integer.is_computational()
+            && number(literal, self.slot_kind[result as usize] != 0) >= 0
+        {
+            let (from, to) = if add {
+                (first, result)
+            } else {
+                (result, first)
+            };
+            let edges = if self.slot_kind[result as usize] == 0 {
+                &mut self.rel_u64
+            } else {
+                &mut self.rel_i64
+            };
+            edges.left.push(from);
+            edges.right.push(to);
+            edges.source.push(ARITHMETIC_EDGE | source);
+            edges.strict.push(literal != 0);
+        }
         let defs = if self.slot_kind[result as usize] == 0 {
             &mut self.arith_defs_u64
         } else {
@@ -985,6 +1197,10 @@ impl DominatorTrailState {
                         edges.source[index],
                         i128::from(edges.strict[index]),
                     );
+                    // Arithmetic bounds use their own definition witnesses below.
+                    if source & ARITHMETIC_EDGE != 0 {
+                        continue;
+                    }
                     let (high, first) = self.endpoint(right, true);
                     let (low, second) = self.endpoint(left, false);
                     self.tighten(
@@ -1203,6 +1419,72 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         decide_primitive(self.context, goal, judgment).ok()?;
         self.emit(goal.clone(), Rule::Primitive(judgment))
     }
+    fn local(&mut self, proposition: &Proposition) -> Option<()> {
+        self.emit(proposition.clone(), Rule::Assumption { index: usize::MAX })
+    }
+    fn explosion(&mut self, goal: &Proposition) -> Option<()> {
+        self.emit(goal.clone(), Rule::ConjunctionElimination { conjunct: 1 })?;
+        self.emit(
+            Proposition::Conjunction(vec![Proposition::Falsehood, goal.clone()]),
+            Rule::PredicateDenotation,
+        )
+    }
+    fn join_value(
+        &mut self,
+        arms: &[Proposition],
+        edge: GuardEdge,
+        target: &Proposition,
+    ) -> Option<()> {
+        let [first, second] = arms else { return None };
+        let truth = !edge.is_negated;
+        self.emit(
+            target.clone(),
+            Rule::DisjunctionElimination { branch_count: 2 },
+        )?;
+        self.cite(edge.definition_source)?;
+        for arm in [first, second] {
+            let Proposition::Conjunction(parts) = arm else {
+                return None;
+            };
+            let [assignment, condition] = parts.as_slice() else {
+                return None;
+            };
+            let Proposition::Equal(subject @ ScalarTerm::Value { id, .. }, rhs) = assignment else {
+                return None;
+            };
+            if rhs == &ScalarTerm::Boolean(!truth) {
+                self.explosion(target)?;
+                self.emit(
+                    Proposition::Falsehood,
+                    Rule::ValueEqualityTransport { equality_count: 1 },
+                )?;
+                self.emit_bool_value(*id, truth, edge.observation_source)?;
+            } else if condition == target {
+                self.emit(target.clone(), Rule::ConjunctionElimination { conjunct: 1 })?;
+                self.local(arm)?;
+                continue;
+            } else {
+                if target != &Proposition::Equal(rhs.clone(), ScalarTerm::Boolean(truth)) {
+                    return None;
+                }
+                self.emit(
+                    target.clone(),
+                    Rule::EqualityTransitivity { right_first: true },
+                )?;
+                self.emit_bool_value(*id, truth, edge.observation_source)?;
+                self.emit(
+                    Proposition::Equal(rhs.clone(), subject.clone()),
+                    Rule::EqualitySymmetry,
+                )?;
+            }
+            self.emit(
+                assignment.clone(),
+                Rule::ConjunctionElimination { conjunct: 0 },
+            )?;
+            self.local(arm)?;
+        }
+        Some(())
+    }
     fn emit_bool_value(&mut self, value_id: ValueId, truth: bool, source: u32) -> Option<()> {
         let target = Proposition::Equal(
             ScalarTerm::value(
@@ -1214,6 +1496,39 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         if source & GUARD_SOURCE_BIT != 0 {
             let guard = self.state.guard_edges[(source & !GUARD_SOURCE_BIT) as usize];
             let def_prop = self.state.premise(guard.definition_source, self.resolve)?;
+            if let Proposition::Disjunction(arms) = def_prop {
+                return self.join_value(arms, guard, &target);
+            }
+            if let Proposition::Equal(
+                ScalarTerm::Value { id: outer, .. },
+                ScalarTerm::BooleanEqual { left, right },
+            ) = def_prop
+            {
+                let subject = ScalarTerm::value(
+                    value_id,
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                );
+                let known = if **left == subject {
+                    right
+                } else if **right == subject {
+                    left
+                } else {
+                    return None;
+                };
+                let variable = matches!(known.as_ref(), ScalarTerm::Value { .. });
+                self.emit(
+                    target,
+                    Rule::ValueEqualityTransport {
+                        equality_count: 1 + usize::from(variable),
+                    },
+                )?;
+                self.cite(guard.definition_source)?;
+                if let ScalarTerm::Value { id, .. } = known.as_ref() {
+                    let (value, source) = self.state.get_bool_value(*id)?;
+                    self.emit_bool_value(*id, value, source)?;
+                }
+                return self.emit_bool_value(*outer, !guard.is_negated, guard.observation_source);
+            }
             let Proposition::Equal(
                 ScalarTerm::Value {
                     id: outer_id,
@@ -1356,6 +1671,110 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         }
         self.cite(imp_source)
     }
+    fn unequal_guard(&self, left: &ScalarTerm, right: &ScalarTerm) -> Option<GuardEdge> {
+        if self.state.unequal.is_empty() {
+            return None;
+        }
+        let integer = left.scalar_type().as_integer()?;
+        for (first, second) in [(left, right), (right, left)] {
+            let comparison =
+                ScalarTerm::integer_equal(integer, first.clone(), second.clone()).ok()?;
+            if let Some(term) = self.arena.lookup_scalar(&comparison)
+                && let Some(&index) = self.state.unequal.get(term.offset())
+                && let Some(edge) = self.state.guard_edges.get(index as usize)
+            {
+                return Some(*edge);
+            }
+        }
+        None
+    }
+    // The observation makes the comparison false. Transporting an equality
+    // through its definition makes it true. The caller supplies that equality.
+    fn refute_equality(&mut self, edge: GuardEdge) -> Option<()> {
+        let Proposition::Equal(
+            flag @ ScalarTerm::Value { id, .. },
+            ScalarTerm::IntegerEqual { .. },
+        ) = self.state.premise(edge.definition_source, self.resolve)?
+        else {
+            return None;
+        };
+        self.emit(
+            Proposition::Falsehood,
+            Rule::ValueEqualityTransport { equality_count: 1 },
+        )?;
+        self.emit_bool_value(*id, false, edge.observation_source)?;
+        self.emit(
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Rule::ValueEqualityTransport { equality_count: 1 },
+        )?;
+        self.cite(edge.definition_source)
+    }
+    // Exhaust the strict comparison. Its negative arm gives the reverse
+    // weak bound, hence equality by antisymmetry.
+    fn strict_from_unequal(
+        &mut self,
+        goal: &Proposition,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+        depth: u8,
+    ) -> Option<()> {
+        let integer = left.scalar_type().as_integer()?;
+        let guard = self.unequal_guard(left, right);
+        if guard.is_none()
+            && self
+                .arena
+                .lookup_existing(&Proposition::Falsehood)
+                .is_none()
+        {
+            return None;
+        }
+        let equality = Proposition::Equal(left.clone(), right.clone());
+        let implication = if guard.is_some() {
+            None
+        } else {
+            let negated = |premise| Proposition::Implication {
+                premise: Box::new(premise),
+                conclusion: Box::new(Proposition::Falsehood),
+            };
+            let direct = self.exact(&negated(equality.clone()));
+            let flipped = Proposition::Equal(right.clone(), left.clone());
+            let source = direct.or_else(|| self.exact(&negated(flipped.clone())))?;
+            Some((source, direct.is_none().then_some(flipped)))
+        };
+        let comparison =
+            ScalarTerm::integer_less_than(integer, left.clone(), right.clone()).ok()?;
+        let positive = Proposition::Equal(comparison.clone(), ScalarTerm::Boolean(true));
+        let negative = Proposition::Equal(comparison, ScalarTerm::Boolean(false));
+        self.emit(
+            goal.clone(),
+            Rule::DisjunctionElimination { branch_count: 2 },
+        )?;
+        self.emit(
+            Proposition::Disjunction(vec![negative.clone(), positive.clone()]),
+            Rule::StructuralCaseExhaustion,
+        )?;
+        self.explosion(goal)?;
+        if let Some(edge) = guard {
+            self.refute_equality(edge)?;
+        } else {
+            self.emit(Proposition::Falsehood, Rule::ImplicationElimination)?;
+            if let Some((_, Some(flipped))) = &implication {
+                self.emit(flipped.clone(), Rule::EqualitySymmetry)?;
+            }
+        }
+        self.emit(equality, Rule::IntegerOrderAntisymmetry)?;
+        self.query_conjunction(&order(left.clone(), right.clone(), false), None, depth + 1)?;
+        self.emit(
+            order(right.clone(), left.clone(), false),
+            Rule::PredicateDenotation,
+        )?;
+        self.local(&negative)?;
+        if let Some((source, _)) = implication {
+            self.cite(source)?;
+        }
+        self.emit(goal.clone(), Rule::PredicateDenotation)?;
+        self.local(&positive)
+    }
     fn emit_guard_relation(&mut self, guard_index: u32, target: &Proposition) -> Option<()> {
         let guard = self.state.guard_edges.get(guard_index as usize)?;
         let def_prop = self.state.premise(guard.definition_source, self.resolve)?;
@@ -1421,6 +1840,35 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         if let Some(source) = self.exact(goal) {
             return self.cite(source);
         }
+        if matches!(goal, Proposition::Falsehood) {
+            for edge in &self.state.guard_edges {
+                if edge.binding.is_some()
+                    && let Proposition::Equal(_, ScalarTerm::IntegerEqual { left, right, .. }) =
+                        self.state.premise(edge.definition_source, self.resolve)?
+                    && let Some(equality) = self
+                        .exact(&Proposition::Equal((**left).clone(), (**right).clone()))
+                        .or_else(|| {
+                            self.exact(&Proposition::Equal((**right).clone(), (**left).clone()))
+                        })
+                {
+                    self.refute_equality(*edge)?;
+                    return self.cite(equality);
+                }
+            }
+            for &source in &self.state.nonval_eqs {
+                if let Proposition::Implication {
+                    premise,
+                    conclusion,
+                } = self.state.premise(source, self.resolve)?
+                    && matches!(conclusion.as_ref(), Proposition::Falsehood)
+                    && let Some(equality) = self.exact(premise)
+                {
+                    self.emit(Proposition::Falsehood, Rule::ImplicationElimination)?;
+                    self.cite(equality)?;
+                    return self.cite(source);
+                }
+            }
+        }
         if let Proposition::Conjunction(parts) = goal {
             self.emit(
                 goal.clone(),
@@ -1468,6 +1916,13 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             // Direct negated guard: `(b == true) => Falsehood` when `b == false` is known
             // (and symmetric `(b == false) => Falsehood` when `b == true` is known).
             if matches!(imp_conclusion.as_ref(), Proposition::Falsehood) {
+                if let Proposition::Equal(left, right) = imp_premise.as_ref()
+                    && let Some(edge) = self.unequal_guard(left, right)
+                {
+                    self.emit(goal.clone(), Rule::ImplicationIntroduction)?;
+                    self.refute_equality(edge)?;
+                    return self.local(imp_premise);
+                }
                 let bool_goal = if let Proposition::Equal(
                     ScalarTerm::Value {
                         id,
@@ -1700,6 +2155,15 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 return None;
             }
             let strict = matches!(goal, Proposition::LessThan(..));
+            if strict && left != right {
+                let mark = self.tokens.len();
+                let checkpoint = self.derived.len();
+                if self.strict_from_unequal(goal, left, right, depth).is_some() {
+                    return Some(());
+                }
+                self.tokens.truncate(mark);
+                self.derived.truncate(checkpoint);
+            }
             if let (Some(first), Some(second)) = (self.state.slot(left), self.state.slot(right)) {
                 let mark = self.tokens.len();
                 let checkpoint = self.derived.len();
@@ -1804,6 +2268,182 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             self.state.slot_kind[slot as usize] != 0,
         )
     }
+    fn arithmetic_order(&mut self, source: u32, from: &ScalarTerm, to: &ScalarTerm) -> Option<()> {
+        let Proposition::Equal(result, operation) = self.state.premise(source, self.resolve)?
+        else {
+            return None;
+        };
+        let integer = result.scalar_type().as_integer()?;
+        let zero = ScalarTerm::integer(integer, integer.zero()).ok()?;
+        if let Some((add, _, amount)) = operands(operation) {
+            if *amount == zero {
+                self.emit(
+                    order(from.clone(), to.clone(), false),
+                    Rule::ValueEqualityTransport { equality_count: 1 },
+                )?;
+                self.cite(source)?;
+                let expanded = if add {
+                    order(from.clone(), operation.clone(), false)
+                } else {
+                    order(operation.clone(), to.clone(), false)
+                };
+                return self.primitive(&expanded, PrimitiveJudgment::ClosedIntegerRelation);
+            }
+            self.emit(
+                order(from.clone(), to.clone(), true),
+                if add {
+                    Rule::IntegerAddOrder
+                } else {
+                    Rule::IntegerSubtractOrder
+                },
+            )?;
+            self.cite(source)?;
+            return self.primitive(
+                &order(zero, amount.clone(), true),
+                PrimitiveJudgment::ClosedIntegerRelation,
+            );
+        }
+        if let ScalarTerm::SaturatingIntegerSubtract { right, .. } = operation {
+            self.emit(
+                order(from.clone(), to.clone(), false),
+                Rule::IntegerSubtractAntitone,
+            )?;
+            self.cite(source)?;
+            return self.subtract_order_tail(to, zero, right);
+        }
+        let ScalarTerm::SaturatingIntegerAdd { right, .. } = operation else {
+            return None;
+        };
+        self.saturated_sum(source, from, to, right, zero, operation)
+    }
+    fn subtract_order_tail(
+        &mut self,
+        base: &ScalarTerm,
+        zero: ScalarTerm,
+        amount: &ScalarTerm,
+    ) -> Option<()> {
+        let reflexive = Proposition::Equal(base.clone(), base.clone());
+        self.primitive(&reflexive, PrimitiveJudgment::ReflexiveEquality)?;
+        let same = order(base.clone(), base.clone(), false);
+        let positive = order(zero, amount.clone(), false);
+        self.emit(
+            Proposition::Conjunction(vec![same.clone(), positive.clone()]),
+            Rule::ConjunctionIntroduction { count: 2 },
+        )?;
+        self.emit(same, Rule::IntegerOrderWeakening)?;
+        self.primitive(&reflexive, PrimitiveJudgment::ReflexiveEquality)?;
+        self.primitive(&positive, PrimitiveJudgment::ClosedIntegerRelation)
+    }
+    // Split at the last input that fits. Above it the sum reaches the
+    // carrier maximum. Below it subtracting the increment recovers the input.
+    fn saturated_sum(
+        &mut self,
+        source: u32,
+        base: &ScalarTerm,
+        result: &ScalarTerm,
+        amount: &ScalarTerm,
+        zero: ScalarTerm,
+        sum: &ScalarTerm,
+    ) -> Option<()> {
+        use semantic_vocabulary::IntegerMathTerm as Math;
+        let integer = base.scalar_type().as_integer()?;
+        let maximum = ScalarTerm::integer(integer, integer.maximum_value()?).ok()?;
+        let threshold = literal(
+            integer,
+            scalar_bits(&maximum)?.checked_sub(scalar_bits(amount)?)?,
+            false,
+        )?;
+        let comparison =
+            ScalarTerm::integer_less_or_equal(integer, base.clone(), threshold.clone()).ok()?;
+        let fits = Proposition::Equal(comparison.clone(), ScalarTerm::Boolean(true));
+        let clamps = Proposition::Equal(comparison, ScalarTerm::Boolean(false));
+        let goal = order(base.clone(), result.clone(), false);
+        self.emit(
+            goal.clone(),
+            Rule::DisjunctionElimination { branch_count: 2 },
+        )?;
+        self.emit(
+            Proposition::Disjunction(vec![clamps.clone(), fits.clone()]),
+            Rule::StructuralCaseExhaustion,
+        )?;
+        self.emit(goal.clone(), transitivity(false))?;
+        self.primitive(
+            &order(base.clone(), maximum.clone(), false),
+            PrimitiveJudgment::IntegerCarrierBound,
+        )?;
+        let witness = Arc::new(super::IntegerAffineWitness {
+            root: base.clone(),
+            target: result.clone(),
+            definition_axioms: vec![0],
+            literal_axioms: vec![None],
+        });
+        self.emit(
+            order(maximum.clone(), result.clone(), false),
+            Rule::IntegerAffineBound { witness },
+        )?;
+        self.tokens.last_mut()?.row = Some(self.state.origins[source as usize].row);
+        self.emit(
+            order(threshold.clone(), base.clone(), false),
+            Rule::IntegerOrderWeakening,
+        )?;
+        self.emit(
+            order(threshold.clone(), base.clone(), true),
+            Rule::PredicateDenotation,
+        )?;
+        self.local(&clamps)?;
+
+        self.emit(goal, Rule::IntegerSubtractAntitone)?;
+        let difference = |term: ScalarTerm| {
+            ScalarTerm::saturating_integer_subtract(integer, term, amount.clone()).ok()
+        };
+        self.emit(
+            Proposition::Equal(base.clone(), difference(result.clone())?),
+            Rule::ValueEqualityTransport { equality_count: 1 },
+        )?;
+        self.cite(source)?;
+        let identity = Proposition::Equal(base.clone(), difference(sum.clone())?);
+        let addend = Math::embed(amount.clone())?;
+        let plus = |term: &ScalarTerm| {
+            Some(Math::Add(
+                Box::new(Math::embed(term.clone())?),
+                Box::new(addend.clone()),
+            ))
+        };
+        let bound = Proposition::IntegerMathLessOrEqual(plus(base)?, Math::embed(maximum.clone())?);
+        self.emit(identity.clone(), Rule::ImplicationElimination)?;
+        self.emit(bound.clone(), transitivity(false))?;
+        self.emit(
+            Proposition::IntegerMathLessOrEqual(plus(base)?, plus(&threshold)?),
+            Rule::IntegerMathOrderTranslation {
+                addend: Arc::new(addend.clone()),
+            },
+        )?;
+        let fixed = order(base.clone(), threshold.clone(), false);
+        let lifted = proof_admission::lift_fixed_integer_relation(&fixed)?;
+        self.emit(lifted.clone(), Rule::ImplicationElimination)?;
+        self.emit(fixed.clone(), Rule::PredicateDenotation)?;
+        self.local(&fits)?;
+        self.emit(
+            Proposition::Implication {
+                premise: Box::new(fixed),
+                conclusion: Box::new(lifted.clone()),
+            },
+            Rule::ImplicationIntroduction,
+        )?;
+        self.local(&lifted)?;
+        self.primitive(
+            &Proposition::IntegerMathLessOrEqual(plus(&threshold)?, Math::embed(maximum)?),
+            PrimitiveJudgment::ClosedIntegerRelation,
+        )?;
+        self.primitive(
+            &Proposition::Implication {
+                premise: Box::new(bound),
+                conclusion: Box::new(identity),
+            },
+            PrimitiveJudgment::ClosedIntegerRelation,
+        )?;
+        self.subtract_order_tail(result, zero, amount)
+    }
     fn oriented(
         &mut self,
         source: u32,
@@ -1811,6 +2451,9 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         right: &ScalarTerm,
         equal: bool,
     ) -> Option<()> {
+        if source & ARITHMETIC_EDGE != 0 {
+            return self.arithmetic_order(source & !ARITHMETIC_EDGE, left, right);
+        }
         if source & GUARD_SOURCE_BIT != 0 {
             let guard_index = source & !GUARD_SOURCE_BIT;
             let target = if equal {
@@ -2250,6 +2893,11 @@ impl TrailProofStream<'_> {
                     return Err(invalid());
                 }
                 *definition_axiom = index;
+            } else if let Rule::IntegerAffineBound { witness } = &mut rule {
+                if !axiom || witness.definition_axioms.len() != 1 {
+                    return Err(invalid());
+                }
+                Arc::make_mut(witness).definition_axioms[0] = index;
             } else if let Rule::IntegerCastBound { witness } = &mut rule {
                 if !axiom || witness.definition_axioms.len() != 1 {
                     return Err(invalid());
@@ -2384,6 +3032,11 @@ fn materialize_item_proof_node(
                     return None;
                 }
                 *definition_axiom = local_index;
+            } else if let Rule::IntegerAffineBound { witness } = &mut rule {
+                if !is_axiom || witness.definition_axioms.len() != 1 {
+                    return None;
+                }
+                Arc::make_mut(witness).definition_axioms[0] = local_index;
             } else if let Rule::IntegerCastBound { witness } = &mut rule {
                 if !is_axiom || witness.definition_axioms.len() != 1 {
                     return None;
@@ -2914,6 +3567,206 @@ mod tests {
         .unwrap()
     }
 
+    fn flag(index: u64) -> ScalarTerm {
+        ScalarTerm::value(
+            ValueId::new(index).unwrap(),
+            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+        )
+    }
+    fn observed(index: u64, truth: bool) -> Proposition {
+        Proposition::Equal(flag(index), ScalarTerm::Boolean(truth))
+    }
+    fn check_branch(rows: &[(bool, Proposition)], goals: &[Proposition], missing: &[Proposition]) {
+        let mut arena = MachinePropositions::default();
+        let mut trail = DominatorTrailState::default();
+        let context = PropositionContext::from_value_types((1..=7).map(|index| {
+            (
+                ValueId::new(index).unwrap(),
+                if index <= 3 {
+                    ScalarType::Integer(integer())
+                } else {
+                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                },
+            )
+        }))
+        .unwrap();
+        trail.begin(7);
+        let mark = trail.push_watermark();
+        let resolve = |row: u32| &rows[row as usize].1;
+        for (index, (axiom, row)) in rows.iter().enumerate() {
+            let id = arena.intern_ref(row);
+            trail.ingest(&arena, id, length(index), *axiom);
+        }
+        for goal in missing {
+            trail.query(0, goal, &arena, &context, resolve);
+            assert!(trail.batch.items.is_empty(), "unexpected {goal:?}");
+        }
+        for goal in goals {
+            trail.query(0, goal, &arena, &context, resolve);
+            assert_eq!(trail.batch.items.len(), 1, "missing {goal:?}");
+            let checked = trail.batch.verify_with_proof_requests(
+                &context,
+                rows.len(),
+                |_| goal,
+                |_, row| Some((rows[row as usize].0, resolve(row))),
+                |_| true,
+            );
+            let hit = checked[0]
+                .as_ref()
+                .unwrap_or_else(|_| panic!("rejected {goal:?} with {rows:?}"));
+            proof_admission::check_proof_evidence(
+                &context,
+                goal,
+                &hit.assumptions,
+                &hit.axioms,
+                hit.proof.as_ref().unwrap(),
+            )
+            .expect("standalone proof");
+        }
+        trail.pop_watermark(mark);
+        for goal in goals {
+            trail.query(0, goal, &arena, &context, resolve);
+            assert!(trail.batch.items.is_empty(), "leaked {goal:?}");
+        }
+    }
+    #[test]
+    fn unequal_guard_refines_both_orders_and_excludes_equality() {
+        let definition = Proposition::Equal(
+            flag(4),
+            ScalarTerm::integer_equal(integer(), value(1), constant(10)).unwrap(),
+        );
+        let equality = Proposition::Equal(value(1), constant(10));
+        let negation = Proposition::Implication {
+            premise: Box::new(equality.clone()),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        for (left, right) in [(value(1), constant(10)), (constant(10), value(1))] {
+            check_branch(
+                &[
+                    (false, negation.clone()),
+                    (false, order(left.clone(), right.clone(), false)),
+                ],
+                &[order(left.clone(), right.clone(), true)],
+                &[],
+            );
+            check_branch(
+                &[
+                    (true, definition.clone()),
+                    (false, observed(4, false)),
+                    (false, order(left.clone(), right.clone(), false)),
+                ],
+                &[negation.clone(), order(left, right, true)],
+                &[],
+            );
+        }
+        check_branch(
+            &[
+                (true, definition),
+                (false, observed(4, false)),
+                (false, equality),
+            ],
+            &[Proposition::Falsehood],
+            &[],
+        );
+    }
+    #[test]
+    fn unequal_variables_refute_the_reverse_order() {
+        let equal = Proposition::Equal(value(1), value(2));
+        let negated = Proposition::Implication {
+            premise: Box::new(equal.clone()),
+            conclusion: Box::new(Proposition::Falsehood),
+        };
+        let def = Proposition::Equal(
+            flag(4),
+            ScalarTerm::integer_equal(integer(), value(1), value(2)).unwrap(),
+        );
+        check_branch(
+            &[
+                (true, def),
+                (false, observed(4, false)),
+                (false, order(value(1), value(2), false)),
+            ],
+            &[negated.clone(), order(value(1), value(2), true)],
+            &[],
+        );
+        check_branch(
+            &[(false, negated), (false, equal)],
+            &[Proposition::Falsehood],
+            &[],
+        );
+    }
+    #[test]
+    fn arithmetic_edges_preserve_clamping_and_wrapping() {
+        let strict = order(value(1), value(2), true);
+        let weak = order(value(1), value(2), false);
+        let row = |term| [(true, Proposition::Equal(value(2), term))];
+        check_branch(
+            &row(ScalarTerm::exact_integer_add(integer(), value(1), constant(1)).unwrap()),
+            &[strict.clone(), weak.clone()],
+            &[],
+        );
+        check_branch(
+            &row(ScalarTerm::exact_integer_subtract(integer(), value(1), constant(1)).unwrap()),
+            &[order(value(2), value(1), true)],
+            &[],
+        );
+        check_branch(
+            &row(ScalarTerm::exact_integer_add(integer(), value(1), constant(0)).unwrap()),
+            std::slice::from_ref(&weak),
+            std::slice::from_ref(&strict),
+        );
+        check_branch(
+            &row(
+                ScalarTerm::saturating_integer_subtract(integer(), value(1), constant(1)).unwrap(),
+            ),
+            &[order(value(2), value(1), false)],
+            &[order(value(2), value(1), true)],
+        );
+        check_branch(
+            &row(ScalarTerm::wrapping_integer_add(integer(), value(1), constant(1)).unwrap()),
+            &[],
+            std::slice::from_ref(&weak),
+        );
+        check_branch(
+            &row(ScalarTerm::saturating_integer_add(integer(), value(1), constant(1)).unwrap()),
+            &[weak],
+            &[strict],
+        );
+    }
+    #[test]
+    fn join_requires_a_refuted_arm_and_propagates_boolean_equality() {
+        for truth in [true, false] {
+            let join = Proposition::Disjunction(vec![
+                Proposition::Conjunction(vec![observed(4, !truth), observed(5, !truth)]),
+                Proposition::Conjunction(vec![
+                    Proposition::Equal(flag(4), flag(6)),
+                    observed(5, truth),
+                ]),
+            ]);
+            let goals = [observed(5, truth), observed(6, truth)];
+            check_branch(&[(false, join.clone())], &[], &goals);
+            check_branch(
+                &[(false, join.clone()), (false, observed(4, truth))],
+                &goals,
+                &[],
+            );
+            check_branch(&[(false, observed(4, truth)), (false, join)], &goals, &[]);
+            let definition = Proposition::Equal(
+                flag(7),
+                ScalarTerm::boolean_equal(flag(4), flag(5)).unwrap(),
+            );
+            check_branch(
+                &[
+                    (true, definition),
+                    (false, observed(7, true)),
+                    (false, observed(4, truth)),
+                ],
+                &[observed(5, truth)],
+                &[],
+            );
+        }
+    }
+
     #[test]
     fn sibling_branch_and_loop_backedge_do_not_leak() {
         let mut arena = MachinePropositions::default();
@@ -3128,6 +3981,8 @@ mod tests {
             |edges: &RelEdgesSoA| live!(edges.left, edges.right, edges.source, edges.strict);
         let bytes = size_of::<DominatorTrailState>()
             + size_of::<TrailWatermark>()
+            + std::mem::size_of_val(trail.bool_heads.as_ref())
+            + std::mem::size_of_val(trail.unequal.as_ref())
             + edges(&trail.rel_u64)
             + edges(&trail.rel_i64)
             + live!(
@@ -3149,6 +4004,11 @@ mod tests {
                 trail.uf_undo,
                 trail.arith_defs_u64,
                 trail.arith_defs_i64,
+                trail.bool_val,
+                trail.bool_source,
+                trail.bool_undo,
+                trail.bool_defs,
+                trail.guard_edges,
                 trail.nonval_eqs,
                 trail.prop_seen_bits,
                 trail.prop_seen_origin,
