@@ -15,7 +15,35 @@ impl<'a> Storage<'a> {
     ) -> Checked<Vec<Proposition>> {
         let mut candidates = Vec::new();
         let concerns = Construct::Block(block);
+        // A joint invariant fails if it asks to preserve every observed
+        // element, including the one the loop intentionally replaces. When
+        // the contract asks for specific invocation snapshots, propose only
+        // those elements on that array. Every candidate still needs proof
+        // on the first arrival and each backedge.
+        let mut requested = Vec::new();
+        for clause in &self.lowered.contract.ensures {
+            clause.proposition.visit_scalar_terms(|term| {
+                if let ScalarTerm::StructuralRead {
+                    version: semantic_vocabulary::ContentPlaceVersion::Entry,
+                    root,
+                    path,
+                    ..
+                } = term
+                    && let [semantic_vocabulary::ScalarReadProjection::Index(term)] =
+                        path.as_slice()
+                    && let ScalarTerm::Value { id, .. } = term.as_ref()
+                {
+                    requested.push((*root, *id));
+                }
+            });
+        }
         for (leaf, current) in &self.observations[index(block.get())].at_entry {
+            if let [Segment::RuntimeIndex { selector }] = leaf.segments.as_slice()
+                && requested.iter().any(|(root, _)| *root == leaf.root)
+                && !requested.contains(&(leaf.root, *selector))
+            {
+                continue;
+            }
             if !leaf
                 .segments
                 .iter()
