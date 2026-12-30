@@ -3105,6 +3105,7 @@ machine run_hosted_stream_encode_phase(
 // =========================================================================
 
 machine run_hosted_link_phase(
+    literal_bytes: @[u8],
     unwind_tables: @mutable |hosted_image|::HostedUnwindTables,
     emit_link: @mutable EmitLinkBufs,
     phase1: StreamPhaseOutcome,
@@ -3143,7 +3144,17 @@ machine run_hosted_link_phase(
                 true -> input.function_count * 64u64,
                 false -> max_u64
             };
-            let container_ok: bool8 = fn_bytes_est <= max_u64 - INITIAL_EMIT_CONTAINER_BYTES && phase1.totals.text_length <= max_u64 - (fn_bytes_est + INITIAL_EMIT_CONTAINER_BYTES);
+            let literal_headroom: u64 = match literal_bytes.length <= max_u64 - 32u64 {
+                true -> literal_bytes.length + 32u64,
+                false -> max_u64
+            };
+            let needed_text: u64 = match phase1.totals.text_length <= max_u64 - BATCH_TEXT_HEADROOM && phase1.totals.text_length + BATCH_TEXT_HEADROOM <= max_u64 - literal_headroom {
+                true -> phase1.totals.text_length + BATCH_TEXT_HEADROOM + literal_headroom,
+                false -> max_u64
+            };
+            let text_grown: bool8 = needed_text != max_u64 && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable emit_link.text_bytes, needed_text);
+            let container_ok: bool8 = text_grown && fn_bytes_est <= max_u64 - INITIAL_EMIT_CONTAINER_BYTES && literal_headroom <= max_u64 - (fn_bytes_est + INITIAL_EMIT_CONTAINER_BYTES)
+                && phase1.totals.text_length <= max_u64 - (fn_bytes_est + INITIAL_EMIT_CONTAINER_BYTES + literal_headroom);
             match !container_ok {
                 true ->
                     CanonicalNativeResult {
@@ -3156,7 +3167,7 @@ machine run_hosted_link_phase(
                         ..
                     },
                 false -> {
-                    let needed_container: u64 = phase1.totals.text_length + fn_bytes_est + INITIAL_EMIT_CONTAINER_BYTES;
+                    let needed_container: u64 = phase1.totals.text_length + literal_headroom + fn_bytes_est + INITIAL_EMIT_CONTAINER_BYTES;
                     match alloc_phase2_link_scratch(needed_container) {
                         Phase2LinkScratchOutcome::Failed ->
                             CanonicalNativeResult {
@@ -3171,6 +3182,7 @@ machine run_hosted_link_phase(
                         Phase2LinkScratchOutcome::Ready { scratch as raw_p2 } -> {
                             mutable link_scratch: Phase2LinkScratch = move raw_p2;
                             let emitted: |stage04_emit|::EmittedNativeImage = |stage04_emit|::link_streamed_image_with_storage(
+                                literal_bytes,
                                 unwind_tables,
                                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_link.text_bytes),
                                 phase1.totals.text_length,
@@ -3395,6 +3407,7 @@ machine run_hosted_streamed_pipeline(
                     // retain only PE unwind tables (0 bytes on ELF/Mach-O).
                     mutable unwind_tables: |hosted_image|::HostedUnwindTables = |hosted_image|::finish_hosted_encode_storage(move hosted_storage);
                     let linked_res: CanonicalNativeResult = run_hosted_link_phase(
+                        literal_bytes,
                         @mutable unwind_tables,
                         @mutable emit_link,
                         phase1,

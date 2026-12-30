@@ -110,6 +110,7 @@ public data HostedStorage [linear] {
     prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    literal_patches: |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>;
     capture_unwind: bool8;
 }
 
@@ -207,18 +208,33 @@ machine create_hosted_storage_with_cfg(
                                                             HostedStorageOutcome::Failed
                                                         },
                                                         |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as pcc } ->
-                                                            HostedStorageOutcome::Ok {
-                                                                storage: HostedStorage {
-                                                                    blocks: move block_storage,
-                                                                    cfg_live: move cfg_live,
-                                                                    pcc: move pcc,
-                                                                    flag_events: move flag_events,
-                                                                    spans: move spans,
-                                                                    prologues: move prologues,
-                                                                    epilogues: move epilogues,
-                                                                    offsets: move offsets,
-                                                                    capture_unwind: capture_unwind
-                                                                }
+                                                            match |dynamic_buffer|::allocate_zeroed::<|patches|::LiteralAddressPatch>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |pcc_witness|::pcc_witness_release(move pcc);
+                                                                    |dynamic_buffer|::release::<u32>(move offsets);
+                                                                    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
+                                                                    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
+                                                                    |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+                                                                    |dynamic_buffer|::release::<u8>(move flag_events);
+                                                                    |blocks|::release_block_storage(move block_storage);
+                                                                    |blocks|::release_cfg_live_out_storage(move cfg_live);
+                                                                    HostedStorageOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as literal_patches } ->
+                                                                    HostedStorageOutcome::Ok {
+                                                                        storage: HostedStorage {
+                                                                            blocks: move block_storage,
+                                                                            cfg_live: move cfg_live,
+                                                                            pcc: move pcc,
+                                                                            flag_events: move flag_events,
+                                                                            spans: move spans,
+                                                                            prologues: move prologues,
+                                                                            epilogues: move epilogues,
+                                                                            offsets: move offsets,
+                                                                            literal_patches: move literal_patches,
+                                                                            capture_unwind: capture_unwind
+                                                                        }
+                                                                    }
                                                             }
                                                     }
                                             }
@@ -244,8 +260,10 @@ public machine release_hosted_storage(
         prologues,
         epilogues,
         offsets,
+        literal_patches,
         capture_unwind as _
     } = move storage;
+    |dynamic_buffer|::release::<|patches|::LiteralAddressPatch>(move literal_patches);
     |dynamic_buffer|::release::<u32>(move offsets);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
@@ -262,6 +280,7 @@ public data HostedUnwindTables [linear] {
     prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    literal_patches: |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>;
 }
 
 public machine hosted_unwind_tables_pcc_witness(
@@ -286,6 +305,7 @@ public machine finish_hosted_encode_storage(
         prologues,
         epilogues,
         offsets,
+        literal_patches,
         capture_unwind as _
     } = move storage;
     |dynamic_buffer|::release::<u8>(move flag_events);
@@ -296,7 +316,8 @@ public machine finish_hosted_encode_storage(
         spans: move spans,
         prologues: move prologues,
         epilogues: move epilogues,
-        offsets: move offsets
+        offsets: move offsets,
+        literal_patches: move literal_patches
     }
 }
 
@@ -305,7 +326,8 @@ public machine release_hosted_unwind_tables(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let HostedUnwindTables { pcc, spans, prologues, epilogues, offsets } = move tables;
+    let HostedUnwindTables { pcc, spans, prologues, epilogues, offsets, literal_patches } = move tables;
+    |dynamic_buffer|::release::<|patches|::LiteralAddressPatch>(move literal_patches);
     |dynamic_buffer|::release::<u32>(move offsets);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
@@ -314,6 +336,7 @@ public machine release_hosted_unwind_tables(
 }
 
 machine emit_hosted_image(
+    literal_bytes: @[u8],
     storage: @mutable HostedStorage,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -353,6 +376,7 @@ machine emit_hosted_image(
     reaches |virtual_memory|::OsPageMemory
 {
     emit_hosted_image_impl(
+        literal_bytes,
         storage,
         text_store,
         bound,
@@ -440,7 +464,9 @@ machine emit_single_function_raw(
         HostedStorageOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, function_slot, selected_profile),
         HostedStorageOutcome::Ok { storage as initial } -> {
             mutable storage: HostedStorage = move initial;
+            let empty_literals: [u8; 0] = [];
             let result: |pipeline|::EmittedNativeImage = emit_hosted_image_impl(
+                @empty_literals[..],
                 @mutable storage,
                 text_store,
                 bound,
@@ -526,7 +552,9 @@ machine emit_streamed_function_raw(
 {
     mutable dummy_sig: [u8; 1] = [0u8];
     mutable dummy_container: [u8; 1] = [0u8];
+    let empty_literals: [u8; 0] = [];
     emit_hosted_image_impl(
+        @empty_literals[..],
         storage,
         text_store,
         bound,
@@ -671,6 +699,7 @@ machine link_hosted_image(
 }
 
 machine link_streamed_hosted_image(
+    literal_bytes: @[u8],
     unwind: @mutable HostedUnwindTables,
     text_store: @mutable [u8],
     text_length: u64,
@@ -749,40 +778,52 @@ machine link_streamed_hosted_image(
                             || entry.offset >= entry.length || container_scratch.length < 8192u64 || signature_scratch.length < 1024u64 {
                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
                         false -> {
-                            mutable emitted_img: |pipeline|::EmittedNativeImage = from_hosted_image(|container|::emit_container_with_unwind(
-                                @functions[..total_functions],
-                                @function_offsets[..total_functions],
-                                slot_calls,
-                                external_imports,
-                                import_entries,
-                                import_names,
+                            let final_text_length: u64 = |patches|::append_and_patch_literal_pool(
                                 text_store,
-                                selected_profile,
-                                native_target,
-                                encoded_count,
                                 entry.length,
-                                entry.offset,
-                                entry.reserve,
-                                @mutable hosted_ws,
-                                |dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@unwind.spans),
-                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.prologues),
-                                |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.epilogues),
-                                |dynamic_buffer|::as_slice::<u32>(@unwind.offsets),
-                                signature_scratch,
-                                container_scratch,
-                                image_output
-                            ));
-                            match emitted_img.admitted && text_length <= text_store.length {
-                                false -> emitted_img,
-                                true ->
-                                    match |pcc_witness|::pcc_finalize_image(@mutable unwind.pcc, @text_store[..text_length]) {
-                                        false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, total_functions, selected_profile),
-                                        true -> {
-                                            emitted_img.pcc_text_byte_length = text_length;
-                                            emitted_img.pcc_witness_byte_length = |pcc_witness|::pcc_witness_slice(@unwind.pcc).length;
-                                            emitted_img
-                                        }
+                                literal_bytes,
+                                |dynamic_buffer|::as_slice::<|patches|::LiteralAddressPatch>(@unwind.literal_patches)
+                            );
+                            match final_text_length == |text|::INVALID_OFFSET || final_text_length == 0u64 || final_text_length > text_store.length
+                                    || entry.offset >= final_text_length {
+                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, entry.length, selected_profile),
+                                false -> {
+                                    mutable emitted_img: |pipeline|::EmittedNativeImage = from_hosted_image(|container|::emit_container_with_unwind(
+                                        @functions[..total_functions],
+                                        @function_offsets[..total_functions],
+                                        slot_calls,
+                                        external_imports,
+                                        import_entries,
+                                        import_names,
+                                        text_store,
+                                        selected_profile,
+                                        native_target,
+                                        encoded_count,
+                                        final_text_length,
+                                        entry.offset,
+                                        entry.reserve,
+                                        @mutable hosted_ws,
+                                        |dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@unwind.spans),
+                                        |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.prologues),
+                                        |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@unwind.epilogues),
+                                        |dynamic_buffer|::as_slice::<u32>(@unwind.offsets),
+                                        signature_scratch,
+                                        container_scratch,
+                                        image_output
+                                    ));
+                                    match emitted_img.admitted && text_length <= text_store.length {
+                                        false -> emitted_img,
+                                        true ->
+                                            match |pcc_witness|::pcc_finalize_image(@mutable unwind.pcc, @text_store[..text_length]) {
+                                                false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, total_functions, selected_profile),
+                                                true -> {
+                                                    emitted_img.pcc_text_byte_length = text_length;
+                                                    emitted_img.pcc_witness_byte_length = |pcc_witness|::pcc_witness_slice(@unwind.pcc).length;
+                                                    emitted_img
+                                                }
+                                            }
                                     }
+                                }
                             }
                         }
                     };
@@ -795,6 +836,8 @@ machine link_streamed_hosted_image(
 }
 
 machine finish_hosted_image_batch(
+    literal_bytes: @[u8],
+    literal_patches: @[|patches|::LiteralAddressPatch],
     pcc: @mutable |pcc_witness|::PccWitnessCapture,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -907,40 +950,52 @@ machine finish_hosted_image_batch(
                                     || container_scratch.length < 8192u64 || signature_scratch.length < 1024u64 {
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, hosted_ws.call_patch_count, selected_profile),
                                 false -> {
-                                    mutable emitted_img: |pipeline|::EmittedNativeImage = from_hosted_image(|container|::emit_container_with_unwind(
-                                        @functions[..total],
-                                        @function_offsets[..total],
-                                        slot_calls,
-                                        @bound.external_imports,
-                                        import_entries,
-                                        import_names,
+                                    let final_text_length: u64 = |patches|::append_and_patch_literal_pool(
                                         text_store,
-                                        selected_profile,
-                                        native_target,
-                                        after_functions.encoded_count,
                                         entry.length,
-                                        entry.offset,
-                                        entry.reserve,
-                                        hosted_ws,
-                                        unwind_spans,
-                                        unwind_steps,
-                                        epilogue_steps,
-                                        epilogue_offsets,
-                                        signature_scratch,
-                                        container_scratch,
-                                        image_output
-                                    ));
-                                    match emitted_img.admitted && pcc.active && after_functions.text_len <= text_store.length {
-                                        false -> emitted_img,
-                                        true ->
-                                            match |pcc_witness|::pcc_finalize_image(pcc, @text_store[..after_functions.text_len]) {
-                                                false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, total, selected_profile),
-                                                true -> {
-                                                    emitted_img.pcc_text_byte_length = after_functions.text_len;
-                                                    emitted_img.pcc_witness_byte_length = |pcc_witness|::pcc_witness_slice(pcc).length;
-                                                    emitted_img
-                                                }
+                                        literal_bytes,
+                                        literal_patches
+                                    );
+                                    match final_text_length == |text|::INVALID_OFFSET || final_text_length == 0u64 || final_text_length > text_store.length
+                                            || entry.offset >= final_text_length {
+                                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, entry.length, selected_profile),
+                                        false -> {
+                                            mutable emitted_img: |pipeline|::EmittedNativeImage = from_hosted_image(|container|::emit_container_with_unwind(
+                                                @functions[..total],
+                                                @function_offsets[..total],
+                                                slot_calls,
+                                                @bound.external_imports,
+                                                import_entries,
+                                                import_names,
+                                                text_store,
+                                                selected_profile,
+                                                native_target,
+                                                after_functions.encoded_count,
+                                                final_text_length,
+                                                entry.offset,
+                                                entry.reserve,
+                                                hosted_ws,
+                                                unwind_spans,
+                                                unwind_steps,
+                                                epilogue_steps,
+                                                epilogue_offsets,
+                                                signature_scratch,
+                                                container_scratch,
+                                                image_output
+                                            ));
+                                            match emitted_img.admitted && pcc.active && after_functions.text_len <= text_store.length {
+                                                false -> emitted_img,
+                                                true ->
+                                                    match |pcc_witness|::pcc_finalize_image(pcc, @text_store[..after_functions.text_len]) {
+                                                        false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, total, selected_profile),
+                                                        true -> {
+                                                            emitted_img.pcc_text_byte_length = after_functions.text_len;
+                                                            emitted_img.pcc_witness_byte_length = |pcc_witness|::pcc_witness_slice(pcc).length;
+                                                            emitted_img
+                                                        }
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -952,6 +1007,7 @@ machine finish_hosted_image_batch(
 }
 
 machine emit_hosted_image_impl(
+    literal_bytes: @[u8],
     storage: @mutable HostedStorage,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -1021,6 +1077,7 @@ machine emit_hosted_image_impl(
                             hosted_ws.slot_call_count = 0;
                             hosted_ws.pending_length = 0;
                             hosted_ws.pending_encoded = 0;
+                            |dynamic_buffer|::clear::<|patches|::LiteralAddressPatch>(@mutable storage.literal_patches);
                         },
                         false -> {}
                     };
@@ -1063,6 +1120,7 @@ machine emit_hosted_image_impl(
                             let after_functions: |text|::EncodeCursor = encode_all_functions(
                                 @mutable storage.blocks,
                                 @mutable storage.cfg_live,
+                                @mutable storage.literal_patches,
                                 @mutable storage.pcc,
                                 text_store,
                                 bound,
@@ -1105,6 +1163,8 @@ machine emit_hosted_image_impl(
                                 append_unsorted
                             );
                             finish_hosted_image_batch(
+                                literal_bytes,
+                                |dynamic_buffer|::as_slice::<|patches|::LiteralAddressPatch>(@storage.literal_patches),
                                 @mutable storage.pcc,
                                 text_store,
                                 bound,
@@ -1146,6 +1206,7 @@ machine emit_hosted_image_impl(
     machine encode_all_functions(
         storage: @mutable |blocks|::BlockStorage,
         cfg_live: @mutable |blocks|::CfgLiveOutStorage,
+        literal_patches: @mutable |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>,
         pcc: @mutable |pcc_witness|::PccWitnessCapture,
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -1366,6 +1427,7 @@ machine emit_hosted_image_impl(
                                                 };
                                                 encode_function_blocks(
                                                     storage,
+                                                    literal_patches,
                                                     pcc,
                                                     text_store,
                                                     prog,
@@ -1411,6 +1473,7 @@ machine emit_hosted_image_impl(
                                                 let empty_lo: [u16; 0] = [];
                                                 encode_function_blocks(
                                                     storage,
+                                                    literal_patches,
                                                     pcc,
                                                     text_store,
                                                     prog,
@@ -1533,6 +1596,7 @@ machine emit_hosted_image_impl(
                                                         encode_all_functions(
                                                             storage,
                                                             cfg_live,
+                                                            literal_patches,
                                                             pcc,
                                                             text_store,
                                                             prog,
@@ -1591,6 +1655,7 @@ machine emit_hosted_image_impl(
 
     machine encode_function_blocks(
         storage: @mutable |blocks|::BlockStorage,
+        literal_patches: @mutable |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>,
         pcc: @mutable |pcc_witness|::PccWitnessCapture,
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
@@ -1697,6 +1762,7 @@ machine emit_hosted_image_impl(
                         };
                         let block_enc: |blocks|::BlockEncodeResult = |blocks|::encode_block_with_post_alloc_opt(
                             storage,
+                            literal_patches,
                             text_store,
                             @flag_events[..events_length],
                             dead,
@@ -1886,6 +1952,7 @@ machine emit_hosted_image_impl(
                                         };
                                         encode_function_blocks(
                                             storage,
+                                            literal_patches,
                                             pcc,
                                             text_store,
                                             prog,

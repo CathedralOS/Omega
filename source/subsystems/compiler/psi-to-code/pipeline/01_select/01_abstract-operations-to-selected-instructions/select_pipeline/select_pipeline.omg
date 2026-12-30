@@ -1860,8 +1860,9 @@ machine select_literal_address_op(
         && b_use_counts.length >= b_defined.length
 {
     let span: |literals|::Span = operation.literal;
+    let literal_arch_ok: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || target_arch == |abstract_ir|::TARGET_ARCH_X86_64;
     let outcome: u32 = match {
-        target_arch != |abstract_ir|::TARGET_ARCH_ALPHA || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || operation.local_storage_bytes != 0 ->
+        !literal_arch_ok || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || operation.local_storage_bytes != 0 ->
             record_select_refusal(
                 output_selected,
                 selected_functions,

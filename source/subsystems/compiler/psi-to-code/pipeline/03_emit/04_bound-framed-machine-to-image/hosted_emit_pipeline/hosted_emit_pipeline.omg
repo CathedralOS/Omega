@@ -4,6 +4,7 @@
 
 use image/hosted_image.omg;
 use image/hosted_blocks.omg;
+use image/patches.omg;
 use image/text_buffer.omg as text;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
@@ -131,6 +132,7 @@ public data HostedStorage [linear] {
     prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    literal_patches: |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>;
     capture_unwind: bool8;
 }
 
@@ -144,6 +146,7 @@ public data HostedUnwindTables [linear] {
     prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
     offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    literal_patches: |dynamic_buffer|::DynamicBuffer<|patches|::LiteralAddressPatch>;
 }
 
 public machine create_hosted_storage(
@@ -214,17 +217,31 @@ public machine create_hosted_storage(
                                                         HostedStorageOutcome::Failed
                                                     },
                                                     |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets } ->
-                                                        HostedStorageOutcome::Ok {
-                                                            storage: HostedStorage {
-                                                                blocks: move blocks,
-                                                                cfg_live: move cfg_live,
-                                                                flag_events: move flag_events,
-                                                                spans: move spans,
-                                                                prologues: move prologues,
-                                                                epilogues: move epilogues,
-                                                                offsets: move offsets,
-                                                                capture_unwind: capture_pe
-                                                            }
+                                                        match |dynamic_buffer|::allocate_zeroed::<|patches|::LiteralAddressPatch>(0u64) {
+                                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                |dynamic_buffer|::release::<u32>(move offsets);
+                                                                |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
+                                                                |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
+                                                                |dynamic_buffer|::release::<|pe_unwind|::PeFunctionUnwindSpan>(move spans);
+                                                                |dynamic_buffer|::release::<u8>(move flag_events);
+                                                                |hosted_blocks|::release_block_storage(move blocks);
+                                                                |hosted_blocks|::release_cfg_live_out_storage(move cfg_live);
+                                                                HostedStorageOutcome::Failed
+                                                            },
+                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as literal_patches } ->
+                                                                HostedStorageOutcome::Ok {
+                                                                    storage: HostedStorage {
+                                                                        blocks: move blocks,
+                                                                        cfg_live: move cfg_live,
+                                                                        flag_events: move flag_events,
+                                                                        spans: move spans,
+                                                                        prologues: move prologues,
+                                                                        epilogues: move epilogues,
+                                                                        offsets: move offsets,
+                                                                        literal_patches: move literal_patches,
+                                                                        capture_unwind: capture_pe
+                                                                    }
+                                                                }
                                                         }
                                                 }
                                         }
@@ -249,8 +266,10 @@ public machine release_hosted_storage(
         prologues,
         epilogues,
         offsets,
+        literal_patches,
         capture_unwind as _
     } = move storage;
+    |dynamic_buffer|::release::<|patches|::LiteralAddressPatch>(move literal_patches);
     |dynamic_buffer|::release::<u32>(move offsets);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
@@ -273,6 +292,7 @@ public machine finish_hosted_encode_storage(
         prologues,
         epilogues,
         offsets,
+        literal_patches,
         capture_unwind as _
     } = move storage;
     |dynamic_buffer|::release::<u8>(move flag_events);
@@ -282,7 +302,8 @@ public machine finish_hosted_encode_storage(
         spans: move spans,
         prologues: move prologues,
         epilogues: move epilogues,
-        offsets: move offsets
+        offsets: move offsets,
+        literal_patches: move literal_patches
     }
 }
 
@@ -291,7 +312,8 @@ public machine release_hosted_unwind_tables(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let HostedUnwindTables { spans, prologues, epilogues, offsets } = move tables;
+    let HostedUnwindTables { spans, prologues, epilogues, offsets, literal_patches } = move tables;
+    |dynamic_buffer|::release::<|patches|::LiteralAddressPatch>(move literal_patches);
     |dynamic_buffer|::release::<u32>(move offsets);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move epilogues);
     |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move prologues);
@@ -338,6 +360,7 @@ machine hosted_text_length(
 }
 
 public machine emit_batch_with_storage(
+    literal_bytes: @[u8],
     storage: @mutable HostedStorage,
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -408,6 +431,7 @@ public machine emit_batch_with_storage(
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         _ ->
             |hosted_image|::emit_hosted_image(
+                literal_bytes,
                 storage,
                 @mutable text_store[..hosted_capacity],
                 bound,
@@ -449,6 +473,7 @@ public machine emit_batch_with_storage(
 }
 
 public machine emit_into_mapped_slice(
+    literal_bytes: @[u8],
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
     import_entries: @[|publication|::ExternalImportEntry],
@@ -494,6 +519,7 @@ public machine emit_into_mapped_slice(
                 HostedStorageOutcome::Ok { storage as initial } -> {
                     mutable storage: HostedStorage = move initial;
                     let result: EmittedNativeImage = emit_batch_with_storage(
+                        literal_bytes,
                         @mutable storage,
                         text_store,
                         bound,
@@ -636,6 +662,7 @@ public machine emit_streamed_function_with_storage(
 // `machine_id` in O(N log N), patches cross-function calls, verifies physical
 // stack demand, and emits the container with retained PE unwind tables.
 public machine link_streamed_image_with_storage(
+    literal_bytes: @[u8],
     unwind: @mutable HostedUnwindTables,
     text_store: @mutable [u8],
     text_len: u64,
@@ -674,6 +701,7 @@ public machine link_streamed_image_with_storage(
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         _ ->
             |hosted_image|::link_streamed_hosted_image(
+                literal_bytes,
                 unwind,
                 @mutable text_store[..hosted_capacity],
                 text_len,

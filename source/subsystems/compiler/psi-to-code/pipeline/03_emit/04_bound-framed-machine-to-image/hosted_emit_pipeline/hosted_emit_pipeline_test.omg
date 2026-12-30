@@ -11,6 +11,7 @@ use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
 use {native_image}/imports_and_thunks.omg;
 use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/literals.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -395,6 +396,7 @@ public machine test_hosted_emit_end_to_end_and_profile_rejection()
     let all_opts: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
 
     let x64_elf: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        @no_bytes[..],
         @mutable text_bytes[..],
         @bound,
         @no_imports[..],
@@ -436,6 +438,7 @@ public machine test_hosted_emit_end_to_end_and_profile_rejection()
     // Same program on AArch64 (`PROFILE_LINUX_ARM64`) emits valid ELF64 with spilled third operand reload!
     bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
     let a64_elf: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        @no_bytes[..],
         @mutable text_bytes[..],
         @bound,
         @no_imports[..],
@@ -476,6 +479,7 @@ public machine test_hosted_emit_end_to_end_and_profile_rejection()
 
     // Negative twin: non-hosted profile (`PROFILE_ALPHA_BOOTSTRAP`) fails closed!
     let alpha_refused: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        @no_bytes[..],
         @mutable text_bytes[..],
         @bound,
         @no_imports[..],
@@ -621,4 +625,142 @@ public machine test_linux_versioned_calls_and_bad_metadata()
     entries[1].version_len = 11;
     entries[1].version_start = 0xffffffffu32;
     require_ok(!|emitter|::imports_match_profile(@table, @entries[..], names, "", profile, 0));
+}
+
+public machine test_x86_64_literal_address_pool_and_arm64_refusal()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let literals: @[u8] = "abcdehello_literal";
+    mutable bound: |bound_ir|::BoundFramedMachineProgram = |bound_ir|::BoundFramedMachineProgram {
+        admitted: true,
+        target_arch: |bound_ir|::BOUND_ARCH_X86_64,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        block_count: 1u64,
+        instruction_count: 1u64,
+        literals: |literals|::Pool { count: literals.length },
+        ..
+    };
+    let functions: [|bound_ir|::BoundFunctionEntry; 1] = [|bound_ir|::BoundFunctionEntry { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_len: 1u64,.. }];
+    let no_moves: [|bound_ir|::ParameterMove; 0] = [];
+    let blocks: [|bound_ir|::BoundBlockEntry; 1] = [|bound_ir|::BoundBlockEntry { block_id: 1u64, instructions_start: 0u64, instructions_len: 1u64 }];
+    let instructions: [|bound_ir|::BoundInstructionEntry; 1] = [|bound_ir|::BoundInstructionEntry { opcode: |machine_forms|::OP_LITERAL_ADDRESS, register_class: |machine_forms|::REG_CLASS_GPR64, destination_preg: 0u8, literal: |literals|::Span { start: 5u32, length: 13u32 },.. }];
+    let terminators: [|bound_ir|::BoundTerminatorEntry; 1] = [|bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_VALUE, condition_preg: 0u8,.. }];
+    let no_imports: [|publication|::ExternalImportEntry; 0] = [];
+    let no_bytes: [u8; 0] = [];
+    let no_trapping: [|bound_ir|::TrappingInteger; 0] = [];
+    let no_args: [|bound_ir|::CallArgument; 0] = [];
+
+    mutable text_bytes: [u8; 4096];
+    mutable scratch: |emitter|::EmitScratch = |emitter|::EmitScratch { .. };
+    mutable phys_fns: [|physical|::PhysicalStackFunction; 2];
+    mutable fn_offsets: [u32; 2];
+    mutable slot_calls: [|imports_and_thunks|::SlotCallSite; 2];
+    mutable call_patch_offsets: [u32; 2];
+    mutable calls: [|physical|::PhysicalStackCall; 2];
+    mutable nodes: [|demand|::VisitNode; 2];
+    mutable stack: [|demand|::DfsFrame; 2];
+    mutable path: [u64; 2];
+    mutable contributors: [u64; 2];
+    mutable block_ids: [u64; 4];
+    mutable block_offsets: [u64; 4];
+    mutable patch_text_offsets: [u64; 8];
+    mutable patch_target_blocks: [u64; 8];
+    mutable patch_kinds: [u8; 8];
+    mutable patch_cond_codes: [u8; 8];
+    mutable flags_dead_cache: [u8; 4];
+    mutable sig_scratch: [u8; 2048];
+    mutable container_scratch: [u8; 16384];
+    mutable image_output: [u8; 131072];
+    let all_opts: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
+
+    let x64_elf: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        literals,
+        @mutable text_bytes[..],
+        @bound,
+        @no_imports[..],
+        @no_bytes[..],
+        @no_bytes[..],
+        @functions[..],
+        @no_moves[..],
+        @blocks[..],
+        @instructions[..],
+        @terminators[..],
+        @no_trapping[..],
+        @no_args[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opts,
+        @mutable scratch,
+        @mutable phys_fns[..],
+        @mutable fn_offsets[..],
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..],
+        @mutable block_ids[..],
+        @mutable block_offsets[..],
+        @mutable patch_text_offsets[..],
+        @mutable patch_target_blocks[..],
+        @mutable patch_kinds[..],
+        @mutable patch_cond_codes[..],
+        @mutable flags_dead_cache[..],
+        @mutable sig_scratch[..],
+        @mutable container_scratch[..],
+        @mutable image_output[..]
+    );
+    require_ok(x64_elf.admitted && x64_elf.status == |emitter|::EMIT_OK && x64_elf.text_byte_length > literals.length);
+    // Verify `lea rax, [rip + disp32]` (`48 8d 05 disp32`) points to `"hello_literal"` inside `.text`.
+    require_ok(text_bytes[0u64] == 0x48u8 && text_bytes[1u64] == 0x8du8 && text_bytes[2u64] == 0x05u8);
+    let disp32: u64 = read_le_u32(@text_bytes[..], 3u64) as u64;
+    let target_off: u64 = 7u64 +| disp32;
+    require_ok(target_off <= x64_elf.text_byte_length && 13u64 <= x64_elf.text_byte_length - target_off);
+    require_ok(target_off <= 4083u64);
+    let target_end: u64 = target_off + 13u64;
+    require_ok(|target_profile_mod|::bytes_eq(@text_bytes[target_off..target_end], "hello_literal"));
+
+    // Negative twin: AArch64 refuses OP_LITERAL_ADDRESS cleanly (fail closed).
+    bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    let a64_refused: |emitter|::EmittedNativeImage = |emitter|::emit_into_mapped_slice(
+        literals,
+        @mutable text_bytes[..],
+        @bound,
+        @no_imports[..],
+        @no_bytes[..],
+        @no_bytes[..],
+        @functions[..],
+        @no_moves[..],
+        @blocks[..],
+        @instructions[..],
+        @terminators[..],
+        @no_trapping[..],
+        @no_args[..],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        all_opts,
+        @mutable scratch,
+        @mutable phys_fns[..],
+        @mutable fn_offsets[..],
+        @mutable slot_calls[..],
+        @mutable call_patch_offsets[..],
+        @mutable calls[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..],
+        @mutable block_ids[..],
+        @mutable block_offsets[..],
+        @mutable patch_text_offsets[..],
+        @mutable patch_target_blocks[..],
+        @mutable patch_kinds[..],
+        @mutable patch_cond_codes[..],
+        @mutable flags_dead_cache[..],
+        @mutable sig_scratch[..],
+        @mutable container_scratch[..],
+        @mutable image_output[..]
+    );
+    require_ok(!a64_refused.admitted && a64_refused.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 }

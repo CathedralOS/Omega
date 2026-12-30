@@ -990,14 +990,15 @@ public machine pack_little_endian_word(
     }
 }
 
-// Materializes a literal byte slice into a frame address on hosted targets using
-// 8/4/2/1-byte LE `ADMIT_OP_CONST_INT` + `ADMIT_OP_STORE_FIELD` chunks, or emits
-// `ADMIT_OP_LITERAL_ADDRESS` on Alpha when `allow_alpha_literal` is true.
+// Emits `ADMIT_OP_LITERAL_ADDRESS` on Alpha and x86-64 when `allow_static_literal`
+// is true (read-only byte slices), or materializes a literal byte slice into a
+// local frame address using 8/4/2/1-byte LE `ADMIT_OP_CONST_INT` +
+// `ADMIT_OP_STORE_FIELD` chunks for mutable byte arrays or other targets.
 public machine emit_literal_bytes_address(
     tables: @mutable |facade|::AdmittedInputTables,
     literal_start: u64,
     literal_len: u64,
-    allow_alpha_literal: bool8,
+    allow_static_literal: bool8,
     next_reg_id: @mutable u64,
     next_psi_op_id: @mutable u64,
     out_ptr_reg: @mutable u64
@@ -1005,10 +1006,11 @@ public machine emit_literal_bytes_address(
     reaches |virtual_memory|::OsPageMemory
 {
     let total_literals: u64 = tables.literal_bytes.length;
+    let use_static_literal: bool8 = allow_static_literal && (tables.is_alpha_target || tables.target_arch == |abstract_ir|::TARGET_ARCH_X86_64);
     let outcome: u8 = match literal_start > total_literals || literal_len > total_literals - literal_start || literal_start > U32_LIMIT || literal_len > U32_LIMIT {
         true -> BRIDGE_ERR_INVALID_OPERAND,
         false ->
-            match tables.is_alpha_target && allow_alpha_literal {
+            match use_static_literal {
                 true -> {
                     let ptr_reg: u64 = $next_reg_id;
                     let psi_op_id: u64 = $next_psi_op_id;

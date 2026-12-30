@@ -763,10 +763,11 @@ public machine test_structs_sums_arrays_slices_borrows_and_core_resident(
         }
     );
 
-    // Hosted Linux x86-64: OP_CONST_BYTES materializes via FRAME_ADDRESS + STORE_FIELD (0 LITERAL_ADDRESS!).
+    // Hosted Linux x86-64: OP_CONST_BYTES for read-only byte slices emits ADMIT_OP_LITERAL_ADDRESS
+    // so machines returning static `@[u8]` slices never return dangling stack-frame pointers.
     mutable hosted_tables: |bridge|::AdmittedInputTables = create_tables();
     require_ok(|bridge|::lower_program_to_admitted(@prog, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable hosted_tables) == |bridge|::BRIDGE_OK);
-    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS) == 0u64);
+    require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS) == 1u64);
     require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_CORE_RESIDENT_ZERO_BYTES) >= 2u64);
     require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES) >= 2u64);
     require_ok(count_ops_of_kind(@hosted_tables, |abstract_ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE) == 1u64);
