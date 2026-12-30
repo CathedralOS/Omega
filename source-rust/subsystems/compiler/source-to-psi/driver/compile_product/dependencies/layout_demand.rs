@@ -5,6 +5,7 @@ use syntax_trees::item::{
     ConformanceItem, ConformanceMember, ConstDefinition, DataDefinition, Item, Machine,
     TraitDefinition, TypeAliasDefinition,
 };
+use worker_budget::prelude::*;
 
 #[derive(Clone, Copy)]
 enum LayoutDeclaration<'syntax> {
@@ -37,44 +38,62 @@ struct LayoutDemandIndex<'syntax> {
 
 impl<'syntax> LayoutDemandIndex<'syntax> {
     fn new(typed: &'syntax TypedSyntaxProgram, prepared: &PreparedSideTable) -> Self {
-        let mut declarations = Vec::with_capacity(typed.ast.root_item_handles().len());
-        for &handle in typed.ast.root_item_handles() {
-            let Some(symbol) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
-                continue;
-            };
-            let declaration = match typed.ast.root_item(handle) {
-                Item::Machine(machine) => LayoutDeclaration::Machine(machine),
-                Item::Conformance(conformance) => {
-                    for (ordinal, member) in typed
-                        .ast
-                        .items
-                        .conformance_members(conformance.members)
-                        .iter()
-                        .enumerate()
-                    {
-                        if let Some(machine) = member_machine(member)
-                            && let Some(member_symbol) = typed
-                                .resolved
-                                .conformance_member_symbol(symbol.raw(), ordinal)
+        let roots = typed.ast.root_item_handles();
+        let scan = |items: &[syntax_trees::item::ItemHandle]| {
+            let mut declarations = Vec::with_capacity(items.len());
+            for &handle in items {
+                let Some(symbol) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
+                    continue;
+                };
+                let declaration = match typed.ast.root_item(handle) {
+                    Item::Machine(machine) => LayoutDeclaration::Machine(machine),
+                    Item::Conformance(conformance) => {
+                        for (ordinal, member) in typed
+                            .ast
+                            .items
+                            .conformance_members(conformance.members)
+                            .iter()
+                            .enumerate()
                         {
-                            declarations
-                                .push((member_symbol.raw(), LayoutDeclaration::Machine(machine)));
+                            if let Some(machine) = member_machine(member)
+                                && let Some(member_symbol) = typed
+                                    .resolved
+                                    .conformance_member_symbol(symbol.raw(), ordinal)
+                            {
+                                declarations.push((
+                                    member_symbol.raw(),
+                                    LayoutDeclaration::Machine(machine),
+                                ));
+                            }
                         }
+                        LayoutDeclaration::Conformance(conformance)
                     }
-                    LayoutDeclaration::Conformance(conformance)
-                }
-                Item::Const(constant) => LayoutDeclaration::Constant(constant),
-                Item::Data(data) => LayoutDeclaration::Data(data),
-                Item::TypeAlias(alias) => LayoutDeclaration::Alias(alias),
-                Item::Trait(definition) => LayoutDeclaration::Trait(definition),
-                Item::Use(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Domain(_)
-                | Item::Capability(_) => continue,
-            };
-            declarations.push((symbol.raw(), declaration));
-        }
+                    Item::Const(constant) => LayoutDeclaration::Constant(constant),
+                    Item::Data(data) => LayoutDeclaration::Data(data),
+                    Item::TypeAlias(alias) => LayoutDeclaration::Alias(alias),
+                    Item::Trait(definition) => LayoutDeclaration::Trait(definition),
+                    Item::Use(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Domain(_)
+                    | Item::Capability(_) => continue,
+                };
+                declarations.push((symbol.raw(), declaration));
+            }
+            declarations
+        };
+        let mut declarations = if roots.len() >= 4096 && worker_budget::current_workers() > 1 {
+            let chunks: Vec<_> = roots.par_chunks(2048).map(scan).collect();
+            let mut rows = Vec::with_capacity(
+                chunks.iter().map(Vec::len).sum::<usize>() + typed.resolved.trait_members.len(),
+            );
+            for chunk in chunks {
+                rows.extend(chunk);
+            }
+            rows
+        } else {
+            scan(roots)
+        };
         // Stage 02 records both boundary and ordinary methods with their
         // nominal owner. Identical signatures on different traits stay distinct.
         for &(member, owner, ordinal) in &typed.resolved.trait_members {
@@ -126,12 +145,17 @@ impl<'syntax> LayoutDemandIndex<'syntax> {
 struct LayoutVisits {
     declarations: Vec<u64>,
     pending_references: Vec<u64>,
+    reference_words: usize,
 }
 
 impl LayoutVisits {
     fn include_reference(&mut self, symbol: u32) {
-        if let Some(word) = self.pending_references.get_mut(symbol as usize / 64) {
-            *word |= 1u64 << (symbol % 64);
+        let slot = symbol as usize / 64;
+        if slot < self.reference_words {
+            if slot >= self.pending_references.len() {
+                self.pending_references.resize(slot + 1, 0);
+            }
+            self.pending_references[slot] |= 1u64 << (symbol % 64);
         }
     }
 
@@ -139,7 +163,7 @@ impl LayoutVisits {
         // Bound scratch by the expression table. Sparse synthetic symbols
         // outside it still take the full lookup path.
         let Some(word) = self.pending_references.get_mut(symbol as usize / 64) else {
-            return true;
+            return symbol as usize / 64 >= self.reference_words;
         };
         let bit = 1u64 << (symbol % 64);
         let pending = *word & bit != 0;
@@ -230,15 +254,17 @@ impl<'syntax> LayoutDemandShared<'syntax> {
             spec_call_offsets[slot + 1] += spec_call_offsets[slot];
         }
         let mut spec_call_targets = vec![PreparedCallTarget::Missing; prepared.closed_calls.len()];
-        let mut spec_call_cursors = spec_call_offsets[..spec_count].to_vec();
-        for entry in &prepared.closed_calls {
+        // Fill backwards using the bucket ends as cursors, preserving call order.
+        let end = spec_call_offsets[spec_count];
+        for entry in prepared.closed_calls.iter().rev() {
             let slot = entry.caller_spec.raw().saturating_sub(1) as usize;
             if slot < spec_count {
-                let cursor = spec_call_cursors[slot];
-                spec_call_targets[cursor] = entry.target;
-                spec_call_cursors[slot] = cursor + 1;
+                spec_call_offsets[slot + 1] -= 1;
+                spec_call_targets[spec_call_offsets[slot + 1]] = entry.target;
             }
         }
+        spec_call_offsets.rotate_left(1);
+        spec_call_offsets[spec_count] = end;
         (
             spec_call_offsets.into_boxed_slice(),
             spec_call_targets.into_boxed_slice(),
@@ -249,9 +275,10 @@ impl<'syntax> LayoutDemandShared<'syntax> {
         typed: &'syntax TypedSyntaxProgram,
         prepared: &PreparedSideTable,
     ) -> Self {
-        let index = LayoutDemandIndex::new(typed, prepared);
-
-        let (spec_call_offsets, spec_call_targets) = Self::build_spec_call_csr(prepared);
+        let (index, (spec_call_offsets, spec_call_targets)) = worker_budget::join(
+            || LayoutDemandIndex::new(typed, prepared),
+            || Self::build_spec_call_csr(prepared),
+        );
         let mut layout_storage_symbols_sorted: Vec<u32> = typed
             .resolved
             .layout_storage_symbols
@@ -260,17 +287,21 @@ impl<'syntax> LayoutDemandShared<'syntax> {
             .collect();
         layout_storage_symbols_sorted.sort_unstable();
         layout_storage_symbols_sorted.dedup();
-        let mut base_reference_filter =
-            vec![0u64; typed.resolved.expr_syms.as_slice().len().div_ceil(64)];
-        for &(symbol, _) in &index.declarations {
-            if let Some(word) = base_reference_filter.get_mut(symbol as usize / 64) {
-                *word |= 1u64 << (symbol % 64);
-            }
-        }
-        for &(symbol, _) in &index.specializations {
-            if let Some(word) = base_reference_filter.get_mut(symbol as usize / 64) {
-                *word |= 1u64 << (symbol % 64);
-            }
+        let reference_words = typed.resolved.expr_syms.as_slice().len().div_ceil(64);
+        let symbols = index
+            .declarations
+            .iter()
+            .map(|row| row.0)
+            .chain(index.specializations.iter().map(|row| row.0));
+        let words = symbols
+            .clone()
+            .map(|symbol| symbol as usize / 64 + 1)
+            .filter(|&count| count <= reference_words)
+            .max()
+            .unwrap_or(0);
+        let mut base_reference_filter = vec![0u64; words];
+        for symbol in symbols {
+            bit_test_and_set(&mut base_reference_filter, symbol as usize);
         }
         let declaration_count = index.declarations.len();
         let machine_summaries: Box<[std::sync::OnceLock<MachineAstSummary>]> = (0
@@ -354,6 +385,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     let mut visited_symbols = LayoutVisits {
         declarations: vec![0u64; declaration_count.div_ceil(64)],
         pending_references: shared.base_reference_filter.to_vec(),
+        reference_words: typed.resolved.expr_syms.as_slice().len().div_ceil(64),
     };
     // Only these symbols can add a declaration, specialization or provider.
     // Trait members are indexed as declarations. A provider subject can
@@ -1710,24 +1742,52 @@ fn layout_type_bits(
     use typed_trees::side_table::{TypeId, TypeKind};
     let count = typed.typed.type_pool.rows.len();
     let mut bits = vec![0; count.div_ceil(64)];
+    if symbols.is_empty() {
+        return bits.into_boxed_slice();
+    }
+    let scan = |range: std::ops::Range<usize>| {
+        let mut seeds = Vec::new();
+        let mut links = Vec::with_capacity(range.len());
+        for position in range {
+            let type_id = TypeId::new((position + 1) as u32).expect("type pool uses nonzero ids");
+            if let Some(row) = typed.typed.type_pool.row(type_id)
+                && row.kind == TypeKind::GenericInstance
+                && symbols.binary_search(&row.data_first).is_ok()
+            {
+                seeds.push(position);
+            } else {
+                visit_layout_children(typed, index, type_id, |child| {
+                    links.push((child.raw(), type_id.raw()));
+                });
+            }
+        }
+        (seeds, links)
+    };
+    let chunks = if count >= 8192 && worker_budget::current_workers() > 1 {
+        (0..count.div_ceil(2048))
+            .into_par_iter()
+            .map(|chunk| scan(chunk * 2048..count.min((chunk + 1) * 2048)))
+            .collect::<Vec<_>>()
+    } else {
+        vec![scan(0..count)]
+    };
+    if chunks.iter().all(|(seeds, _)| seeds.is_empty()) {
+        return bits.into_boxed_slice();
+    }
     let mut heads = vec![usize::MAX; count];
-    let mut edges = Vec::new();
+    let mut edges = Vec::with_capacity(chunks.iter().map(|(_, links)| links.len()).sum());
     let mut pending = Vec::new();
-    for position in 0..count {
-        let type_id = TypeId::new((position + 1) as u32).expect("type pool uses nonzero ids");
-        if let Some(row) = typed.typed.type_pool.row(type_id)
-            && row.kind == TypeKind::GenericInstance
-            && symbols.binary_search(&row.data_first).is_ok()
-        {
+    for (seeds, links) in chunks {
+        for position in seeds {
             bit_test_and_set(&mut bits, position);
             pending.push(position);
         }
-        visit_layout_children(typed, index, type_id, |child| {
-            if let Some(head) = heads.get_mut(child.raw() as usize - 1) {
-                edges.push((position, *head));
+        for (child, parent) in links {
+            if let Some(head) = heads.get_mut(child as usize - 1) {
+                edges.push((parent as usize - 1, *head));
                 *head = edges.len() - 1;
             }
-        });
+        }
     }
     while let Some(child) = pending.pop() {
         let mut edge = heads[child];
