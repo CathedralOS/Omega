@@ -2,7 +2,6 @@ use cast_operand_and_view_accounting.omg;
 use domain_cast_accounting.omg;
 use owner_and_step_accounting.omg;
 use typing_queries.omg;
-use domain_casts_and_queries.omg as dcqe;
 
 public trait DomainCastsAndQueriesTests {
     machine run()
@@ -433,35 +432,6 @@ public machine test_cast_before_view_wrap_and_domain_label_prefix_gate()
     require_true(|owner_and_step_accounting|::domain_label_may_strip_carrier_prefix(true));
 }
 
-public machine test_wired_all_domain_casts_and_queries_entrypoints()
-    satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
-    // 1. cast_operand_and_view_accounting.omg (empty chain fails closed)
-    let empty_nodes: [|cast_operand_and_view_accounting|::CastChainNode; 0] = [];
-    let walk: |cast_operand_and_view_accounting|::CastOperandResult = |dcqe|::dcq_walk_domain_cast_operand(@empty_nodes[..], 0u32);
-    require_true(!walk.found);
-
-    // 2. domain_cast_accounting.omg (empty cast sites marks 0)
-    let empty_sites: [|domain_cast_accounting|::CastSite; 0] = [];
-    mutable flags: [bool8; 0] = [];
-    require_true(|dcqe|::dcq_mark_inner_cast_entries(@empty_sites[..], @mutable flags[..]) == 0u64);
-
-    // 3. owner_and_step_accounting.omg (exact vs non-exact carried domain)
-    let exact_only: [u8; 1] = [|owner_and_step_accounting|::CONSTRAINT_EXACT];
-    let with_domain: [u8; 2] = [
-        |owner_and_step_accounting|::CONSTRAINT_EXACT,
-        |owner_and_step_accounting|::CONSTRAINT_DOMAIN
-    ];
-    require_true(!|dcqe|::dcq_has_non_exact_carried_domain(@exact_only[..]));
-    require_true(|dcqe|::dcq_has_non_exact_carried_domain(@with_domain[..]));
-
-    // 4. typing_queries.omg (empty match arms fails closed)
-    let empty_arms: [|typing_queries|::MatchArmType; 0] = [];
-    let join_result: |typing_queries|::TypeJoinResult = |dcqe|::dcq_join_match_arm_types(@empty_arms[..]);
-    require_true(!join_result.valid);
-}
-
 machine init_sorted_init_map_4200(
     entries: @mutable [|owner_and_step_accounting|::InitializerOwnerMap],
     index: u64
@@ -569,12 +539,12 @@ public machine test_owner_and_step_accounting_above_4096_and_sorted_init_map()
     init_sorted_init_map_4200(@mutable init_map[..], 0u64);
     init_raw_owners_4200(@mutable raw_owners[..], 0u64);
 
-    let unique_result: |owner_and_step_accounting|::CastOwnerResolution = |dcqe|::dcq_resolve_unique_cast_owner(@raw_owners[..], @init_map[..]);
+    let unique_result: |owner_and_step_accounting|::CastOwnerResolution = |owner_and_step_accounting|::resolve_unique_cast_owner(@raw_owners[..], @init_map[..]);
     require_true(unique_result.status == |owner_and_step_accounting|::OWNER_UNIQUE && unique_result.owner_symbol == 777u32);
 
     // Negative twin 1: second distinct owner at index 4,199 resolves to OWNER_AMBIGUOUS.
     raw_owners[4199u64] = 99999u32;
-    let ambig_result: |owner_and_step_accounting|::CastOwnerResolution = |dcqe|::dcq_resolve_unique_cast_owner(@raw_owners[..], @init_map[..]);
+    let ambig_result: |owner_and_step_accounting|::CastOwnerResolution = |owner_and_step_accounting|::resolve_unique_cast_owner(@raw_owners[..], @init_map[..]);
     require_true(ambig_result.status == |owner_and_step_accounting|::OWNER_AMBIGUOUS && ambig_result.owner_symbol == 0u32);
 
     // Unsorted 24-entry init_map (> 16 entries) falls back to exact linear first-match scan.
@@ -583,21 +553,27 @@ public machine test_owner_and_step_accounting_above_4096_and_sorted_init_map()
     // Duplicate key at tail: linear scan must pick earlier entry (index 2 -> const_decl_symbol = 500), not index 23.
     unsorted_map[23u64] = |owner_and_step_accounting|::InitializerOwnerMap { eval_entry_symbol: 98u32, const_decl_symbol: 999u32 };
     let unsorted_owners: [u32; 2] = [98u32, 500u32];
-    let unsorted_result: |owner_and_step_accounting|::CastOwnerResolution = |dcqe|::dcq_resolve_unique_cast_owner(@unsorted_owners[..], @unsorted_map[..]);
+    let unsorted_result: |owner_and_step_accounting|::CastOwnerResolution = |owner_and_step_accounting|::resolve_unique_cast_owner(
+        @unsorted_owners[..],
+        @unsorted_map[..]
+    );
     require_true(unsorted_result.status == |owner_and_step_accounting|::OWNER_UNIQUE && unsorted_result.owner_symbol == 500u32);
 
     // 2. `has_non_exact_carried_domain` beyond old 4,096 cap (negative then positive twin).
     mutable constraints: [u8; 4200];
     init_bytes_const_4200(@mutable constraints[..], |owner_and_step_accounting|::CONSTRAINT_EXACT, 0u64);
-    require_true(!|dcqe|::dcq_has_non_exact_carried_domain(@constraints[..]));
+    require_true(!|owner_and_step_accounting|::has_non_exact_carried_domain(@constraints[..]));
     constraints[4199u64] = |owner_and_step_accounting|::CONSTRAINT_NAMED;
-    require_true(|dcqe|::dcq_has_non_exact_carried_domain(@constraints[..]));
+    require_true(|owner_and_step_accounting|::has_non_exact_carried_domain(@constraints[..]));
 
     // 3. `plan_domain_cast_step_types` beyond old 4,096 cap (4,200 entries: 1,400 KEEP + 1,400 ADD + 1,400 REMOVE).
     mutable step_kinds: [u8; 4200];
     mutable steps_out: [|owner_and_step_accounting|::CastStepTypePlan; 4200];
     init_step_kinds_4200(@mutable step_kinds[..], 0u64);
-    let summary: |owner_and_step_accounting|::CastStepSummary = |dcqe|::dcq_plan_domain_cast_step_types(@step_kinds[..], @mutable steps_out[..]);
+    let summary: |owner_and_step_accounting|::CastStepSummary = |owner_and_step_accounting|::plan_domain_cast_step_types(
+        @step_kinds[..],
+        @mutable steps_out[..]
+    );
     require_true(summary.spell_calls == 2801u64 && summary.first_before_version == 1u32 && summary.last_after_version == 2801u32);
     require_true(steps_out[0u64].before_version == 1u32 && steps_out[0u64].after_version == 1u32);
     require_true(steps_out[1u64].before_version == 1u32 && steps_out[1u64].after_version == 2u32 && steps_out[1u64].target_version == 1u32);
@@ -606,17 +582,17 @@ public machine test_owner_and_step_accounting_above_4096_and_sorted_init_map()
     // 4. `plan_cast_run_fast_paths` beyond old 4,096 cap (KEEP-only negative twin then ADD positive twin).
     mutable keep_only: [u8; 4200];
     init_bytes_const_4200(@mutable keep_only[..], |owner_and_step_accounting|::STEP_KIND_KEEP, 0u64);
-    let fp_keep: |owner_and_step_accounting|::CastRunFastPaths = |dcqe|::dcq_plan_cast_run_fast_paths(@keep_only[..]);
+    let fp_keep: |owner_and_step_accounting|::CastRunFastPaths = |owner_and_step_accounting|::plan_cast_run_fast_paths(@keep_only[..]);
     require_true(!fp_keep.has_add && !fp_keep.has_remove && !fp_keep.needs_ancestor_check && !fp_keep.needs_initial_atoms);
     keep_only[4199u64] = |owner_and_step_accounting|::STEP_KIND_ADD;
-    let fp_add: |owner_and_step_accounting|::CastRunFastPaths = |dcqe|::dcq_plan_cast_run_fast_paths(@keep_only[..]);
+    let fp_add: |owner_and_step_accounting|::CastRunFastPaths = |owner_and_step_accounting|::plan_cast_run_fast_paths(@keep_only[..]);
     require_true(fp_add.has_add && !fp_add.has_remove && fp_add.needs_ancestor_check && fp_add.needs_initial_atoms);
 
     // 5. Verify newly wired predicate wrappers on facade.
-    require_true(|dcqe|::dcq_step_needs_before_view_wrap(0u64, |owner_and_step_accounting|::STEP_KIND_KEEP));
-    require_true(!|dcqe|::dcq_step_needs_before_view_wrap(1u64, |owner_and_step_accounting|::STEP_KIND_REMOVE));
-    require_true(|dcqe|::dcq_domain_label_may_strip_carrier_prefix(true));
-    require_true(!|dcqe|::dcq_domain_label_may_strip_carrier_prefix(false));
+    require_true(|owner_and_step_accounting|::step_needs_before_view_wrap(0u64, |owner_and_step_accounting|::STEP_KIND_KEEP));
+    require_true(!|owner_and_step_accounting|::step_needs_before_view_wrap(1u64, |owner_and_step_accounting|::STEP_KIND_REMOVE));
+    require_true(|owner_and_step_accounting|::domain_label_may_strip_carrier_prefix(true));
+    require_true(!|owner_and_step_accounting|::domain_label_may_strip_carrier_prefix(false));
 }
 
 // #24323, #24336, #24345: carrier-generic scalar domains, plain scalar expected
@@ -626,32 +602,38 @@ public machine test_nominal_slice_and_borrowed_domain_cast_rules()
     crashes? Trap
 {
     // #24323: carrier-generic scalar domains match any concrete scalar carrier.
-    require_true(|dcqe|::dcq_domain_target_matches_scalar(true, 0u64, 7u64));
-    require_true(|dcqe|::dcq_domain_target_matches_scalar(false, 7u64, 7u64));
-    require_true(!|dcqe|::dcq_domain_target_matches_scalar(false, 7u64, 8u64));
-    require_true(!|dcqe|::dcq_domain_target_matches_scalar(false, 0u64, 0u64));
+    require_true(|owner_and_step_accounting|::domain_target_matches_scalar(true, 0u64, 7u64));
+    require_true(|owner_and_step_accounting|::domain_target_matches_scalar(false, 7u64, 7u64));
+    require_true(!|owner_and_step_accounting|::domain_target_matches_scalar(false, 7u64, 8u64));
+    require_true(!|owner_and_step_accounting|::domain_target_matches_scalar(false, 0u64, 0u64));
 
     // #24323: plain scalar expected-type forwarding through CastForm::Entry.
-    require_true(|dcqe|::dcq_should_forward_plain_scalar_expected_type(true, true));
-    require_true(!|dcqe|::dcq_should_forward_plain_scalar_expected_type(true, false));
-    require_true(!|dcqe|::dcq_should_forward_plain_scalar_expected_type(false, true));
+    require_true(|owner_and_step_accounting|::should_forward_plain_scalar_expected_type(true, true));
+    require_true(!|owner_and_step_accounting|::should_forward_plain_scalar_expected_type(true, false));
+    require_true(!|owner_and_step_accounting|::should_forward_plain_scalar_expected_type(false, true));
 
     // #24336: slice-element cast validation (cleanup domain & geometry guards).
-    require_true(|dcqe|::dcq_validate_slice_element_domain_cast(true, false, true) == |owner_and_step_accounting|::SLICE_CAST_OK);
-    require_true(|dcqe|::dcq_validate_slice_element_domain_cast(false, false, true) == |owner_and_step_accounting|::SLICE_CAST_NOT_SLICE_ELEMENT);
-    require_true(|dcqe|::dcq_validate_slice_element_domain_cast(true, true, true) == |owner_and_step_accounting|::SLICE_CAST_REMOVES_CLEANUP_DOMAIN);
-    require_true(|dcqe|::dcq_validate_slice_element_domain_cast(true, false, false) == |owner_and_step_accounting|::SLICE_CAST_GEOMETRY_CHANGED);
+    require_true(|owner_and_step_accounting|::validate_slice_element_domain_cast(true, false, true) == |owner_and_step_accounting|::SLICE_CAST_OK);
+    require_true(|owner_and_step_accounting|::validate_slice_element_domain_cast(false, false, true) == |owner_and_step_accounting|::SLICE_CAST_NOT_SLICE_ELEMENT);
+    require_true(|owner_and_step_accounting|::validate_slice_element_domain_cast(true, true, true) == |owner_and_step_accounting|::SLICE_CAST_REMOVES_CLEANUP_DOMAIN);
+    require_true(|owner_and_step_accounting|::validate_slice_element_domain_cast(true, false, false) == |owner_and_step_accounting|::SLICE_CAST_GEOMETRY_CHANGED);
 
     // #24345: borrowed reference descriptor preserved during cast/borrow coercion.
-    require_true(|dcqe|::dcq_should_preserve_reference_descriptor_in_coercion(true, true));
-    require_true(!|dcqe|::dcq_should_preserve_reference_descriptor_in_coercion(true, false));
-    require_true(!|dcqe|::dcq_should_preserve_reference_descriptor_in_coercion(false, true));
+    require_true(|owner_and_step_accounting|::should_preserve_reference_descriptor_in_coercion(true, true));
+    require_true(!|owner_and_step_accounting|::should_preserve_reference_descriptor_in_coercion(true, false));
+    require_true(!|owner_and_step_accounting|::should_preserve_reference_descriptor_in_coercion(false, true));
 
     // #24349: arithmetic policies stay on PrimitiveScalar; domains move to ElementView/FixedArray.
-    let both: |owner_and_step_accounting|::SplitElementQualification = |dcqe|::dcq_split_and_merge_scalar_element_qualification(true, true);
+    let both: |owner_and_step_accounting|::SplitElementQualification = |owner_and_step_accounting|::split_and_merge_scalar_element_qualification(true, true);
     require_true(both.keep_policy_on_primitive_scalar && both.move_domains_to_collection_view && both.merged_has_policy && both.merged_has_domains);
-    let policy_only: |owner_and_step_accounting|::SplitElementQualification = |dcqe|::dcq_split_and_merge_scalar_element_qualification(true, false);
+    let policy_only: |owner_and_step_accounting|::SplitElementQualification = |owner_and_step_accounting|::split_and_merge_scalar_element_qualification(
+        true,
+        false
+    );
     require_true(policy_only.keep_policy_on_primitive_scalar && !policy_only.move_domains_to_collection_view && policy_only.merged_has_policy);
-    let domain_only: |owner_and_step_accounting|::SplitElementQualification = |dcqe|::dcq_split_and_merge_scalar_element_qualification(false, true);
+    let domain_only: |owner_and_step_accounting|::SplitElementQualification = |owner_and_step_accounting|::split_and_merge_scalar_element_qualification(
+        false,
+        true
+    );
     require_true(!domain_only.keep_policy_on_primitive_scalar && domain_only.move_domains_to_collection_view && domain_only.merged_has_domains);
 }
