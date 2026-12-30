@@ -1319,8 +1319,8 @@ public machine resolve_shared_bench_cache_dir(
                     false -> resolve_xdg_cache(repo_root, ".agents/bench-apps"),
                     true -> {
                         let mac_caches: |byte_buffer|::ByteBuffer = |host_io|::path_join(home_slice, "Library/Caches");
-                        let is_mac_dir: bool8 = match blocks? |support|::symlink_stat(|byte_buffer|::buffer_as_bytes(@mac_caches)) {
-                            |support|::FileStatOutcome::Ok { kind, byte_count as _ } ->
+                        let is_mac_dir: bool8 = match blocks? |host_io|::symlink_stat(|byte_buffer|::buffer_as_bytes(@mac_caches)) {
+                            |host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
                                 match kind {
                                     |filesystem|::FileKind::Directory -> true,
                                     |filesystem|::FileKind::File -> false,
@@ -1331,8 +1331,8 @@ public machine resolve_shared_bench_cache_dir(
                                     |filesystem|::FileKind::Socket -> false,
                                     |filesystem|::FileKind::Other -> false
                                 },
-                            |support|::FileStatOutcome::Missing -> false,
-                            |support|::FileStatOutcome::Error { kind as _ } -> false
+                            |host_io|::FileStatInfo::Missing -> false,
+                            |host_io|::FileStatInfo::Error { kind as _ } -> false
                         };
                         let resolved: |byte_buffer|::ByteBuffer = match is_mac_dir {
                             true -> |host_io|::path_join(|byte_buffer|::buffer_as_bytes(@mac_caches), "omega-bench-cache"),

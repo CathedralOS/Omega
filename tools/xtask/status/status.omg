@@ -422,18 +422,6 @@ public machine parse_status_pack_options_from(
     }
 }
 
-public machine run_status_pack_cli(
-    arguments: @|text_list|::TextList
-) -> u8
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
-    crashes? Trap
-    crashes? Abort
-{
-    blocks? run_status_pack_from(arguments, 1u64)
-}
-
 public machine run_status_pack_from(
     arguments: @|text_list|::TextList,
     start_position: u64

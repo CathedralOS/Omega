@@ -676,29 +676,29 @@ data RunDirStep {
 
 machine stream_file_sha256_hex(
     file_path: @[u8]
-) -> |samples_runtime|::BufferLookup
+) -> |host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Abort
 {
-    let dispatch_outcome: |samples_runtime|::BufferLookup = match |byte_observation|::no_nul(file_path) {
-        false -> |samples_runtime|::BufferLookup::Missing,
+    let dispatch_outcome: |host_io|::BufferLookup = match |byte_observation|::no_nul(file_path) {
+        false -> |host_io|::buffer_lookup_missing(),
         true -> blocks? hash_open_file(file_path)
     };
     move dispatch_outcome
 
     machine hash_open_file(
         valid_path: @[u8]
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         requires |byte_observation|::no_nul(valid_path)
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Abort
     {
-        let outcome: |samples_runtime|::BufferLookup = match blocks? |filesystem|::Filesystem::open(valid_path as + |filesystem_host|::Path) {
-            |filesystem|::OpenResult::Error { kind as _ } -> |samples_runtime|::BufferLookup::Missing,
+        let outcome: |host_io|::BufferLookup = match blocks? |filesystem|::Filesystem::open(valid_path as + |filesystem_host|::Path) {
+            |filesystem|::OpenResult::Error { kind as _ } -> |host_io|::buffer_lookup_missing(),
             |filesystem|::OpenResult::Ok { file } -> {
                 mutable digest_stream: |sha256|::Sha256Stream = |sha256|::sha256_stream_create();
                 mutable chunk_buffer: [u8; 4096];
@@ -710,9 +710,9 @@ machine stream_file_sha256_hex(
                 match read_ok && close_ok {
                     false -> {
                         |sha256|::sha256_stream_release(move digest_stream);
-                        |samples_runtime|::BufferLookup::Missing
+                        |host_io|::buffer_lookup_missing()
                     },
-                    true -> |samples_runtime|::BufferLookup::Found {
+                    true -> |host_io|::BufferLookup::Found {
                             value: |sha256|::sha256_stream_finish_hex(move digest_stream)
                         }
                 }
@@ -777,8 +777,8 @@ machine verify_file_sha256_hex(
         true -> false,
         false ->
             match blocks? stream_file_sha256_hex(file_path) {
-                |samples_runtime|::BufferLookup::Missing -> false,
-                |samples_runtime|::BufferLookup::Found { value as actual_digest } -> {
+                |host_io|::BufferLookup::Missing -> false,
+                |host_io|::BufferLookup::Found { value as actual_digest } -> {
                     let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@actual_digest), expected_sha256_hex);
                     |byte_buffer|::buffer_release(move actual_digest);
                     matched
@@ -793,14 +793,14 @@ machine stream_copy_and_hash_hex(
     destination_path: @[u8],
     set_executable: bool8,
     is_windows: bool8
-) -> |samples_runtime|::BufferLookup
+) -> |host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Abort
 {
-    let dispatch_outcome: |samples_runtime|::BufferLookup = match |byte_observation|::no_nul(source_path) && |byte_observation|::no_nul(destination_path) {
-        false -> |samples_runtime|::BufferLookup::Missing,
+    let dispatch_outcome: |host_io|::BufferLookup = match |byte_observation|::no_nul(source_path) && |byte_observation|::no_nul(destination_path) {
+        false -> |host_io|::buffer_lookup_missing(),
         true -> blocks? copy_open_files(source_path, destination_path, set_executable, is_windows)
     };
     move dispatch_outcome
@@ -810,20 +810,20 @@ machine stream_copy_and_hash_hex(
         valid_destination: @[u8],
         set_executable: bool8,
         is_windows: bool8
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         requires |byte_observation|::no_nul(valid_source) && |byte_observation|::no_nul(valid_destination)
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let outcome: |samples_runtime|::BufferLookup = match blocks? |filesystem|::Filesystem::open(valid_source as + |filesystem_host|::Path) {
-            |filesystem|::OpenResult::Error { kind as _ } -> |samples_runtime|::BufferLookup::Missing,
+        let outcome: |host_io|::BufferLookup = match blocks? |filesystem|::Filesystem::open(valid_source as + |filesystem_host|::Path) {
+            |filesystem|::OpenResult::Error { kind as _ } -> |host_io|::buffer_lookup_missing(),
             |filesystem|::OpenResult::Ok { file as source_file } ->
                 match blocks? |filesystem|::Filesystem::create(valid_destination as + |filesystem_host|::Path) {
                     |filesystem|::OpenResult::Error { kind as _ } -> {
                         let _close_source: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(source_file);
-                        |samples_runtime|::BufferLookup::Missing
+                        |host_io|::buffer_lookup_missing()
                     },
                     |filesystem|::OpenResult::Ok { file as destination_file } -> {
                         mutable digest_stream: |sha256|::Sha256Stream = |sha256|::sha256_stream_create();
@@ -848,15 +848,15 @@ machine stream_copy_and_hash_hex(
                         match mode_ok {
                             false -> {
                                 |sha256|::sha256_stream_release(move digest_stream);
-                                |samples_runtime|::BufferLookup::Missing
+                                |host_io|::buffer_lookup_missing()
                             },
                             true -> {
                                 let copied_digest: |byte_buffer|::ByteBuffer = |sha256|::sha256_stream_finish_hex(move digest_stream);
                                 match blocks? verify_file_sha256_hex(valid_destination, |byte_buffer|::buffer_as_bytes(@copied_digest)) {
-                                    true -> |samples_runtime|::buffer_lookup_found(move copied_digest),
+                                    true -> |host_io|::buffer_lookup_found(move copied_digest),
                                     false -> {
                                         |byte_buffer|::buffer_release(move copied_digest);
-                                        |samples_runtime|::BufferLookup::Missing
+                                        |host_io|::buffer_lookup_missing()
                                     }
                                 }
                             }
@@ -1035,17 +1035,17 @@ machine json_decode_field_string(
     source: @[u8],
     object_span: |json_codec|::JsonSpan,
     field_name: @[u8]
-) -> |samples_runtime|::BufferLookup
+) -> |host_io|::BufferLookup
     reaches |virtual_memory|::OsPageMemory
     crashes? Abort
 {
     let field_span: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(source, object_span, field_name);
-    let dispatch_outcome: |samples_runtime|::BufferLookup = match json_span_is_string(source, field_span) {
-        false -> |samples_runtime|::BufferLookup::Missing,
+    let dispatch_outcome: |host_io|::BufferLookup = match json_span_is_string(source, field_span) {
+        false -> |host_io|::buffer_lookup_missing(),
         true ->
             match |json_codec|::json_decode_string(source, field_span) {
-                |json_codec|::JsonStringOutcome::Invalid -> |samples_runtime|::BufferLookup::Missing,
-                |json_codec|::JsonStringOutcome::Ok { decoded } -> |samples_runtime|::buffer_lookup_found(move decoded)
+                |json_codec|::JsonStringOutcome::Invalid -> |host_io|::buffer_lookup_missing(),
+                |json_codec|::JsonStringOutcome::Ok { decoded } -> |host_io|::buffer_lookup_found(move decoded)
             }
     };
     move dispatch_outcome
@@ -1391,53 +1391,48 @@ machine capture_source_identity(
     crashes? Trap
     crashes? Abort
 {
-    let revision_lookup: |samples_runtime|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? |hosted|::run_git_args(
-        repo_root,
-        "rev-parse",
-        "HEAD",
-        ""
-    ));
+    let revision_lookup: |host_io|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? |hosted|::run_git_args(repo_root, "rev-parse", "HEAD", ""));
     let outcome: SourceIdentityOutcome = match move revision_lookup {
-        |samples_runtime|::BufferLookup::Missing -> SourceIdentityOutcome::Failed,
-        |samples_runtime|::BufferLookup::Found { value as revision_buffer } -> {
-            let tree_lookup: |samples_runtime|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? |hosted|::run_git_args(
+        |host_io|::BufferLookup::Missing -> SourceIdentityOutcome::Failed,
+        |host_io|::BufferLookup::Found { value as revision_buffer } -> {
+            let tree_lookup: |host_io|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? |hosted|::run_git_args(
                 repo_root,
                 "rev-parse",
                 "HEAD^{tree}",
                 ""
             ));
             match move tree_lookup {
-                |samples_runtime|::BufferLookup::Missing -> {
+                |host_io|::BufferLookup::Missing -> {
                     |byte_buffer|::buffer_release(move revision_buffer);
                     SourceIdentityOutcome::Failed
                 },
-                |samples_runtime|::BufferLookup::Found { value as tree_buffer } -> {
-                    let changes_lookup: |samples_runtime|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? |hosted|::run_git_args(
+                |host_io|::BufferLookup::Found { value as tree_buffer } -> {
+                    let changes_lookup: |host_io|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? |hosted|::run_git_args(
                         repo_root,
                         "status",
                         "--porcelain",
                         "--untracked-files=normal"
                     ));
                     match move changes_lookup {
-                        |samples_runtime|::BufferLookup::Missing -> {
+                        |host_io|::BufferLookup::Missing -> {
                             |byte_buffer|::buffer_release(move revision_buffer);
                             |byte_buffer|::buffer_release(move tree_buffer);
                             SourceIdentityOutcome::Failed
                         },
-                        |samples_runtime|::BufferLookup::Found { value as tracked_buffer } -> {
+                        |host_io|::BufferLookup::Found { value as tracked_buffer } -> {
                             let is_dirty: bool8 = !|byte_buffer|::buffer_is_empty(@tracked_buffer);
-                            let dirty_lookup: |samples_runtime|::BufferLookup = match is_dirty {
-                                false -> |samples_runtime|::buffer_lookup_found(|byte_buffer|::buffer_create(64u64)),
+                            let dirty_lookup: |host_io|::BufferLookup = match is_dirty {
+                                false -> |host_io|::buffer_lookup_found(|byte_buffer|::buffer_create(64u64)),
                                 true -> blocks? |hosted|::compute_dirty_digest_hex(repo_root)
                             };
                             match move dirty_lookup {
-                                |samples_runtime|::BufferLookup::Missing -> {
+                                |host_io|::BufferLookup::Missing -> {
                                     |byte_buffer|::buffer_release(move revision_buffer);
                                     |byte_buffer|::buffer_release(move tree_buffer);
                                     |byte_buffer|::buffer_release(move tracked_buffer);
                                     SourceIdentityOutcome::Failed
                                 },
-                                |samples_runtime|::BufferLookup::Found { value as dirty_buffer } ->
+                                |host_io|::BufferLookup::Found { value as dirty_buffer } ->
                                     SourceIdentityOutcome::Ready {
                                         identity: SourceIdentity {
                                             valid: true,
@@ -1482,9 +1477,9 @@ machine append_optional_env_variable(
     crashes? Trap
     crashes? Abort
 {
-    match |samples_runtime|::read_env_buffer(variable_name) {
-        |samples_runtime|::BufferLookup::Missing -> {},
-        |samples_runtime|::BufferLookup::Found { value } -> {
+    match |host_io|::read_env_value(variable_name) {
+        |host_io|::BufferLookup::Missing -> {},
+        |host_io|::BufferLookup::Found { value } -> {
             |samples_runtime|::append_env_pair(environment, variable_name, |byte_buffer|::buffer_as_bytes(@value));
             |byte_buffer|::buffer_release(move value);
         }
@@ -1498,7 +1493,7 @@ machine build_producer_environment(
     crashes? Abort
 {
     mutable environment: |text_list|::TextList = |text_list|::text_list_create();
-    |samples_runtime|::append_standard_inherited_env(@mutable environment, "CARGO_UNSTABLE_CHECKSUM_FRESHNESS", "CARGO_BUILD_FINGERPRINT", "CARGO_TARGET_DIR");
+    |host_io|::append_standard_inherited_env(@mutable environment, "CARGO_UNSTABLE_CHECKSUM_FRESHNESS", "CARGO_BUILD_FINGERPRINT", "CARGO_TARGET_DIR");
     append_optional_env_variable(@mutable environment, "CARGO_BUILD_JOBS");
     append_optional_env_variable(@mutable environment, "CARGO_TARGET_DIR");
     append_optional_env_variable(@mutable environment, "CARGO_INCREMENTAL");
@@ -1525,14 +1520,14 @@ machine run_and_capture_tool_version(
     crashes? Trap
     crashes? Abort
 {
-    let dispatch_outcome: bool8 = match blocks? |samples_runtime|::discover_tool_buffer(tool_name) {
-        |samples_runtime|::BufferLookup::Missing -> false,
-        |samples_runtime|::BufferLookup::Found { value as executable_path } -> {
+    let dispatch_outcome: bool8 = match blocks? |process|::discover_tool_path(tool_name) {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value as executable_path } -> {
             mutable environment: |text_list|::TextList = |text_list|::text_list_create();
-            |samples_runtime|::append_standard_inherited_env(@mutable environment, "", "", "");
+            |host_io|::append_standard_inherited_env(@mutable environment, "", "", "");
             mutable arguments: |text_list|::TextList = |text_list|::text_list_create();
             |text_list|::text_list_append(@mutable arguments, flag_argument);
-            let capture: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+            let capture: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                 |byte_buffer|::buffer_as_bytes(@executable_path),
                 @arguments,
                 repo_root,
@@ -1544,11 +1539,11 @@ machine run_and_capture_tool_version(
             |byte_buffer|::buffer_release(move executable_path);
             |text_list|::text_list_release(move arguments);
             |text_list|::text_list_release(move environment);
-            let wrote: bool8 = match |samples_runtime|::process_outcome_succeeded(@capture) {
+            let wrote: bool8 = match |process|::process_capture_succeeded(@capture) {
                 false -> false,
-                true -> blocks? write_child_file_bool(output_directory, stdout_filename, |samples_runtime|::process_outcome_stdout(@capture))
+                true -> blocks? write_child_file_bool(output_directory, stdout_filename, |process|::process_capture_stdout(@capture))
             };
-            |samples_runtime|::process_outcome_release(move capture);
+            |process|::process_capture_release(move capture);
             wrote
         }
     };
@@ -1626,9 +1621,9 @@ machine write_build_inputs_json_file(
             false -> {
                 let variable_name: @[u8] = keys[position];
                 let need_comma: bool8 = position > 0u64;
-                let updated: |byte_buffer|::ByteBuffer = match |samples_runtime|::read_env_buffer(variable_name) {
-                    |samples_runtime|::BufferLookup::Missing -> |json_codec|::json_push_null_field(move document, variable_name, need_comma),
-                    |samples_runtime|::BufferLookup::Found { value } -> {
+                let updated: |byte_buffer|::ByteBuffer = match |host_io|::read_env_value(variable_name) {
+                    |host_io|::BufferLookup::Missing -> |json_codec|::json_push_null_field(move document, variable_name, need_comma),
+                    |host_io|::BufferLookup::Found { value } -> {
                         let next_doc: |byte_buffer|::ByteBuffer = |json_codec|::json_push_string_field(
                             move document,
                             variable_name,
@@ -1669,14 +1664,14 @@ machine verify_and_retain_cargo_artifact(
     let outcome: RetainedArtifactOutcome = match !valid_nodes {
         true -> retained_artifact_failed(),
         false -> {
-            let source_lookup: |samples_runtime|::BufferLookup = resolve_artifact_source_file(artifact_json, root_span, filenames_span, is_binary);
+            let source_lookup: |host_io|::BufferLookup = resolve_artifact_source_file(artifact_json, root_span, filenames_span, is_binary);
             match move source_lookup {
-                |samples_runtime|::BufferLookup::Missing -> retained_artifact_failed(),
-                |samples_runtime|::BufferLookup::Found { value as source_file } -> {
-                    let crate_lookup: |samples_runtime|::BufferLookup = read_underscored_target_name(artifact_json, target_name_span);
+                |host_io|::BufferLookup::Missing -> retained_artifact_failed(),
+                |host_io|::BufferLookup::Found { value as source_file } -> {
+                    let crate_lookup: |host_io|::BufferLookup = read_underscored_target_name(artifact_json, target_name_span);
                     let retained: RetainedArtifactOutcome = match move crate_lookup {
-                        |samples_runtime|::BufferLookup::Missing -> retained_artifact_failed(),
-                        |samples_runtime|::BufferLookup::Found { value as crate_name } -> {
+                        |host_io|::BufferLookup::Missing -> retained_artifact_failed(),
+                        |host_io|::BufferLookup::Found { value as crate_name } -> {
                             let result: RetainedArtifactOutcome = blocks? verify_source_and_copy(
                                 artifact_json,
                                 filenames_span,
@@ -1704,11 +1699,11 @@ machine verify_and_retain_cargo_artifact(
         root_span: |json_codec|::JsonSpan,
         filenames_span: |json_codec|::JsonSpan,
         is_binary: bool8
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let dispatch_outcome: |samples_runtime|::BufferLookup = match is_binary {
+        let dispatch_outcome: |host_io|::BufferLookup = match is_binary {
             true -> json_decode_field_string(source, root_span, "executable"),
             false -> find_rlib_filename(source, filenames_span, 0u64, |json_codec|::json_array_length(source, filenames_span))
         };
@@ -1720,24 +1715,24 @@ machine verify_and_retain_cargo_artifact(
         filenames_span: |json_codec|::JsonSpan,
         position: u64,
         total: u64
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         requires position <= total
         terminates by total - position
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let dispatch_outcome: |samples_runtime|::BufferLookup = match position >= total {
-            true -> |samples_runtime|::buffer_lookup_missing(),
+        let dispatch_outcome: |host_io|::BufferLookup = match position >= total {
+            true -> |host_io|::buffer_lookup_missing(),
             false -> {
                 let item_span: |json_codec|::JsonSpan = |json_codec|::json_array_element_at(source, filenames_span, position);
                 match json_span_is_string(source, item_span) {
                     false -> find_rlib_filename(source, filenames_span, position + 1u64, total),
                     true ->
                         match |json_codec|::json_decode_string(source, item_span) {
-                            |json_codec|::JsonStringOutcome::Invalid -> |samples_runtime|::buffer_lookup_missing(),
+                            |json_codec|::JsonStringOutcome::Invalid -> |host_io|::buffer_lookup_missing(),
                             |json_codec|::JsonStringOutcome::Ok { decoded } ->
                                 match |byte_buffer|::bytes_ends_with(|byte_buffer|::buffer_as_bytes(@decoded), ".rlib") {
-                                    true -> |samples_runtime|::buffer_lookup_found(move decoded),
+                                    true -> |host_io|::buffer_lookup_found(move decoded),
                                     false -> {
                                         |byte_buffer|::buffer_release(move decoded);
                                         find_rlib_filename(source, filenames_span, position + 1u64, total)
@@ -1753,18 +1748,18 @@ machine verify_and_retain_cargo_artifact(
     machine read_underscored_target_name(
         source: @[u8],
         target_name_span: |json_codec|::JsonSpan
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let dispatch_outcome: |samples_runtime|::BufferLookup = match |json_codec|::json_decode_string(source, target_name_span) {
-            |json_codec|::JsonStringOutcome::Invalid -> |samples_runtime|::buffer_lookup_missing(),
+        let dispatch_outcome: |host_io|::BufferLookup = match |json_codec|::json_decode_string(source, target_name_span) {
+            |json_codec|::JsonStringOutcome::Invalid -> |host_io|::buffer_lookup_missing(),
             |json_codec|::JsonStringOutcome::Ok { decoded } -> {
                 let raw_name: @[u8] = |byte_buffer|::buffer_as_bytes(@decoded);
                 mutable underscored: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(raw_name.length);
                 append_underscored(@mutable underscored, raw_name, 0u64);
                 |byte_buffer|::buffer_release(move decoded);
-                |samples_runtime|::buffer_lookup_found(move underscored)
+                |host_io|::buffer_lookup_found(move underscored)
             }
         };
         move dispatch_outcome
@@ -1822,8 +1817,8 @@ machine verify_and_retain_cargo_artifact(
             true -> retained_artifact_failed(),
             false ->
                 match blocks? stream_file_sha256_hex(source_file_path) {
-                    |samples_runtime|::BufferLookup::Missing -> retained_artifact_failed(),
-                    |samples_runtime|::BufferLookup::Found { value as source_digest } -> {
+                    |host_io|::BufferLookup::Missing -> retained_artifact_failed(),
+                    |host_io|::BufferLookup::Found { value as source_digest } -> {
                         let source_digest_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@source_digest);
                         let fingerprint_ok: bool8 = blocks? verify_single_artifact_fingerprint(
                             source_json,
@@ -1889,11 +1884,11 @@ machine verify_and_retain_cargo_artifact(
             false -> {
                 let retained_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(destination_directory, filename);
                 match blocks? stream_copy_and_hash_hex(source_file_path, |byte_buffer|::buffer_as_bytes(@retained_path), is_binary, is_windows) {
-                    |samples_runtime|::BufferLookup::Missing -> {
+                    |host_io|::BufferLookup::Missing -> {
                         |byte_buffer|::buffer_release(move retained_path);
                         RetainedArtifactOutcome::Failed
                     },
-                    |samples_runtime|::BufferLookup::Found { value as copied_digest } ->
+                    |host_io|::BufferLookup::Found { value as copied_digest } ->
                         match |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@copied_digest), expected_digest) {
                             false -> {
                                 |byte_buffer|::buffer_release(move copied_digest);
@@ -2000,8 +1995,8 @@ machine verify_and_retain_cargo_artifact(
         crashes? Abort
     {
         let dispatch_outcome: bool8 = match json_decode_field_string(source, profile_span, "opt_level") {
-            |samples_runtime|::BufferLookup::Missing -> false,
-            |samples_runtime|::BufferLookup::Found { value } -> {
+            |host_io|::BufferLookup::Missing -> false,
+            |host_io|::BufferLookup::Found { value } -> {
                 let ok: bool8 = is_optimized_level_string(|byte_buffer|::buffer_as_bytes(@value));
                 |byte_buffer|::buffer_release(move value);
                 ok
@@ -2609,16 +2604,16 @@ machine run_mbx_json_build(
     package_flag: @[u8],
     target_kind_flag: @[u8],
     target_item_name: @[u8]
-) -> |samples_runtime|::ProcessOutcome
+) -> |process|::ProcessCapture
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let dispatch_outcome: |samples_runtime|::ProcessOutcome = match blocks? |samples_runtime|::discover_tool_buffer("mbx") {
-        |samples_runtime|::BufferLookup::Missing -> |samples_runtime|::failed_process_outcome(|console_process|::ProcessErrorKind::NotFound),
-        |samples_runtime|::BufferLookup::Found { value as mbx_executable } -> {
+    let dispatch_outcome: |process|::ProcessCapture = match blocks? |process|::discover_tool_path("mbx") {
+        |host_io|::BufferLookup::Missing -> |process|::failed_process_capture(|console_process|::ProcessErrorKind::NotFound),
+        |host_io|::BufferLookup::Found { value as mbx_executable } -> {
             let environment: |text_list|::TextList = build_producer_environment();
             mutable arguments: |text_list|::TextList = |text_list|::text_list_create();
             |text_list|::text_list_append(@mutable arguments, "build");
@@ -2629,7 +2624,7 @@ machine run_mbx_json_build(
             |text_list|::text_list_append(@mutable arguments, package_flag);
             |text_list|::text_list_append(@mutable arguments, target_kind_flag);
             |text_list|::text_list_append(@mutable arguments, target_item_name);
-            let capture: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+            let capture: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                 |byte_buffer|::buffer_as_bytes(@mbx_executable),
                 @arguments,
                 repo_root,
@@ -2774,13 +2769,12 @@ machine prepare_fixture_host_cargo(
     crashes? Trap
     crashes? Abort
 {
-    let capture: |samples_runtime|::ProcessOutcome = blocks? run_mbx_json_build(repo_root, "omega", "--example", "sample_fixture_host");
-    let outcome: RetainedArtifactOutcome = match |samples_runtime|::process_outcome_succeeded(@capture) {
+    let capture: |process|::ProcessCapture = blocks? run_mbx_json_build(repo_root, "omega", "--example", "sample_fixture_host");
+    let outcome: RetainedArtifactOutcome = match |process|::process_capture_succeeded(@capture) {
         false -> retained_artifact_failed(),
-        true ->
-            blocks? retain_json_line_artifact(|samples_runtime|::process_outcome_stdout(@capture), 0u64, "sample_fixture_host", true, fixture_base, is_windows)
+        true -> blocks? retain_json_line_artifact(|process|::process_capture_stdout(@capture), 0u64, "sample_fixture_host", true, fixture_base, is_windows)
     };
-    |samples_runtime|::process_outcome_release(move capture);
+    |process|::process_capture_release(move capture);
     move outcome
 }
 
@@ -2813,11 +2807,11 @@ machine prepare_producer_omega(
     let outcome: ProducerBuildOutcome = match !prereqs_ok {
         true -> producer_build_failed(),
         false -> {
-            let build_capture: |samples_runtime|::ProcessOutcome = blocks? run_mbx_json_build(repo_root, "omega", "--bin", "omega");
-            let built: ProducerBuildOutcome = match !|samples_runtime|::process_outcome_succeeded(@build_capture) {
+            let build_capture: |process|::ProcessCapture = blocks? run_mbx_json_build(repo_root, "omega", "--bin", "omega");
+            let built: ProducerBuildOutcome = match !|process|::process_capture_succeeded(@build_capture) {
                 true -> producer_build_failed(),
                 false -> {
-                    let stdout_slice: @[u8] = |samples_runtime|::process_outcome_stdout(@build_capture);
+                    let stdout_slice: @[u8] = |process|::process_capture_stdout(@build_capture);
                     let cli_retained: RetainedArtifactOutcome = blocks? retain_json_line_artifact(
                         stdout_slice,
                         0u64,
@@ -2837,7 +2831,7 @@ machine prepare_producer_omega(
                     blocks? finalize_producer_pair(repo_root, producer_dir_slice, host_target_name, before_identity, move cli_retained, move rlib_retained)
                 }
             };
-            |samples_runtime|::process_outcome_release(move build_capture);
+            |process|::process_capture_release(move build_capture);
             move built
         }
     };
@@ -3196,9 +3190,9 @@ public machine run_sample_gate_cli(
             true -> detected_cpus,
             false -> 4u64
         };
-        let dispatch_outcome: u64 = match |samples_runtime|::read_env_buffer("MBX_HOST_CEILING_CPUS") {
-            |samples_runtime|::BufferLookup::Missing -> base_cpus,
-            |samples_runtime|::BufferLookup::Found { value as ceiling_buffer } -> {
+        let dispatch_outcome: u64 = match |host_io|::read_env_value("MBX_HOST_CEILING_CPUS") {
+            |host_io|::BufferLookup::Missing -> base_cpus,
+            |host_io|::BufferLookup::Found { value as ceiling_buffer } -> {
                 let clamped: u64 = match |byte_buffer|::parse_u64_decimal(|byte_buffer|::buffer_as_bytes(@ceiling_buffer)) {
                     |byte_buffer|::ParsedU64::Invalid -> base_cpus,
                     |byte_buffer|::ParsedU64::Ok { value } ->
@@ -3238,22 +3232,22 @@ public machine run_sample_gate_cli(
                 2i32
             },
             _ ->
-                match blocks? |samples_runtime|::find_repo_root_buffer() {
-                    |samples_runtime|::BufferLookup::Missing -> {
+                match blocks? |process|::find_repo_root() {
+                    |process|::RepoRootOutcome::NotFound -> {
                         |stderr|::ErrorConsole::write_line("sample-gate: could not locate repository root");
                         sample_gate_options_close(move options);
                         2i32
                     },
-                    |samples_runtime|::BufferLookup::Found { value as discovered_root } -> {
-                        let canonical_lookup: |samples_runtime|::BufferLookup = blocks? |samples_runtime|::canonicalize_path_buffer(|byte_buffer|::buffer_as_bytes(@discovered_root));
+                    |process|::RepoRootOutcome::Ok { root_path as discovered_root } -> {
+                        let canonical_lookup: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(|byte_buffer|::buffer_as_bytes(@discovered_root));
                         |byte_buffer|::buffer_release(move discovered_root);
                         match move canonical_lookup {
-                            |samples_runtime|::BufferLookup::Missing -> {
+                            |host_io|::BufferLookup::Missing -> {
                                 |stderr|::ErrorConsole::write_line("sample-gate: could not locate repository root");
                                 sample_gate_options_close(move options);
                                 2i32
                             },
-                            |samples_runtime|::BufferLookup::Found { value as canonical_root } -> {
+                            |host_io|::BufferLookup::Found { value as canonical_root } -> {
                                 let repo_root_buffer: |byte_buffer|::ByteBuffer = |foreign_fixture|::strip_windows_verbatim_prefix_buffer(|byte_buffer|::buffer_as_bytes(@canonical_root));
                                 |byte_buffer|::buffer_release(move canonical_root);
                                 let repo_root: @[u8] = |byte_buffer|::buffer_as_bytes(@repo_root_buffer);
@@ -3475,11 +3469,11 @@ public machine run_sample_gate_cli(
             _ -> {
                 let active_count: u64 = counted_i64 as u64;
                 match blocks? reserve_run_evidence_directory(repo_root) {
-                    |samples_runtime|::BufferLookup::Missing -> {
+                    |host_io|::BufferLookup::Missing -> {
                         |stderr|::ErrorConsole::write_line("sample-gate: cannot reserve evidence directory");
                         4i32
                     },
-                    |samples_runtime|::BufferLookup::Found { value as evidence_directory } -> {
+                    |host_io|::BufferLookup::Found { value as evidence_directory } -> {
                         let code: i32 = match blocks? capture_source_identity(repo_root) {
                             SourceIdentityOutcome::Failed -> {
                                 |stderr|::ErrorConsole::write_line("sample-gate: cannot establish source identity");
@@ -3725,9 +3719,9 @@ public machine run_sample_gate_cli(
             false -> 1u64
         };
         let minimum_share: u64 = |byte_buffer|::max_u64(cpu_share, 1u64);
-        let workers: u64 = match |samples_runtime|::read_env_buffer("RAYON_NUM_THREADS") {
-            |samples_runtime|::BufferLookup::Missing -> minimum_share,
-            |samples_runtime|::BufferLookup::Found { value as rayon_buffer } -> {
+        let workers: u64 = match |host_io|::read_env_value("RAYON_NUM_THREADS") {
+            |host_io|::BufferLookup::Missing -> minimum_share,
+            |host_io|::BufferLookup::Found { value as rayon_buffer } -> {
                 let effective: u64 = match |byte_buffer|::parse_u64_decimal(|byte_buffer|::buffer_as_bytes(@rayon_buffer)) {
                     |byte_buffer|::ParsedU64::Invalid -> minimum_share,
                     |byte_buffer|::ParsedU64::Ok { value } ->
@@ -3813,21 +3807,21 @@ public machine run_sample_gate_cli(
 
     machine resolve_observer_binary(
         repo_root: @[u8]
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
         crashes? Abort
     {
-        let dispatch_outcome: |samples_runtime|::BufferLookup = match |samples_runtime|::read_executable_path_buffer() {
-            |samples_runtime|::BufferLookup::Missing -> |samples_runtime|::buffer_lookup_missing(),
-            |samples_runtime|::BufferLookup::Found { value as executable } -> {
+        let dispatch_outcome: |host_io|::BufferLookup = match |host_io|::read_executable_path() {
+            |host_io|::BufferLookup::Missing -> |host_io|::buffer_lookup_missing(),
+            |host_io|::BufferLookup::Found { value as executable } -> {
                 let is_absolute: bool8 = path_is_absolute(|byte_buffer|::buffer_as_bytes(@executable));
                 match is_absolute {
-                    true -> |samples_runtime|::buffer_lookup_found(move executable),
+                    true -> |host_io|::buffer_lookup_found(move executable),
                     false -> {
                         let joined: |byte_buffer|::ByteBuffer = join_relative_executable(repo_root, |byte_buffer|::buffer_as_bytes(@executable));
                         |byte_buffer|::buffer_release(move executable);
-                        |samples_runtime|::buffer_lookup_found(move joined)
+                        |host_io|::buffer_lookup_found(move joined)
                     }
                 }
             }
@@ -3876,26 +3870,26 @@ public machine run_sample_gate_cli(
         crashes? Abort
     {
         emit_banner_line(clamped_jobs, workers);
-        let observer_lookup: |samples_runtime|::BufferLookup = resolve_observer_binary(repo_root);
+        let observer_lookup: |host_io|::BufferLookup = resolve_observer_binary(repo_root);
         let dispatch_outcome: i32 = match move observer_lookup {
-            |samples_runtime|::BufferLookup::Missing -> {
+            |host_io|::BufferLookup::Missing -> {
                 |stderr|::ErrorConsole::write_line("sample-gate: cannot resolve current executable");
                 4i32
             },
-            |samples_runtime|::BufferLookup::Found { value as observer_binary } -> {
+            |host_io|::BufferLookup::Found { value as observer_binary } -> {
                 let cache_directory: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, "build/sample-gate-cache");
                 let use_cache: bool8 = options.use_cache && !options.compare_hosted;
-                let cache_base_lookup: |samples_runtime|::BufferLookup = match use_cache && blocks? |host_io|::ensure_directory(|byte_buffer|::buffer_as_bytes(@cache_directory)) {
+                let cache_base_lookup: |host_io|::BufferLookup = match use_cache && blocks? |host_io|::ensure_directory(|byte_buffer|::buffer_as_bytes(@cache_directory)) {
                     true -> blocks? |cache|::prepare_cache_base_hex(producer_sha256, library_root, target_name, gate_mode_name(options.mode)),
-                    false -> |samples_runtime|::buffer_lookup_missing()
+                    false -> |host_io|::buffer_lookup_missing()
                 };
                 let cache_ready: bool8 = match @cache_base_lookup {
-                    |samples_runtime|::BufferLookup::Found { value as _ } -> true,
-                    |samples_runtime|::BufferLookup::Missing -> false
+                    |host_io|::BufferLookup::Found { value as _ } -> true,
+                    |host_io|::BufferLookup::Missing -> false
                 };
                 let cache_base: |byte_buffer|::ByteBuffer = match move cache_base_lookup {
-                    |samples_runtime|::BufferLookup::Found { value } -> move value,
-                    |samples_runtime|::BufferLookup::Missing -> |byte_buffer|::buffer_create(64u64)
+                    |host_io|::BufferLookup::Found { value } -> move value,
+                    |host_io|::BufferLookup::Missing -> |byte_buffer|::buffer_create(64u64)
                 };
                 let pool_outcome: PrebuiltFixturePoolOutcome = blocks? prepare_shared_fixture_pool(
                     repo_root,
@@ -4082,7 +4076,7 @@ public machine run_sample_gate_cli(
 
     machine reserve_run_evidence_directory(
         repo_root: @[u8]
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
@@ -4090,8 +4084,8 @@ public machine run_sample_gate_cli(
     {
         let initial_stamp: u64 = |time_host|::TimeHost::wall_clock_raw() ^ |time_host|::TimeHost::monotonic_ticks();
         let base_directory: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, "build/sample-gate-runs");
-        let outcome: |samples_runtime|::BufferLookup = match blocks? |host_io|::ensure_directory(|byte_buffer|::buffer_as_bytes(@base_directory)) {
-            false -> |samples_runtime|::buffer_lookup_missing(),
+        let outcome: |host_io|::BufferLookup = match blocks? |host_io|::ensure_directory(|byte_buffer|::buffer_as_bytes(@base_directory)) {
+            false -> |host_io|::buffer_lookup_missing(),
             true -> blocks? try_create_exclusive_run_directory(|byte_buffer|::buffer_as_bytes(@base_directory), initial_stamp, 0u64)
         };
         |byte_buffer|::buffer_release(move base_directory);
@@ -4101,7 +4095,7 @@ public machine run_sample_gate_cli(
             base_directory: @[u8],
             stamp: u64,
             attempt: u64
-        ) -> |samples_runtime|::BufferLookup
+        ) -> |host_io|::BufferLookup
             blocks?
             terminates?
             reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -4141,8 +4135,8 @@ public machine run_sample_gate_cli(
                 }
             };
             transition move step {
-                RunDirStep::Missing -> |samples_runtime|::buffer_lookup_missing(),
-                RunDirStep::Found { value } -> |samples_runtime|::buffer_lookup_found(move value),
+                RunDirStep::Missing -> |host_io|::buffer_lookup_missing(),
+                RunDirStep::Found { value } -> |host_io|::buffer_lookup_found(move value),
                 RunDirStep::Retry { next_attempt } -> blocks? try_create_exclusive_run_directory(base_directory, stamp, next_attempt)
             }
 
@@ -4305,8 +4299,8 @@ public machine run_sample_gate_cli(
         let sample_directory: @[u8] = |text_list|::text_list_at(@inventory.directories, position);
         let relative_path: @[u8] = |text_list|::text_list_at(@inventory.rel_paths, position);
         let role: @[u8] = |text_list|::text_list_at(@inventory.roles, position);
-        let key_lookup: |samples_runtime|::BufferLookup = match run_context.cache_ready {
-            false -> |samples_runtime|::buffer_lookup_missing(),
+        let key_lookup: |host_io|::BufferLookup = match run_context.cache_ready {
+            false -> |host_io|::buffer_lookup_missing(),
             true ->
                 blocks? compute_entry_cache_key(
                     |byte_buffer|::buffer_as_bytes(@run_context.cache_base),
@@ -4319,16 +4313,13 @@ public machine run_sample_gate_cli(
                 )
         };
         let dispatch_outcome: bool8 = match move key_lookup {
-            |samples_runtime|::BufferLookup::Missing ->
+            |host_io|::BufferLookup::Missing ->
                 blocks? run_uncached_sample(inventory, position, has_build, has_manifest, fixture, options, run_context, false, "", counters, results_json),
-            |samples_runtime|::BufferLookup::Found { value as cache_key } -> {
+            |host_io|::BufferLookup::Found { value as cache_key } -> {
                 let key_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@cache_key);
-                let hit_lookup: |samples_runtime|::BufferLookup = blocks? load_cached_verdict(
-                    |byte_buffer|::buffer_as_bytes(@run_context.cache_directory),
-                    key_slice
-                );
+                let hit_lookup: |host_io|::BufferLookup = blocks? load_cached_verdict(|byte_buffer|::buffer_as_bytes(@run_context.cache_directory), key_slice);
                 let executed_ok: bool8 = match move hit_lookup {
-                    |samples_runtime|::BufferLookup::Found { value as cached_state } -> {
+                    |host_io|::BufferLookup::Found { value as cached_state } -> {
                         let state_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@cached_state);
                         emit_sample_line(state_slice, true, relative_path);
                         counters.passed = counters.passed +| 1u64;
@@ -4336,7 +4327,7 @@ public machine run_sample_gate_cli(
                         |byte_buffer|::buffer_release(move cached_state);
                         true
                     },
-                    |samples_runtime|::BufferLookup::Missing ->
+                    |host_io|::BufferLookup::Missing ->
                         blocks? run_uncached_sample(
                             inventory,
                             position,
@@ -5188,7 +5179,7 @@ public machine run_sample_gate_cli(
         has_build: bool8,
         has_manifest: bool8,
         fixture: @SharedFixtureSpec
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -5211,8 +5202,8 @@ public machine run_sample_gate_cli(
                 }
             }
         };
-        let dispatch_outcome: |samples_runtime|::BufferLookup = match contains_source_path {
-            true -> |samples_runtime|::BufferLookup::Missing,
+        let dispatch_outcome: |host_io|::BufferLookup = match contains_source_path {
+            true -> |host_io|::buffer_lookup_missing(),
             false -> {
                 mutable has_rejection_at: bool8 = false;
                 mutable has_saved_psi_inspection: bool8 = false;
@@ -5248,7 +5239,7 @@ public machine run_sample_gate_cli(
                     }
                 };
                 match !manifest_ok {
-                    true -> |samples_runtime|::BufferLookup::Missing,
+                    true -> |host_io|::buffer_lookup_missing(),
                     false -> {
                         let is_intended_invalid: bool8 = |byte_buffer|::bytes_equal(role, "intended-invalid");
                         mutable fixture_digest_bytes: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(64u64);
@@ -5264,7 +5255,7 @@ public machine run_sample_gate_cli(
                             },
                             false -> {}
                         };
-                        let key_lookup: |samples_runtime|::BufferLookup = blocks? |cache|::compute_sample_cache_key_streaming_hex(
+                        let key_lookup: |host_io|::BufferLookup = blocks? |cache|::compute_sample_cache_key_streaming_hex(
                             cache_base,
                             relative_path,
                             sample_directory,
@@ -5306,7 +5297,7 @@ public machine run_sample_gate_cli(
     machine load_cached_verdict(
         cache_directory: @[u8],
         key_hex: @[u8]
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
@@ -5316,17 +5307,17 @@ public machine run_sample_gate_cli(
         let entry_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(cache_directory, |byte_buffer|::buffer_as_bytes(@filename));
         |byte_buffer|::buffer_release(move filename);
         let entry_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@entry_path);
-        let outcome: |samples_runtime|::BufferLookup = match !blocks? |host_io|::path_is_file(entry_slice) {
-            true -> |samples_runtime|::buffer_lookup_missing(),
+        let outcome: |host_io|::BufferLookup = match !blocks? |host_io|::path_is_file(entry_slice) {
+            true -> |host_io|::buffer_lookup_missing(),
             false ->
                 match blocks? |host_io|::read_whole_file(entry_slice) {
-                    |host_io|::FileReadOutcome::Missing -> |samples_runtime|::buffer_lookup_missing(),
-                    |host_io|::FileReadOutcome::Failed { kind as _ } -> |samples_runtime|::buffer_lookup_missing(),
+                    |host_io|::FileReadOutcome::Missing -> |host_io|::buffer_lookup_missing(),
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> |host_io|::buffer_lookup_missing(),
                     |host_io|::FileReadOutcome::Ok { contents } -> {
                         let trimmed: @[u8] = |byte_buffer|::trim_ascii_bytes(|byte_buffer|::buffer_as_bytes(@contents));
-                        let result: |samples_runtime|::BufferLookup = match trimmed.length == 0u64 {
-                            true -> |samples_runtime|::buffer_lookup_missing(),
-                            false -> |samples_runtime|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes(trimmed))
+                        let result: |host_io|::BufferLookup = match trimmed.length == 0u64 {
+                            true -> |host_io|::buffer_lookup_missing(),
+                            false -> |host_io|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes(trimmed))
                         };
                         |byte_buffer|::buffer_release(move contents);
                         move result
@@ -6194,8 +6185,8 @@ public machine run_sample_gate_cli(
                     record_wave_result_row(row_slots, row_texts, position, relative_path, role, false, "failed preparing host_fixture")
                 },
                 SampleFixtureOutcome::Ready { fixture } -> {
-                    let key_lookup: |samples_runtime|::BufferLookup = match run_context.cache_ready {
-                        false -> |samples_runtime|::buffer_lookup_missing(),
+                    let key_lookup: |host_io|::BufferLookup = match run_context.cache_ready {
+                        false -> |host_io|::buffer_lookup_missing(),
                         true ->
                             blocks? compute_entry_cache_key(
                                 |byte_buffer|::buffer_as_bytes(@run_context.cache_base),
@@ -6208,7 +6199,7 @@ public machine run_sample_gate_cli(
                             )
                     };
                     let outcome: bool8 = match move key_lookup {
-                        |samples_runtime|::BufferLookup::Missing ->
+                        |host_io|::BufferLookup::Missing ->
                             blocks? spawn_worker_slot(
                                 inventory,
                                 position,
@@ -6222,13 +6213,13 @@ public machine run_sample_gate_cli(
                                 active_relative_paths,
                                 batch
                             ),
-                        |samples_runtime|::BufferLookup::Found { value as computed_key } -> {
-                            let hit_lookup: |samples_runtime|::BufferLookup = blocks? load_cached_verdict(
+                        |host_io|::BufferLookup::Found { value as computed_key } -> {
+                            let hit_lookup: |host_io|::BufferLookup = blocks? load_cached_verdict(
                                 |byte_buffer|::buffer_as_bytes(@run_context.cache_directory),
                                 |byte_buffer|::buffer_as_bytes(@computed_key)
                             );
                             match move hit_lookup {
-                                |samples_runtime|::BufferLookup::Found { value as cached_state } -> {
+                                |host_io|::BufferLookup::Found { value as cached_state } -> {
                                     mark_sample_completed(completed_flags, position);
                                     let state_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@cached_state);
                                     emit_sample_line(state_slice, true, relative_path);
@@ -6238,7 +6229,7 @@ public machine run_sample_gate_cli(
                                     |byte_buffer|::buffer_release(move computed_key);
                                     hit_ok
                                 },
-                                |samples_runtime|::BufferLookup::Missing -> {
+                                |host_io|::BufferLookup::Missing -> {
                                     let spawned: bool8 = blocks? spawn_worker_slot(
                                         inventory,
                                         position,
@@ -6362,7 +6353,7 @@ public machine run_sample_gate_cli(
             |text_list|::text_list_append(@mutable arguments, "--run-sample-worker");
             |text_list|::text_list_append(@mutable arguments, spec_path);
             mutable environment: |text_list|::TextList = |text_list|::text_list_create();
-            |samples_runtime|::append_standard_inherited_env(@mutable environment, "", "", "");
+            |host_io|::append_standard_inherited_env(@mutable environment, "", "", "");
             let argument_count: u64 = |text_list|::text_list_count(@arguments);
             let environment_count: u64 = |text_list|::text_list_count(@environment);
             let spawn_outcome: |console_process|::SpawnOutcome = match argument_count <= 127u64 && environment_count <= 64u64 {
@@ -6642,8 +6633,8 @@ public machine run_sample_gate_cli(
                                         true -> false,
                                         false -> {
                                             let text_buffer: |byte_buffer|::ByteBuffer = match json_decode_field_string(bytes, root, "text") {
-                                                |samples_runtime|::BufferLookup::Missing -> |byte_buffer|::buffer_create(16u64),
-                                                |samples_runtime|::BufferLookup::Found { value } -> move value
+                                                |host_io|::BufferLookup::Missing -> |byte_buffer|::buffer_create(16u64),
+                                                |host_io|::BufferLookup::Found { value } -> move value
                                             };
                                             let text_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@text_buffer);
                                             let row_ok: bool8 = match is_ready {
@@ -6737,8 +6728,8 @@ public machine run_sample_gate_cli(
                 true -> true,
                 false ->
                     match json_decode_field_string(bytes, root, keys[position]) {
-                        |samples_runtime|::BufferLookup::Missing -> false,
-                        |samples_runtime|::BufferLookup::Found { value } -> {
+                        |host_io|::BufferLookup::Missing -> false,
+                        |host_io|::BufferLookup::Found { value } -> {
                             |text_list|::text_list_append(destination, |byte_buffer|::buffer_as_bytes(@value));
                             |byte_buffer|::buffer_release(move value);
                             collect_required_strings(bytes, root, keys, position + 1u64, destination)

@@ -110,16 +110,6 @@ public machine is_protected_branch_base(
     )
 }
 
-public machine is_protected_branch_name(
-    branch_name: @[u8],
-    default_branch: @[u8],
-    linked: @|text_list|::TextList
-) -> bool8
-    reaches none
-{
-    is_protected_branch_base(branch_name, default_branch) || |text_list|::text_list_contains(linked, branch_name)
-}
-
 public machine is_explicit_probe_branch(
     branch_name: @[u8]
 ) -> bool8

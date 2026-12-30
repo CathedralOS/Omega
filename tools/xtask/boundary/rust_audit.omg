@@ -26,15 +26,6 @@ public machine is_ascii_whitespace(
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
 }
 
-public machine contains_bytes(
-    haystack: @[u8],
-    needle: @[u8]
-) -> bool8
-    reaches none
-{
-    |byte_buffer|::bytes_contains(haystack, needle)
-}
-
 public machine trim_leading_whitespace_span(
     line: @[u8]
 ) -> |support|::TextSpan

@@ -396,6 +396,23 @@ public machine test_path_prefixes_containment_and_uname_classification()
     require_true(linux_x64 && darwin_arm && failed_uname);
 }
 
+machine stat_rejected_invalid_path(
+    result: |host_io|::FileStatInfo
+) -> bool8
+    reaches none
+{
+    let rejected: bool8 = match result {
+        |host_io|::FileStatInfo::Error { kind } ->
+            match kind {
+                |filesystem|::ErrorKind::InvalidInput -> true,
+                _ -> false
+            },
+        |host_io|::FileStatInfo::Missing -> false,
+        |host_io|::FileStatInfo::Ok { kind as _, byte_count as _ } -> false
+    };
+    rejected
+}
+
 public machine test_exclusive_create_symlink_stat_and_path_list_lookup()
     satisfies SharedHostTests::run
     blocks?
@@ -422,6 +439,14 @@ public machine test_exclusive_create_symlink_stat_and_path_list_lookup()
         |host_io|::FileStatInfo::Missing -> false,
         |host_io|::FileStatInfo::Error { kind as _ } -> false
     };
+    let followed_ok: bool8 = match blocks? |host_io|::stat("path_probe/win_b/tool.exe") {
+        |host_io|::FileStatInfo::Ok { kind as _, byte_count } -> byte_count == 2u64,
+        |host_io|::FileStatInfo::Missing -> false,
+        |host_io|::FileStatInfo::Error { kind as _ } -> false
+    };
+    let invalid_path: [u8; 3] = [46u8, 0u8, 47u8];
+    require_true(stat_rejected_invalid_path(blocks? |host_io|::stat(@invalid_path[..])));
+    require_true(stat_rejected_invalid_path(blocks? |host_io|::symlink_stat(@invalid_path[..])));
     let stat_missing: bool8 = match blocks? |host_io|::symlink_stat("path_probe/absent_entry") {
         |host_io|::FileStatInfo::Missing -> true,
         |host_io|::FileStatInfo::Ok { kind as _, byte_count as _ } -> false,
@@ -435,7 +460,7 @@ public machine test_exclusive_create_symlink_stat_and_path_list_lookup()
             non_empty
         }
     };
-    require_true(stat_ok && stat_missing && canonical_ok);
+    require_true(stat_ok && followed_ok && stat_missing && canonical_ok);
 
     let win_path: @[u8] = ";\"path_probe/win_a\";;path_probe/win_b;";
     let win_demo_ok: bool8 = match blocks? |process|::resolve_tool_in_path_list("demo", win_path, ".EXE;.CMD;.cmd", true) {

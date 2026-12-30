@@ -55,12 +55,6 @@ public data CapturedProcess [linear] {
     stderr_bytes: |byte_buffer|::ByteBuffer;
 }
 
-public data SymlinkStatOutcome [copy] {
-    case Missing;
-    case Error(kind: |filesystem|::ErrorKind);
-    case Ok(kind: |filesystem|::FileKind, byte_count: u64);
-}
-
 public data LcgState [copy] {
     seed_word: u64;
     next_value: u64;
@@ -269,53 +263,6 @@ public machine read_environment_variable(
             }
         };
         move outcome
-    }
-}
-
-public machine symlink_stat_path(
-    target_path: @[u8]
-) -> SymlinkStatOutcome
-    blocks?
-    reaches |filesystem_authority|::FilesystemMetadataQuery
-{
-    let outcome: SymlinkStatOutcome = match |byte_observation|::no_nul(target_path) {
-        false -> SymlinkStatOutcome::Error { kind: |filesystem|::ErrorKind::InvalidInput },
-        true -> blocks? query_validated_path(target_path)
-    };
-    outcome
-
-    machine query_validated_path(
-        valid_path: @[u8]
-    ) -> SymlinkStatOutcome
-        requires |byte_observation|::no_nul(valid_path)
-        blocks?
-        reaches |filesystem_authority|::FilesystemMetadataQuery
-    {
-        let outcome: SymlinkStatOutcome = match blocks? |filesystem|::Filesystem::symlink_metadata(valid_path as + |filesystem_host|::Path) {
-            |filesystem|::MetadataResult::Error { kind } ->
-                match kind {
-                    |filesystem|::ErrorKind::NotFound -> SymlinkStatOutcome::Missing,
-                    |filesystem|::ErrorKind::Other -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::PermissionDenied -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::AlreadyExists -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::BadDescriptor -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::IsADirectory -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::WouldBlock -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::Unsupported -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::InvalidInput -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::WriteZero -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::BrokenPipe -> SymlinkStatOutcome::Error { kind: kind },
-                    |filesystem|::ErrorKind::Interrupted -> SymlinkStatOutcome::Error { kind: kind }
-                },
-            |filesystem|::MetadataResult::Ok { meta } -> {
-                let size_bytes: u64 = match meta.length > 0i64 {
-                    true -> meta.length as u64,
-                    false -> 0u64
-                };
-                SymlinkStatOutcome::Ok { kind: meta.kind, byte_count: size_bytes }
-            }
-        };
-        outcome
     }
 }
 
