@@ -589,22 +589,32 @@ impl Lowering<'_> {
         // Each predicate is already in its owner's scope. A call-site clause
         // still uses the caller's substitutions and is never imported here.
         let mut indexed = Vec::new();
-        for clause in machine
+        let premises = machine
             .contract
             .requires
             .iter()
-            .chain(self.outputs.invariants.iter().map(|row| &row.predicate))
+            .chain(self.outputs.invariants.iter().map(|row| &row.predicate));
+        // An entry observation in an exit clause can be the only demand for
+        // this input cell. A completion-only read has no such implication
+        // (in particular, the result may not even exist at entry).
+        let postconditions = machine.contract.ensures.iter().map(|row| &row.proposition);
+        for (clause, entry_only) in premises
+            .map(|clause| (clause, false))
+            .chain(postconditions.map(|clause| (clause, true)))
         {
             clause.visit_scalar_terms(|term| {
                 let ScalarTerm::StructuralRead {
                     root,
+                    version,
                     path,
                     scalar_type,
-                    ..
                 } = term
                 else {
                     return;
                 };
+                if entry_only && *version != semantic_vocabulary::ContentPlaceVersion::Entry {
+                    return;
+                }
                 use semantic_vocabulary::ScalarReadProjection as Read;
                 let segments: Option<Vec<_>> = path
                     .iter()
