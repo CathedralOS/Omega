@@ -24,7 +24,7 @@ fn extraction_preserves_the_psi_operation_and_terminator_roster() {
     });
     machine.blocks = blocks.into();
     let summary = PsiMachineSummary::extract(&machine);
-    assert_eq!(summary.operations.len(), 122);
+    assert_eq!(summary.operations.len(), 121);
     assert_eq!(&*summary.valid_obligations, &[3, 47]);
     assert_eq!(summary.cpu_nop_count, 0);
     let mut offset = 0;
@@ -39,13 +39,13 @@ fn extraction_preserves_the_psi_operation_and_terminator_roster() {
             .find(|row| row.id == operation.id)
             .unwrap();
         assert_eq!(row.direct_callee, operation.kind.direct_callee());
-        assert_eq!(row.requires_runtime_trap, matches!(row.id.get(), 83 | 120));
+        assert_eq!(row.requires_runtime_trap, matches!(row.id.get(), 83 | 119));
         assert!(!row.is_cpu_nop);
         assert_eq!(row.obligations_start, offset);
         let expected = match row.id.get() {
-            36 | 38 | 39 | 41 | 53 | 56..=58 | 64..=67 | 97 | 103..=113 => Some(u64::MAX),
+            36 | 38 | 39 | 41 | 53 | 56..=58 | 64..=67 | 96 | 102..=112 => Some(u64::MAX),
             73 => Some(3),
-            2..=122 | u64::MAX => None,
+            2..=121 | u64::MAX => None,
             unexpected => panic!("unexpected operation {unexpected}"),
         };
         let actual = summary.operation_obligations(row);
