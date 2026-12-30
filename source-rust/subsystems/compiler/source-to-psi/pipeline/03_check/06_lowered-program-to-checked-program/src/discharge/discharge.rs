@@ -295,19 +295,22 @@ pub(crate) enum PassOneMachineSeals {
 }
 
 impl PassOneMachineSeals {
-    fn compress(slot: usize, seals: Vec<ObligationEvidenceSeal>) -> Self {
-        if seals.is_empty() {
+    fn compress(
+        slot: usize,
+        seals: impl AsRef<[ObligationEvidenceSeal]> + Into<Box<[ObligationEvidenceSeal]>>,
+    ) -> Self {
+        if seals.as_ref().is_empty() {
             return Self::Compressed {
                 count: 0,
                 blob: Box::default(),
             };
         }
-        match terminal_codec::proof_ledger::encode_machine_seals_blob(slot, &seals) {
+        match terminal_codec::proof_ledger::encode_machine_seals_blob(slot, seals.as_ref()) {
             Some((count, blob)) => Self::Compressed {
                 count,
                 blob: blob.into_boxed_slice(),
             },
-            None => Self::Raw(seals.into_boxed_slice()),
+            None => Self::Raw(seals.into()),
         }
     }
 
@@ -375,6 +378,8 @@ pub(crate) struct PassOneReuseSlot {
 /// `finish_discharge`. Any mismatch on a machine or its transitive callees
 /// fails closed to full Pass 2 proof checking.
 pub(crate) struct PassOneMachineReuse {
+    /// Only populated by rejudgment of the same accepted closure.
+    pub(crate) edited_bodies: Option<Box<[bool]>>,
     /// Kept as `&[bool]` because `terminal_semantics` validation hooks take a slice.
     pub(crate) changed_cfg_or_non_scalar: std::sync::Arc<[bool]>,
     pub(crate) slots: std::sync::Arc<[PassOneReuseSlot]>,
@@ -446,14 +451,13 @@ impl PassOneMachineReuse {
                     .get(slot)
                     .is_some_and(|captured| captured.machine.is_some())
         };
-        let mut seals_by_slot: Vec<Vec<ObligationEvidenceSeal>> =
-            (0..count).map(|_| Vec::new()).collect();
-        for seal in seals {
-            let slot = (seal.machine.get() - 1) as usize;
-            if let Some(bucket) = seals_by_slot.get_mut(slot) {
-                bucket.push(seal);
-            }
+        // Captured seals normally live in snapshots. Keep any eager seals flat
+        // and preserve obligation order even for an interleaved input.
+        let mut seals = seals;
+        if !seals.is_sorted_by_key(|seal| seal.machine) {
+            seals.sort_by_key(|seal| seal.machine);
         }
+        let mut remaining = seals.as_slice();
         let mut facts_by_slot: Option<Vec<checked_program::CheckedSemanticFacts>> =
             semantic_facts.as_ref().map(|_| {
                 (0..count)
@@ -480,33 +484,13 @@ impl PassOneMachineReuse {
                 }
             }
         }
-        let mut discharge_by_slot: Vec<Option<MachineDischarge>> =
-            (0..count).map(|_| None).collect();
-        for (machine_id, machine_discharge) in discharge.machines.into_rows() {
-            let slot = usize::try_from(machine_id.get() - 1).unwrap_or(usize::MAX);
-            if slot_reusable(slot)
-                && let Some(target) = discharge_by_slot.get_mut(slot)
-            {
-                *target = Some(machine_discharge);
-            }
-        }
-        let mut facts_iter = facts_by_slot.map(Vec::into_iter);
-        let raw_items: Vec<_> = snapshots
-            .slots
-            .into_iter()
-            .zip(discharge_by_slot)
-            .zip(seals_by_slot)
-            .enumerate()
-            .map(|(slot, ((captured, maybe_discharge), slot_seals))| {
-                let slot_facts = facts_iter.as_mut().and_then(Iterator::next);
-                (slot, captured, maybe_discharge, slot_seals, slot_facts)
-            })
-            .collect();
+        let first_slot = discharge.machines.first_raw().saturating_sub(1);
+        let discharge_rows = discharge.machines.into_values();
         let build_slot = |(slot, captured, maybe_discharge, slot_seals, slot_facts): (
             usize,
             PassOneSnapshotSlot,
             Option<MachineDischarge>,
-            Vec<ObligationEvidenceSeal>,
+            &[ObligationEvidenceSeal],
             Option<checked_program::CheckedSemanticFacts>,
         )| {
             let machine_unchanged = changed_machines.get(slot).copied() == Some(false);
@@ -595,13 +579,58 @@ impl PassOneMachineReuse {
                 }),
             }
         };
-        let slots: Vec<PassOneReuseSlot> = if worker_budget::current_workers() > 1 && count >= 64 {
+        let parallel = worker_budget::current_workers() > 1 && count >= 64;
+        let slots: Vec<PassOneReuseSlot> = if parallel
+            && first_slot == 0
+            && discharge_rows.len() == count
+            && seals.is_empty()
+            && facts_by_slot.is_none()
+        {
             use worker_budget::prelude::*;
-            raw_items.into_par_iter().map(build_slot).collect()
+            snapshots
+                .slots
+                .into_par_iter()
+                .zip_eq(discharge_rows.into_par_iter())
+                .enumerate()
+                .map(|(slot, (captured, discharge))| {
+                    build_slot((slot, captured, Some(discharge), &[], None))
+                })
+                .collect()
         } else {
-            raw_items.into_iter().map(build_slot).collect()
+            let mut rows = discharge_rows.into_iter();
+            let mut facts_iter = facts_by_slot.map(Vec::into_iter);
+            let raw_items = snapshots
+                .slots
+                .into_iter()
+                .enumerate()
+                .map(|(slot, captured)| {
+                    let maybe_discharge = if slot as u64 >= first_slot {
+                        rows.next()
+                    } else {
+                        None
+                    };
+                    let length = remaining
+                        .iter()
+                        .take_while(|seal| seal.machine.get() == slot as u64 + 1)
+                        .count();
+                    let (slot_seals, rest) = remaining.split_at(length);
+                    remaining = rest;
+                    let slot_facts = facts_iter.as_mut().and_then(Iterator::next);
+                    (slot, captured, maybe_discharge, slot_seals, slot_facts)
+                });
+            if parallel {
+                use worker_budget::prelude::*;
+                raw_items
+                    .collect::<Vec<_>>()
+                    .into_par_iter()
+                    .map(build_slot)
+                    .collect()
+            } else {
+                raw_items.map(build_slot).collect()
+            }
         };
         Self {
+            edited_bodies: None,
             changed_cfg_or_non_scalar: std::sync::Arc::from(changed_cfg_or_non_scalar),
             slots: std::sync::Arc::from(slots),
             opt_hints: None,
@@ -2171,14 +2200,6 @@ pub(crate) fn finish_discharge_with_reuse(
             reusable_analyses: None,
         });
     }
-    enum MachineOutcomeSeals {
-        Ready(Vec<ObligationEvidenceSeal>),
-        Compressed {
-            machine: MachineId,
-            slot: usize,
-            seals: PassOneMachineSeals,
-        },
-    }
     struct CapturedPassOneMachine {
         slot: usize,
         snapshot: PassOneMachineSnapshot,
@@ -2199,7 +2220,7 @@ pub(crate) fn finish_discharge_with_reuse(
         },
         Checked {
             machine: MachineDischarge,
-            seals: MachineOutcomeSeals,
+            seals: Box<[ObligationEvidenceSeal]>,
             facts: Option<checked_program::CheckedSemanticFacts>,
             capture: Option<CapturedPassOneMachine>,
             unavailable: Vec<crate::verdict::UnestablishedUse>,
@@ -2398,7 +2419,7 @@ pub(crate) fn finish_discharge_with_reuse(
                     );
                     return Ok(StreamedMachineOutcome::Checked {
                         machine: reused_discharge,
-                        seals: MachineOutcomeSeals::Ready(reused_seals),
+                        seals: reused_seals.into_boxed_slice(),
                         facts: None,
                         capture: None,
                         unavailable: Vec::new(),
@@ -2418,8 +2439,6 @@ pub(crate) fn finish_discharge_with_reuse(
                         });
                     }
                 };
-                let beyond = unreached.values(lowered, tables);
-                let call_witnesses = unreached.call_witnesses(lowered, tables);
                 // Pass 2 untouched machines with no transitive CFG/non-scalar edits
                 // reuse Pass 1 outputs without running affine or proof discharge.
                 let mut full_reuse_mismatched = false;
@@ -2434,11 +2453,27 @@ pub(crate) fn finish_discharge_with_reuse(
                     && let Ok(mut pending_guard) = reuse_slot.pending.lock()
                     && let Some(entry) = pending_guard.entry.as_ref()
                 {
+                    // Only the empty analysis has no caller/callee inputs to
+                    // compare. Recheck if either pass carries inference data.
                     let analyses_match = tables.obligations.len() == entry.snapshot.obligations_len
-                        && beyond.as_slice() == entry.snapshot.beyond.as_ref()
-                        && call_witnesses.as_slice() == entry.snapshot.call_witnesses.as_ref();
+                        && unreached.formals.is_empty()
+                        && unreached.results.is_empty()
+                        && unreached.witnesses.is_empty()
+                        && entry.snapshot.beyond.is_empty()
+                        && entry.snapshot.call_witnesses.is_empty();
                     if analyses_match && let Some(reused) = pending_guard.entry.take() {
                         drop(pending_guard);
+                        let Some(decoded) = reused.seals.into_seals(machine_slot) else {
+                            return Ok(StreamedMachineOutcome::DischargeRefusal {
+                                refused: refusal(
+                                    RefusalReason::ForeignIdentity,
+                                    id,
+                                    Construct::Machine,
+                                    "pass 1 compressed obligation seals failed decoding",
+                                ),
+                                unavailable: Vec::new(),
+                            });
+                        };
                         if let Some(machine_proofs) = batch
                             .as_ref()
                             .and_then(|batch| batch.machines.get(machine_slot))
@@ -2466,11 +2501,7 @@ pub(crate) fn finish_discharge_with_reuse(
                         });
                         return Ok(StreamedMachineOutcome::Checked {
                             machine: discharge,
-                            seals: MachineOutcomeSeals::Compressed {
-                                machine: id,
-                                slot: machine_slot,
-                                seals: reused.seals,
-                            },
+                            seals: decoded.into_boxed_slice(),
                             facts: reused.facts,
                             capture: None,
                             unavailable: Vec::new(),
@@ -2481,6 +2512,8 @@ pub(crate) fn finish_discharge_with_reuse(
                     }
                     full_reuse_mismatched = true;
                 }
+                let beyond = unreached.values(lowered, tables);
+                let call_witnesses = unreached.call_witnesses(lowered, tables);
                 let pass_one_borrow_ends =
                     if streamed_affine.is_some() && !full_reuse_mismatched && !inputs.requirement {
                         reuse_ref.and_then(|reuse| reuse.affine_borrow_ends(machine_slot))
@@ -2615,7 +2648,7 @@ pub(crate) fn finish_discharge_with_reuse(
                             branch_warnings: branch_warnings::Deferred::default(),
                             reused_seals: Vec::new(),
                         },
-                        seals: MachineOutcomeSeals::Ready(Vec::new()),
+                        seals: Vec::new().into_boxed_slice(),
                         facts: None,
                         capture: None,
                         unavailable: local_affine_unavailable,
@@ -2966,7 +2999,7 @@ pub(crate) fn finish_discharge_with_reuse(
                 };
                 Ok(StreamedMachineOutcome::Checked {
                     machine: result,
-                    seals: MachineOutcomeSeals::Ready(out_seals),
+                    seals: out_seals.into_boxed_slice(),
                     facts: machine_facts,
                     capture: machine_capture,
                     unavailable: local_affine_unavailable,
@@ -3025,13 +3058,6 @@ pub(crate) fn finish_discharge_with_reuse(
         if processed < total_machines {
             wave_analyses.evict_descriptor_rows();
             borrowed_storage_summaries.evict_validated_graphs();
-            // Reclaim peak wave descriptor state after the two heavy waves and
-            // every 2048 tail machines thereafter so allocator purges stay rare.
-            let should_purge = processed <= HEAVY_WAVE_LIMIT
-                || (processed - HEAVY_WAVE_LIMIT).is_multiple_of(4 * DISCHARGE_WAVE_MACHINES);
-            if total_machines >= DISCHARGE_WAVE_MACHINES && should_purge {
-                worker_budget::purge_phase_memory();
-            }
         }
     }
     drop(lane_scratches);
@@ -3039,7 +3065,7 @@ pub(crate) fn finish_discharge_with_reuse(
     drop(structures);
     let reusable_analyses = Some(wave_analyses.into_reusable());
     drop(borrowed_storage_summaries);
-    if total_machines >= 1024 {
+    if total_machines > 16_384 {
         worker_budget::purge_phase_memory();
     }
     let mut total_in_process_certificates = 0usize;
@@ -3101,27 +3127,7 @@ pub(crate) fn finish_discharge_with_reuse(
                     prelude_claims.push((machine_id, claims));
                 }
                 if earliest_discharge_failure.is_none() {
-                    match outcome_seals {
-                        MachineOutcomeSeals::Ready(mut machine_seals) => {
-                            seals.append(&mut machine_seals);
-                        }
-                        MachineOutcomeSeals::Compressed {
-                            machine: seal_machine,
-                            slot: seal_slot,
-                            seals: compressed,
-                        } => match compressed.into_seals(seal_slot) {
-                            Some(mut machine_seals) => seals.append(&mut machine_seals),
-                            None => {
-                                earliest_discharge_failure = Some(refusal(
-                                    RefusalReason::ForeignIdentity,
-                                    seal_machine,
-                                    Construct::Machine,
-                                    "pass 1 compressed obligation seals failed decoding",
-                                ));
-                                continue;
-                            }
-                        },
-                    }
+                    seals.extend(outcome_seals.into_vec());
                     if let (Some(collected), Some(mut extracted)) =
                         (&mut collected_facts, machine_facts)
                     {

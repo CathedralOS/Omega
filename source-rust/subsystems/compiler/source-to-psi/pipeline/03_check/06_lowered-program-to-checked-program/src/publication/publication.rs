@@ -169,13 +169,25 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
                 "accepted compilation lost Pass 1 reuse metadata",
             )])
         })?;
-        if advisories != AdvisoryRequest::Discard {
-            let warnings = closure.discharge.take_branch_warnings();
-            original_advisories = Some(crate::verdict::AcceptedProgram::advisories_from_warnings(
-                &closure.elaboration,
-                &warnings,
-            ));
-        }
+        // Both consumers see the accepted closure before restoration or optimization.
+        let (optimization, warnings) = worker_budget::join(
+            || {
+                terminal_codec::PendingOptimization::new(
+                    selections.clone(),
+                    &closure.elaboration.module,
+                )
+            },
+            || {
+                (advisories != AdvisoryRequest::Discard).then(|| {
+                    let warnings = closure.discharge.take_branch_warnings();
+                    crate::verdict::AcceptedProgram::advisories_from_warnings(
+                        &closure.elaboration,
+                        &warnings,
+                    )
+                })
+            },
+        );
+        original_advisories = warnings;
         // Requested source advisories are now materialized. Strip Pass-1-only diagnostic
         // tables (`~110 MiB` on large products) while retaining provenance
         // (`machine`, `declared`, `state`) for Pass 2 and Stage 07.
@@ -187,14 +199,9 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("advisories_ready");
 
-        // The codec owns its input. The frozen machine columns share their
-        // slabs until the constructor returns, before the first write.
-        let optimization = terminal_codec::PendingOptimization::new(
-            selections.clone(),
-            &closure.elaboration.module,
-        )
-        .map_err(optimization_publication_failure)
-        .map_err(PublicationRejection::non_witness)?;
+        let optimization = optimization
+            .map_err(optimization_publication_failure)
+            .map_err(PublicationRejection::non_witness)?;
         #[cfg(feature = "publication-profile")]
         crate::reports::profile::boundary("original_released");
         // Release deferred diagnostic data and restore the exact pre-discharge
