@@ -2497,3 +2497,125 @@ public machine test_leaf_package_with_zero_dependencies_closes_and_refuses_malfo
     check(bad_awaiting in |closure|::Status::Invalid && !|closure|::readable(@buffers.packages, @buffers.closure_bufs));
     buffers.host.registrations.awaiting.found = false;
 }
+
+public machine test_active_query_ceiling_capture_and_post_return_rollback_twins(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
+    |closure|::reset(@mutable buffers.packages, @mutable buffers.closure_bufs);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable buffers.activation_buffers.pending, 4));
+    // Simulate a live Build paused at a Product query with one in-flight ticket (`consumed < issued`).
+    buffers.host.roots.issued = 4;
+    buffers.host.roots.consumed = 3;
+    buffers.host.roots.committed = 1;
+    buffers.host.roots.descriptions = 2;
+    buffers.host.roots.service_count = 1;
+    buffers.host.roots.deferred_count = 1;
+    buffers.host.roots.option_count = 1;
+    buffers.host.roots.catalog.count = 1;
+    buffers.host.roots.catalog.services[0] = |options|::ServiceNode { identity_index: 3, .. };
+    buffers.host.roots.catalog.names[0] = |paths|::PathSpan { offset: 0, len: 4 };
+    buffers.host.roots.service_bytes = 13;
+    check(|codec|::patch_bytes(@mutable buffers.host.roots.service_paths[..], 0, "Read|t|::Time"));
+    let service_dependencies: @mutable [|requests|::Dependency] = |dynamic_buffer|::as_mut_slice::<|requests|::Dependency>(@mutable buffers.host_bufs.dependencies);
+    let service_identifiers: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.host_bufs.service_ids);
+    let deferred_paths: @mutable [|paths|::PathSpan] = |dynamic_buffer|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
+    check(service_dependencies.length >= 1u64 && service_identifiers.length >= 1u64 && deferred_paths.length >= 1u64);
+    service_dependencies[0].service_count = 1;
+    service_dependencies[0].deferred_count = 1;
+    service_identifiers[0] = 3;
+    deferred_paths[0] = |paths|::PathSpan { offset: 4, len: 9 };
+
+    // Seed one pre-existing child ceiling row to verify rollback preserves child ceilings cleanly.
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ceilings|::Service>(@mutable buffers.closure_bufs.ceilings.services, 1));
+    check(|ceilings|::append_name_bytes(@mutable buffers.closure_bufs.ceilings, "Base"));
+    let seeded_rows: @mutable [|ceilings|::Service] = |ceilings|::services_mut_slice(@mutable buffers.closure_bufs.ceilings);
+    check(seeded_rows.length == 1u64);
+    seeded_rows[0] = |ceilings|::Service {
+        identity: |ceilings|::Identity::Reflected,
+        name: |views|::FieldSpan { offset: 0, length: 4 },
+        alias_offset: 3,
+        bound: true,
+        ..
+    };
+    buffers.packages.ceilings.count = 1;
+    buffers.packages.ceilings.bound = 1;
+    buffers.packages.ceilings.used = 4;
+
+    // Negative twin 1: post-return `capture` MUST refuse an active (unreturned) Build host.
+    check(|ceilings|::capture(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, @buffers.host, @buffers.host_bufs) in |ceilings|::Capture::Invalid);
+    check(buffers.packages.ceilings.count == 1 && buffers.packages.ceilings.bound == 1 && buffers.packages.ceilings.used == 4);
+
+    // Positive twin 1: `capture_active` admits the suspended root's declared + deferred services,
+    // and rollback restores child ceilings cleanly without leaking provisional rows.
+    let saved_count: u64 = buffers.packages.ceilings.count;
+    let saved_bound: u64 = buffers.packages.ceilings.bound;
+    let saved_used: u64 = buffers.packages.ceilings.used;
+    match |ceilings|::capture_active(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, @buffers.host, @buffers.host_bufs) {
+        |ceilings|::Capture::Saved { batch } -> {
+            check(batch.first == 1 && batch.declared == 1 && batch.count == 2);
+            check(|ceilings|::bind(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, batch, dep0(@buffers.host_bufs), 9));
+            let active_rows: @[|ceilings|::Service] = |ceilings|::services_slice(@buffers.closure_bufs.ceilings);
+            let active_names: @[u8] = |ceilings|::names_slice(@buffers.closure_bufs.ceilings);
+            check(buffers.packages.ceilings.count == 3 && buffers.packages.ceilings.bound == 3 && active_rows.length == 3u64);
+            check(active_rows[1].identity in |ceilings|::Identity::Reflected && |views|::view_bytes_equal(active_names, active_rows[1].name, "Read"));
+            check(active_rows[2].identity in |ceilings|::Identity::Deferred && |views|::view_bytes_equal(active_names, active_rows[2].name, "|t|::Time"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    buffers.packages.ceilings.count = saved_count;
+    buffers.packages.ceilings.bound = saved_bound;
+    buffers.packages.ceilings.used = saved_used;
+    |ceilings|::truncate_services(@mutable buffers.closure_bufs.ceilings, saved_count);
+    |ceilings|::truncate_names(@mutable buffers.closure_bufs.ceilings, saved_used);
+    check(buffers.packages.ceilings.count == 1 && buffers.packages.ceilings.bound == 1 && buffers.packages.ceilings.used == 4);
+    check(|ceilings|::services_slice(@buffers.closure_bufs.ceilings).length == 1u64 && |ceilings|::names_slice(@buffers.closure_bufs.ceilings).length == 4u64);
+
+    // Negative twin 2: `capture_active` refuses wrong activation owner.
+    buffers.host.registrations.owner.activation_id = 8;
+    check(|ceilings|::capture_active(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, @buffers.host, @buffers.host_bufs) in |ceilings|::Capture::Invalid);
+    buffers.host.registrations.owner.activation_id = 7;
+
+    // Negative twin 3: `capture_active` refuses corrupted ticket accounting (`consumed > issued`).
+    buffers.host.roots.consumed = 5;
+    check(|ceilings|::capture_active(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, @buffers.host, @buffers.host_bufs) in |ceilings|::Capture::Invalid);
+    buffers.host.roots.consumed = 3;
+
+    // Negative twin 4: `capture_active` refuses out-of-bounds deferred service span.
+    let bad_deferred: @mutable [|paths|::PathSpan] = |dynamic_buffer|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
+    check(bad_deferred.length >= 1u64);
+    bad_deferred[0] = |paths|::PathSpan { offset: 10, len: 9 };
+    check(|ceilings|::capture_active(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, @buffers.host, @buffers.host_bufs) in |ceilings|::Capture::Invalid);
+    let restored_deferred: @mutable [|paths|::PathSpan] = |dynamic_buffer|::as_mut_slice::<|paths|::PathSpan>(@mutable buffers.host_bufs.deferred);
+    check(restored_deferred.length >= 1u64);
+    restored_deferred[0] = |paths|::PathSpan { offset: 4, len: 9 };
+
+    // Positive twin 2 + Negative twin 5: after `finish` completes, `capture_active` MUST refuse
+    // and post-return `capture` succeeds once starting at `first == 1` with zero duplicate rows.
+    buffers.host.roots.issued = 3;
+    check(|tickets|::finish(@mutable buffers.host.roots, @mutable buffers.activation_buffers, owner, true) in |tickets|::Completion::Returned);
+    check(|ceilings|::capture_active(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, @buffers.host, @buffers.host_bufs) in |ceilings|::Capture::Invalid);
+    match |ceilings|::capture(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, @buffers.host, @buffers.host_bufs) {
+        |ceilings|::Capture::Saved { batch } -> {
+            check(batch.first == 1 && batch.declared == 1 && batch.count == 2);
+            check(|ceilings|::bind(@mutable buffers.packages.ceilings, @mutable buffers.closure_bufs.ceilings, batch, dep0(@buffers.host_bufs), 11));
+            let final_rows: @[|ceilings|::Service] = |ceilings|::services_slice(@buffers.closure_bufs.ceilings);
+            let final_names: @[u8] = |ceilings|::names_slice(@buffers.closure_bufs.ceilings);
+            check(buffers.packages.ceilings.count == 3 && buffers.packages.ceilings.bound == 3 && final_rows.length == 3u64);
+            check(|views|::view_bytes_equal(final_names, final_rows[0].name, "Base") && final_rows[0].alias_offset == 3);
+            check(|views|::view_bytes_equal(final_names, final_rows[1].name, "Read") && final_rows[1].alias_offset == 11);
+            check(|views|::view_bytes_equal(final_names, final_rows[2].name, "|t|::Time") && final_rows[2].alias_offset == 11);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
