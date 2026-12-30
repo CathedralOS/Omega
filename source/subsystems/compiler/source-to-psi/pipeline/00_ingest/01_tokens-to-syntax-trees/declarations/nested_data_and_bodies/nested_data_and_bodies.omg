@@ -1,14 +1,12 @@
 // Package entry point for Stage 01 `declarations/nested_data_and_bodies`.
 //
 // Directory map:
-// - `nested_data_and_bodies.omg`: package entry point wiring machine bodies and nested data scopes.
+// - `nested_data_and_bodies.omg`: package entry point wiring machine bodies parsing.
 // - `machine_bodies.omg`: machine body and state declaration parsing.
-// - `nested_data_scopes.omg`: nested data declaration scope parsing.
 // - `nested_data_and_bodies_test.omg`: Psi + native verification suite.
 
 use {psi_tokens}/compact.omg as tokens;
 use machine_bodies.omg;
-use nested_data_scopes.omg;
 
 public machine nested_data_assembly_prefix(
     source: @[u8],
@@ -25,20 +23,7 @@ public machine nested_data_classify_body_member_start(
     start: u64,
     end: u64
 ) -> u8
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
+{
     |machine_bodies|::classify_machine_body_member_start(source, stream, start, end)
-}
-
-public machine nested_data_classify_family_shape(
-    nested_declaration_count: u64
-) -> u32 {
-    |nested_data_scopes|::classify_data_family_shape(nested_declaration_count)
-}
-
-public machine nested_data_classify_identifier_item_prefix(
-    starts_with_identifier: bool8,
-    follower_kind: u32,
-    generic_followed_by_satisfies: bool8
-) -> u32 {
-    |nested_data_scopes|::classify_identifier_item_prefix(starts_with_identifier, follower_kind, generic_followed_by_satisfies)
 }

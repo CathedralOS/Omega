@@ -4,7 +4,7 @@
 use {syntax_trees_text}/expressions/values.omg as expressions;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_display_and_root_bindings}/root_binding_rules.omg as grammar;
-use {stage02_body_lowering}/statement_lowering.omg as dispatch;
+use resolve/statement_lowering.omg as dispatch;
 
 public data Binding [copy] {
     case Ordinary;

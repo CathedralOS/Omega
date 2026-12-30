@@ -1,14 +1,9 @@
 /*
-    Package entry point for Stage 02 `declarations/declared_types`.
-
-    Directory map:
-    - `declared_types.omg`: alias application, header-reference marking, and type normalization rules.
-    - `bound_stack_and_trait_rewrite.omg`: bound-name stacks and trait const-parameter rewrites.
-    - `static_operands_fast_paths.omg`: static operand rewrite and applied-pattern eligibility guards.
-    - `declared_types_test.omg`: Psi + native verification suite.
+    Stage 02 declared-type helpers: alias application, header-reference marking,
+    and type normalization rules.
 */
 
-use bound_stack_and_trait_rewrite.omg as bound_names;
+use resolve/bound_stack_and_trait_rewrite.omg as bound_names;
 
 public data GenericParamRole [copy] {
     case TypeParam;
@@ -612,30 +607,31 @@ machine dt_push_unmarked_child(
     requires node_count <= marked.length && state.pending_len <= pending.length && state.seen_len <= seen.length
     ensures result.pending_len <= pending.length && result.seen_len <= seen.length
 {
-    let outcome: PushChildState = match !
-    state.ok || !present || child >= node_count {
-        true ->
-        state, false -> match marked[child] {
-            true ->
-            state, false -> match state.pending_len < pending.length && state.seen_len < seen.length {
-                false -> PushChildState {
-                    ok: false,
-                    pending_len: state.pending_len,
-                    seen_len: state.seen_len
-                }, true -> {
-                    marked[child] = true;
-                    pending[state.pending_len] = child;
-                    seen[state.seen_len] = child;
-                    PushChildState {
-                        ok: true,
-                        pending_len: state.pending_len + 1u64,
-                        seen_len: state.seen_len + 1u64
+    let outcome: PushChildState = match !state.ok || !present || child >= node_count {
+        true -> state,
+        false ->
+            match marked[child] {
+                true -> state,
+                false ->
+                    match state.pending_len < pending.length && state.seen_len < seen.length {
+                        false -> PushChildState {
+                                ok: false,
+                                pending_len: state.pending_len,
+                                seen_len: state.seen_len
+                            },
+                        true -> {
+                            marked[child] = true;
+                            pending[state.pending_len] = child;
+                            seen[state.seen_len] = child;
+                            PushChildState {
+                                ok: true,
+                                pending_len: state.pending_len + 1u64,
+                                seen_len: state.seen_len + 1u64
+                            }
+                        }
                     }
-                }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 

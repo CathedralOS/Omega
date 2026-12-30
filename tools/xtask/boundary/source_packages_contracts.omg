@@ -70,7 +70,7 @@ machine counts_output(
 {
     let passes_prefix: @[u8] = "source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes";
     let direct: bool8 = |support|::pipe_contains(
-        "|source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes|source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks|source-to-psi/pipeline/03_check/07_checked-program-to-psi/provider_supply|psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph|",
+        "|source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks|source-to-psi/pipeline/03_check/07_checked-program-to-psi/provider_supply|psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph|",
         consumer
     );
     let outcome: bool8 = match direct {
@@ -80,7 +80,7 @@ machine counts_output(
                 false -> false,
                 true ->
                     |support|::pipe_contains(
-                        "|/applications/applied_conformances|/applications/applied_implementation_args|/applications/call_sites|/applications/domain_applications|/applications/type_expression_sites|/specialization/quotients_and_integer_families|/specialization/specialization_index|",
+                        "|/applications/applied_conformances|/applications/applied_implementation_args|/applications/call_sites|/specialization/specialization_index|",
                         @consumer[passes_prefix.length..consumer.length]
                     )
             }
@@ -475,15 +475,6 @@ machine permits_source_and_build_contracts(
                     reads_from(owner, file_path, has_imported, imported, "|/driver/source_batch/entry/entry_methods.omg|", "|commitment.omg|"),
                 _ -> false
             },
-        |byte_buffer|::bytes_equal(consumer, "source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/body") ->
-            |byte_buffer|::bytes_equal(input, "psi/semantics/proofs/claims/inhabitation") && reads_from(
-                owner,
-                file_path,
-                has_imported,
-                imported,
-                "|/inhabitation.omg|/body_test.omg|",
-                "|inhabitation.omg|"
-            ),
         |byte_buffer|::bytes_equal(consumer, "build") ->
             match {
                 |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
