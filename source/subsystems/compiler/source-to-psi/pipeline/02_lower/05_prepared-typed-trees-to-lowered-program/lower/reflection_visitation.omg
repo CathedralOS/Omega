@@ -1,0 +1,2459 @@
+// Stage 05 inline expansion for reflection visitation intrinsics:
+// - `inspect_record_fields<T, const Visitor, Context>(context)`
+// - `visit_runtime_fields<T, const Visitor, Context>(value, context)`
+// - `visit_runtime_fields_mut<T, const Visitor, Context>(value, context)`
+// - `visit_active_fields<T, const CaseVisitor, const FieldVisitor, Context>(value, context)`
+// - `visit_active_fields_mut<T, const CaseVisitor, const FieldVisitor, Context>(value, context)`
+//
+// Dispatches strictly on Stage 02 `CV_REFLECTION` core vocabulary identity,
+// evaluates runtime `value` and `context` arguments once, builds `FieldInfo`
+// (11 fields) and `CaseInfo` (7 fields) records in declaration order, and
+// preserves Stage 07's strict `OP_FIELD_READ` immediately preceding `OP_BORROW`
+// adjacency invariant for scalar and structural field borrows.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {syntax_trees_text}/storage/relocation.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use read/storage/record_storage.omg;
+
+public const REFL_KIND_NONE: u8 = 0u8;
+public const REFL_KIND_INSPECT_RECORD: u8 = 1u8;
+public const REFL_KIND_VISIT_RUNTIME: u8 = 2u8;
+public const REFL_KIND_VISIT_RUNTIME_MUT: u8 = 3u8;
+public const REFL_KIND_VISIT_ACTIVE: u8 = 4u8;
+public const REFL_KIND_VISIT_ACTIVE_MUT: u8 = 5u8;
+
+public data ReflectionEmitResult [copy] {
+    value: u32;
+    block_id: u32;
+}
+
+public machine reflection_visitation_kind(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u8 {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    let outcome: u8 = match symbol == |resolved_syntax_side_table|::SYMBOL_NONE || slot >= resolved.core_vocabulary.length {
+        true -> REFL_KIND_NONE,
+        false -> {
+            let entry: |vocabulary|::CoreVocabularyResult = |resolved_syntax_side_table|::core_vocabulary_get(resolved, slot);
+            match entry.found && entry.vocab.tag == |vocabulary|::CV_REFLECTION {
+                false -> REFL_KIND_NONE,
+                true ->
+                    match entry.vocab.sub {
+                        |vocabulary|::REFL_INSPECT_RECORD_FIELDS -> REFL_KIND_INSPECT_RECORD,
+                        |vocabulary|::REFL_VISIT_RUNTIME_FIELDS -> REFL_KIND_VISIT_RUNTIME,
+                        |vocabulary|::REFL_VISIT_RUNTIME_FIELDS_MUT -> REFL_KIND_VISIT_RUNTIME_MUT,
+                        |vocabulary|::REFL_VISIT_ACTIVE_FIELDS -> REFL_KIND_VISIT_ACTIVE,
+                        |vocabulary|::REFL_VISIT_ACTIVE_FIELDS_MUT -> REFL_KIND_VISIT_ACTIVE_MUT,
+                        _ -> REFL_KIND_NONE
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine is_reflection_visitation_primitive(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    reflection_visitation_kind(resolved, symbol) != REFL_KIND_NONE
+}
+
+public machine reflection_target_kind(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    target: |prepared_syntax_side_table|::CallTarget
+) -> u8 {
+    let outcome: u8 = match target {
+        |prepared_syntax_side_table|::CallTarget::Machine { spec } -> {
+            let slot: u64 = (spec as u64) -| 1u64;
+            match spec > 0u32 && spec <= prepared.specs.count && slot < prepared.specs.template_sym.length {
+                true -> reflection_visitation_kind(resolved, |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, slot)),
+                false -> REFL_KIND_NONE
+            }
+        },
+        _ -> REFL_KIND_NONE
+    };
+    outcome
+}
+
+public data ReflectionArg [copy] {
+    value: u32;
+    from_borrow: bool8;
+    borrow_type: u32;
+    borrow_access: u32;
+}
+
+data ReuseHandle [copy] {
+    direct_value: u32;
+    local_id: u32;
+    value_type: u32;
+    reborrow: bool8;
+    borrow_type: u32;
+    borrow_access: u32;
+}
+
+data DescriptorTypes [copy] {
+    str_ref: u32;
+    bool8_ty: u32;
+    field_info: u32;
+    field_info_ref: u32;
+    case_info: u32;
+    case_info_ref: u32;
+}
+
+public machine emit_reflection_visitation(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    refl_kind: u8,
+    arg_count: u32,
+    arg0: ReflectionArg,
+    arg1: ReflectionArg,
+    block_id: u32,
+    site: |relocation|::SyntaxSourceSpan,
+    spec_index_ready: bool8,
+    spec_heads: @[u32],
+    spec_nexts: @[u32],
+    program: @mutable |lowered_program|::LoweredProgram
+) -> ReflectionEmitResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let span_start: u64 = site.span.start as u64;
+    let span_end: u64 = site.span.end as u64;
+    let is_inspect: bool8 = refl_kind == REFL_KIND_INSPECT_RECORD;
+    let is_active: bool8 = refl_kind == REFL_KIND_VISIT_ACTIVE || refl_kind == REFL_KIND_VISIT_ACTIVE_MUT;
+    let is_mut: bool8 = refl_kind == REFL_KIND_VISIT_RUNTIME_MUT || refl_kind == REFL_KIND_VISIT_ACTIVE_MUT;
+    let expected_runtime_args: u32 = match is_inspect {
+        true -> 1u32,
+        false -> 2u32
+    };
+    let min_static_args: u32 = match is_active {
+        true -> 3u32,
+        false -> 2u32
+    };
+    let spec_slot: u64 = (spec_id as u64) -| 1u64;
+    let outcome: ReflectionEmitResult = match {
+        !|lowered_program|::is_ok(program) -> ReflectionEmitResult { value: |lowered_program|::VALUE_NONE, block_id: block_id },
+        arg_count != expected_runtime_args || spec_id == 0u32 || spec_id > prepared.specs.count || spec_slot >= prepared.specs.arg_count.length -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32);
+            ReflectionEmitResult { value: |lowered_program|::VALUE_NONE, block_id: block_id }
+        },
+        _ -> {
+            let caller_sym: u32 = |prepared_syntax_side_table|::spec_template_sym_get(@prepared.specs, spec_slot);
+            let static_start: u64 = |prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, spec_slot) as u64;
+            let static_count: u32 = |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, spec_slot);
+            match static_count < min_static_args || static_start +| (static_count as u64) >(prepared.specs.type_args_count as u64) {
+                true -> {
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, caller_sym);
+                    ReflectionEmitResult { value: |lowered_program|::VALUE_NONE, block_id: block_id }
+                },
+                false -> {
+                    let subject_ty: u32 = |prepared_syntax_side_table|::argument_type(
+                        @prepared.specs,
+                        static_start,
+                        |typed_syntax_side_table|::sym_types_slice(typed)
+                    );
+                    let subject_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, subject_ty);
+                    let owner_sym: u32 = match subject_kind == |typed_syntax_side_table|::TY_KIND_DATA || subject_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                        true -> |typed_syntax_side_table|::type_data_a(@typed.pool, subject_ty),
+                        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+                    };
+                    let owner_slot: u64 = (owner_sym as u64) -| 1u64;
+                    let owner_is_data: bool8 = owner_sym != |resolved_syntax_side_table|::SYMBOL_NONE && owner_slot < (resolved.symbol_count as u64)
+                        && owner_slot < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner_slot) == |resolved_syntax_side_table|::KIND_DATA;
+                    let desc: DescriptorTypes = lookup_descriptor_types(resolved, typed, is_active);
+                    let desc_ok: bool8 = desc.str_ref != |typed_syntax_side_table|::TYPE_NONE && desc.bool8_ty != |typed_syntax_side_table|::TYPE_NONE
+                        && desc.field_info != |typed_syntax_side_table|::TYPE_NONE && desc.field_info_ref != |typed_syntax_side_table|::TYPE_NONE
+                        && (!is_active || (desc.case_info != |typed_syntax_side_table|::TYPE_NONE && desc.case_info_ref != |typed_syntax_side_table|::TYPE_NONE));
+                    match !owner_is_data || !desc_ok {
+                        true -> {
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, caller_sym);
+                            ReflectionEmitResult { value: |lowered_program|::VALUE_NONE, block_id: block_id }
+                        },
+                        false -> {
+                            let ctx_raw: ReflectionArg = match is_inspect {
+                                true -> arg0,
+                                false -> arg1
+                            };
+                            let subj_raw: ReflectionArg = match is_inspect {
+                                true -> ReflectionArg { .. },
+                                false -> arg0
+                            };
+                            let ctx_handle: ReuseHandle = bind_reflection_arg(typed, block_id, ctx_raw, ctx_raw.from_borrow, program);
+                            let subj_handle: ReuseHandle = match is_inspect {
+                                true -> ReuseHandle { .. },
+                                false -> bind_reflection_arg(typed, block_id, subj_raw, false, program)
+                            };
+                            let borrow_access: u32 = match is_mut {
+                                true -> |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+                                false -> |typed_syntax_side_table|::REF_ACCESS_SHARED
+                            };
+                            match !|lowered_program|::is_ok(program) {
+                                true -> ReflectionEmitResult { value: |lowered_program|::VALUE_NONE, block_id: block_id },
+                                false ->
+                                    match is_active {
+                                        false -> {
+                                            let field_visitor_sym: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, static_start +| 1u64);
+                                            let last_val: u32 = emit_record_visitation(
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                owner_sym,
+                                                subject_ty,
+                                                field_visitor_sym,
+                                                is_inspect,
+                                                borrow_access,
+                                                ctx_handle,
+                                                subj_handle,
+                                                desc,
+                                                block_id,
+                                                site,
+                                                spec_index_ready,
+                                                spec_heads,
+                                                spec_nexts,
+                                                program
+                                            );
+                                            ReflectionEmitResult { value: last_val, block_id: block_id }
+                                        },
+                                        true -> {
+                                            let case_visitor_sym: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, static_start +| 1u64);
+                                            let field_visitor_sym: u32 = |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, static_start +| 2u64);
+                                            emit_active_sum_visitation(
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                owner_sym,
+                                                subject_ty,
+                                                case_visitor_sym,
+                                                field_visitor_sym,
+                                                borrow_access,
+                                                ctx_handle,
+                                                subj_handle,
+                                                desc,
+                                                block_id,
+                                                site,
+                                                spec_index_ready,
+                                                spec_heads,
+                                                spec_nexts,
+                                                program
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_reflection_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    target_sub: u8,
+    index: u64,
+    limit: u64
+) -> u32
+    requires index <= limit
+    terminates by limit - index
+{
+    let outcome: u32 = match index >= limit || index >= resolved.core_vocabulary.length || index >= 4294967294u64 {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> {
+            let entry: |vocabulary|::CoreVocabularyResult = |resolved_syntax_side_table|::core_vocabulary_get(resolved, index);
+            match entry.found && entry.vocab.tag == |vocabulary|::CV_REFLECTION && entry.vocab.sub == target_sub {
+                true -> (index + 1u64) as u32,
+                false -> find_reflection_symbol(resolved, target_sub, index + 1u64, limit)
+            }
+        }
+    };
+    outcome
+}
+
+machine lookup_descriptor_types(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    need_case_info: bool8
+) -> DescriptorTypes {
+    let sym_limit: u64 = resolved.symbol_count as u64;
+    let slice_u8: u32 = |typed_syntax_side_table|::find_type(
+        @typed.pool,
+        |typed_syntax_side_table|::TY_KIND_SLICE,
+        |typed_syntax_side_table|::TYPE_U8,
+        0u32,
+        0u32
+    );
+    let str_ref: u32 = match slice_u8 != |typed_syntax_side_table|::TYPE_NONE {
+        true ->
+            |typed_syntax_side_table|::find_type(
+                @typed.pool,
+                |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                slice_u8,
+                |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                0u32
+            ),
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    let bool8_ty: u32 = |typed_syntax_side_table|::find_boolean(@typed.pool, 8u64);
+    let field_info_sym: u32 = find_reflection_symbol(resolved, |vocabulary|::REFL_FIELD_INFO, 0u64, sym_limit);
+    let field_info_kind: u8 = match field_info_sym != |resolved_syntax_side_table|::SYMBOL_NONE && ((field_info_sym - 1u32) as u64) < resolved.data_lifetime_count.length
+            && |resolved_syntax_side_table|::data_lifetime_count_get(resolved, (field_info_sym - 1u32) as u64) > 0u32 {
+        true -> |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        false -> |typed_syntax_side_table|::TY_KIND_DATA
+    };
+    let field_info: u32 = match field_info_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> |typed_syntax_side_table|::find_type(@typed.pool, field_info_kind, field_info_sym, 0u32, 0u32),
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    let field_info_ref: u32 = match field_info != |typed_syntax_side_table|::TYPE_NONE {
+        true ->
+            |typed_syntax_side_table|::find_type(
+                @typed.pool,
+                |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                field_info,
+                |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                0u32
+            ),
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    let case_info_sym: u32 = match need_case_info {
+        true -> find_reflection_symbol(resolved, |vocabulary|::REFL_CASE_INFO, 0u64, sym_limit),
+        false -> |resolved_syntax_side_table|::SYMBOL_NONE
+    };
+    let case_info_kind: u8 = match case_info_sym != |resolved_syntax_side_table|::SYMBOL_NONE && ((case_info_sym - 1u32) as u64) < resolved.data_lifetime_count.length
+            && |resolved_syntax_side_table|::data_lifetime_count_get(resolved, (case_info_sym - 1u32) as u64) > 0u32 {
+        true -> |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        false -> |typed_syntax_side_table|::TY_KIND_DATA
+    };
+    let case_info: u32 = match case_info_sym != |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> |typed_syntax_side_table|::find_type(@typed.pool, case_info_kind, case_info_sym, 0u32, 0u32),
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    let case_info_ref: u32 = match case_info != |typed_syntax_side_table|::TYPE_NONE {
+        true ->
+            |typed_syntax_side_table|::find_type(
+                @typed.pool,
+                |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                case_info,
+                |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                0u32
+            ),
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    };
+    DescriptorTypes {
+        str_ref: str_ref,
+        bool8_ty: bool8_ty,
+        field_info: field_info,
+        field_info_ref: field_info_ref,
+        case_info: case_info,
+        case_info_ref: case_info_ref
+    }
+}
+
+machine is_scalar_referent(
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    ref_type: u32
+) -> bool8 {
+    let outcome: bool8 = match |typed_syntax_side_table|::type_kind(@typed.pool, ref_type) == |typed_syntax_side_table|::TY_KIND_REFERENCE {
+        false -> false,
+        true -> {
+            let referent: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, ref_type);
+            let rkind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, referent);
+            rkind == |typed_syntax_side_table|::TY_KIND_INT || rkind == |typed_syntax_side_table|::TY_KIND_BOOL || rkind == |typed_syntax_side_table|::TY_KIND_FLOAT
+        }
+    };
+    outcome
+}
+
+// Bind a reflection runtime argument once for reuse across every callback:
+// - Call-returned references (e.g. `once(@mutable counts)`) are stored once in
+//   a synthetic local so Stage 07 keeps the returned loan resident across calls.
+// - Syntactic `@mutable ctx` / `@ctx` arguments had their outer `OP_BORROW`
+//   elided by `lower_syntax`; `reborrow_per_use == true` emits a fresh
+//   `OP_LOAD_LOCAL` + `OP_BORROW` immediately before each callback so Stage 06
+//   opens and retires each per-call loan cleanly (matching `intrinsics.rs`).
+// - For subjects (`reborrow_per_use == false`), local loads re-emit fresh
+//   `OP_LOAD_LOCAL` before each `OP_FIELD_READ` / `OP_CASE_TEST`.
+machine bind_reflection_arg(
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    block_id: u32,
+    arg: ReflectionArg,
+    reborrow_per_use: bool8,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> ReuseHandle
+    reaches |virtual_memory|::OsPageMemory
+{
+    let raw_value: u32 = arg.value;
+    let raw_slot: u64 = (raw_value as u64) -| 1u64;
+    let outcome: ReuseHandle = match raw_value == |lowered_program|::VALUE_NONE || raw_slot >= (program.inst_count as u64) || raw_slot >= program.insts.length {
+        true -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
+            ReuseHandle { .. }
+        },
+        false -> {
+            let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, raw_slot);
+            let val_ty: u32 = inst.type_id as u32;
+            let is_call_result: bool8 = inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL;
+            let do_reborrow: bool8 = reborrow_per_use && inst.op != |lowered_program|::OP_COLLECTION_WINDOW && arg.borrow_type != |typed_syntax_side_table|::TYPE_NONE;
+            match {
+                is_call_result -> {
+                    let local_mut: bool8 = is_scalar_referent(typed, val_ty);
+                    let local_id: u32 = |lowered_program|::append_local(program, 0u32, val_ty, false, local_mut);
+                    match local_id == |lowered_program|::LOCAL_NONE {
+                        true -> ReuseHandle { .. },
+                        false -> {
+                            _ = |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_STORE_LOCAL, val_ty, local_id, raw_value, 0u64);
+                            ReuseHandle {
+                                direct_value: |lowered_program|::VALUE_NONE,
+                                local_id: local_id,
+                                value_type: val_ty,
+                                reborrow: do_reborrow,
+                                borrow_type: arg.borrow_type,
+                                borrow_access: arg.borrow_access
+                            }
+                        }
+                    }
+                },
+                inst.op == |lowered_program|::OP_LOAD_LOCAL ->
+                    ReuseHandle {
+                        direct_value: raw_value,
+                        local_id: inst.arg_a,
+                        value_type: val_ty,
+                        reborrow: do_reborrow,
+                        borrow_type: arg.borrow_type,
+                        borrow_access: arg.borrow_access
+                    },
+                _ ->
+                    ReuseHandle {
+                        direct_value: raw_value,
+                        local_id: |lowered_program|::LOCAL_NONE,
+                        value_type: val_ty,
+                        reborrow: do_reborrow,
+                        borrow_type: arg.borrow_type,
+                        borrow_access: arg.borrow_access
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine materialize_reuse(
+    handle: ReuseHandle,
+    block_id: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let base: u32 = match handle.local_id != |lowered_program|::LOCAL_NONE {
+        true -> |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_LOAD_LOCAL, handle.value_type, handle.local_id, 0u32, 0u64),
+        false -> handle.direct_value
+    };
+    let outcome: u32 = match handle.reborrow && base != |lowered_program|::VALUE_NONE {
+        true -> |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_BORROW, handle.borrow_type, base, handle.borrow_access, 0u64),
+        false -> base
+    };
+    outcome
+}
+
+machine stamp_origin(
+    program: @mutable |lowered_program|::LoweredProgram,
+    inst_id: u32,
+    site: |relocation|::SyntaxSourceSpan
+) {
+    match inst_id > 0u32 && inst_id <= program.inst_count && (inst_id as u64) <= program.origins.length && site.span.start < site.span.end && site.source_id <= 65535u64
+            && site.span.start <= 4294967295u64 && site.span.end - site.span.start <= 65535u64 {
+        true -> {
+            let origins: @mutable [|lowered_program|::OperationOrigin] = |lowered_program|::origins_mut_slice(program);
+            origins[(inst_id - 1u32) as u64] = |lowered_program|::OperationOrigin {
+                start: site.span.start as u32,
+                source_id: site.source_id as u16,
+                span_len: (site.span.end - site.span.start) as u16
+            };
+        },
+        false -> {}
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic UTF-8 byte formatting for FieldInfo / CaseInfo metadata strings
+// ---------------------------------------------------------------------------
+
+machine buf_push_bytes(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    bytes: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let old_len: u64 = buf.length;
+    let outcome: bool8 = match bytes.length == 0u64 {
+        true -> true,
+        false ->
+            match bytes.length > 4294967295u64 || old_len > 4294967295u64 - bytes.length {
+                true -> false,
+                false ->
+                    match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(buf, old_len + bytes.length) {
+                        false -> false,
+                        true -> {
+                            let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(buf);
+                            _ = |dynamic_buffer|::copy_bytes_range(bytes, dst, 0u64, old_len, bytes.length);
+                            true
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine buf_push_if(
+    ok: bool8,
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    bytes: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition ok {
+        true -> buf_push_bytes(buf, bytes),
+        false -> false
+    }
+}
+
+machine buf_push_u64_if(
+    ok: bool8,
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    value: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition ok {
+        true -> buf_push_u64_decimal(buf, value),
+        false -> false
+    }
+}
+
+machine append_arg_if(
+    ok: bool8,
+    program: @mutable |lowered_program|::LoweredProgram,
+    value_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition ok && value_id != |lowered_program|::VALUE_NONE {
+        true -> |lowered_program|::append_arg(program, value_id),
+        false -> false
+    }
+}
+
+machine buf_push_u64_decimal(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    value: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable digits: [u8; 24];
+    let len: u64 = encode_digits(value, @mutable digits[..], 0u64);
+    reverse_copy(buf, @digits[..], len)
+
+    machine encode_digits(
+        rem: u64,
+        out: @mutable [u8],
+        pos: u64
+    ) -> u64
+        requires pos <= out.length && out.length == 24u64
+        ensures result <= 24u64
+        terminates by 24u64 - pos
+    {
+        let outcome: u64 = match pos >= 24u64 {
+            true -> pos,
+            false -> {
+                let d: u8 = ((rem % 10u64) as u8) + 48u8;
+                out[pos] = d;
+                let next: u64 = rem / 10u64;
+                match next == 0u64 {
+                    true -> pos + 1u64,
+                    false -> encode_digits(next, out, pos + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine reverse_copy(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        digits: @[u8],
+        remaining: u64
+    ) -> bool8
+        requires remaining <= digits.length
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let one: [u8; 1] = [digits[remaining - 1u64]];
+                match buf_push_bytes(buf, @one[..]) {
+                    false -> false,
+                    true -> reverse_copy(buf, digits, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine symbol_spelling(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> @[u8] {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    let name_id: u32 = match symbol != |resolved_syntax_side_table|::SYMBOL_NONE && slot < resolved.symbol_name.length && slot < (resolved.symbol_count as u64) {
+        true -> |resolved_syntax_side_table|::symbol_name_get(resolved, slot),
+        false -> 0u32
+    };
+    |resolved_syntax_side_table|::name_path(@resolved.names, name_id)
+}
+
+const FMT_OP_TYPE: u8 = 0u8;
+const FMT_OP_LITERAL: u8 = 1u8;
+const FMT_OP_ARGS: u8 = 2u8;
+const FMT_OP_ARRAY_LEN: u8 = 3u8;
+
+data FormatTask [copy] {
+    kind: u8;
+    type_id: u32;
+    base: u64;
+    offset: u64;
+    count: u64;
+    lit_code: u8;
+}
+
+data FormatStepResult [copy] {
+    ok: bool8;
+    top: u64;
+}
+
+const FMT_LIT_GT: u8 = 1u8;
+const FMT_LIT_RBRACKET: u8 = 2u8;
+const FMT_LIT_SEMI: u8 = 3u8;
+
+machine format_int_spelling(
+    sign: u32,
+    width: u32,
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match sign {
+        0u32 ->
+            match width {
+                0u32 -> buf_push_bytes(buf, "u"),
+                8u32 -> buf_push_bytes(buf, "u8"),
+                16u32 -> buf_push_bytes(buf, "u16"),
+                32u32 -> buf_push_bytes(buf, "u32"),
+                64u32 -> buf_push_bytes(buf, "u64"),
+                128u32 -> buf_push_bytes(buf, "u128"),
+                _ -> {
+                    let s1: bool8 = buf_push_bytes(buf, "u<");
+                    let s2: bool8 = buf_push_u64_if(s1, buf, width as u64);
+                    buf_push_if(s2, buf, ">")
+                }
+            },
+        1u32 ->
+            match width {
+                0u32 -> buf_push_bytes(buf, "i"),
+                8u32 -> buf_push_bytes(buf, "i8"),
+                16u32 -> buf_push_bytes(buf, "i16"),
+                32u32 -> buf_push_bytes(buf, "i32"),
+                64u32 -> buf_push_bytes(buf, "i64"),
+                128u32 -> buf_push_bytes(buf, "i128"),
+                _ -> {
+                    let s1: bool8 = buf_push_bytes(buf, "i<");
+                    let s2: bool8 = buf_push_u64_if(s1, buf, width as u64);
+                    buf_push_if(s2, buf, ">")
+                }
+            },
+        _ -> buf_push_bytes(buf, "address")
+    };
+    outcome
+}
+
+machine format_push_type_task(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    cur_ty: u32,
+    stack: @mutable [FormatTask],
+    next_top: u64,
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> FormatStepResult
+    requires next_top <= stack.length && stack.length == 64u64
+    ensures result.top <= stack.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, cur_ty);
+    let data_a: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, cur_ty);
+    let data_b: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, cur_ty);
+    let data_c: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, cur_ty);
+    let outcome: FormatStepResult = match {
+        kind == |typed_syntax_side_table|::TY_KIND_UNIT -> FormatStepResult { ok: buf_push_bytes(buf, "()"), top: next_top },
+        kind == |typed_syntax_side_table|::TY_KIND_NEVER -> FormatStepResult { ok: buf_push_bytes(buf, "NEVER"), top: next_top },
+        kind == |typed_syntax_side_table|::TY_KIND_BOOL -> {
+            let ok: bool8 = match data_b == 0u32 || data_b == 8u32 {
+                true -> buf_push_bytes(buf, "bool8"),
+                false -> {
+                    let s1: bool8 = buf_push_bytes(buf, "bool<");
+                    let s2: bool8 = buf_push_u64_if(s1, buf, data_b as u64);
+                    buf_push_if(s2, buf, ">")
+                }
+            };
+            FormatStepResult { ok: ok, top: next_top }
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_INT -> FormatStepResult { ok: format_int_spelling(data_a, data_b, buf), top: next_top },
+        kind == |typed_syntax_side_table|::TY_KIND_FLOAT ->
+            FormatStepResult {
+                ok: match data_a == 32u32 {
+                    true -> buf_push_bytes(buf, "f32"),
+                    false -> buf_push_bytes(buf, "f64")
+                },
+                top: next_top
+            },
+        kind == |typed_syntax_side_table|::TY_KIND_DATA -> {
+            let spelled: @[u8] = symbol_spelling(resolved, data_a);
+            FormatStepResult {
+                ok: match spelled.length > 0u64 {
+                    true -> buf_push_bytes(buf, spelled),
+                    false -> buf_push_bytes(buf, "data")
+                },
+                top: next_top
+            }
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER -> FormatStepResult { ok: buf_push_u64_decimal(buf, data_a as u64), top: next_top },
+        _ -> format_push_composite_task(resolved, cur_ty, kind, data_a, data_b, data_c, stack, next_top, buf)
+    };
+    outcome
+}
+
+machine format_push_composite_task(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    cur_ty: u32,
+    kind: u8,
+    data_a: u32,
+    data_b: u32,
+    data_c: u32,
+    stack: @mutable [FormatTask],
+    next_top: u64,
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> FormatStepResult
+    requires next_top <= stack.length && stack.length == 64u64
+    ensures result.top <= stack.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FormatStepResult = match {
+        kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
+            let spelled: @[u8] = symbol_spelling(resolved, data_a);
+            let head_ok: bool8 = match spelled.length > 0u64 {
+                true -> buf_push_bytes(buf, spelled),
+                false -> buf_push_bytes(buf, "data")
+            };
+            match {
+                !head_ok -> FormatStepResult { ok: false, top: next_top },
+                data_c == 0u32 -> FormatStepResult { ok: true, top: next_top },
+                next_top + 2u64 <= stack.length -> {
+                    let lt_ok: bool8 = buf_push_bytes(buf, "<");
+                    stack[next_top] = FormatTask { kind: FMT_OP_LITERAL, lit_code: FMT_LIT_GT, .. };
+                    stack[next_top + 1u64] = FormatTask {
+                        kind: FMT_OP_ARGS,
+                        type_id: 0u32,
+                        base: data_b as u64,
+                        offset: 0u64,
+                        count: data_c as u64,
+                        lit_code: 0u8
+                    };
+                    FormatStepResult { ok: lt_ok, top: next_top + 2u64 }
+                },
+                _ -> FormatStepResult { ok: buf_push_bytes(buf, "<_>"), top: next_top }
+            }
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_REFERENCE -> {
+            let prefix_ok: bool8 = match data_b {
+                |typed_syntax_side_table|::REF_ACCESS_MUTABLE -> buf_push_bytes(buf, "@mutable "),
+                |typed_syntax_side_table|::REF_ACCESS_WRITE_ONLY -> buf_push_bytes(buf, "@write "),
+                _ -> buf_push_bytes(buf, "@")
+            };
+            match prefix_ok && next_top + 1u64 <= stack.length {
+                true -> {
+                    stack[next_top] = FormatTask { kind: FMT_OP_TYPE, type_id: data_a, .. };
+                    FormatStepResult { ok: true, top: next_top + 1u64 }
+                },
+                false -> FormatStepResult { ok: buf_push_if(prefix_ok, buf, "_"), top: next_top }
+            }
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_SLICE -> {
+            let lb_ok: bool8 = buf_push_bytes(buf, "[");
+            match lb_ok && next_top + 2u64 <= stack.length {
+                true -> {
+                    stack[next_top] = FormatTask { kind: FMT_OP_LITERAL, lit_code: FMT_LIT_RBRACKET, .. };
+                    stack[next_top + 1u64] = FormatTask { kind: FMT_OP_TYPE, type_id: data_a, .. };
+                    FormatStepResult { ok: true, top: next_top + 2u64 }
+                },
+                false -> FormatStepResult { ok: buf_push_if(lb_ok, buf, "_]"), top: next_top }
+            }
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_ARRAY -> {
+            let lb_ok: bool8 = buf_push_bytes(buf, "[");
+            match lb_ok && next_top + 4u64 <= stack.length {
+                true -> {
+                    stack[next_top] = FormatTask { kind: FMT_OP_LITERAL, lit_code: FMT_LIT_RBRACKET, .. };
+                    stack[next_top + 1u64] = FormatTask { kind: FMT_OP_ARRAY_LEN, type_id: cur_ty, .. };
+                    stack[next_top + 2u64] = FormatTask { kind: FMT_OP_LITERAL, lit_code: FMT_LIT_SEMI, .. };
+                    stack[next_top + 3u64] = FormatTask { kind: FMT_OP_TYPE, type_id: data_a, .. };
+                    FormatStepResult { ok: true, top: next_top + 4u64 }
+                },
+                false -> FormatStepResult { ok: buf_push_if(lb_ok, buf, "_]"), top: next_top }
+            }
+        },
+        kind == |typed_syntax_side_table|::TY_KIND_ATOMIC -> {
+            let p_ok: bool8 = buf_push_bytes(buf, "Atomic<");
+            match p_ok && next_top + 2u64 <= stack.length {
+                true -> {
+                    stack[next_top] = FormatTask { kind: FMT_OP_LITERAL, lit_code: FMT_LIT_GT, .. };
+                    stack[next_top + 1u64] = FormatTask { kind: FMT_OP_TYPE, type_id: data_a, .. };
+                    FormatStepResult { ok: true, top: next_top + 2u64 }
+                },
+                false -> FormatStepResult { ok: buf_push_if(p_ok, buf, "_>"), top: next_top }
+            }
+        },
+        _ -> FormatStepResult { ok: buf_push_bytes(buf, "type"), top: next_top }
+    };
+    outcome
+}
+
+machine format_type_into(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    type_id: u32,
+    budget: u64,
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable stack: [FormatTask; 64];
+    stack[0u64] = FormatTask { kind: FMT_OP_TYPE, type_id: type_id, .. };
+    step(resolved, typed, @mutable stack[..], 1u64, budget *| 8u64, buf)
+
+    machine push_lit_code(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        code: u8
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition code {
+            FMT_LIT_GT -> buf_push_bytes(buf, ">"),
+            FMT_LIT_RBRACKET -> buf_push_bytes(buf, "]"),
+            FMT_LIT_SEMI -> buf_push_bytes(buf, "; "),
+            _ -> false
+        }
+    }
+
+    machine step(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        stack: @mutable [FormatTask],
+        top: u64,
+        remaining: u64,
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        requires top <= stack.length && stack.length == 64u64
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match {
+            top == 0u64 -> true,
+            remaining == 0u64 -> buf_push_bytes(buf, "_"),
+            _ -> {
+                let next_top: u64 = top - 1u64;
+                let task: FormatTask = stack[next_top];
+                let stepped: FormatStepResult = match {
+                    task.kind == FMT_OP_LITERAL -> FormatStepResult { ok: push_lit_code(buf, task.lit_code), top: next_top },
+                    task.kind == FMT_OP_ARRAY_LEN -> {
+                        let ok: bool8 = match |typed_syntax_side_table|::array_length(@typed.pool, task.type_id) {
+                            |typed_syntax_side_table|::FixedArrayLength::Literal { value } -> buf_push_u64_decimal(buf, value),
+                            _ -> buf_push_bytes(buf, "_")
+                        };
+                        FormatStepResult { ok: ok, top: next_top }
+                    },
+                    task.kind == FMT_OP_ARGS ->
+                        match task.offset >= task.count {
+                            true -> FormatStepResult { ok: true, top: next_top },
+                            false -> {
+                                let sep_ok: bool8 = match task.offset > 0u64 {
+                                    true -> buf_push_bytes(buf, ","),
+                                    false -> true
+                                };
+                                let idx: u64 = task.base +| task.offset;
+                                let arg_ty: u32 = match idx < typed.pool.args.length && idx < (typed.pool.args_count as u64) {
+                                    true -> |typed_syntax_side_table|::pool_args_get(@typed.pool, idx),
+                                    false -> |typed_syntax_side_table|::TYPE_NONE
+                                };
+                                match sep_ok && next_top + 2u64 <= stack.length {
+                                    true -> {
+                                        stack[next_top] = FormatTask {
+                                            kind: FMT_OP_ARGS,
+                                            type_id: 0u32,
+                                            base: task.base,
+                                            offset: task.offset +| 1u64,
+                                            count: task.count,
+                                            lit_code: 0u8
+                                        };
+                                        stack[next_top + 1u64] = FormatTask { kind: FMT_OP_TYPE, type_id: arg_ty, .. };
+                                        FormatStepResult { ok: true, top: next_top + 2u64 }
+                                    },
+                                    false -> FormatStepResult { ok: buf_push_if(sep_ok, buf, "_"), top: next_top }
+                                }
+                            }
+                        },
+                    _ -> format_push_type_task(resolved, typed, task.type_id, stack, next_top, buf)
+                };
+                match stepped.ok {
+                    false -> false,
+                    true -> step(resolved, typed, stack, stepped.top, remaining - 1u64, buf)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine emit_formatted_bytes(
+    buf: @|dynamic_buffer|::DynamicBuffer<u8>,
+    block_id: u32,
+    str_ref_ty: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(buf);
+    |lowered_program|::append_bytes(program, block_id, str_ref_ty, slice)
+}
+
+// Emit 11-field `FieldInfo` struct -> temp local -> shared `@FieldInfo` borrow.
+machine emit_field_info_borrow(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    owner_sym: u32,
+    subject_ty: u32,
+    case_sym: u32,
+    field_sym: u32,
+    field_ty: u32,
+    decl_pos: u64,
+    has_stable_number: bool8,
+    stable_number: u64,
+    is_erased: bool8,
+    desc: DescriptorTypes,
+    block_id: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let owner_bytes: @[u8] = symbol_spelling(resolved, owner_sym);
+    let field_bytes: @[u8] = symbol_spelling(resolved, field_sym);
+    let has_case: bool8 = case_sym != |resolved_syntax_side_table|::SYMBOL_NONE;
+    let case_bytes: @[u8] = match has_case {
+        true -> symbol_spelling(resolved, case_sym),
+        false -> @owner_bytes[..0]
+    };
+    let outcome: u32 = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, field_sym);
+            |lowered_program|::VALUE_NONE
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            // [0] member_identity: "{owner}.{field}" or "{owner}::{case}.{field}"
+            let id_ok: bool8 = match has_case {
+                false -> {
+                    let s1: bool8 = buf_push_bytes(@mutable scratch, owner_bytes);
+                    let s2: bool8 = buf_push_if(s1, @mutable scratch, ".");
+                    buf_push_if(s2, @mutable scratch, field_bytes)
+                },
+                true -> {
+                    let s1: bool8 = buf_push_bytes(@mutable scratch, owner_bytes);
+                    let s2: bool8 = buf_push_if(s1, @mutable scratch, "::");
+                    let s3: bool8 = buf_push_if(s2, @mutable scratch, case_bytes);
+                    let s4: bool8 = buf_push_if(s3, @mutable scratch, ".");
+                    buf_push_if(s4, @mutable scratch, field_bytes)
+                }
+            };
+            let v_member_id: u32 = match id_ok {
+                true -> emit_formatted_bytes(@scratch, block_id, desc.str_ref, program),
+                false -> |lowered_program|::VALUE_NONE
+            };
+            // [1] case_identity: "" or "{owner}::{case}"
+            scratch.length = 0u64;
+            let case_ok: bool8 = match has_case {
+                false -> true,
+                true -> {
+                    let s1: bool8 = buf_push_bytes(@mutable scratch, owner_bytes);
+                    let s2: bool8 = buf_push_if(s1, @mutable scratch, "::");
+                    buf_push_if(s2, @mutable scratch, case_bytes)
+                }
+            };
+            let v_case_id: u32 = match case_ok {
+                true -> emit_formatted_bytes(@scratch, block_id, desc.str_ref, program),
+                false -> |lowered_program|::VALUE_NONE
+            };
+            // [2] owner_identity
+            let v_owner_id: u32 = |lowered_program|::append_bytes(program, block_id, desc.str_ref, owner_bytes);
+            // [3] owner_application
+            scratch.length = 0u64;
+            let app_ok: bool8 = format_type_into(resolved, typed, subject_ty, 24u64, @mutable scratch);
+            let v_owner_app: u32 = match app_ok {
+                true -> emit_formatted_bytes(@scratch, block_id, desc.str_ref, program),
+                false -> |lowered_program|::VALUE_NONE
+            };
+            // [4] name
+            let v_name: u32 = |lowered_program|::append_bytes(program, block_id, desc.str_ref, field_bytes);
+            // [5] qualified_type
+            scratch.length = 0u64;
+            let qtype_ok: bool8 = format_type_into(resolved, typed, field_ty, 24u64, @mutable scratch);
+            let v_qtype: u32 = match qtype_ok {
+                true -> emit_formatted_bytes(@scratch, block_id, desc.str_ref, program),
+                false -> |lowered_program|::VALUE_NONE
+            };
+            |dynamic_buffer|::release::<u8>(move scratch);
+
+            // [6..10] declaration_position, has_stable_number, is_erased, stable_number, source_revision
+            let v_pos: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_CONST_UINT,
+                |typed_syntax_side_table|::TYPE_U64,
+                0u32,
+                0u32,
+                decl_pos
+            );
+            let v_has_num: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_CONST_BOOL,
+                desc.bool8_ty,
+                0u32,
+                0u32,
+                match has_stable_number {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            );
+            let v_erased: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_CONST_BOOL,
+                desc.bool8_ty,
+                0u32,
+                0u32,
+                match is_erased {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            );
+            let v_num: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_CONST_UINT,
+                |typed_syntax_side_table|::TYPE_U64,
+                0u32,
+                0u32,
+                match has_stable_number {
+                    true -> stable_number,
+                    false -> 0u64
+                }
+            );
+            let v_rev: u32 = |lowered_program|::append_bytes(program, block_id, desc.str_ref, @owner_bytes[..0]);
+
+            let args_start: u32 = program.arg_count;
+            let p0: bool8 = append_arg_if(true, program, v_member_id);
+            let p1: bool8 = append_arg_if(p0, program, v_case_id);
+            let p2: bool8 = append_arg_if(p1, program, v_owner_id);
+            let p3: bool8 = append_arg_if(p2, program, v_owner_app);
+            let p4: bool8 = append_arg_if(p3, program, v_name);
+            let p5: bool8 = append_arg_if(p4, program, v_qtype);
+            let p6: bool8 = append_arg_if(p5, program, v_pos);
+            let p7: bool8 = append_arg_if(p6, program, v_has_num);
+            let p8: bool8 = append_arg_if(p7, program, v_erased);
+            let p9: bool8 = append_arg_if(p8, program, v_num);
+            let pushed: bool8 = append_arg_if(p9, program, v_rev);
+            match !pushed {
+                true -> {
+                    match |lowered_program|::is_ok(program) {
+                        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, field_sym),
+                        false -> {}
+                    };
+                    |lowered_program|::VALUE_NONE
+                },
+                false -> {
+                    let init_val: u32 = |lowered_program|::append_inst(
+                        program,
+                        block_id,
+                        |lowered_program|::OP_STRUCT_INIT,
+                        desc.field_info,
+                        args_start,
+                        11u32,
+                        0u64
+                    );
+                    let info_local: u32 = |lowered_program|::append_local(program, 0u32, desc.field_info, false, false);
+                    match init_val == |lowered_program|::VALUE_NONE || info_local == |lowered_program|::LOCAL_NONE {
+                        true -> |lowered_program|::VALUE_NONE,
+                        false -> {
+                            _ = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_STORE_LOCAL,
+                                desc.field_info,
+                                info_local,
+                                init_val,
+                                0u64
+                            );
+                            let info_load: u32 = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_LOAD_LOCAL,
+                                desc.field_info,
+                                info_local,
+                                0u32,
+                                0u64
+                            );
+                            |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_BORROW,
+                                desc.field_info_ref,
+                                info_load,
+                                |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Emit 7-field `CaseInfo` struct -> temp local -> shared `@CaseInfo` borrow.
+machine emit_case_info_borrow(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    owner_sym: u32,
+    subject_ty: u32,
+    case_sym: u32,
+    decl_pos: u64,
+    has_stable_number: bool8,
+    stable_number: u64,
+    desc: DescriptorTypes,
+    block_id: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let owner_bytes: @[u8] = symbol_spelling(resolved, owner_sym);
+    let case_bytes: @[u8] = symbol_spelling(resolved, case_sym);
+    let outcome: u32 = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, case_sym);
+            |lowered_program|::VALUE_NONE
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable scratch: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            // [0] member_identity: "{owner}::{case}"
+            let id_s1: bool8 = buf_push_bytes(@mutable scratch, owner_bytes);
+            let id_s2: bool8 = buf_push_if(id_s1, @mutable scratch, "::");
+            let id_ok: bool8 = buf_push_if(id_s2, @mutable scratch, case_bytes);
+            let v_member_id: u32 = match id_ok {
+                true -> emit_formatted_bytes(@scratch, block_id, desc.str_ref, program),
+                false -> |lowered_program|::VALUE_NONE
+            };
+            // [1] owner_identity
+            let v_owner_id: u32 = |lowered_program|::append_bytes(program, block_id, desc.str_ref, owner_bytes);
+            // [2] owner_application
+            scratch.length = 0u64;
+            let app_ok: bool8 = format_type_into(resolved, typed, subject_ty, 24u64, @mutable scratch);
+            let v_owner_app: u32 = match app_ok {
+                true -> emit_formatted_bytes(@scratch, block_id, desc.str_ref, program),
+                false -> |lowered_program|::VALUE_NONE
+            };
+            // [3] name
+            let v_name: u32 = |lowered_program|::append_bytes(program, block_id, desc.str_ref, case_bytes);
+            |dynamic_buffer|::release::<u8>(move scratch);
+
+            // [4..6] declaration_position, has_stable_number, stable_number
+            let v_pos: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_CONST_UINT,
+                |typed_syntax_side_table|::TYPE_U64,
+                0u32,
+                0u32,
+                decl_pos
+            );
+            let v_has_num: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_CONST_BOOL,
+                desc.bool8_ty,
+                0u32,
+                0u32,
+                match has_stable_number {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            );
+            let v_num: u32 = |lowered_program|::append_inst(
+                program,
+                block_id,
+                |lowered_program|::OP_CONST_UINT,
+                |typed_syntax_side_table|::TYPE_U64,
+                0u32,
+                0u32,
+                match has_stable_number {
+                    true -> stable_number,
+                    false -> 0u64
+                }
+            );
+
+            let args_start: u32 = program.arg_count;
+            let p0: bool8 = append_arg_if(true, program, v_member_id);
+            let p1: bool8 = append_arg_if(p0, program, v_owner_id);
+            let p2: bool8 = append_arg_if(p1, program, v_owner_app);
+            let p3: bool8 = append_arg_if(p2, program, v_name);
+            let p4: bool8 = append_arg_if(p3, program, v_pos);
+            let p5: bool8 = append_arg_if(p4, program, v_has_num);
+            let pushed: bool8 = append_arg_if(p5, program, v_num);
+            match !pushed {
+                true -> {
+                    match |lowered_program|::is_ok(program) {
+                        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, case_sym),
+                        false -> {}
+                    };
+                    |lowered_program|::VALUE_NONE
+                },
+                false -> {
+                    let init_val: u32 = |lowered_program|::append_inst(
+                        program,
+                        block_id,
+                        |lowered_program|::OP_STRUCT_INIT,
+                        desc.case_info,
+                        args_start,
+                        7u32,
+                        0u64
+                    );
+                    let info_local: u32 = |lowered_program|::append_local(program, 0u32, desc.case_info, false, false);
+                    match init_val == |lowered_program|::VALUE_NONE || info_local == |lowered_program|::LOCAL_NONE {
+                        true -> |lowered_program|::VALUE_NONE,
+                        false -> {
+                            _ = |lowered_program|::append_inst(program, block_id, |lowered_program|::OP_STORE_LOCAL, desc.case_info, info_local, init_val, 0u64);
+                            let info_load: u32 = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_LOAD_LOCAL,
+                                desc.case_info,
+                                info_local,
+                                0u32,
+                                0u64
+                            );
+                            |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_BORROW,
+                                desc.case_info_ref,
+                                info_load,
+                                |typed_syntax_side_table|::REF_ACCESS_SHARED,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Visitor specialization lookup (indexed chain + linear fallback)
+// ---------------------------------------------------------------------------
+
+machine find_visitor_spec_id(
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    visitor_sym: u32,
+    field_ty: u32,
+    spec_index_ready: bool8,
+    spec_heads: @[u32],
+    spec_nexts: @[u32]
+) -> u32 {
+    let own_generics: u32 = |prepared_syntax_side_table|::get_sym_generic_param_count(prepared, visitor_sym);
+    let outcome: u32 = match {
+        visitor_sym == |resolved_syntax_side_table|::SYMBOL_NONE -> |prepared_syntax_side_table|::SPEC_NONE,
+        own_generics == 0u32 || field_ty == |typed_syntax_side_table|::TYPE_NONE ->
+            |prepared_syntax_side_table|::find_monomorphic_spec(@prepared.specs, visitor_sym),
+        spec_index_ready && (visitor_sym as u64) <= spec_heads.length ->
+            walk_chain(typed, prepared, visitor_sym, field_ty, spec_heads[(visitor_sym - 1u32) as u64], spec_nexts, prepared.specs.count as u64),
+        _ -> scan_all(typed, prepared, visitor_sym, field_ty, 0u64, prepared.specs.count as u64)
+    };
+    outcome
+
+    machine spec_matches_field(
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        slot: u64,
+        visitor_sym: u32,
+        field_ty: u32
+    ) -> bool8 {
+        let outcome: bool8 = match slot < prepared.specs.template_sym.length && slot < prepared.specs.arg_count.length && |prepared_syntax_side_table|::spec_template_sym_get(
+                @prepared.specs,
+                slot
+            ) == visitor_sym && |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, slot) == 1u32 {
+            false -> false,
+            true -> {
+                let arg_start: u64 = |prepared_syntax_side_table|::spec_arg_start_get(@prepared.specs, slot) as u64;
+                |prepared_syntax_side_table|::argument_type(@prepared.specs, arg_start, |typed_syntax_side_table|::sym_types_slice(typed)) == field_ty
+            }
+        };
+        outcome
+    }
+
+    machine walk_chain(
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        visitor_sym: u32,
+        field_ty: u32,
+        spec_id: u32,
+        spec_nexts: @[u32],
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let slot: u64 = (spec_id as u64) -| 1u64;
+        let outcome: u32 = match remaining == 0u64 || spec_id == 0u32 || slot >= (prepared.specs.count as u64) {
+            true -> |prepared_syntax_side_table|::SPEC_NONE,
+            false ->
+                match spec_matches_field(typed, prepared, slot, visitor_sym, field_ty) {
+                    true -> spec_id,
+                    false -> {
+                        let next_spec: u32 = match slot < spec_nexts.length {
+                            true -> spec_nexts[slot],
+                            false -> 0u32
+                        };
+                        walk_chain(typed, prepared, visitor_sym, field_ty, next_spec, spec_nexts, remaining - 1u64)
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine scan_all(
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        visitor_sym: u32,
+        field_ty: u32,
+        cursor: u64,
+        limit: u64
+    ) -> u32
+        requires cursor <= limit
+        terminates by limit - cursor
+    {
+        let outcome: u32 = match cursor >= limit || cursor >= 4294967294u64 {
+            true -> |prepared_syntax_side_table|::SPEC_NONE,
+            false ->
+                match spec_matches_field(typed, prepared, cursor, visitor_sym, field_ty) {
+                    true -> (cursor + 1u64) as u32,
+                    false -> scan_all(typed, prepared, visitor_sym, field_ty, cursor + 1u64, limit)
+                }
+        };
+        outcome
+    }
+}
+
+machine concrete_field_type(
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    subject_ty: u32,
+    field_sym: u32,
+    declared_ty: u32
+) -> u32 {
+    let applied: u32 = |typed_syntax_side_table|::applied_field_type(typed, subject_ty, field_sym);
+    transition applied != |typed_syntax_side_table|::TYPE_NONE {
+        true -> applied,
+        false -> declared_ty
+    }
+}
+
+// Emit one callback invocation for a single record or active-sum payload field.
+// Strictly preserves Stage 07's `OP_FIELD_READ` immediately preceding `OP_BORROW`
+// adjacency invariant (`scalar_homes.omg:41`).
+machine emit_single_field_visit(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_sym: u32,
+    subject_ty: u32,
+    case_sym: u32,
+    field_sym: u32,
+    field_ty: u32,
+    decl_pos: u64,
+    rt_index: u32,
+    has_stable_number: bool8,
+    stable_number: u64,
+    is_erased: bool8,
+    field_visitor_sym: u32,
+    is_inspect: bool8,
+    borrow_access: u32,
+    ctx_handle: ReuseHandle,
+    subj_handle: ReuseHandle,
+    desc: DescriptorTypes,
+    block_id: u32,
+    site: |relocation|::SyntaxSourceSpan,
+    spec_index_ready: bool8,
+    spec_heads: @[u32],
+    spec_nexts: @[u32],
+    program: @mutable |lowered_program|::LoweredProgram
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let span_start: u64 = site.span.start as u64;
+    let span_end: u64 = site.span.end as u64;
+    let visitor_spec: u32 = find_visitor_spec_id(typed, prepared, field_visitor_sym, field_ty, spec_index_ready, spec_heads, spec_nexts);
+    let outcome: u32 = match visitor_spec == |prepared_syntax_side_table|::SPEC_NONE {
+        true -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, field_visitor_sym);
+            |lowered_program|::VALUE_NONE
+        },
+        false -> {
+            let ctx_arg: u32 = materialize_reuse(ctx_handle, block_id, program);
+            let info_bor: u32 = emit_field_info_borrow(
+                resolved,
+                typed,
+                owner_sym,
+                subject_ty,
+                case_sym,
+                field_sym,
+                field_ty,
+                decl_pos,
+                has_stable_number,
+                stable_number,
+                is_erased,
+                desc,
+                block_id,
+                program
+            );
+            match is_inspect {
+                true -> {
+                    let args_start: u32 = program.arg_count;
+                    let p0: bool8 = append_arg_if(true, program, ctx_arg);
+                    let pushed: bool8 = append_arg_if(p0, program, info_bor);
+                    match !pushed {
+                        true -> |lowered_program|::VALUE_NONE,
+                        false -> {
+                            let call_id: u32 = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_CALL,
+                                |typed_syntax_side_table|::TYPE_UNIT,
+                                visitor_spec,
+                                args_start,
+                                2u64
+                            );
+                            stamp_origin(program, call_id, site);
+                            call_id
+                        }
+                    }
+                },
+                false -> {
+                    let ref_field_ty: u32 = |typed_syntax_side_table|::find_type(
+                        @typed.pool,
+                        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+                        field_ty,
+                        borrow_access,
+                        0u32
+                    );
+                    match ref_field_ty == |typed_syntax_side_table|::TYPE_NONE {
+                        true -> {
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, field_sym);
+                            |lowered_program|::VALUE_NONE
+                        },
+                        false -> {
+                            let subj_ref: u32 = materialize_reuse(subj_handle, block_id, program);
+                            // CRITICAL Stage 07 adjacency: OP_FIELD_READ MUST immediately precede OP_BORROW.
+                            let field_read: u32 = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_FIELD_READ,
+                                field_ty,
+                                subj_ref,
+                                rt_index,
+                                case_sym as u64
+                            );
+                            let field_bor: u32 = |lowered_program|::append_inst(
+                                program,
+                                block_id,
+                                |lowered_program|::OP_BORROW,
+                                ref_field_ty,
+                                field_read,
+                                borrow_access,
+                                0u64
+                            );
+                            let args_start: u32 = program.arg_count;
+                            let p0: bool8 = append_arg_if(true, program, ctx_arg);
+                            let p1: bool8 = append_arg_if(p0, program, info_bor);
+                            let pushed: bool8 = append_arg_if(p1, program, field_bor);
+                            match !pushed {
+                                true -> |lowered_program|::VALUE_NONE,
+                                false -> {
+                                    let call_id: u32 = |lowered_program|::append_inst(
+                                        program,
+                                        block_id,
+                                        |lowered_program|::OP_CALL,
+                                        |typed_syntax_side_table|::TYPE_UNIT,
+                                        visitor_spec,
+                                        args_start,
+                                        3u64
+                                    );
+                                    stamp_origin(program, call_id, site);
+                                    call_id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Record visitation (`inspect_record_fields`, `visit_runtime_fields[_mut]`)
+// ---------------------------------------------------------------------------
+
+machine emit_record_visitation(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_sym: u32,
+    subject_ty: u32,
+    field_visitor_sym: u32,
+    is_inspect: bool8,
+    borrow_access: u32,
+    ctx_handle: ReuseHandle,
+    subj_handle: ReuseHandle,
+    desc: DescriptorTypes,
+    block_id: u32,
+    site: |relocation|::SyntaxSourceSpan,
+    spec_index_ready: bool8,
+    spec_heads: @[u32],
+    spec_nexts: @[u32],
+    program: @mutable |lowered_program|::LoweredProgram
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let span_start: u64 = site.span.start as u64;
+    let span_end: u64 = site.span.end as u64;
+    let schema: |lowered_program|::SourceRecord = |lowered_program|::record_for(program, owner_sym);
+    let outcome: u32 = match schema {
+        |lowered_program|::SourceRecord::Fields { first, count } ->
+            walk_source_fields(
+                resolved,
+                typed,
+                prepared,
+                owner_sym,
+                subject_ty,
+                |resolved_syntax_side_table|::SYMBOL_NONE,
+                first as u64,
+                0u64,
+                count as u64,
+                0u32,
+                field_visitor_sym,
+                is_inspect,
+                borrow_access,
+                ctx_handle,
+                subj_handle,
+                desc,
+                block_id,
+                site,
+                spec_index_ready,
+                spec_heads,
+                spec_nexts,
+                |lowered_program|::VALUE_NONE,
+                program
+            ),
+        |lowered_program|::SourceRecord::Absent -> {
+            let first_child: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, owner_sym, |resolved_syntax_side_table|::SYMBOL_NONE);
+            walk_resolved_fields(
+                resolved,
+                typed,
+                prepared,
+                owner_sym,
+                subject_ty,
+                |resolved_syntax_side_table|::SYMBOL_NONE,
+                owner_sym,
+                first_child,
+                0u64,
+                0u32,
+                field_visitor_sym,
+                is_inspect,
+                borrow_access,
+                ctx_handle,
+                subj_handle,
+                desc,
+                block_id,
+                site,
+                spec_index_ready,
+                spec_heads,
+                spec_nexts,
+                |lowered_program|::VALUE_NONE,
+                resolved.symbol_count as u64,
+                program
+            )
+        },
+        _ -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, owner_sym);
+            |lowered_program|::VALUE_NONE
+        }
+    };
+    outcome
+}
+
+machine walk_source_fields(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_sym: u32,
+    subject_ty: u32,
+    case_sym: u32,
+    base: u64,
+    offset: u64,
+    count: u64,
+    rt_index: u32,
+    field_visitor_sym: u32,
+    is_inspect: bool8,
+    borrow_access: u32,
+    ctx_handle: ReuseHandle,
+    subj_handle: ReuseHandle,
+    desc: DescriptorTypes,
+    block_id: u32,
+    site: |relocation|::SyntaxSourceSpan,
+    spec_index_ready: bool8,
+    spec_heads: @[u32],
+    spec_nexts: @[u32],
+    last_val: u32,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> u32
+    requires offset <= count
+    terminates by count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let field_slot: u64 = base +| offset;
+    let outcome: u32 = match offset == count || !|lowered_program|::is_ok(program) {
+        true -> last_val,
+        false ->
+            match field_slot >= program.field_count || field_slot >= program.fields.length {
+                true -> {
+                    |lowered_program|::record_refusal(
+                        program,
+                        |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
+                        site.span.start as u64,
+                        site.span.end as u64,
+                        owner_sym
+                    );
+                    |lowered_program|::VALUE_NONE
+                },
+                false -> {
+                    let row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, field_slot);
+                    let next_rt: u32 = match row.erased {
+                        true -> rt_index,
+                        false -> rt_index +| 1u32
+                    };
+                    let next_val: u32 = match row.erased && !is_inspect {
+                        true -> last_val,
+                        false -> {
+                            let fty: u32 = concrete_field_type(typed, subject_ty, row.symbol, row.type_id as u32);
+                            emit_single_field_visit(
+                                resolved,
+                                typed,
+                                prepared,
+                                owner_sym,
+                                subject_ty,
+                                case_sym,
+                                row.symbol,
+                                fty,
+                                offset,
+                                rt_index,
+                                row.explicit_identity,
+                                row.identity,
+                                row.erased,
+                                field_visitor_sym,
+                                is_inspect,
+                                borrow_access,
+                                ctx_handle,
+                                subj_handle,
+                                desc,
+                                block_id,
+                                site,
+                                spec_index_ready,
+                                spec_heads,
+                                spec_nexts,
+                                program
+                            )
+                        }
+                    };
+                    walk_source_fields(
+                        resolved,
+                        typed,
+                        prepared,
+                        owner_sym,
+                        subject_ty,
+                        case_sym,
+                        base,
+                        offset + 1u64,
+                        count,
+                        next_rt,
+                        field_visitor_sym,
+                        is_inspect,
+                        borrow_access,
+                        ctx_handle,
+                        subj_handle,
+                        desc,
+                        block_id,
+                        site,
+                        spec_index_ready,
+                        spec_heads,
+                        spec_nexts,
+                        next_val,
+                        program
+                    )
+                }
+            }
+    };
+    outcome
+}
+
+machine walk_resolved_fields(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_sym: u32,
+    subject_ty: u32,
+    case_sym: u32,
+    parent_sym: u32,
+    child: u32,
+    decl_pos: u64,
+    rt_index: u32,
+    field_visitor_sym: u32,
+    is_inspect: bool8,
+    borrow_access: u32,
+    ctx_handle: ReuseHandle,
+    subj_handle: ReuseHandle,
+    desc: DescriptorTypes,
+    block_id: u32,
+    site: |relocation|::SyntaxSourceSpan,
+    spec_index_ready: bool8,
+    spec_heads: @[u32],
+    spec_nexts: @[u32],
+    last_val: u32,
+    remaining: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> u32
+    terminates by remaining
+    reaches |virtual_memory|::OsPageMemory
+{
+    let child_id: u64 = child as u64;
+    let outcome: u32 = match remaining == 0u64 || child_id == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length
+            || !|lowered_program|::is_ok(program) {
+        true -> last_val,
+        false -> {
+            let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+            let next_child: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, parent_sym, child);
+            match kind != |resolved_syntax_side_table|::KIND_FIELD {
+                true ->
+                    walk_resolved_fields(
+                        resolved,
+                        typed,
+                        prepared,
+                        owner_sym,
+                        subject_ty,
+                        case_sym,
+                        parent_sym,
+                        next_child,
+                        decl_pos,
+                        rt_index,
+                        field_visitor_sym,
+                        is_inspect,
+                        borrow_access,
+                        ctx_handle,
+                        subj_handle,
+                        desc,
+                        block_id,
+                        site,
+                        spec_index_ready,
+                        spec_heads,
+                        spec_nexts,
+                        last_val,
+                        remaining - 1u64,
+                        program
+                    ),
+                false -> {
+                    let is_erased: bool8 = (child_id - 1u64) < resolved.erased_field.length && |resolved_syntax_side_table|::erased_field_get(
+                        resolved,
+                        child_id - 1u64
+                    );
+                    let next_rt: u32 = match is_erased {
+                        true -> rt_index,
+                        false -> rt_index +| 1u32
+                    };
+                    let next_val: u32 = match is_erased && !is_inspect {
+                        true -> last_val,
+                        false -> {
+                            let declared_ty: u32 = match child_id <= typed.sym_types.length {
+                                true -> |typed_syntax_side_table|::sym_types_get(typed, child_id - 1u64),
+                                false -> |typed_syntax_side_table|::TYPE_NONE
+                            };
+                            let fty: u32 = concrete_field_type(typed, subject_ty, child, declared_ty);
+                            emit_single_field_visit(
+                                resolved,
+                                typed,
+                                prepared,
+                                owner_sym,
+                                subject_ty,
+                                case_sym,
+                                child,
+                                fty,
+                                decl_pos,
+                                rt_index,
+                                false,
+                                0u64,
+                                is_erased,
+                                field_visitor_sym,
+                                is_inspect,
+                                borrow_access,
+                                ctx_handle,
+                                subj_handle,
+                                desc,
+                                block_id,
+                                site,
+                                spec_index_ready,
+                                spec_heads,
+                                spec_nexts,
+                                program
+                            )
+                        }
+                    };
+                    walk_resolved_fields(
+                        resolved,
+                        typed,
+                        prepared,
+                        owner_sym,
+                        subject_ty,
+                        case_sym,
+                        parent_sym,
+                        next_child,
+                        decl_pos +| 1u64,
+                        next_rt,
+                        field_visitor_sym,
+                        is_inspect,
+                        borrow_access,
+                        ctx_handle,
+                        subj_handle,
+                        desc,
+                        block_id,
+                        site,
+                        spec_index_ready,
+                        spec_heads,
+                        spec_nexts,
+                        next_val,
+                        remaining - 1u64,
+                        program
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Active sum visitation (`visit_active_fields`, `visit_active_fields_mut`)
+// ---------------------------------------------------------------------------
+
+machine source_case_uninhabited(
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    subject_ty: u32,
+    base: u64,
+    offset: u64,
+    count: u64
+) -> bool8
+    requires offset <= count
+    terminates by count - offset
+{
+    let slot: u64 = base +| offset;
+    let outcome: bool8 = match offset == count || slot >= program.field_count || slot >= program.fields.length {
+        true -> false,
+        false -> {
+            let row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, slot);
+            let fty: u32 = concrete_field_type(typed, subject_ty, row.symbol, row.type_id as u32);
+            match !row.erased && |record_storage|::uninhabited(@typed.pool, program, fty) {
+                true -> true,
+                false -> source_case_uninhabited(typed, program, subject_ty, base, offset + 1u64, count)
+            }
+        }
+    };
+    outcome
+}
+
+machine resolved_case_uninhabited(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    program: @|lowered_program|::LoweredProgram,
+    subject_ty: u32,
+    variant_sym: u32,
+    child: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let child_id: u64 = child as u64;
+    let outcome: bool8 = match remaining == 0u64 || child_id == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length {
+        true -> false,
+        false -> {
+            let is_erased: bool8 = (child_id - 1u64) < resolved.erased_field.length && |resolved_syntax_side_table|::erased_field_get(resolved, child_id - 1u64);
+            let empty_here: bool8 = match |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64) == |resolved_syntax_side_table|::KIND_FIELD
+                    && !is_erased {
+                false -> false,
+                true -> {
+                    let declared_ty: u32 = match child_id <= typed.sym_types.length {
+                        true -> |typed_syntax_side_table|::sym_types_get(typed, child_id - 1u64),
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    };
+                    let fty: u32 = concrete_field_type(typed, subject_ty, child, declared_ty);
+                    |record_storage|::uninhabited(@typed.pool, program, fty)
+                }
+            };
+            match empty_here {
+                true -> true,
+                false ->
+                    resolved_case_uninhabited(
+                        resolved,
+                        typed,
+                        program,
+                        subject_ty,
+                        variant_sym,
+                        |resolved_syntax_side_table|::next_child_symbol(resolved, variant_sym, child),
+                        remaining - 1u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine emit_active_sum_visitation(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    owner_sym: u32,
+    subject_ty: u32,
+    case_visitor_sym: u32,
+    field_visitor_sym: u32,
+    borrow_access: u32,
+    ctx_handle: ReuseHandle,
+    subj_handle: ReuseHandle,
+    desc: DescriptorTypes,
+    entry_block: u32,
+    site: |relocation|::SyntaxSourceSpan,
+    spec_index_ready: bool8,
+    spec_heads: @[u32],
+    spec_nexts: @[u32],
+    program: @mutable |lowered_program|::LoweredProgram
+) -> ReflectionEmitResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let span_start: u64 = site.span.start as u64;
+    let span_end: u64 = site.span.end as u64;
+    let case_spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@prepared.specs, case_visitor_sym);
+    let outcome: ReflectionEmitResult = match case_spec == |prepared_syntax_side_table|::SPEC_NONE {
+        true -> {
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, case_visitor_sym);
+            ReflectionEmitResult { value: |lowered_program|::VALUE_NONE, block_id: entry_block }
+        },
+        false -> {
+            let join_block: u32 = |lowered_program|::append_block(program);
+            match join_block == |lowered_program|::BLOCK_NONE {
+                true -> ReflectionEmitResult { value: |lowered_program|::VALUE_NONE, block_id: entry_block },
+                false -> {
+                    let schema: |lowered_program|::SourceRecord = |lowered_program|::record_for(program, owner_sym);
+                    let tail_block: u32 = match schema {
+                        |lowered_program|::SourceRecord::Cases { first, count } ->
+                            walk_source_cases(
+                                resolved,
+                                typed,
+                                prepared,
+                                owner_sym,
+                                subject_ty,
+                                first as u64,
+                                0u64,
+                                count as u64,
+                                case_spec,
+                                field_visitor_sym,
+                                borrow_access,
+                                ctx_handle,
+                                subj_handle,
+                                desc,
+                                entry_block,
+                                join_block,
+                                site,
+                                spec_index_ready,
+                                spec_heads,
+                                spec_nexts,
+                                program
+                            ),
+                        |lowered_program|::SourceRecord::Absent -> {
+                            let first_child: u32 = |resolved_syntax_side_table|::next_child_symbol(
+                                resolved,
+                                owner_sym,
+                                |resolved_syntax_side_table|::SYMBOL_NONE
+                            );
+                            walk_resolved_cases(
+                                resolved,
+                                typed,
+                                prepared,
+                                owner_sym,
+                                subject_ty,
+                                first_child,
+                                0u64,
+                                case_spec,
+                                field_visitor_sym,
+                                borrow_access,
+                                ctx_handle,
+                                subj_handle,
+                                desc,
+                                entry_block,
+                                join_block,
+                                site,
+                                spec_index_ready,
+                                spec_heads,
+                                spec_nexts,
+                                resolved.symbol_count as u64,
+                                program
+                            )
+                        },
+                        _ -> {
+                            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, owner_sym);
+                            entry_block
+                        }
+                    };
+                    match |lowered_program|::is_ok(program) {
+                        true -> {
+                            match tail_block != join_block {
+                                true -> {
+                                    |lowered_program|::set_block_terminator(program, tail_block, |lowered_program|::TERM_JUMP, 0u32, 0u32, join_block, 0u32);
+                                },
+                                false -> {}
+                            };
+                            |lowered_program|::begin_block_insts(program, join_block);
+                            ReflectionEmitResult { value: |lowered_program|::VALUE_NONE, block_id: join_block }
+                        },
+                        false -> ReflectionEmitResult { value: |lowered_program|::VALUE_NONE, block_id: entry_block }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine emit_case_arm_header(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        owner_sym: u32,
+        subject_ty: u32,
+        case_sym: u32,
+        decl_pos: u64,
+        has_stable_number: bool8,
+        stable_number: u64,
+        case_spec: u32,
+        ctx_handle: ReuseHandle,
+        desc: DescriptorTypes,
+        arm_block: u32,
+        site: |relocation|::SyntaxSourceSpan,
+        program: @mutable |lowered_program|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ctx_arg: u32 = materialize_reuse(ctx_handle, arm_block, program);
+        let case_info_bor: u32 = emit_case_info_borrow(
+            resolved,
+            typed,
+            owner_sym,
+            subject_ty,
+            case_sym,
+            decl_pos,
+            has_stable_number,
+            stable_number,
+            desc,
+            arm_block,
+            program
+        );
+        let args_start: u32 = program.arg_count;
+        let p0: bool8 = append_arg_if(true, program, ctx_arg);
+        let pushed: bool8 = append_arg_if(p0, program, case_info_bor);
+        match pushed {
+            true -> {
+                let call_id: u32 = |lowered_program|::append_inst(
+                    program,
+                    arm_block,
+                    |lowered_program|::OP_CALL,
+                    |typed_syntax_side_table|::TYPE_UNIT,
+                    case_spec,
+                    args_start,
+                    2u64
+                );
+                stamp_origin(program, call_id, site);
+            },
+            false -> {}
+        };
+    }
+
+    machine walk_source_cases(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        owner_sym: u32,
+        subject_ty: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        case_spec: u32,
+        field_visitor_sym: u32,
+        borrow_access: u32,
+        ctx_handle: ReuseHandle,
+        subj_handle: ReuseHandle,
+        desc: DescriptorTypes,
+        cur_block: u32,
+        join_block: u32,
+        site: |relocation|::SyntaxSourceSpan,
+        spec_index_ready: bool8,
+        spec_heads: @[u32],
+        spec_nexts: @[u32],
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> u32
+        requires offset <= count
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let case_slot: u64 = base +| offset;
+        let outcome: u32 = match offset == count || !|lowered_program|::is_ok(program) {
+            true -> cur_block,
+            false ->
+                match case_slot >= program.case_count || case_slot >= program.cases.length {
+                    true -> {
+                        |lowered_program|::record_refusal(
+                            program,
+                            |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
+                            site.span.start as u64,
+                            site.span.end as u64,
+                            owner_sym
+                        );
+                        cur_block
+                    },
+                    false -> {
+                        let case_row: |lowered_program|::SourceCase = |lowered_program|::cases_at(program, case_slot);
+                        let skip_empty: bool8 = source_case_uninhabited(typed, program, subject_ty, case_row.first as u64, 0u64, case_row.count as u64);
+                        let next_check_block: u32 = match skip_empty {
+                            true -> cur_block,
+                            false -> {
+                                let arm_block: u32 = |lowered_program|::append_block(program);
+                                let miss_block: u32 = |lowered_program|::append_block(program);
+                                match arm_block == |lowered_program|::BLOCK_NONE || miss_block == |lowered_program|::BLOCK_NONE {
+                                    true -> cur_block,
+                                    false -> {
+                                        let subj_ref: u32 = materialize_reuse(subj_handle, cur_block, program);
+                                        let tag_test: u32 = |lowered_program|::append_inst(
+                                            program,
+                                            cur_block,
+                                            |lowered_program|::OP_CASE_TEST,
+                                            |typed_syntax_side_table|::TYPE_BOOL,
+                                            subj_ref,
+                                            0u32,
+                                            case_row.symbol as u64
+                                        );
+                                        |lowered_program|::set_block_terminator(
+                                            program,
+                                            cur_block,
+                                            |lowered_program|::TERM_BRANCH,
+                                            tag_test,
+                                            0u32,
+                                            arm_block,
+                                            miss_block
+                                        );
+                                        |lowered_program|::begin_block_insts(program, arm_block);
+                                        emit_case_arm_header(
+                                            resolved,
+                                            typed,
+                                            owner_sym,
+                                            subject_ty,
+                                            case_row.symbol,
+                                            offset,
+                                            case_row.explicit_identity,
+                                            case_row.identity,
+                                            case_spec,
+                                            ctx_handle,
+                                            desc,
+                                            arm_block,
+                                            site,
+                                            program
+                                        );
+                                        _ = walk_source_fields(
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            owner_sym,
+                                            subject_ty,
+                                            case_row.symbol,
+                                            case_row.first as u64,
+                                            0u64,
+                                            case_row.count as u64,
+                                            0u32,
+                                            field_visitor_sym,
+                                            false,
+                                            borrow_access,
+                                            ctx_handle,
+                                            subj_handle,
+                                            desc,
+                                            arm_block,
+                                            site,
+                                            spec_index_ready,
+                                            spec_heads,
+                                            spec_nexts,
+                                            |lowered_program|::VALUE_NONE,
+                                            program
+                                        );
+                                        |lowered_program|::set_block_terminator(program, arm_block, |lowered_program|::TERM_JUMP, 0u32, 0u32, join_block, 0u32);
+                                        |lowered_program|::begin_block_insts(program, miss_block);
+                                        miss_block
+                                    }
+                                }
+                            }
+                        };
+                        walk_source_cases(
+                            resolved,
+                            typed,
+                            prepared,
+                            owner_sym,
+                            subject_ty,
+                            base,
+                            offset + 1u64,
+                            count,
+                            case_spec,
+                            field_visitor_sym,
+                            borrow_access,
+                            ctx_handle,
+                            subj_handle,
+                            desc,
+                            next_check_block,
+                            join_block,
+                            site,
+                            spec_index_ready,
+                            spec_heads,
+                            spec_nexts,
+                            program
+                        )
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine walk_resolved_cases(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        owner_sym: u32,
+        subject_ty: u32,
+        child: u32,
+        decl_pos: u64,
+        case_spec: u32,
+        field_visitor_sym: u32,
+        borrow_access: u32,
+        ctx_handle: ReuseHandle,
+        subj_handle: ReuseHandle,
+        desc: DescriptorTypes,
+        cur_block: u32,
+        join_block: u32,
+        site: |relocation|::SyntaxSourceSpan,
+        spec_index_ready: bool8,
+        spec_heads: @[u32],
+        spec_nexts: @[u32],
+        remaining: u64,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> u32
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let child_id: u64 = child as u64;
+        let outcome: u32 = match remaining == 0u64 || child_id == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length
+                || !|lowered_program|::is_ok(program) {
+            true -> cur_block,
+            false -> {
+                let kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+                let next_child: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, owner_sym, child);
+                match kind != |resolved_syntax_side_table|::KIND_VARIANT {
+                    true ->
+                        walk_resolved_cases(
+                            resolved,
+                            typed,
+                            prepared,
+                            owner_sym,
+                            subject_ty,
+                            next_child,
+                            decl_pos,
+                            case_spec,
+                            field_visitor_sym,
+                            borrow_access,
+                            ctx_handle,
+                            subj_handle,
+                            desc,
+                            cur_block,
+                            join_block,
+                            site,
+                            spec_index_ready,
+                            spec_heads,
+                            spec_nexts,
+                            remaining - 1u64,
+                            program
+                        ),
+                    false -> {
+                        let first_payload: u32 = |resolved_syntax_side_table|::next_child_symbol(resolved, child, |resolved_syntax_side_table|::SYMBOL_NONE);
+                        let skip_empty: bool8 = resolved_case_uninhabited(
+                            resolved,
+                            typed,
+                            program,
+                            subject_ty,
+                            child,
+                            first_payload,
+                            resolved.symbol_count as u64
+                        );
+                        let next_check_block: u32 = match skip_empty {
+                            true -> cur_block,
+                            false -> {
+                                let arm_block: u32 = |lowered_program|::append_block(program);
+                                let miss_block: u32 = |lowered_program|::append_block(program);
+                                match arm_block == |lowered_program|::BLOCK_NONE || miss_block == |lowered_program|::BLOCK_NONE {
+                                    true -> cur_block,
+                                    false -> {
+                                        let subj_ref: u32 = materialize_reuse(subj_handle, cur_block, program);
+                                        let tag_test: u32 = |lowered_program|::append_inst(
+                                            program,
+                                            cur_block,
+                                            |lowered_program|::OP_CASE_TEST,
+                                            |typed_syntax_side_table|::TYPE_BOOL,
+                                            subj_ref,
+                                            0u32,
+                                            child as u64
+                                        );
+                                        |lowered_program|::set_block_terminator(
+                                            program,
+                                            cur_block,
+                                            |lowered_program|::TERM_BRANCH,
+                                            tag_test,
+                                            0u32,
+                                            arm_block,
+                                            miss_block
+                                        );
+                                        |lowered_program|::begin_block_insts(program, arm_block);
+                                        emit_case_arm_header(
+                                            resolved,
+                                            typed,
+                                            owner_sym,
+                                            subject_ty,
+                                            child,
+                                            decl_pos,
+                                            false,
+                                            0u64,
+                                            case_spec,
+                                            ctx_handle,
+                                            desc,
+                                            arm_block,
+                                            site,
+                                            program
+                                        );
+                                        _ = walk_resolved_fields(
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            owner_sym,
+                                            subject_ty,
+                                            child,
+                                            child,
+                                            first_payload,
+                                            0u64,
+                                            0u32,
+                                            field_visitor_sym,
+                                            false,
+                                            borrow_access,
+                                            ctx_handle,
+                                            subj_handle,
+                                            desc,
+                                            arm_block,
+                                            site,
+                                            spec_index_ready,
+                                            spec_heads,
+                                            spec_nexts,
+                                            |lowered_program|::VALUE_NONE,
+                                            resolved.symbol_count as u64,
+                                            program
+                                        );
+                                        |lowered_program|::set_block_terminator(program, arm_block, |lowered_program|::TERM_JUMP, 0u32, 0u32, join_block, 0u32);
+                                        |lowered_program|::begin_block_insts(program, miss_block);
+                                        miss_block
+                                    }
+                                }
+                            }
+                        };
+                        walk_resolved_cases(
+                            resolved,
+                            typed,
+                            prepared,
+                            owner_sym,
+                            subject_ty,
+                            next_child,
+                            decl_pos +| 1u64,
+                            case_spec,
+                            field_visitor_sym,
+                            borrow_access,
+                            ctx_handle,
+                            subj_handle,
+                            desc,
+                            next_check_block,
+                            join_block,
+                            site,
+                            spec_index_ready,
+                            spec_heads,
+                            spec_nexts,
+                            remaining - 1u64,
+                            program
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

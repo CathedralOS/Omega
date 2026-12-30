@@ -21,6 +21,8 @@ use lower/boundary_calls.omg;
 use lower/lower_syntax.omg as syntax_lowerer;
 use lower/lower_test_support.omg as support;
 use lower/build_prelude_lower.omg as prelude_lower;
+use lower/reflection_visitation.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use lower/positivity.omg;
 use read/proofs/parameter_bounds.omg;
 use read/proofs/predicate_summaries.omg;
@@ -17343,4 +17345,791 @@ public machine test_lexicographic_and_computed_measure_ranking_twins()
 
     |string_pool|::string_pool_release(move pool);
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
+data ReflectionScanStats [copy] {
+    target_calls: u64;
+    struct_inits_11: u64;
+    struct_inits_7: u64;
+    case_tests: u64;
+    field_borrows: u64;
+    adjacent_ok: bool8;
+    const_bool_ok: bool8;
+    store_types_ok: bool8;
+}
+
+public machine test_reflection_visitation_lowering_and_adjacency_twins()
+    satisfies BoundaryContractAndCallLowerTests::run
+    crashes? Trap
+{
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+
+    let fi_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "FieldInfo");
+    let ci_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "CaseInfo");
+    let rt_mut_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "visit_runtime_fields_mut");
+    let insp_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "inspect_record_fields");
+    let act_mut_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "visit_active_fields_mut");
+    let subj_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Subject");
+    let f0_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "first");
+    let f1_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "second");
+    let f2_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "proof");
+    let sum_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Sum");
+    let c0_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Empty");
+    let c1_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Pair");
+    let c2_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "NeverCase");
+    let p0_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "val");
+    let p_never_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "imp");
+    let inc_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "increment");
+    let desc_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "describe");
+    let on_case_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "on_case");
+
+    let fi_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        fi_name,
+        true,
+        1u32,
+        0u64,
+        0u64
+    );
+    let ci_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        ci_name,
+        true,
+        2u32,
+        0u64,
+        0u64
+    );
+    let rt_mut_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        rt_mut_name,
+        true,
+        3u32,
+        0u64,
+        0u64
+    );
+    let insp_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        insp_name,
+        true,
+        4u32,
+        0u64,
+        0u64
+    );
+    let act_mut_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        act_mut_name,
+        true,
+        5u32,
+        0u64,
+        0u64
+    );
+    let subj_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        subj_name,
+        true,
+        6u32,
+        0u64,
+        0u64
+    );
+    let f0_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        subj_sym,
+        f0_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let f1_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        subj_sym,
+        f1_name,
+        true,
+        1u32,
+        0u64,
+        0u64
+    );
+    let f2_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        subj_sym,
+        f2_name,
+        true,
+        2u32,
+        0u64,
+        0u64
+    );
+    let sum_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        sum_name,
+        true,
+        7u32,
+        0u64,
+        0u64
+    );
+    let c0_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_VARIANT,
+        sum_sym,
+        c0_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let c1_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_VARIANT,
+        sum_sym,
+        c1_name,
+        true,
+        1u32,
+        0u64,
+        0u64
+    );
+    let p0_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        c1_sym,
+        p0_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let c2_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_VARIANT,
+        sum_sym,
+        c2_name,
+        true,
+        2u32,
+        0u64,
+        0u64
+    );
+    let p_never_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        c2_sym,
+        p_never_name,
+        true,
+        0u32,
+        0u64,
+        0u64
+    );
+    let inc_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        inc_name,
+        true,
+        8u32,
+        0u64,
+        0u64
+    );
+    let desc_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        desc_name,
+        true,
+        9u32,
+        0u64,
+        0u64
+    );
+    let on_case_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolved_syntax_side_table|::SYMBOL_NONE,
+        on_case_name,
+        true,
+        10u32,
+        0u64,
+        0u64
+    );
+
+    let sym_count: u64 = resolved.symbol_count as u64;
+    |support|::require_ok(|resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, sym_count));
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable resolved,
+        slot_of(fi_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_FIELD_INFO
+            }
+        }
+    );
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable resolved,
+        slot_of(ci_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_CASE_INFO
+            }
+        }
+    );
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable resolved,
+        slot_of(rt_mut_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_VISIT_RUNTIME_FIELDS_MUT
+            }
+        }
+    );
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable resolved,
+        slot_of(insp_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_INSPECT_RECORD_FIELDS
+            }
+        }
+    );
+    |resolved_syntax_side_table|::core_vocabulary_set(
+        @mutable resolved,
+        slot_of(act_mut_sym),
+        |vocabulary|::CoreVocabularyResult {
+            found: true,
+            vocab: |vocabulary|::CoreVocabulary {
+                tag: |vocabulary|::CV_REFLECTION,
+                sub: |vocabulary|::REFL_VISIT_ACTIVE_FIELDS_MUT
+            }
+        }
+    );
+    |resolved_syntax_side_table|::data_lifetime_count_set(@mutable resolved, slot_of(fi_sym), 1u32);
+    |resolved_syntax_side_table|::data_lifetime_count_set(@mutable resolved, slot_of(ci_sym), 1u32);
+    |resolved_syntax_side_table|::erased_field_set(@mutable resolved, slot_of(f2_sym), true);
+
+    // Pre-intern all types Stage 04 guarantees
+    |support|::require_ok(|typed_syntax_side_table|::ensure_symbol_len(@mutable typed, sym_count));
+    let fi_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, fi_sym, 0u32, 0u32);
+    let _fi_ref: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        fi_ty,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let ci_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE, ci_sym, 0u32, 0u32);
+    let _ci_ref: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        ci_ty,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let slice_u8: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_SLICE,
+        |typed_syntax_side_table|::TYPE_U8,
+        0u32,
+        0u32
+    );
+    let _str_ref: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        slice_u8,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let bool8_ty: u32 = |typed_syntax_side_table|::intern_boolean(@mutable typed.pool, 8u64);
+    let subj_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, subj_sym, 0u32, 0u32);
+    let subj_mut_ref: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        subj_ty,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let sum_ty: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_DATA, sum_sym, 0u32, 0u32);
+    let sum_mut_ref: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        sum_ty,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let u64_mut_ref: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        |typed_syntax_side_table|::TYPE_U64,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, slot_of(subj_sym), subj_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, slot_of(f0_sym), |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, slot_of(f1_sym), |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, slot_of(f2_sym), |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, slot_of(sum_sym), sum_ty);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, slot_of(p0_sym), |typed_syntax_side_table|::TYPE_U64);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, slot_of(p_never_sym), |typed_syntax_side_table|::TYPE_NEVER);
+
+    // Prepare specs: (1) visit_runtime_fields_mut::<Subject, increment>, (2) inspect_record_fields::<Subject, describe>,
+    // (3) visit_active_fields_mut::<Sum, on_case, increment>, (4) increment::<u64>, (5) describe::<u64>, (6) on_case<>
+    |support|::require_ok(|prepared_syntax_side_table|::ensure_sym_len(@mutable prepared, sym_count));
+    |prepared_syntax_side_table|::set_sym_generic_param_count(@mutable prepared, inc_sym, 1u32);
+    |prepared_syntax_side_table|::set_sym_generic_param_count(@mutable prepared, desc_sym, 1u32);
+    |prepared_syntax_side_table|::set_sym_generic_param_count(@mutable prepared, on_case_sym, 0u32);
+    let a2_hc: [bool8; 2] = [false, false];
+    let a2_cv: [u64; 2] = [0u64, 0u64];
+    let a2_st: [u32; 2] = [0u32, 0u32];
+    let rt_args: [u32; 2] = [subj_sym, inc_sym];
+    let rt_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: rt_mut_sym, provider: 0u32 },
+        3u32,
+        false,
+        101u64,
+        @rt_args[..],
+        @a2_st[..],
+        @a2_hc[..],
+        @a2_cv[..]
+    );
+    let insp_args: [u32; 2] = [subj_sym, desc_sym];
+    let insp_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: insp_sym, provider: 0u32 },
+        4u32,
+        false,
+        102u64,
+        @insp_args[..],
+        @a2_st[..],
+        @a2_hc[..],
+        @a2_cv[..]
+    );
+    let a3_hc: [bool8; 3] = [false, false, false];
+    let a3_cv: [u64; 3] = [0u64, 0u64, 0u64];
+    let a3_st: [u32; 3] = [0u32, 0u32, 0u32];
+    let act_args: [u32; 3] = [sum_sym, on_case_sym, inc_sym];
+    let act_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: act_mut_sym, provider: 0u32 },
+        5u32,
+        false,
+        103u64,
+        @act_args[..],
+        @a3_st[..],
+        @a3_hc[..],
+        @a3_cv[..]
+    );
+    let a1_sym: [u32; 1] = [0u32];
+    let a1_st: [u32; 1] = [|typed_syntax_side_table|::TYPE_U64];
+    let a1_hc: [bool8; 1] = [false];
+    let a1_cv: [u64; 1] = [0u64];
+    let inc_u64_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: inc_sym, provider: 0u32 },
+        8u32,
+        false,
+        104u64,
+        @a1_sym[..],
+        @a1_st[..],
+        @a1_hc[..],
+        @a1_cv[..]
+    );
+    let desc_u64_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: desc_sym, provider: 0u32 },
+        9u32,
+        false,
+        105u64,
+        @a1_sym[..],
+        @a1_st[..],
+        @a1_hc[..],
+        @a1_cv[..]
+    );
+    let a0_u32: [u32; 0] = [];
+    let a0_b: [bool8; 0] = [];
+    let a0_u64: [u64; 0] = [];
+    let on_case_spec: u32 = |prepared_syntax_side_table|::register_specialization(
+        @mutable prepared,
+        |prepared_syntax_side_table|::MachineTemplate { symbol: on_case_sym, provider: 0u32 },
+        10u32,
+        false,
+        106u64,
+        @a0_u32[..],
+        @a0_u32[..],
+        @a0_b[..],
+        @a0_u64[..]
+    );
+    |support|::require_ok(rt_spec == 1u32 && insp_spec == 2u32 && act_spec == 3u32 && inc_u64_spec == 4u32 && desc_u64_spec == 5u32 && on_case_spec == 6u32);
+
+    // Verify primitive classifier
+    |support|::require_ok(|reflection_visitation|::is_reflection_visitation_primitive(@resolved, rt_mut_sym));
+    |support|::require_ok(|reflection_visitation|::is_reflection_visitation_primitive(@resolved, insp_sym));
+    |support|::require_ok(|reflection_visitation|::is_reflection_visitation_primitive(@resolved, act_mut_sym));
+    |support|::require_ok(!|reflection_visitation|::is_reflection_visitation_primitive(@resolved, fi_sym));
+    |support|::require_ok(!|reflection_visitation|::is_reflection_visitation_primitive(@resolved, inc_sym));
+
+    // Populate SourceRecord / SourceField / SourceCase in `program` (with `# 0 first: u64` stable number!)
+    |support|::require_ok(|lowered_program|::append_field(
+        @mutable program,
+        |lowered_program|::SourceField {
+            symbol: f0_sym,
+            type_id: |typed_syntax_side_table|::TYPE_U64,
+            erased: false,
+            permits_payload_default: false,
+            explicit_identity: true,
+            identity: 0u64
+        }
+    ));
+    |support|::require_ok(|lowered_program|::append_field(
+        @mutable program,
+        |lowered_program|::SourceField {
+            symbol: f1_sym,
+            type_id: |typed_syntax_side_table|::TYPE_U64,
+            erased: false,
+            permits_payload_default: false,
+            explicit_identity: false,
+            identity: 0u64
+        }
+    ));
+    |support|::require_ok(|lowered_program|::append_field(
+        @mutable program,
+        |lowered_program|::SourceField {
+            symbol: f2_sym,
+            type_id: |typed_syntax_side_table|::TYPE_U64,
+            erased: true,
+            permits_payload_default: false,
+            explicit_identity: false,
+            identity: 0u64
+        }
+    ));
+    |lowered_program|::set_record_at(@mutable program, slot_of(subj_sym), |lowered_program|::SourceRecord::Fields { first: 0u32, count: 3u32 });
+
+    |support|::require_ok(|lowered_program|::append_field(
+        @mutable program,
+        |lowered_program|::SourceField {
+            symbol: p0_sym,
+            type_id: |typed_syntax_side_table|::TYPE_U64,
+            erased: false,
+            permits_payload_default: false,
+            explicit_identity: false,
+            identity: 0u64
+        }
+    ));
+    |support|::require_ok(|lowered_program|::append_field(
+        @mutable program,
+        |lowered_program|::SourceField {
+            symbol: p_never_sym,
+            type_id: |typed_syntax_side_table|::TYPE_NEVER,
+            erased: false,
+            permits_payload_default: false,
+            explicit_identity: false,
+            identity: 0u64
+        }
+    ));
+    |support|::require_ok(|lowered_program|::append_case(
+        @mutable program,
+        |lowered_program|::SourceCase {
+            symbol: c0_sym,
+            first: 3u32,
+            count: 0u32,
+            explicit_identity: false,
+            identity: 0u64,
+            has_retired: false
+        }
+    ));
+    |support|::require_ok(|lowered_program|::append_case(
+        @mutable program,
+        |lowered_program|::SourceCase {
+            symbol: c1_sym,
+            first: 3u32,
+            count: 1u32,
+            explicit_identity: true,
+            identity: 7u64,
+            has_retired: false
+        }
+    ));
+    |support|::require_ok(|lowered_program|::append_case(
+        @mutable program,
+        |lowered_program|::SourceCase {
+            symbol: c2_sym,
+            first: 4u32,
+            count: 1u32,
+            explicit_identity: false,
+            identity: 0u64,
+            has_retired: false
+        }
+    ));
+    |lowered_program|::set_record_at(@mutable program, slot_of(sum_sym), |lowered_program|::SourceRecord::Cases { first: 0u32, count: 3u32 });
+
+    let blk: u32 = |lowered_program|::append_block(@mutable program);
+    |lowered_program|::begin_block_insts(@mutable program, blk);
+    let subj_loc: u32 = |lowered_program|::append_local(@mutable program, 0u32, subj_ty, false, true);
+    let cnt_loc: u32 = |lowered_program|::append_local(@mutable program, 0u32, |typed_syntax_side_table|::TYPE_U64, false, true);
+    let subj_load: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_LOAD_LOCAL, subj_ty, subj_loc, 0u32, 0u64);
+    let cnt_load: u32 = |lowered_program|::append_inst(
+        @mutable program,
+        blk,
+        |lowered_program|::OP_LOAD_LOCAL,
+        |typed_syntax_side_table|::TYPE_U64,
+        cnt_loc,
+        0u32,
+        0u64
+    );
+    let subj_arg: |reflection_visitation|::ReflectionArg = |reflection_visitation|::ReflectionArg {
+        value: subj_load,
+        from_borrow: true,
+        borrow_type: subj_mut_ref,
+        borrow_access: |typed_syntax_side_table|::REF_ACCESS_MUTABLE
+    };
+    let cnt_arg: |reflection_visitation|::ReflectionArg = |reflection_visitation|::ReflectionArg {
+        value: cnt_load,
+        from_borrow: true,
+        borrow_type: u64_mut_ref,
+        borrow_access: |typed_syntax_side_table|::REF_ACCESS_MUTABLE
+    };
+    let none_arg: |reflection_visitation|::ReflectionArg = |reflection_visitation|::ReflectionArg { .. };
+    let site: |relocation|::SyntaxSourceSpan = |relocation|::SyntaxSourceSpan {
+        source_id: 0u32,
+        span: |relocation|::SyntaxSpan { start: 10u32, end: 20u32 }
+    };
+    let empty_u32: [u32; 0] = [];
+
+    // --- Positive 1: `visit_runtime_fields_mut` emits 2 OP_CALLs, fresh per-call ctx OP_BORROWs, & strict OP_FIELD_READ -> OP_BORROW adjacency ---
+    let inst_before_rt: u64 = program.inst_count as u64;
+    let rt_out: |reflection_visitation|::ReflectionEmitResult = |reflection_visitation|::emit_reflection_visitation(
+        @resolved,
+        @typed,
+        @prepared,
+        rt_spec,
+        |reflection_visitation|::REFL_KIND_VISIT_RUNTIME_MUT,
+        2u32,
+        subj_arg,
+        cnt_arg,
+        blk,
+        site,
+        false,
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable program
+    );
+    |support|::require_ok(|lowered_program|::is_ok(@program) && rt_out.block_id == blk && rt_out.value != |lowered_program|::VALUE_NONE);
+    let rt_stats: ReflectionScanStats = scan_reflection_insts(@program, inst_before_rt, program.inst_count as u64, inc_u64_spec, u64_mut_ref, bool8_ty);
+    |support|::require_ok(rt_stats.target_calls == 2u64 && rt_stats.struct_inits_11 == 2u64 && rt_stats.field_borrows == 2u64 && rt_stats.adjacent_ok
+        && rt_stats.const_bool_ok && rt_stats.store_types_ok);
+
+    // --- Positive 2: `inspect_record_fields` with `OP_CALL` context binds once & visits all 3 fields (incl. erased!) ---
+    let once_call: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_CALL, u64_mut_ref, on_case_spec, 0u32, 0u64);
+    let once_arg: |reflection_visitation|::ReflectionArg = |reflection_visitation|::ReflectionArg { value: once_call, .. };
+    let inst_before_insp: u64 = program.inst_count as u64;
+    let insp_out: |reflection_visitation|::ReflectionEmitResult = |reflection_visitation|::emit_reflection_visitation(
+        @resolved,
+        @typed,
+        @prepared,
+        insp_spec,
+        |reflection_visitation|::REFL_KIND_INSPECT_RECORD,
+        1u32,
+        once_arg,
+        none_arg,
+        blk,
+        site,
+        false,
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable program
+    );
+    |support|::require_ok(|lowered_program|::is_ok(@program) && insp_out.block_id == blk);
+    let insp_stats: ReflectionScanStats = scan_reflection_insts(@program, inst_before_insp, program.inst_count as u64, desc_u64_spec, u64_mut_ref, bool8_ty);
+    |support|::require_ok(insp_stats.target_calls == 3u64 && insp_stats.struct_inits_11 == 3u64 && insp_stats.field_borrows == 0u64 && insp_stats.const_bool_ok
+        && insp_stats.store_types_ok);
+    // First emitted inst binds the `once` call result once via OP_STORE_LOCAL
+    |support|::require_ok(|lowered_program|::insts_at(@program, inst_before_insp).op == |lowered_program|::OP_STORE_LOCAL && |lowered_program|::insts_at(
+        @program,
+        inst_before_insp
+    ).arg_b == once_call);
+
+    // --- Positive 3: `visit_active_fields_mut` emits 2 OP_CASE_TEST (skipping NEVER), 2 CaseInfo(7), 1 adjacent payload borrow, and returns new join_block ---
+    let sum_loc: u32 = |lowered_program|::append_local(@mutable program, 0u32, sum_ty, false, true);
+    let sum_load: u32 = |lowered_program|::append_inst(@mutable program, blk, |lowered_program|::OP_LOAD_LOCAL, sum_ty, sum_loc, 0u32, 0u64);
+    let sum_arg: |reflection_visitation|::ReflectionArg = |reflection_visitation|::ReflectionArg {
+        value: sum_load,
+        from_borrow: true,
+        borrow_type: sum_mut_ref,
+        borrow_access: |typed_syntax_side_table|::REF_ACCESS_MUTABLE
+    };
+    let inst_before_act: u64 = program.inst_count as u64;
+    let act_out: |reflection_visitation|::ReflectionEmitResult = |reflection_visitation|::emit_reflection_visitation(
+        @resolved,
+        @typed,
+        @prepared,
+        act_spec,
+        |reflection_visitation|::REFL_KIND_VISIT_ACTIVE_MUT,
+        2u32,
+        sum_arg,
+        cnt_arg,
+        blk,
+        site,
+        false,
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable program
+    );
+    |support|::require_ok(|lowered_program|::is_ok(@program) && act_out.block_id != blk && act_out.block_id != |lowered_program|::BLOCK_NONE);
+    let act_stats: ReflectionScanStats = scan_reflection_insts(@program, inst_before_act, program.inst_count as u64, inc_u64_spec, u64_mut_ref, bool8_ty);
+    |support|::require_ok(act_stats.case_tests == 2u64 && act_stats.struct_inits_7 == 2u64 && act_stats.struct_inits_11 == 1u64 && act_stats.target_calls == 1u64
+        && act_stats.field_borrows == 1u64 && act_stats.adjacent_ok && act_stats.const_bool_ok && act_stats.store_types_ok);
+
+    // --- Fail-closed Negative 1: wrong runtime arg count (`1` for `visit_runtime_fields_mut`) ---
+    let _neg1: |reflection_visitation|::ReflectionEmitResult = |reflection_visitation|::emit_reflection_visitation(
+        @resolved,
+        @typed,
+        @prepared,
+        rt_spec,
+        |reflection_visitation|::REFL_KIND_VISIT_RUNTIME_MUT,
+        1u32,
+        subj_arg,
+        none_arg,
+        act_out.block_id,
+        site,
+        false,
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable program
+    );
+    |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // --- Fail-closed Negative 2: wrong runtime arg count (`2` for `inspect_record_fields`) ---
+    program.refusal = |lowered_program|::LowerRefusal { .. };
+    let _neg2: |reflection_visitation|::ReflectionEmitResult = |reflection_visitation|::emit_reflection_visitation(
+        @resolved,
+        @typed,
+        @prepared,
+        insp_spec,
+        |reflection_visitation|::REFL_KIND_INSPECT_RECORD,
+        2u32,
+        subj_arg,
+        cnt_arg,
+        act_out.block_id,
+        site,
+        false,
+        @empty_u32[..],
+        @empty_u32[..],
+        @mutable program
+    );
+    |support|::require_ok(!|lowered_program|::is_ok(@program) && program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+
+    machine slot_of(
+        symbol: u32
+    ) -> u64
+        crashes? Trap
+    {
+        |support|::require_ok(symbol > 0u32);
+        (symbol - 1u32) as u64
+    }
+
+    machine scan_reflection_insts(
+        program: @|lowered_program|::LoweredProgram,
+        cursor: u64,
+        limit: u64,
+        target_spec: u32,
+        field_ref_ty: u32,
+        bool8_ty: u32
+    ) -> ReflectionScanStats {
+        loop_scan(
+            program,
+            cursor,
+            limit,
+            target_spec,
+            field_ref_ty,
+            bool8_ty,
+            ReflectionScanStats {
+                adjacent_ok: true,
+                const_bool_ok: true,
+                store_types_ok: true,
+                ..
+            }
+        )
+
+        machine loop_scan(
+            program: @|lowered_program|::LoweredProgram,
+            cursor: u64,
+            limit: u64,
+            target_spec: u32,
+            field_ref_ty: u32,
+            bool8_ty: u32,
+            acc: ReflectionScanStats
+        ) -> ReflectionScanStats
+            terminates by limit -| cursor
+        {
+            let outcome: ReflectionScanStats = match cursor >= limit || cursor >= program.insts.length {
+                true -> acc,
+                false -> {
+                    let row: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, cursor);
+                    let is_target_call: bool8 = row.op == |lowered_program|::OP_CALL && row.arg_a == target_spec;
+                    let is_init_11: bool8 = row.op == |lowered_program|::OP_STRUCT_INIT && row.arg_b == 11u32;
+                    let is_init_7: bool8 = row.op == |lowered_program|::OP_STRUCT_INIT && row.arg_b == 7u32;
+                    let is_case_test: bool8 = row.op == |lowered_program|::OP_CASE_TEST;
+                    let prev_is_field_read: bool8 = cursor > 0u64 && |lowered_program|::insts_at(program, cursor - 1u64).op == |lowered_program|::OP_FIELD_READ;
+                    let is_field_borrow: bool8 = row.op == |lowered_program|::OP_BORROW && row.type_id == field_ref_ty && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.insts.length
+                        && |lowered_program|::insts_at(program, (row.arg_a - 1u32) as u64).op == |lowered_program|::OP_FIELD_READ;
+                    let adj_ok: bool8 = match is_field_borrow {
+                        false -> acc.adjacent_ok,
+                        true -> acc.adjacent_ok && prev_is_field_read && (row.arg_a as u64) == cursor
+                    };
+                    let cb_ok: bool8 = acc.const_bool_ok && (row.op != |lowered_program|::OP_CONST_BOOL || row.type_id == bool8_ty);
+                    let st_ok: bool8 = acc.store_types_ok && (row.op != |lowered_program|::OP_STORE_LOCAL || row.type_id != |typed_syntax_side_table|::TYPE_UNIT);
+                    let next: ReflectionScanStats = ReflectionScanStats {
+                        target_calls: acc.target_calls +| match is_target_call {
+                            true -> 1u64,
+                            false -> 0u64
+                        },
+                        struct_inits_11: acc.struct_inits_11 +| match is_init_11 {
+                            true -> 1u64,
+                            false -> 0u64
+                        },
+                        struct_inits_7: acc.struct_inits_7 +| match is_init_7 {
+                            true -> 1u64,
+                            false -> 0u64
+                        },
+                        case_tests: acc.case_tests +| match is_case_test {
+                            true -> 1u64,
+                            false -> 0u64
+                        },
+                        field_borrows: acc.field_borrows +| match is_field_borrow {
+                            true -> 1u64,
+                            false -> 0u64
+                        },
+                        adjacent_ok: adj_ok,
+                        const_bool_ok: cb_ok,
+                        store_types_ok: st_ok
+                    };
+                    loop_scan(program, cursor + 1u64, limit, target_spec, field_ref_ty, bool8_ty, next)
+                }
+            };
+            outcome
+        }
+    }
 }
