@@ -179,7 +179,8 @@
       (epsilon_delta_binding_capture writes name typeValue (EpsilonDeltaValueCapture name)))))
 
 ; A view parameter already carries its borrowed descriptor. Local descriptors
-; keep their assignable homes. Both use the same scalar write analysis.
+; keep their assignable homes. Other bindings need a home only when the
+; machine can write them, pass them as receivers or borrow their storage.
 (def epsilon_delta_let_capture ((writes EpsilonDeltaBindingWrites) (name EpsilonName)
   (typeValue EpsilonType)) EpsilonDeltaCapture
   (epsilon_delta_binding_capture writes name typeValue (EpsilonDeltaHomeCapture name)))
@@ -188,17 +189,17 @@
   (typeValue EpsilonType) (viewCapture EpsilonDeltaCapture)) EpsilonDeltaCapture
   (match typeValue
     ((EpsilonViewType low high element) viewCapture)
-    ((EpsilonU8Type low high) (epsilon_delta_scalar_capture writes name))
-    ((EpsilonI32Type low high) (epsilon_delta_scalar_capture writes name))
-    ((EpsilonArrayType low high element length) (EpsilonDeltaHomeCapture name))
-    ((EpsilonNamedType low high owner) (EpsilonDeltaHomeCapture name))
+    ((EpsilonU8Type low high) (epsilon_delta_storage_capture writes name))
+    ((EpsilonI32Type low high) (epsilon_delta_storage_capture writes name))
+    ((EpsilonArrayType low high element length) (epsilon_delta_storage_capture writes name))
+    ((EpsilonNamedType low high owner) (epsilon_delta_storage_capture writes name))
     ((EpsilonNeverType low high) (EpsilonDeltaHomeCapture name))))
 
-(def epsilon_delta_scalar_capture ((writes EpsilonDeltaBindingWrites) (name EpsilonName)) EpsilonDeltaCapture
+(def epsilon_delta_storage_capture ((writes EpsilonDeltaBindingWrites) (name EpsilonName)) EpsilonDeltaCapture
   (match writes
     (NoEpsilonDeltaWrites (EpsilonDeltaValueCapture name))
     ((MoreEpsilonDeltaWrites index rest)
-      (if (eq index (epsilon_name_start name)) (EpsilonDeltaHomeCapture name) (epsilon_delta_scalar_capture rest name)))))
+      (if (eq index (epsilon_name_start name)) (EpsilonDeltaHomeCapture name) (epsilon_delta_storage_capture rest name)))))
 
 (def epsilon_delta_capture_name ((pool EpsilonDeltaPool) (source EpsilonSourceView) (capture EpsilonDeltaCapture)) Bytes
   (match capture

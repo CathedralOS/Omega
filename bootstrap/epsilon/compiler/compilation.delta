@@ -98,7 +98,7 @@
       ((MoreEpsilonDeclarations declaration rest)
         (if (eq count 1)
           (epsilon_delta_declaration
-            (EpsilonDeltaContextAt source catalog references declaration (epsilon_delta_declaration_writes declaration references) pool)
+            (EpsilonDeltaContextAt source catalog references declaration (epsilon_delta_declaration_writes source declaration references) pool)
             declaration runtime)
           (let leftCount Int (/ count 2)
             (match (epsilon_delta_declarations_range source catalog declarations leftCount references runtime pool)

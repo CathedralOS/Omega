@@ -1071,8 +1071,8 @@
                           (epsilon_delta_stored_scalar_bind context index store output
                             idxScalar idxStore idxOut pureIdx selected))))))))))))))
 
-; Only a view parameter can be an indexable direct binding. It already holds
-; the descriptor, with no assignable place. Evaluate every other base first.
+; Direct bindings hold a view descriptor or an immutable array snapshot.
+; Neither has an assignable place. Evaluate every other base first.
 (def epsilon_delta_stored_index ((context EpsilonDeltaContext)
   (base EpsilonExpression) (index EpsilonExpression) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)

@@ -1,5 +1,5 @@
-; Tail continuations receive assignable locals by home and read-only view
-; parameters by value. The view retains its checked backing across transfers.
+; Tail continuations share read-only values and carry the homes of writable
+; or borrowed bindings. A view retains its checked backing across transfers.
 (def epsilon_delta_parameter_captures ((writes EpsilonDeltaBindingWrites) (parameters EpsilonParameterList)
   (rest EpsilonDeltaCaptures)) EpsilonDeltaCaptures
   (match parameters
