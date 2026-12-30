@@ -279,6 +279,59 @@ impl WorkerBatchState {
             };
             codes[position] = code;
         }
+        let Some((family, shape, form)) = Self::select_variable_form(kind, codes, address) else {
+            return Ok(false);
+        };
+        if key.family != family || operands.len() != if matches!(shape, 1 | 3) { 2 } else { 3 } {
+            return Ok(false);
+        }
+        encoding_admission::admit_address(kind, address.map(|resolved| resolved.symbolic))?;
+        let views = row_encoding::InlineViews::from_machine(machine);
+        let views = views.as_slice();
+        let slot = &mut self.variable.effects[shape];
+        if slot.is_none() {
+            let scratch = &mut self.x86_64_scratch;
+            if let Some(resolved) = address {
+                isa_x86_64::encode_x86_64_selected_memory_form_into(
+                    physical,
+                    kind,
+                    key,
+                    views,
+                    resolved.displacement,
+                    scratch,
+                )
+            } else {
+                isa_x86_64::encode_x86_64_selected_form_into(physical, kind, key, views, scratch)
+            }
+            .map_err(Error::X86_64)?;
+            *slot = Some(scratch.encoded().clone());
+        }
+        let effects = slot.as_ref().ok_or(Error::ArtifactMismatch)?;
+        if *effects != machine.alternative.encoded {
+            return Err(if address.is_some() {
+                Error::ArtifactMismatch
+            } else {
+                Error::ImplicitFootprintMismatch(selected.id)
+            });
+        }
+        let (reads, writes) = views.split_at(effects.external_operand_reads.len());
+        let handle = self.encoded.intern_footprint_parts(reads, writes, effects);
+        self.enqueue_form(
+            selected.id,
+            machine,
+            form,
+            handle,
+            SelectedFormEncodingState::Encoded,
+            address,
+        )?;
+        Ok(true)
+    }
+
+    fn select_variable_form(
+        kind: Kind,
+        codes: [u8; 3],
+        address: Option<ResolvedPhysicalAddress>,
+    ) -> Option<(Family, usize, Form)> {
         let [left, right, result] = codes;
         let binary = |opcode| {
             if result == left {
@@ -336,32 +389,24 @@ impl WorkerBatchState {
             }
             Kind::ExactAddI64Immediate { immediate, .. } => {
                 let IntegerValue::Unsigned(raw) = immediate.into_integer_value() else {
-                    return Ok(false);
+                    return None;
                 };
-                let Ok(value) = i32::try_from(raw) else {
-                    return Ok(false);
-                };
+                let value = i32::try_from(raw).ok()?;
                 (Family::ExactAddI64Immediate, 1, add(value))
             }
             Kind::BitwiseAndI64 => (Family::BitwiseAndI64, 2, binary(0x21)),
             Kind::BitwiseOrI64 => (Family::BitwiseOrI64, 2, binary(0x09)),
             Kind::BitwiseXorI64 => (Family::BitwiseXorI64, 2, binary(0x31)),
             Kind::BitwiseAndI64Immediate { mask } => {
-                let Ok(value) = i32::try_from(mask as i64) else {
-                    return Ok(false);
-                };
+                let value = i32::try_from(mask as i64).ok()?;
                 (Family::BitwiseAndI64Immediate, 3, bitwise(4, value))
             }
             Kind::BitwiseOrI64Immediate { mask } => {
-                let Ok(value) = i32::try_from(mask as i64) else {
-                    return Ok(false);
-                };
+                let value = i32::try_from(mask as i64).ok()?;
                 (Family::BitwiseOrI64Immediate, 3, bitwise(1, value))
             }
             Kind::BitwiseXorI64Immediate { mask } => {
-                let Ok(value) = i32::try_from(mask as i64) else {
-                    return Ok(false);
-                };
+                let value = i32::try_from(mask as i64).ok()?;
                 (Family::BitwiseXorI64Immediate, 3, bitwise(6, value))
             }
             Kind::BitwiseAndI64Mask {
@@ -421,14 +466,10 @@ impl WorkerBatchState {
             | Kind::Load16Indexed
             | Kind::Load32Indexed
             | Kind::Load64Indexed => {
-                let Some(access) = kind.indexed_memory() else {
-                    return Ok(false);
-                };
-                let Some(resolved) = address else {
-                    return Ok(false);
-                };
+                let access = kind.indexed_memory()?;
+                let resolved = address?;
                 if resolved.displacement != i64::from(access.byte_offset) {
-                    return Ok(false);
+                    return None;
                 }
                 let store = access.is_store();
                 let size = access.byte_size;
@@ -441,7 +482,7 @@ impl WorkerBatchState {
                     (false, false, 1) => 0xb6,
                     (false, false, 2) => 0xb7,
                     (false, false, 4 | 8) => 0x8b,
-                    _ => return Ok(false),
+                    _ => return None,
                 };
                 let mut form = Form::new(opcode, result, left);
                 form.wide = access.signed || size == 8;
@@ -462,52 +503,11 @@ impl WorkerBatchState {
                     form,
                 )
             }
-            _ => return Ok(false),
+            _ => return None,
         };
-        if key.family != family || operands.len() != if matches!(shape, 1 | 3) { 2 } else { 3 } {
-            return Ok(false);
-        }
-        encoding_admission::admit_address(kind, address.map(|resolved| resolved.symbolic))?;
-        let views = row_encoding::InlineViews::from_machine(machine);
-        let views = views.as_slice();
-        let slot = &mut self.variable.effects[shape];
-        if slot.is_none() {
-            let scratch = &mut self.x86_64_scratch;
-            if let Some(resolved) = address {
-                isa_x86_64::encode_x86_64_selected_memory_form_into(
-                    physical,
-                    kind,
-                    key,
-                    views,
-                    resolved.displacement,
-                    scratch,
-                )
-            } else {
-                isa_x86_64::encode_x86_64_selected_form_into(physical, kind, key, views, scratch)
-            }
-            .map_err(Error::X86_64)?;
-            *slot = Some(scratch.encoded().clone());
-        }
-        let effects = slot.as_ref().ok_or(Error::ArtifactMismatch)?;
-        if *effects != machine.alternative.encoded {
-            return Err(if address.is_some() {
-                Error::ArtifactMismatch
-            } else {
-                Error::ImplicitFootprintMismatch(selected.id)
-            });
-        }
-        let (reads, writes) = views.split_at(effects.external_operand_reads.len());
-        let handle = self.encoded.intern_footprint_parts(reads, writes, effects);
-        self.enqueue_form(
-            selected.id,
-            machine,
-            form,
-            handle,
-            SelectedFormEncodingState::Encoded,
-            address,
-        )?;
-        Ok(true)
+        Some((family, shape, form))
     }
+
     fn enqueue_form(
         &mut self,
         instruction: SelectedInstructionId,
