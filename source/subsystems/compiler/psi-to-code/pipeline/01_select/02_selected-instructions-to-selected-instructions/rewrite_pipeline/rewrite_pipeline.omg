@@ -5079,7 +5079,7 @@ public machine rewrite_selected_instructions(
     )
 }
 
-data LocalValues [linear] {
+public data LocalValues [linear] {
     tracks: |dynamic_buffer|::DynamicBuffer<|ctrack|::VregTrack>;
     dirty_virtual_registers: |dynamic_buffer|::DynamicBuffer<u16>;
     bv_expressions: |dynamic_buffer|::DynamicBuffer<u64>;
@@ -5180,7 +5180,7 @@ machine alloc_local_values(
     outcome
 }
 
-data OperandUses [linear] {
+public data OperandUses [linear] {
     u_used: |dynamic_buffer|::DynamicBuffer<bool8>;
     u_head: |dynamic_buffer|::DynamicBuffer<u64>;
     u_defs: |dynamic_buffer|::DynamicBuffer<|operands|::Definition>;
@@ -5247,7 +5247,7 @@ machine alloc_operand_uses(
     outcome
 }
 
-data ComparisonFacts [linear] {
+public data ComparisonFacts [linear] {
     incoming: |dynamic_buffer|::DynamicBuffer<|available|::ConstantFlags>;
     a_defs: |dynamic_buffer|::DynamicBuffer<|available|::Definition>;
     a_reached: |dynamic_buffer|::DynamicBuffer<bool8>;
@@ -5327,7 +5327,7 @@ machine alloc_comparison_facts(
     outcome
 }
 
-data FlagFlow [linear] {
+public data FlagFlow [linear] {
     f_blocks: |dynamic_buffer|::DynamicBuffer<|flags|::Block>;
     f_prev: |dynamic_buffer|::DynamicBuffer<u64>;
     f_queue: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -5382,7 +5382,7 @@ machine alloc_flag_flow(
     outcome
 }
 
-data StoreDefinitions [linear] {
+public data StoreDefinitions [linear] {
     dso_last: |dynamic_buffer|::DynamicBuffer<u64>;
     dso_dirty: |dynamic_buffer|::DynamicBuffer<u16>;
     dso_is_dirty: |dynamic_buffer|::DynamicBuffer<bool8>;
@@ -5437,7 +5437,7 @@ machine alloc_store_definitions(
     outcome
 }
 
-data UseTally [linear] {
+public data UseTally [linear] {
     uc_instruction: |dynamic_buffer|::DynamicBuffer<u8>;
     uc_term: |dynamic_buffer|::DynamicBuffer<u8>;
     uc_dirty: |dynamic_buffer|::DynamicBuffer<u16>;
@@ -5504,7 +5504,7 @@ machine alloc_use_tally(
     outcome
 }
 
-data BlockFlow [linear] {
+public data BlockFlow [linear] {
     succ_spans: |dynamic_buffer|::DynamicBuffer<|reachability|::BlockSuccessorSpan>;
     succ_targets: |dynamic_buffer|::DynamicBuffer<u32>;
     fw_reach: |dynamic_buffer|::DynamicBuffer<bool8>;
@@ -5605,7 +5605,7 @@ machine alloc_block_flow(
     outcome
 }
 
-data RewriteTables [linear] {
+public data RewriteTables [linear] {
     values: LocalValues;
     uses: OperandUses;
     comparisons: ComparisonFacts;

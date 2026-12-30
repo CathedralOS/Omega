@@ -709,12 +709,12 @@ machine type_scalar_key(
     ((slot + 1u64) << 4u64) | kind
 }
 
-data TypeSparseScalarEntry [copy] {
+public data TypeSparseScalarEntry [copy] {
     key: u64;
     value: u32;
 }
 
-data TypeSparseScalarTable [linear] {
+public data TypeSparseScalarTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<TypeSparseScalarEntry>;
     overflowed: bool8;
@@ -1032,12 +1032,12 @@ machine type_sparse_scalar_get(
     }
 }
 
-data SparseBoundaryMethodEntry [copy] {
+public data SparseBoundaryMethodEntry [copy] {
     key: u64;
     value: DeclaredBoundary;
 }
 
-data SparseBoundaryMethodTable [linear] {
+public data SparseBoundaryMethodTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<SparseBoundaryMethodEntry>;
     overflowed: bool8;
@@ -1513,12 +1513,12 @@ public machine set_boundary_method(
     sparse_boundary_method_set(@mutable boundary_types.methods, slot, value)
 }
 
-data SparseCallableContractEntry [copy] {
+public data SparseCallableContractEntry [copy] {
     key: u64;
     value: CallableContract;
 }
 
-data SparseCallableContractTable [linear] {
+public data SparseCallableContractTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<SparseCallableContractEntry>;
     overflowed: bool8;
@@ -1820,12 +1820,12 @@ machine sparse_cc_set(
     }
 }
 
-data SparseDeclarationEntry [copy] {
+public data SparseDeclarationEntry [copy] {
     key: u64;
     value: Declaration;
 }
 
-data SparseDeclarationTable [linear] {
+public data SparseDeclarationTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<SparseDeclarationEntry>;
     overflowed: bool8;
@@ -2127,12 +2127,12 @@ machine sparse_decl_set(
     }
 }
 
-data SparseDataParametersEntry [copy] {
+public data SparseDataParametersEntry [copy] {
     key: u64;
     value: DataParameters;
 }
 
-data SparseDataParametersTable [linear] {
+public data SparseDataParametersTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<SparseDataParametersEntry>;
     overflowed: bool8;
@@ -2433,12 +2433,12 @@ machine sparse_dp_set(
     }
 }
 
-data SparseWaitingEntry [copy] {
+public data SparseWaitingEntry [copy] {
     key: u64;
     value: WaitingContract;
 }
 
-data SparseWaitingContractTable [linear] {
+public data SparseWaitingContractTable [linear] {
     buckets: |dynamic_buffer|::DynamicBuffer<u32>;
     entries: |dynamic_buffer|::DynamicBuffer<SparseWaitingEntry>;
     overflowed: bool8;

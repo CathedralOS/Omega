@@ -99,7 +99,7 @@ public machine release_byte_buffer(
     |dynamic_buffer|::release::<u8>(move bytes);
 }
 
-data ManifestScratch [linear] {
+public data ManifestScratch [linear] {
     providers: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestProviderSelection>;
     type_args: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestTypeArg>;
     natives: |dynamic_buffer|::DynamicBuffer<|multi_lower|::ManifestNativeBinding>;
