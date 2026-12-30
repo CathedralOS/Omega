@@ -15,8 +15,6 @@ public const VERDICT_INCOMPLETE: u64 = 2u64;
 public const VERDICT_LAWS: u64 = 3u64;
 public const VERDICT_UNPROVED_LAWS: u64 = 4u64;
 public const VERDICT_UNSUPPORTED: u64 = 5u64;
-// Legacy alias retained until Wave 3A updates external callers.
-public const VERDICT_FALLBACK: u64 = VERDICT_UNSUPPORTED;
 public const VERDICT_ELAB_UNPROVED: u64 = 6u64;
 public const VERDICT_ELAB_CONFLICT: u64 = 7u64;
 public const VERDICT_ELAB_DEFECT: u64 = 8u64;

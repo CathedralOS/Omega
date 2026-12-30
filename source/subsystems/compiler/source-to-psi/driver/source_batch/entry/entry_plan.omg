@@ -213,6 +213,7 @@ machine bind_in(
                     |symbols|::file_aliases_set(table, 0, |symbols|::FileAlias { importer: source_id, name: name, scope: scope, same_instance: true,.. });
                     table.file_alias_count = 1;
                     table.has_file_selection = true;
+                    |symbols|::sync_symbol_index(table);
                     |types|::extend_typed_side_table(table, typed, first);
                     let ready: bool8 = type_fields_in(
                         records_page,
@@ -1170,6 +1171,7 @@ machine bind_imports(
                     |symbols|::file_aliases_set(table, 1, |symbols|::FileAlias { importer: importer, name: name, scope: scope, same_instance: true,.. });
                     |symbols|::file_aliases_set(table, 2, |symbols|::FileAlias { importer: id as u64, name: abi, scope: calling_scope, same_instance: true,.. });
                     table.file_alias_count = 3;
+                    |symbols|::sync_symbol_index(table);
                     binding_slice[0u64].module_scope = scope;
                     binding_slice[0u64].generation = generation;
                     binding_slice[0u64].source_id = id as u64;

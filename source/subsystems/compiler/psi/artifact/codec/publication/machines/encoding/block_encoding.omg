@@ -144,8 +144,8 @@ machine write_summary_calls(
 
 // Matches Rust `unoptimized_behavior.rs` (`instruction_service_for_op`):
 // privileged hardware/service operations emit an `OP_INSTRUCTION_SERVICE (2u8)`
-// unoptimized-behavior row, while `OP_REGISTER_ACCESS_UNPRIVILEGED (126u8)` has
-// `service: None` and emits no row.
+// unoptimized-behavior row, while `OP_REGISTER_ACCESS (121u8)` with unprivileged
+// mode (`service: None`) emits no row.
 data InstructionServiceMatch [copy] {
     is_service_op: bool8;
     service_id: u64;

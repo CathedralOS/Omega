@@ -375,7 +375,7 @@ public machine functions_table_count_changed_since_slice(
 }
 
 // Mirrors `SelectedBlock::instruction_index`: O(1) relative-offset fast path
-// from the first instruction ID with exact linear fallback when non-contiguous.
+// from the first instruction ID with binary search over strictly increasing IDs.
 public machine block_instruction_index(
     instruction_ids: @[u32],
     target_instruction_id: u32
@@ -396,28 +396,48 @@ public machine block_instruction_index(
             };
             match fast_hit.present {
                 true -> fast_hit,
-                false -> scan_instructions(instruction_ids, target_instruction_id, 0u64)
+                false -> bsearch_instructions(instruction_ids, target_instruction_id, 0u64, instruction_ids.length)
             }
         }
     };
     outcome
 
-    machine scan_instructions(
+    machine bsearch_instructions(
         instruction_ids: @[u32],
         target_instruction_id: u32,
-        instruction_index: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> OptionalIndex
-        requires instruction_index <= instruction_ids.length
-        terminates by instruction_ids.length - instruction_index
+        requires low_index <= instruction_ids.length && remaining_span <= instruction_ids.length - low_index
+        terminates by remaining_span
     {
-        let outcome: OptionalIndex = match instruction_index < instruction_ids.length {
+        let outcome: OptionalIndex = match remaining_span > 0u64 {
+            false -> OptionalIndex { present: false, index: 0u64 },
             true -> {
-                match instruction_ids[instruction_index] == target_instruction_id {
-                    true -> OptionalIndex { present: true, index: instruction_index },
-                    false -> scan_instructions(instruction_ids, target_instruction_id, instruction_index + 1u64)
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span < instruction_ids.length - low_index {
+                    false -> OptionalIndex { present: false, index: 0u64 },
+                    true -> {
+                        let midpoint: u64 = low_index + half_span;
+                        let mid_id: u32 = instruction_ids[midpoint];
+                        match mid_id == target_instruction_id {
+                            true -> OptionalIndex { present: true, index: midpoint },
+                            false ->
+                                match mid_id < target_instruction_id {
+                                    true -> {
+                                        let next_low: u64 = midpoint + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        match next_low <= instruction_ids.length && next_span <= instruction_ids.length - next_low && next_span < remaining_span {
+                                            true -> bsearch_instructions(instruction_ids, target_instruction_id, next_low, next_span),
+                                            false -> OptionalIndex { present: false, index: 0u64 }
+                                        }
+                                    },
+                                    false -> bsearch_instructions(instruction_ids, target_instruction_id, low_index, half_span)
+                                }
+                        }
+                    }
                 }
-            },
-            false -> OptionalIndex { present: false, index: 0u64 }
+            }
         };
         outcome
     }

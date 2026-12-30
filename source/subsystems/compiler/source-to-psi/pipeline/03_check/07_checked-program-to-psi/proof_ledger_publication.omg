@@ -575,7 +575,7 @@ machine hash_struct_op(
             let cb: u64 = sop.count_b as u64;
             |digest_enc|::dde_u64(enc, ca);
             |digest_enc|::dde_u64(enc, cb);
-            let is_atomic: bool8 = sop.op_tag == 93u8 || sop.op_tag == 131u8;
+            let is_atomic: bool8 = sop.op_tag == 93u8;
             match {
                 is_atomic -> {
                     |digest_enc|::dde_u32(enc, sop.first_b);

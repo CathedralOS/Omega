@@ -43,7 +43,7 @@ public machine test_refusal_and_reference_end_classification()
         construct: 2u64,
         detail_code: 10u64
     });
-    assert_true(r_unsup.outcome == |verdict|::VERDICT_FALLBACK);
+    assert_true(r_unsup.outcome == |verdict|::VERDICT_UNSUPPORTED);
 
     let r_viol: |verdict|::VerdictSummary = |verdict|::fall_back_or_defect(|verdict|::Refusal {
         reason: |verdict|::REASON_VIOLATION,
@@ -164,9 +164,9 @@ public machine test_restated_clauses_and_verdict_precedence()
     );
     assert_true(v_viol_override.outcome == |verdict|::VERDICT_REJECTED && v_viol_override.primary_reason == |verdict|::REASON_VIOLATION);
 
-    // Unsupported wins over everything -> VERDICT_FALLBACK!
+    // Unsupported wins over everything -> VERDICT_UNSUPPORTED!
     let v_fb: |verdict|::VerdictSummary = |verdict|::conclude_verdict(true, 7u64, 1u64, 1u64, 1u64, 1u64, 1u64, @unproved[..], 3u64, @mutable filtered[..]);
-    assert_true(v_fb.outcome == |verdict|::VERDICT_FALLBACK && v_fb.primary_machine == 7u64);
+    assert_true(v_fb.outcome == |verdict|::VERDICT_UNSUPPORTED && v_fb.primary_machine == 7u64);
 
     // Zero failures -> VERDICT_ACCEPTED!
     let v_ok: |verdict|::VerdictSummary = |verdict|::conclude_verdict(false, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, @unproved[..], 0u64, @mutable filtered[..]);
@@ -440,7 +440,7 @@ public machine test_each_custody_remainder_zero_and_core_boundary_verdicts()
         1u64,
         @mutable filtered_out[..]
     );
-    assert_true(fallback_wins.outcome == |verdict|::VERDICT_FALLBACK && fallback_wins.primary_machine == 9u64);
+    assert_true(fallback_wins.outcome == |verdict|::VERDICT_UNSUPPORTED && fallback_wins.primary_machine == 9u64);
 
     // 3. IntegerMathRemainderZero proof rule is admitted for premise-list remapping; forbidden roots & unknown fail closed.
     assert_true(|verdict|::proof_rule_supports_premise_list_remapping(|verdict|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO));

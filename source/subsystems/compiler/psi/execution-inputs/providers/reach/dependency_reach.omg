@@ -849,83 +849,58 @@ public machine normalize_accessor_boundaries(
     }
 }
 
-// Mirrors adaptive dense-probe + bounded sorted binary-search / linear implementation
-// lookup in `dependency_reach.rs` and `logical_reach.rs`.
+// Mirrors O(1) dense-probe + bounded sorted binary search over canonically
+// sorted implementation boundaries; fails closed when unsorted.
 public machine lookup_implementation_boundary(
     implementations: @[ImplementationBinding],
     implementations_sorted: bool8,
     boundary_id: u32
 ) -> u64 {
-    let outcome: u64 = match implementations.length == 0u64 {
-        true -> 0u64,
+    let outcome: u64 = match implementations.length == 0u64 || !implementations_sorted {
+        true -> implementations.length,
         false ->
             match boundary_id > 0u32 {
                 true -> {
                     let probe: u64 = (boundary_id - 1u32) as u64;
                     match probe < implementations.length && implementations[probe].boundary_id == boundary_id {
                         true -> probe,
-                        false -> lookup_fallback(implementations, implementations_sorted, boundary_id)
+                        false -> bsearch_impl_bounded(implementations, boundary_id)
                     }
                 },
-                false -> lookup_fallback(implementations, implementations_sorted, boundary_id)
+                false -> bsearch_impl_bounded(implementations, boundary_id)
             }
     };
     outcome
 
-    machine lookup_fallback(
+    machine bsearch_impl_bounded(
         rows: @[ImplementationBinding],
-        sorted: bool8,
         target: u32
     ) -> u64
         requires rows.length > 0u64
     {
-        let outcome: u64 = match sorted {
-            true -> {
-                let first: u32 = rows[0u64].boundary_id;
-                match target <= first {
+        let first: u32 = rows[0u64].boundary_id;
+        let outcome: u64 = match target <= first {
+            true ->
+                match target == first {
+                    true -> 0u64,
+                    false -> rows.length
+                },
+            false -> {
+                let last_index: u64 = rows.length - 1u64;
+                let last: u32 = rows[last_index].boundary_id;
+                match target >= last {
                     true ->
-                        match target == first {
-                            true -> 0u64,
+                        match target == last {
+                            true -> last_index,
                             false -> rows.length
                         },
-                    false -> {
-                        let last_index: u64 = rows.length - 1u64;
-                        let last: u32 = rows[last_index].boundary_id;
-                        match target >= last {
-                            true ->
-                                match target == last {
-                                    true -> last_index,
-                                    false -> rows.length
-                                },
-                            false ->
-                                match last_index <= 1u64 {
-                                    true -> rows.length,
-                                    false -> bsearch_impl(rows, target, 1u64, last_index - 1u64)
-                                }
+                    false ->
+                        match last_index <= 1u64 {
+                            true -> rows.length,
+                            false -> bsearch_impl(rows, target, 1u64, last_index - 1u64)
                         }
-                    }
                 }
-            },
-            false -> scan_impl(rows, target, 0u64)
-        };
-        outcome
-    }
-
-    machine scan_impl(
-        rows: @[ImplementationBinding],
-        target: u32,
-        index: u64
-    ) -> u64
-        requires index <= rows.length
-        terminates by rows.length - index
-    {
-        let outcome: u64 = match index < rows.length {
-            true ->
-                match rows[index].boundary_id == target {
-                    true -> index,
-                    false -> scan_impl(rows, target, index + 1u64)
-                },
-            false -> rows.length
+            }
         };
         outcome
     }

@@ -1250,7 +1250,7 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
         12u32
     ));
 
-    // 2. Adaptive dense-probe + endpoint-guarded sorted vs unsorted implementation lookup.
+    // 2. Dense-probe + endpoint-guarded binary search on canonically sorted implementations; unsorted fails closed.
     let sorted_impls: [|dependency_reach|::ImplementationBinding; 3] = [
         |dependency_reach|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 },
         |dependency_reach|::ImplementationBinding { boundary_id: 5u32, machine_id: 50u32 },
@@ -1266,7 +1266,7 @@ public machine test_dependency_reach_lookup_and_accessor_fast_paths(
         |dependency_reach|::ImplementationBinding { boundary_id: 9u32, machine_id: 90u32 },
         |dependency_reach|::ImplementationBinding { boundary_id: 2u32, machine_id: 20u32 }
     ];
-    require_true(|dependency_reach|::lookup_implementation_boundary(@unsorted_impls[..], false, 2u32) == 1u64);
+    require_true(|dependency_reach|::lookup_implementation_boundary(@unsorted_impls[..], false, 2u32) == 2u64);
 
     // 3. Compact UnsafeAtom -> ServiceId lookup.
     let atoms: [|dependency_reach|::AtomServiceEntry; 2] = [

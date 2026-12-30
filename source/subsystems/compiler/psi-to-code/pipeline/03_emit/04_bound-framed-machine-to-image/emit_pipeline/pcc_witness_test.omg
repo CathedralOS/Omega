@@ -49,7 +49,7 @@ machine init_test_capture(
         },
         |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as owned_capture } -> {
             mutable cap: |pcc_witness|::PccWitnessCapture = move owned_capture;
-            require_ok(|pcc_witness|::pcc_begin_image(@mutable cap, profile, 331u16, zero_fingerprint()));
+            require_ok(|pcc_witness|::pcc_begin_image(@mutable cap, profile, 332u16, zero_fingerprint()));
             |pcc_witness|::pcc_begin_function(@mutable cap, 1u64, 0u64, target_arch, profile, 0u64, 0u64, 0u64, false, 0u32, 0u32, 0u64, 0u64, 0u64);
             move cap
         }
@@ -470,7 +470,7 @@ public machine test_pcc_callee_saved_vec_mask_and_vec_spill_home_twins()
         },
         |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as raw_win } -> {
             mutable win_cap: |pcc_witness|::PccWitnessCapture = move raw_win;
-            require_ok(|pcc_witness|::pcc_begin_image(@mutable win_cap, |target_profile_mod|::PROFILE_WINDOWS_X64, 331u16, zero_fingerprint()));
+            require_ok(|pcc_witness|::pcc_begin_image(@mutable win_cap, |target_profile_mod|::PROFILE_WINDOWS_X64, 332u16, zero_fingerprint()));
             // spill_slot_count = 1 -> vec_spill_base = ((1 + 1) >> 1) * 16 = 16; vec_spill_slot_count = 2.
             |pcc_witness|::pcc_begin_function(
                 @mutable win_cap,
@@ -555,7 +555,7 @@ public machine test_pcc_callee_saved_vec_mask_and_vec_spill_home_twins()
         },
         |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as raw_sysv } -> {
             mutable sysv_cap: |pcc_witness|::PccWitnessCapture = move raw_sysv;
-            require_ok(|pcc_witness|::pcc_begin_image(@mutable sysv_cap, |target_profile_mod|::PROFILE_LINUX_X64, 331u16, zero_fingerprint()));
+            require_ok(|pcc_witness|::pcc_begin_image(@mutable sysv_cap, |target_profile_mod|::PROFILE_LINUX_X64, 332u16, zero_fingerprint()));
             |pcc_witness|::pcc_begin_function(
                 @mutable sysv_cap,
                 1u64,
@@ -606,7 +606,7 @@ public machine test_pcc_callee_saved_vec_mask_and_vec_spill_home_twins()
         },
         |pcc_witness|::PccWitnessCreateOutcome::Ok { capture as raw_arm } -> {
             mutable arm_cap: |pcc_witness|::PccWitnessCapture = move raw_arm;
-            require_ok(|pcc_witness|::pcc_begin_image(@mutable arm_cap, |target_profile_mod|::PROFILE_WINDOWS_ARM64, 331u16, zero_fingerprint()));
+            require_ok(|pcc_witness|::pcc_begin_image(@mutable arm_cap, |target_profile_mod|::PROFILE_WINDOWS_ARM64, 332u16, zero_fingerprint()));
             |pcc_witness|::pcc_begin_function(
                 @mutable arm_cap,
                 1u64,
