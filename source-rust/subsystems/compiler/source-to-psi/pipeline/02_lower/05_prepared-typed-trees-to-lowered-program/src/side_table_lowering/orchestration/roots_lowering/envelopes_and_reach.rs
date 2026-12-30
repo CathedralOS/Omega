@@ -23,11 +23,6 @@ pub(super) fn publish_envelopes_and_reach(
     // Derive termination for private machines whose CFG is acyclic and whose
     // direct callees all terminate (least fixed point, matching legacy `envelopes.rs`).
     let mut planned_conformance_items: arena::FlatFnvMap<(u32, u32), ()> = arena::FlatFnvMap::new();
-    for candidate in &context.machine_plans {
-        if let Some(conf_item) = candidate.source.conformance() {
-            planned_conformance_items.insert((conf_item.arena_index(), conf_item.generation()), ());
-        }
-    }
     // Fuse CFG acyclicity, direct-call checking, direct callee extraction,
     // inferred service collection, open-conformance checking, invocation
     // extraction, and initial progress-premise lowering into one parallel pass
@@ -36,6 +31,9 @@ pub(super) fn publish_envelopes_and_reach(
     let signature_count = signatures.len();
     let mut inferred_service_machines = arena::IdSet::new();
     for plan in &context.machine_plans {
+        if let Some(conf_item) = plan.source.conformance() {
+            planned_conformance_items.insert((conf_item.arena_index(), conf_item.generation()), ());
+        }
         if matches!(plan.source, self::context::MachineSource::Item(_))
             && let Some(decl) = context.machine_decl(plan.source)
             && !decl.bodyless

@@ -592,19 +592,16 @@ pub(crate) fn lower_open_generic_layout_body(
     })
 }
 
-// Intern in plan order on every worker budget. Lanes never decide which
-// declaration gets the next structural ID. Scan each specialization span
-// once even when its states have separate body plans.
 fn warm_body_types(
     context: &mut SideTableContext<'_>,
     plan_count: usize,
     frozen_tail: Option<&super::prelude_declarations::FrozenPreludeTail>,
     witnesses: &[bool],
 ) -> Checked<()> {
-    use typed_trees::side_table::{FixedArrayExtent, TypeKind};
+    // Assign each specialization span to its first eligible state before
+    // partitioning. Local statements still belong to their individual plans.
     let mut visited = vec![false; context.prepared.specialization_count() + 1];
-    let mut arguments = Vec::new();
-    let mut seen = vec![usize::MAX; context.typed.type_pool.len() + 1];
+    let mut slots = Vec::with_capacity(plan_count);
     for (slot, &witness) in witnesses.iter().enumerate().take(plan_count) {
         let plan = context.machine_plans[slot];
         if witness
@@ -614,34 +611,92 @@ fn warm_body_types(
         {
             continue;
         }
+        let scan_span = plan
+            .spec_id
+            .is_some_and(|spec| !std::mem::replace(&mut visited[spec.raw() as usize], true));
+        slots.push((slot, scan_span));
+    }
+    let workers = worker_budget::current_workers();
+    let chunks = if workers > 1 && slots.len() >= 32 {
+        use worker_budget::prelude::*;
+        slots
+            .par_chunks(slots.len().div_ceil(workers))
+            .map(|chunk| discover_body_types(context, chunk))
+            .collect::<Vec<_>>()
+    } else {
+        vec![discover_body_types(context, &slots)]
+    };
+
+    // Indexed chunks preserve plan order. Install mutable specialization
+    // bindings only for plans with misses, then recheck after earlier interns.
+    let mut arguments = Vec::new();
+    for misses in chunks {
+        for group in misses.chunk_by(|left, right| left.0 == right.0) {
+            let plan = context.machine_plans[group[0].0];
+            let machine = context.machine_decl(plan.source).expect("scanned machine");
+            arguments.clear();
+            arguments.extend_from_slice(context.plan_type_args(&plan));
+            let parameters =
+                Some(context.effective_machine_type_parameters(Some(plan.source), machine));
+            let previous_parameters =
+                std::mem::replace(&mut context.active_type_parameters, parameters);
+            let previous_machine =
+                std::mem::replace(&mut context.active_machine_type_parameters, parameters);
+            let overrides = context.plan_const_overrides(&plan).to_vec();
+            let previous_overrides =
+                std::mem::replace(&mut context.active_const_overrides, overrides);
+            let references = context.plan_type_arg_refs(Some(plan));
+            let previous_refs =
+                std::mem::replace(&mut context.active_spec_type_arg_refs, references);
+            let result = group.iter().try_for_each(|&(_, ty)| -> Checked<()> {
+                if context
+                    .lookup_type_read_only(plan.machine_id, ty, &arguments, parameters)?
+                    .is_none()
+                {
+                    context.lower_type(plan.machine_id, ty, &arguments)?;
+                }
+                Ok(())
+            });
+            context.active_spec_type_arg_refs = previous_refs;
+            context.active_const_overrides = previous_overrides;
+            context.active_machine_type_parameters = previous_machine;
+            context.active_type_parameters = previous_parameters;
+            result?;
+        }
+    }
+    Ok(())
+}
+
+fn discover_body_types(
+    context: &SideTableContext<'_>,
+    slots: &[(usize, bool)],
+) -> Vec<(usize, TypeId)> {
+    use typed_trees::side_table::{FixedArrayExtent, TypeKind};
+    let mut misses = Vec::new();
+    let mut seen = vec![usize::MAX; context.typed.type_pool.len() + 1];
+    for &(slot, scan_span) in slots {
+        let plan = context.machine_plans[slot];
         let Some(state) = context.machine_state(plan.source, plan.state_index) else {
             continue;
         };
         let Some(machine) = context.machine_decl(plan.source) else {
             continue;
         };
-        arguments.clear();
-        arguments.extend_from_slice(context.plan_type_args(&plan));
+        let arguments = context.plan_type_args(&plan);
         let parameters =
             Some(context.effective_machine_type_parameters(Some(plan.source), machine));
-        let previous_parameters =
-            std::mem::replace(&mut context.active_type_parameters, parameters);
-        let previous_machine =
-            std::mem::replace(&mut context.active_machine_type_parameters, parameters);
-        let overrides = context.plan_const_overrides(&plan).to_vec();
-        let previous_overrides = std::mem::replace(&mut context.active_const_overrides, overrides);
-        let references = context.plan_type_arg_refs(Some(plan));
-        let previous_refs = std::mem::replace(&mut context.active_spec_type_arg_refs, references);
-        let mut warm = |context: &mut SideTableContext<'_>, raw: TypeId| -> Checked<()> {
-            let ty = substitute_generic_param_type(context, raw, &arguments);
+        let mut warm = |raw: TypeId| {
+            let ty = super::declarations::substitute_generic_param_in_scope(
+                context, raw, arguments, parameters,
+            );
             let Some(epoch) = seen.get_mut(ty.raw() as usize) else {
-                return Ok(());
+                return;
             };
             if std::mem::replace(epoch, slot) == slot {
-                return Ok(());
+                return;
             }
             let Some(row) = context.typed.type_pool.row(ty) else {
-                return Ok(());
+                return;
             };
             // Leave open applications and symbolic extents to the actual use.
             let candidate = match row.kind {
@@ -669,17 +724,27 @@ fn warm_body_types(
                 ),
                 TypeKind::Machine => context.callable_signature_for_type(ty).is_some(),
                 TypeKind::Reference | TypeKind::Slice | TypeKind::Str => true,
-                _ => false,
+                TypeKind::Unit
+                | TypeKind::Bool
+                | TypeKind::Never
+                | TypeKind::Int
+                | TypeKind::Float
+                | TypeKind::UntypedInt
+                | TypeKind::UntypedFloat
+                | TypeKind::GenericParam
+                | TypeKind::Tuple
+                | TypeKind::MathematicalSort
+                | TypeKind::MathematicalInteger
+                | TypeKind::PolicyInteger
+                | TypeKind::ConstInteger => false,
             };
             if candidate
                 && (!arguments.is_empty() || !context.type_contains_generic_param(ty))
-                && context
-                    .lookup_type_read_only(plan.machine_id, ty, &arguments, parameters)?
-                    .is_none()
+                // Recheck errors in order too, so an earlier refusal takes precedence.
+                && !matches!(context.lookup_type_read_only(plan.machine_id, ty, arguments, parameters), Ok(Some(_)))
             {
-                context.lower_type(plan.machine_id, ty, &arguments)?;
+                misses.push((slot, ty));
             }
-            Ok(())
         };
         for &handle in context.syntax.items.statements(state.statements) {
             if let StatementNode::LocalData(local) = context.syntax.statements.statement(handle) {
@@ -693,13 +758,13 @@ fn warm_body_types(
                         context.effective_expression_type(plan.spec_id, local.initial_value)
                     })
                 {
-                    warm(context, ty)?;
+                    warm(ty);
                 }
             }
         }
         if let Some(spec) = plan.spec_id
             && let Some(entry) = context.prepared.specialization(spec)
-            && !std::mem::replace(&mut visited[spec.raw() as usize], true)
+            && scan_span
         {
             for offset in 0..entry.body_expression_count {
                 if let Some(ty) = context
@@ -712,32 +777,24 @@ fn warm_body_types(
                             .expression_type(entry.body_expression_base + offset)
                     })
                 {
-                    warm(context, ty)?;
+                    warm(ty);
                 }
             }
         } else if plan.spec_id.is_none() && plan.state_index == 0 {
-            let mut result = Ok(());
             syntax_trees::visit::visit_machine_expressions(
                 context.syntax,
                 machine,
                 None,
                 &|_| None,
                 &mut |expression| {
-                    if result.is_ok()
-                        && let Some(ty) = context.effective_expression_type(None, expression)
-                    {
-                        result = warm(context, ty);
+                    if let Some(ty) = context.effective_expression_type(None, expression) {
+                        warm(ty);
                     }
                 },
             );
-            result?;
         }
-        context.active_spec_type_arg_refs = previous_refs;
-        context.active_const_overrides = previous_overrides;
-        context.active_machine_type_parameters = previous_machine;
-        context.active_type_parameters = previous_parameters;
     }
-    Ok(())
+    misses
 }
 
 pub(super) fn lower_machine_bodies_with_tail(
@@ -3025,6 +3082,112 @@ mod parallel_tests {
             format!("{:?}", parallel.elaboration)
         );
         Ok(parallel.scratch_stats)
+    }
+
+    #[test]
+    fn overlapping_specialized_body_types_keep_plan_order() {
+        use syntax_trees::item::TypeParameterKind;
+        use typed_trees::side_table::TypeKind;
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let generic = make_named_type(&mut syntax, "T");
+        let lengths = [3, 1, 2];
+        let mut inputs = Vec::new();
+        for ordinal in 0..40 {
+            let mut machine = total_machine(make_identifier(
+                &format!("identity{ordinal}"),
+                ordinal * 64 + 1,
+            ));
+            machine.type_parameters = push_type_parameters(
+                &mut syntax,
+                &[("T", ordinal * 64 + 12, TypeParameterKind::Type)],
+            );
+            let parameter = make_state_parameter(&mut syntax, "value", 1, generic);
+            let parameters = push_parameters(&mut syntax, &[parameter]);
+            let elements: Vec<_> = (0..lengths[ordinal % lengths.len()])
+                .map(|_| make_name_expression(&mut syntax, &["value"]))
+                .collect();
+            let handles = syntax
+                .expressions
+                .insert_expression_handles(elements.iter().copied());
+            let literal = syntax
+                .expressions
+                .insert(ExpressionNode::ArrayLiteral(handles));
+            let local = make_local_data(
+                &mut syntax,
+                "copies",
+                20,
+                Default::default(),
+                literal,
+                false,
+            );
+            let value = make_name_expression(&mut syntax, &["value"]);
+            let tail = expression_statement(&mut syntax, value);
+            let statements = push_statements(&mut syntax, &[local, tail]);
+            let item = push_machine(&mut syntax, machine, parameters, generic, statements);
+            inputs.push((item, elements, literal, value));
+        }
+        let mut bundle = SideTableBundle::new(&syntax, 128);
+        let pool = &mut bundle.typed.type_pool;
+        let parameter = pool.intern(TypeKind::GenericParam, 80, 0, 0);
+        let arrays = lengths.map(|length| {
+            pool.intern_array(parameter, FixedArrayExtent::Literal(length))
+                .unwrap()
+        });
+        bundle.bind_type(generic, parameter);
+        for (slot, (item, elements, literal, value)) in inputs.into_iter().enumerate() {
+            let symbol = SymbolId::new(slot as u32 + 1).unwrap();
+            bundle.bind_item(item, symbol);
+            let base = bundle.dense_index.expression_slot(elements[0]).unwrap();
+            let last = bundle.dense_index.expression_slot(value).unwrap();
+            let argument = [TypeId::U64, TypeId::U32][slot % 2];
+            let spec = bundle
+                .prepared
+                .register_specialization(
+                    symbol.raw(),
+                    slot as u32,
+                    false,
+                    &[argument.raw()],
+                    base,
+                    last - base + 1,
+                )
+                .unwrap();
+            for element in elements.into_iter().chain([value]) {
+                bundle.bind_expression_type(element, parameter);
+                let offset = bundle.dense_index.expression_slot(element).unwrap() - base;
+                assert!(
+                    bundle
+                        .prepared
+                        .set_specialized_type(spec, offset, argument.raw())
+                );
+            }
+            let array = arrays[slot % arrays.len()];
+            bundle.bind_expression_type(literal, array);
+            let offset = bundle.dense_index.expression_slot(literal).unwrap() - base;
+            assert!(
+                bundle
+                    .prepared
+                    .set_specialized_type(spec, offset, array.raw())
+            );
+        }
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| bundle.lower_compilation(&syntax, None, Default::default()))
+                .unwrap()
+        };
+        let serial = run(1).elaboration.module;
+        assert!(serial.types.structural_types.len() >= 6);
+        for workers in [4, 16] {
+            let output = run(workers);
+            assert_eq!(output.scratch_stats.read_only_completed, 40);
+            let module = output.elaboration.module;
+            assert_eq!(serial.types, module.types);
+            assert_eq!(serial, module);
+            assert_eq!(
+                terminal_codec::encode_module(&serial).unwrap(),
+                terminal_codec::encode_module(&module).unwrap()
+            );
+        }
     }
 
     #[test]

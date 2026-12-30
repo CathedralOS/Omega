@@ -1007,6 +1007,20 @@ pub(crate) fn substitute_generic_param_type(
     type_id: TypeId,
     spec_type_arguments: &[u32],
 ) -> TypeId {
+    substitute_generic_param_in_scope(
+        context,
+        type_id,
+        spec_type_arguments,
+        context.active_type_parameters,
+    )
+}
+
+pub(crate) fn substitute_generic_param_in_scope(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    spec_type_arguments: &[u32],
+    parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+) -> TypeId {
     if spec_type_arguments.is_empty() {
         return type_id;
     }
@@ -1014,7 +1028,9 @@ pub(crate) fn substitute_generic_param_type(
         return type_id;
     };
     if row.kind == typed_trees::side_table::TypeKind::GenericParam {
-        let spec_index = context.generic_param_spec_index(None, row, spec_type_arguments.len());
+        let spec_index = context
+            .match_generic_param_in_scope(None, row, spec_type_arguments.len(), parameters)
+            .unwrap_or(row.data_second as usize);
         if let Some(&raw_arg) = spec_type_arguments.get(spec_index)
             && let Some(arg_type) = TypeId::new(raw_arg)
         {
