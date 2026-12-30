@@ -1,0 +1,1054 @@
+// Canonical result-dispatch projection for callable requirements.
+// 1:1 port of `source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/result_dispatch.rs`.
+// Only outer reference (`ref`, `ref-mut`, `ref-write`) and `constrained` layers
+// participate in dispatch. Streams terms in canonical sorted/deduplicated order
+// directly over `result_type` with zero fixed-capacity scratch buffers.
+
+use encoding.omg;
+
+const FAMILY_ARITHMETIC: u8 = 0u8;
+const FAMILY_COMPILER: u8 = 1u8;
+const FAMILY_DECLARED: u8 = 2u8;
+
+data OuterTypeForm [copy] {
+    case Stop;
+    case Reference;
+    case Constrained;
+}
+
+data ConstraintForm [copy] {
+    case Unknown;
+    case Arithmetic;
+    case Compiler;
+    case Declared;
+}
+
+data CompoundSpan [copy] {
+    valid: bool8;
+    tag_end: u64;
+    body_start: u64;
+    body_end: u64;
+}
+
+data ArgSplit [copy] {
+    has_arg: bool8;
+    arg_start: u64;
+    arg_end: u64;
+    next_start: u64;
+}
+
+data SegmentSplit [copy] {
+    segment_start: u64;
+    segment_end: u64;
+    next_cursor: u64;
+    next_exhausted: bool8;
+}
+
+data ByteStep [copy] {
+    has_byte: bool8;
+    value: u8;
+    next_cursor: u64;
+}
+
+data TermRef [copy] {
+    found: bool8;
+    family: u8;
+    payload_start: u64;
+    payload_end: u64;
+    unescape: bool8;
+}
+
+data PeelStep [copy] {
+    descend: bool8;
+    next_start: u64;
+    next_end: u64;
+    best: TermRef;
+}
+
+machine empty_term_ref(
+) -> TermRef
+    reaches none
+    ensures !result.found && result.payload_start == 0u64 && result.payload_end == 0u64
+{
+    TermRef {
+        found: false,
+        family: FAMILY_ARITHMETIC,
+        payload_start: 0u64,
+        payload_end: 0u64,
+        unescape: false
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8
+    reaches none
+{
+    transition left.length == right.length {
+        false -> false,
+        true -> scan(left, right, 0u64)
+    }
+
+    machine scan(
+        left: @[u8],
+        right: @[u8],
+        offset: u64
+    ) -> bool8
+        requires left.length == right.length && offset <= left.length
+        reaches none
+        terminates by left.length - offset
+    {
+        transition {
+            offset >= left.length -> true,
+            left[offset] != right[offset] -> false,
+            _ -> scan(left, right, offset + 1u64)
+        }
+    }
+}
+
+// Returns 0 when left < right, 1 when equal, 2 when left > right.
+machine bytes_compare(
+    left: @[u8],
+    right: @[u8]
+) -> u8
+    reaches none
+{
+    scan(left, right, 0u64)
+
+    machine scan(
+        left: @[u8],
+        right: @[u8],
+        offset: u64
+    ) -> u8
+        requires offset <= left.length && offset <= right.length
+        reaches none
+        terminates by left.length - offset
+    {
+        transition {
+            offset == left.length && offset == right.length -> 1u8,
+            offset == left.length -> 0u8,
+            offset == right.length -> 2u8,
+            left[offset] < right[offset] -> 0u8,
+            left[offset] > right[offset] -> 2u8,
+            _ -> scan(left, right, offset + 1u64)
+        }
+    }
+}
+
+machine bytes_starts_with(
+    input: @[u8],
+    prefix: @[u8]
+) -> bool8
+    reaches none
+{
+    transition prefix.length <= input.length {
+        false -> false,
+        true -> bytes_equal(@input[0u64..prefix.length], prefix)
+    }
+}
+
+machine find_byte(
+    input: @[u8],
+    target: u8,
+    start: u64
+) -> u64
+    requires start <= input.length
+    reaches none
+    ensures result >= start && result <= input.length
+    terminates by input.length - start
+{
+    transition {
+        start >= input.length -> input.length,
+        input[start] == target -> start,
+        _ -> find_byte(input, target, start + 1u64)
+    }
+}
+
+machine split_compound(
+    input: @[u8]
+) -> CompoundSpan
+    reaches none
+    ensures !result.valid || (result.tag_end < result.body_start && result.body_start <= result.body_end && result.body_end < input.length)
+{
+    let empty: CompoundSpan = CompoundSpan {
+        valid: false,
+        tag_end: 0u64,
+        body_start: 0u64,
+        body_end: 0u64
+    };
+    let outcome: CompoundSpan = match input.length < 2u64 || input[input.length - 1u64] != 41u8 {
+        true -> empty,
+        false -> {
+            let body_end: u64 = input.length - 1u64;
+            let open_index: u64 = find_byte(@input[0u64..body_end], 40u8, 0u64);
+            match open_index < body_end {
+                false -> empty,
+                true -> CompoundSpan {
+                        valid: true,
+                        tag_end: open_index,
+                        body_start: open_index + 1u64,
+                        body_end: body_end
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine utf8_char_length(
+    lead_byte: u8
+) -> u64
+    reaches none
+    ensures result >= 1u64 && result <= 4u64
+{
+    transition {
+        lead_byte < 128u8 -> 1u64,
+        lead_byte < 224u8 -> 2u64,
+        lead_byte < 240u8 -> 3u64,
+        _ -> 4u64
+    }
+}
+
+machine next_top_level_arg(
+    input: @[u8],
+    start: u64
+) -> ArgSplit
+    requires start <= input.length
+    reaches none
+    ensures !result.has_arg
+        || (result.arg_start == start && result.arg_start <= result.arg_end && result.arg_end <= result.next_start && result.next_start <= input.length && result.next_start > start)
+{
+    transition start >= input.length {
+        true -> ArgSplit {
+                has_arg: false,
+                arg_start: start,
+                arg_end: start,
+                next_start: input.length
+            },
+        false -> scan_arg(input, start, start, 0u64)
+    }
+
+    machine escape_advance(
+        input: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor < input.length
+        reaches none
+        ensures result > cursor && result <= input.length
+    {
+        let after_slash: u64 = cursor + 1u64;
+        let outcome: u64 = match after_slash >= input.length {
+            true -> input.length,
+            false -> {
+                let char_len: u64 = utf8_char_length(input[after_slash]);
+                match char_len <= input.length - after_slash {
+                    true -> after_slash + char_len,
+                    false -> input.length
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_escape(
+        input: @[u8],
+        start: u64,
+        cursor: u64,
+        depth: u64
+    ) -> ArgSplit
+        requires start < input.length && cursor >= start && cursor < input.length
+        reaches none
+        ensures result.has_arg
+            && result.arg_start == start
+            && result.arg_start <= result.arg_end
+            && result.arg_end <= result.next_start
+            && result.next_start <= input.length
+            && result.next_start > start
+        terminates by input.length - cursor
+    {
+        let next_cursor: u64 = escape_advance(input, cursor);
+        scan_arg(input, start, next_cursor, depth)
+    }
+
+    machine scan_arg(
+        input: @[u8],
+        start: u64,
+        cursor: u64,
+        depth: u64
+    ) -> ArgSplit
+        requires start < input.length && cursor >= start && cursor <= input.length
+        reaches none
+        ensures result.has_arg
+            && result.arg_start == start
+            && result.arg_start <= result.arg_end
+            && result.arg_end <= result.next_start
+            && result.next_start <= input.length
+            && result.next_start > start
+        terminates by input.length - cursor
+    {
+        transition {
+            cursor >= input.length -> ArgSplit {
+                    has_arg: true,
+                    arg_start: start,
+                    arg_end: input.length,
+                    next_start: input.length
+                },
+            input[cursor] == 92u8 -> scan_escape(input, start, cursor, depth),
+            input[cursor] == 40u8 -> scan_arg(input, start, cursor + 1u64, depth +| 1u64),
+            input[cursor] == 41u8 -> scan_arg(input, start, cursor + 1u64, depth -| 1u64),
+            input[cursor] == 44u8 && depth == 0u64 -> ArgSplit {
+                    has_arg: true,
+                    arg_start: start,
+                    arg_end: cursor,
+                    next_start: cursor + 1u64
+                },
+            _ -> scan_arg(input, start, cursor + 1u64, depth)
+        }
+    }
+}
+
+machine classify_outer_type_form(
+    tag: @[u8]
+) -> OuterTypeForm
+    reaches none
+{
+    let outcome: OuterTypeForm = match {
+        bytes_equal(tag, "ref") || bytes_equal(tag, "ref-mut") || bytes_equal(tag, "ref-write") -> OuterTypeForm::Reference,
+        bytes_equal(tag, "constrained") -> OuterTypeForm::Constrained,
+        bytes_equal(tag, "unit") || bytes_equal(tag, "nominal") || bytes_equal(tag, "compiler-type") || bytes_equal(tag, "slice") || bytes_equal(tag, "array") || bytes_equal(tag, "generic") || bytes_equal(tag, "named") || bytes_equal(tag, "index-expression") || bytes_equal(tag, "callable") ->
+            OuterTypeForm::Stop,
+        _ -> OuterTypeForm::Stop
+    };
+    outcome
+}
+
+machine classify_constraint_form(
+    tag: @[u8]
+) -> ConstraintForm
+    reaches none
+{
+    let outcome: ConstraintForm = match {
+        bytes_equal(tag, "arithmetic-domain") -> ConstraintForm::Arithmetic,
+        bytes_equal(tag, "compiler-domain") -> ConstraintForm::Compiler,
+        bytes_equal(tag, "declared-domain") -> ConstraintForm::Declared,
+        _ -> ConstraintForm::Unknown
+    };
+    outcome
+}
+
+machine validate_escaped_name(
+    source: @[u8],
+    cursor: u64,
+    end: u64
+) -> bool8
+    requires cursor <= end && end <= source.length
+    reaches none
+    terminates by end - cursor
+{
+    transition {
+        cursor >= end -> true,
+        source[cursor] == 92u8 && end - cursor <= 1u64 -> false,
+        source[cursor] == 92u8 && source[cursor + 1u64] != 92u8 && source[cursor + 1u64] != 40u8 && source[cursor + 1u64] != 41u8 && source[cursor + 1u64] != 44u8 ->
+            false,
+        source[cursor] == 92u8 -> validate_escaped_name(source, cursor + 2u64, end),
+        source[cursor] == 40u8 || source[cursor] == 41u8 || source[cursor] == 44u8 -> false,
+        _ -> validate_escaped_name(source, cursor + 1u64, end)
+    }
+}
+
+machine next_logical_byte(
+    source: @[u8],
+    cursor: u64,
+    end: u64,
+    unescape: bool8
+) -> ByteStep
+    requires cursor <= end && end <= source.length
+    reaches none
+    ensures !result.has_byte || (result.next_cursor > cursor && result.next_cursor <= end)
+{
+    let outcome: ByteStep = match {
+        cursor >= end -> ByteStep { has_byte: false, value: 0u8, next_cursor: end },
+        unescape && source[cursor] == 92u8 && end - cursor >= 2u64 -> ByteStep {
+                has_byte: true,
+                value: source[cursor + 1u64],
+                next_cursor: cursor + 2u64
+            },
+        _ -> ByteStep {
+                has_byte: true,
+                value: source[cursor],
+                next_cursor: cursor + 1u64
+            }
+    };
+    outcome
+}
+
+// Compare two decoded TermRefs: 0 = left < right, 1 = equal, 2 = left > right.
+machine compare_term_refs(
+    source: @[u8],
+    left: TermRef,
+    right: TermRef
+) -> u8
+    requires left.payload_start <= left.payload_end
+        && left.payload_end <= source.length
+        && right.payload_start <= right.payload_end
+        && right.payload_end <= source.length
+    reaches none
+{
+    transition {
+        left.family < right.family -> 0u8,
+        left.family > right.family -> 2u8,
+        _ -> compare_payloads(source, left.payload_start, left.payload_end, left.unescape, right.payload_start, right.payload_end, right.unescape)
+    }
+
+    machine compare_payloads(
+        source: @[u8],
+        left_cursor: u64,
+        left_end: u64,
+        left_unescape: bool8,
+        right_cursor: u64,
+        right_end: u64,
+        right_unescape: bool8
+    ) -> u8
+        requires left_cursor <= left_end && left_end <= source.length && right_cursor <= right_end && right_end <= source.length
+        reaches none
+        terminates by left_end - left_cursor
+    {
+        let left_step: ByteStep = next_logical_byte(source, left_cursor, left_end, left_unescape);
+        let right_step: ByteStep = next_logical_byte(source, right_cursor, right_end, right_unescape);
+        transition {
+            !left_step.has_byte && !right_step.has_byte -> 1u8,
+            !left_step.has_byte -> 0u8,
+            !right_step.has_byte -> 2u8,
+            left_step.value < right_step.value -> 0u8,
+            left_step.value > right_step.value -> 2u8,
+            _ -> compare_payloads(source, left_step.next_cursor, left_end, left_unescape, right_step.next_cursor, right_end, right_unescape)
+        }
+    }
+}
+
+machine term_equals_plain(
+    source: @[u8],
+    cursor: u64,
+    end: u64,
+    unescape: bool8,
+    plain: @[u8],
+    plain_cursor: u64
+) -> bool8
+    requires cursor <= end && end <= source.length && plain_cursor <= plain.length
+    reaches none
+    terminates by end - cursor
+{
+    let step: ByteStep = next_logical_byte(source, cursor, end, unescape);
+    let plain_has: bool8 = plain_cursor < plain.length;
+    transition {
+        !step.has_byte && !plain_has -> true,
+        !step.has_byte || !plain_has -> false,
+        step.value != plain[plain_cursor] -> false,
+        _ -> term_equals_plain(source, step.next_cursor, end, unescape, plain, plain_cursor + 1u64)
+    }
+}
+
+machine parse_constraint_term(
+    source: @[u8],
+    constraint_start: u64,
+    constraint_end: u64
+) -> TermRef
+    requires constraint_start <= constraint_end && constraint_end <= source.length
+    reaches none
+    ensures !result.found || (result.payload_start <= result.payload_end && result.payload_end <= source.length)
+{
+    let none_term: TermRef = empty_term_ref();
+    let constraint: @[u8] = @source[constraint_start..constraint_end];
+    let part: CompoundSpan = split_compound(constraint);
+    let outcome: TermRef = match part.valid && part.tag_end <= part.body_start && part.body_start <= part.body_end && part.body_end <= constraint.length
+            && part.body_end <= constraint_end - constraint_start {
+        false -> none_term,
+        true -> {
+            let tag: @[u8] = @constraint[0u64..part.tag_end];
+            let inner_start: u64 = constraint_start + part.body_start;
+            let inner_end: u64 = constraint_start + part.body_end;
+            let inner: @[u8] = @source[inner_start..inner_end];
+            let form: ConstraintForm = classify_constraint_form(tag);
+            match form {
+                ConstraintForm::Arithmetic -> {
+                    let atom: CompoundSpan = split_compound(inner);
+                    match atom.valid && atom.tag_end <= atom.body_start && atom.body_start <= atom.body_end && atom.body_end <= inner.length && atom.body_end <= inner_end - inner_start
+                            && bytes_equal(@inner[0u64..atom.tag_end], "name") && validate_escaped_name(
+                            source,
+                            inner_start + atom.body_start,
+                            inner_start + atom.body_end
+                        ) {
+                        true ->
+                            TermRef {
+                                found: true,
+                                family: FAMILY_ARITHMETIC,
+                                payload_start: inner_start + atom.body_start,
+                                payload_end: inner_start + atom.body_end,
+                                unescape: true
+                            },
+                        false -> none_term
+                    }
+                },
+                ConstraintForm::Compiler ->
+                    TermRef {
+                        found: true,
+                        family: FAMILY_COMPILER,
+                        payload_start: constraint_start,
+                        payload_end: constraint_end,
+                        unescape: false
+                    },
+                ConstraintForm::Declared -> {
+                    let atom: CompoundSpan = split_compound(inner);
+                    match atom.valid && atom.tag_end <= atom.body_start && atom.body_start <= atom.body_end && atom.body_end <= inner.length && atom.body_end <= inner_end - inner_start
+                            && bytes_equal(@inner[0u64..atom.tag_end], "name") && validate_escaped_name(
+                            source,
+                            inner_start + atom.body_start,
+                            inner_start + atom.body_end
+                        ) {
+                        true ->
+                            TermRef {
+                                found: true,
+                                family: FAMILY_DECLARED,
+                                payload_start: inner_start + atom.body_start,
+                                payload_end: inner_start + atom.body_end,
+                                unescape: true
+                            },
+                        false -> TermRef {
+                                found: true,
+                                family: FAMILY_DECLARED,
+                                payload_start: inner_start,
+                                payload_end: inner_end,
+                                unescape: false
+                            }
+                    }
+                },
+                ConstraintForm::Unknown -> none_term
+            }
+        }
+    };
+    outcome
+}
+
+machine pick_better_term(
+    source: @[u8],
+    has_lower: bool8,
+    lower: TermRef,
+    best: TermRef,
+    candidate: TermRef
+) -> TermRef
+    requires (!has_lower || (lower.payload_start <= lower.payload_end && lower.payload_end <= source.length))
+        && (!best.found || (best.payload_start <= best.payload_end && best.payload_end <= source.length))
+        && (!candidate.found || (candidate.payload_start <= candidate.payload_end && candidate.payload_end <= source.length))
+    reaches none
+    ensures !result.found || (result.payload_start <= result.payload_end && result.payload_end <= source.length)
+{
+    let outcome: TermRef = match candidate.found {
+        false -> best,
+        true -> {
+            let above_lower: bool8 = match has_lower {
+                false -> true,
+                true -> compare_term_refs(source, candidate, lower) == 2u8
+            };
+            match above_lower {
+                false -> best,
+                true ->
+                    match !best.found || compare_term_refs(source, candidate, best) == 0u8 {
+                        true -> candidate,
+                        false -> best
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_constraint_args(
+    source: @[u8],
+    body_start: u64,
+    body_end: u64,
+    cursor: u64,
+    has_lower: bool8,
+    lower: TermRef,
+    best: TermRef
+) -> TermRef
+    requires body_start <= cursor
+        && cursor <= body_end
+        && body_end <= source.length
+        && (!has_lower || (lower.payload_start <= lower.payload_end && lower.payload_end <= source.length))
+        && (!best.found || (best.payload_start <= best.payload_end && best.payload_end <= source.length))
+    reaches none
+    ensures !result.found || (result.payload_start <= result.payload_end && result.payload_end <= source.length)
+    terminates by body_end - cursor
+{
+    transition cursor >= body_end {
+        true -> best,
+        false -> step_arg(source, body_start, body_end, cursor, has_lower, lower, best)
+    }
+
+    machine step_arg(
+        source: @[u8],
+        body_start: u64,
+        body_end: u64,
+        cursor: u64,
+        has_lower: bool8,
+        lower: TermRef,
+        best: TermRef
+    ) -> TermRef
+        requires body_start <= cursor
+            && cursor < body_end
+            && body_end <= source.length
+            && (!has_lower || (lower.payload_start <= lower.payload_end && lower.payload_end <= source.length))
+            && (!best.found || (best.payload_start <= best.payload_end && best.payload_end <= source.length))
+        reaches none
+        ensures !result.found || (result.payload_start <= result.payload_end && result.payload_end <= source.length)
+        terminates by body_end - cursor
+    {
+        let body: @[u8] = @source[body_start..body_end];
+        let rel_cursor: u64 = cursor - body_start;
+        let split: ArgSplit = next_top_level_arg(body, rel_cursor);
+        let next_best: TermRef = match split.has_arg {
+            false -> best,
+            true -> {
+                let candidate: TermRef = parse_constraint_term(source, body_start + split.arg_start, body_start + split.arg_end);
+                pick_better_term(source, has_lower, lower, best, candidate)
+            }
+        };
+        transition split.has_arg {
+            false -> best,
+            true -> scan_constraint_args(source, body_start, body_end, body_start + split.next_start, has_lower, lower, next_best)
+        }
+    }
+}
+
+machine find_next_min_term(
+    source: @[u8],
+    has_lower: bool8,
+    lower: TermRef
+) -> TermRef
+    requires !has_lower || (lower.payload_start <= lower.payload_end && lower.payload_end <= source.length)
+    reaches none
+    ensures !result.found || (result.payload_start <= result.payload_end && result.payload_end <= source.length)
+{
+    walk_layers(source, 0u64, source.length, has_lower, lower, empty_term_ref())
+
+    machine compute_peel_step(
+        source: @[u8],
+        span_start: u64,
+        span_end: u64,
+        has_lower: bool8,
+        lower: TermRef,
+        best: TermRef
+    ) -> PeelStep
+        requires span_start <= span_end
+            && span_end <= source.length
+            && (!has_lower || (lower.payload_start <= lower.payload_end && lower.payload_end <= source.length))
+            && (!best.found || (best.payload_start <= best.payload_end && best.payload_end <= source.length))
+        reaches none
+        ensures (!result.best.found || (result.best.payload_start <= result.best.payload_end && result.best.payload_end <= source.length))
+            && (!result.descend || (result.next_start <= result.next_end && result.next_end <= source.length && result.next_end - result.next_start < span_end - span_start))
+    {
+        let stop: PeelStep = PeelStep {
+            descend: false,
+            next_start: span_start,
+            next_end: span_start,
+            best: best
+        };
+        let current: @[u8] = @source[span_start..span_end];
+        let outer: CompoundSpan = split_compound(current);
+        let outcome: PeelStep = match outer.valid && outer.tag_end < outer.body_start && outer.body_start <= outer.body_end && outer.body_end < current.length
+                && outer.body_end < span_end - span_start {
+            false -> stop,
+            true -> {
+                let form: OuterTypeForm = classify_outer_type_form(@current[0u64..outer.tag_end]);
+                match form {
+                    OuterTypeForm::Stop -> stop,
+                    OuterTypeForm::Reference -> {
+                        let body_start_abs: u64 = span_start + outer.body_start;
+                        let body_end_abs: u64 = span_start + outer.body_end;
+                        let body: @[u8] = @source[body_start_abs..body_end_abs];
+                        let first: ArgSplit = next_top_level_arg(body, 0u64);
+                        match first.has_arg && first.arg_start <= first.arg_end && first.arg_end <= body_end_abs - body_start_abs {
+                            false -> stop,
+                            true -> {
+                                let next_start: u64 = body_start_abs + first.arg_start;
+                                let next_end: u64 = body_start_abs + first.arg_end;
+                                match next_start <= next_end && next_end <= source.length && next_end - next_start < span_end - span_start {
+                                    true -> PeelStep {
+                                            descend: true,
+                                            next_start: next_start,
+                                            next_end: next_end,
+                                            best: best
+                                        },
+                                    false -> stop
+                                }
+                            }
+                        }
+                    },
+                    OuterTypeForm::Constrained -> {
+                        let body_start_abs: u64 = span_start + outer.body_start;
+                        let body_end_abs: u64 = span_start + outer.body_end;
+                        let body: @[u8] = @source[body_start_abs..body_end_abs];
+                        let first: ArgSplit = next_top_level_arg(body, 0u64);
+                        match first.has_arg && first.arg_start <= first.arg_end && first.arg_end <= body_end_abs - body_start_abs && first.next_start <= body_end_abs - body_start_abs {
+                            false -> stop,
+                            true -> {
+                                let updated_best: TermRef = scan_constraint_args(
+                                    source,
+                                    body_start_abs,
+                                    body_end_abs,
+                                    body_start_abs + first.next_start,
+                                    has_lower,
+                                    lower,
+                                    best
+                                );
+                                let next_start: u64 = body_start_abs + first.arg_start;
+                                let next_end: u64 = body_start_abs + first.arg_end;
+                                match next_start <= next_end && next_end <= source.length && next_end - next_start < span_end - span_start {
+                                    true -> PeelStep {
+                                            descend: true,
+                                            next_start: next_start,
+                                            next_end: next_end,
+                                            best: updated_best
+                                        },
+                                    false -> stop
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_layers(
+        source: @[u8],
+        span_start: u64,
+        span_end: u64,
+        has_lower: bool8,
+        lower: TermRef,
+        best: TermRef
+    ) -> TermRef
+        requires span_start <= span_end
+            && span_end <= source.length
+            && (!has_lower || (lower.payload_start <= lower.payload_end && lower.payload_end <= source.length))
+            && (!best.found || (best.payload_start <= best.payload_end && best.payload_end <= source.length))
+        reaches none
+        ensures !result.found || (result.payload_start <= result.payload_end && result.payload_end <= source.length)
+        terminates by span_end - span_start
+    {
+        let step: PeelStep = compute_peel_step(source, span_start, span_end, has_lower, lower, best);
+        transition step.descend {
+            false -> step.best,
+            true -> walk_layers(source, step.next_start, step.next_end, has_lower, lower, step.best)
+        }
+    }
+}
+
+machine family_prefix(
+    family: u8
+) -> @[u8]
+    reaches none
+{
+    transition {
+        family == FAMILY_ARITHMETIC -> "arithmetic:",
+        family == FAMILY_COMPILER -> "compiler:",
+        family == FAMILY_DECLARED -> "declared:",
+        _ -> ""
+    }
+}
+
+machine append_term_payload(
+    source: @[u8],
+    cursor: u64,
+    end: u64,
+    unescape: bool8,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+)
+    requires cursor <= end && end <= source.length
+    reaches none
+    terminates by end - cursor
+{
+    transition cursor < end && writer.ok {
+        false -> {},
+        true -> emit_one_byte(source, cursor, end, unescape, output, writer)
+    }
+
+    machine emit_one_byte(
+        source: @[u8],
+        cursor: u64,
+        end: u64,
+        unescape: bool8,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    )
+        requires cursor < end && end <= source.length
+        reaches none
+        terminates by end - cursor
+    {
+        let is_escape: bool8 = unescape && source[cursor] == 92u8 && end - cursor >= 2u64;
+        let byte_index: u64 = match is_escape {
+            true -> cursor + 1u64,
+            false -> cursor
+        };
+        let next_cursor: u64 = match is_escape {
+            true -> cursor + 2u64,
+            false -> cursor + 1u64
+        };
+        |encoding|::append(output, writer, @source[byte_index..byte_index + 1u64]);
+        append_term_payload(source, next_cursor, end, unescape, output, writer)
+    }
+}
+
+/// Normalize the outer reference and domain constraints of a canonical encoded
+/// result type into the `&`-joined `result-dispatch(...)` coordinate string.
+/// Returns `false` (and clears `writer.ok`) on output buffer overflow.
+public machine normalized_result_dispatch(
+    result_type: @[u8],
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool8
+    reaches none
+{
+    emit_sorted_terms(result_type, false, empty_term_ref(), false, result_type.length +| 1u64, output, writer)
+
+    machine fail_writer(
+        writer: @mutable |encoding|::Writer
+    ) -> bool8
+        reaches none
+    {
+        writer.ok = false;
+        false
+    }
+
+    machine emit_term_and_continue(
+        result_type: @[u8],
+        term: TermRef,
+        wrote_any: bool8,
+        remaining: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> bool8
+        requires term.payload_start <= term.payload_end && term.payload_end <= result_type.length && remaining > 0u64
+        reaches none
+        terminates by remaining
+    {
+        match wrote_any {
+            true -> |encoding|::append(output, writer, "&"),
+            false -> {}
+        };
+        |encoding|::append(output, writer, family_prefix(term.family));
+        append_term_payload(result_type, term.payload_start, term.payload_end, term.unescape, output, writer);
+        emit_sorted_terms(result_type, true, term, true, remaining - 1u64, output, writer)
+    }
+
+    machine emit_sorted_terms(
+        result_type: @[u8],
+        has_previous: bool8,
+        previous: TermRef,
+        wrote_any: bool8,
+        remaining: u64,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer
+    ) -> bool8
+        requires !has_previous || (previous.payload_start <= previous.payload_end && previous.payload_end <= result_type.length)
+        reaches none
+        terminates by remaining
+    {
+        let next_term: TermRef = find_next_min_term(result_type, has_previous, previous);
+        transition {
+            !writer.ok -> false,
+            !next_term.found -> true,
+            remaining == 0u64 -> fail_writer(writer),
+            _ -> emit_term_and_continue(result_type, next_term, wrote_any, remaining, output, writer)
+        }
+    }
+}
+
+machine next_amp_segment(
+    dispatch: @[u8],
+    cursor: u64
+) -> SegmentSplit
+    requires cursor <= dispatch.length
+    reaches none
+    ensures result.segment_start == cursor
+        && result.segment_start <= result.segment_end
+        && result.segment_end <= result.next_cursor
+        && result.next_cursor <= dispatch.length
+{
+    let amp_index: u64 = find_byte(dispatch, 38u8, cursor);
+    transition amp_index < dispatch.length {
+        true -> SegmentSplit {
+                segment_start: cursor,
+                segment_end: amp_index,
+                next_cursor: amp_index + 1u64,
+                next_exhausted: false
+            },
+        false -> SegmentSplit {
+                segment_start: cursor,
+                segment_end: dispatch.length,
+                next_cursor: dispatch.length,
+                next_exhausted: true
+            }
+    }
+}
+
+machine match_remaining_declared(
+    dispatch: @[u8],
+    cursor: u64,
+    exhausted: bool8,
+    has_previous: bool8,
+    previous_start: u64,
+    previous_end: u64,
+    steps_remaining: u64
+) -> bool8
+    requires cursor <= dispatch.length && previous_start <= previous_end && previous_end <= dispatch.length
+    reaches none
+    terminates by steps_remaining
+{
+    transition {
+        exhausted -> has_previous,
+        steps_remaining == 0u64 -> false,
+        _ -> step_declared(dispatch, cursor, has_previous, previous_start, previous_end, steps_remaining)
+    }
+
+    machine step_declared(
+        dispatch: @[u8],
+        cursor: u64,
+        has_previous: bool8,
+        previous_start: u64,
+        previous_end: u64,
+        steps_remaining: u64
+    ) -> bool8
+        requires cursor <= dispatch.length && previous_start <= previous_end && previous_end <= dispatch.length && steps_remaining > 0u64
+        reaches none
+        terminates by steps_remaining
+    {
+        let split: SegmentSplit = next_amp_segment(dispatch, cursor);
+        let segment: @[u8] = @dispatch[split.segment_start..split.segment_end];
+        let has_declared_prefix: bool8 = split.segment_end - split.segment_start >= 9u64 && bytes_starts_with(segment, "declared:");
+        transition !has_declared_prefix || split.segment_end - split.segment_start < 9u64 {
+            true -> false,
+            false -> check_ascending_declared(dispatch, split, has_previous, previous_start, previous_end, steps_remaining)
+        }
+    }
+
+    machine check_ascending_declared(
+        dispatch: @[u8],
+        split: SegmentSplit,
+        has_previous: bool8,
+        previous_start: u64,
+        previous_end: u64,
+        steps_remaining: u64
+    ) -> bool8
+        requires split.segment_start <= split.segment_end
+            && split.segment_end <= dispatch.length
+            && split.next_cursor <= dispatch.length
+            && split.segment_end - split.segment_start >= 9u64
+            && previous_start <= previous_end
+            && previous_end <= dispatch.length
+            && steps_remaining > 0u64
+        reaches none
+        terminates by steps_remaining
+    {
+        let name_start: u64 = split.segment_start + 9u64;
+        let name_end: u64 = split.segment_end;
+        let ascending: bool8 = match has_previous {
+            false -> name_start < name_end,
+            true -> bytes_compare(@dispatch[previous_start..previous_end], @dispatch[name_start..name_end]) == 0u8
+        };
+        transition ascending {
+            false -> false,
+            true -> match_remaining_declared(dispatch, split.next_cursor, split.next_exhausted, true, name_start, name_end, steps_remaining - 1u64)
+        }
+    }
+}
+
+/// Arithmetic and compiler constraints must match exactly. Refinements and
+/// aliases can expand the declared portion into several strictly-ordered terms.
+public machine result_dispatch_matches_result_type(
+    dispatch: @[u8],
+    result_type: @[u8]
+) -> bool8
+    reaches none
+{
+    let first_term: TermRef = find_next_min_term(result_type, false, empty_term_ref());
+    transition !first_term.found {
+        true -> dispatch.length == 0u64,
+        false -> match_stream(result_type, first_term, dispatch, 0u64, false, result_type.length +| 1u64)
+    }
+
+    machine match_stream(
+        result_type: @[u8],
+        term: TermRef,
+        dispatch: @[u8],
+        cursor: u64,
+        exhausted: bool8,
+        remaining: u64
+    ) -> bool8
+        requires (!term.found || (term.payload_start <= term.payload_end && term.payload_end <= result_type.length)) && cursor <= dispatch.length
+        reaches none
+        terminates by remaining
+    {
+        transition {
+            !term.found -> exhausted,
+            term.family == FAMILY_DECLARED -> match_remaining_declared(dispatch, cursor, exhausted, false, 0u64, 0u64, dispatch.length +| 1u64),
+            exhausted || remaining == 0u64 -> false,
+            _ -> check_exact_term(result_type, term, dispatch, cursor, remaining)
+        }
+    }
+
+    machine check_exact_term(
+        result_type: @[u8],
+        term: TermRef,
+        dispatch: @[u8],
+        cursor: u64,
+        remaining: u64
+    ) -> bool8
+        requires term.payload_start <= term.payload_end && term.payload_end <= result_type.length && cursor <= dispatch.length && remaining > 0u64
+        reaches none
+        terminates by remaining
+    {
+        let prefix: @[u8] = family_prefix(term.family);
+        let split: SegmentSplit = next_amp_segment(dispatch, cursor);
+        let segment: @[u8] = @dispatch[split.segment_start..split.segment_end];
+        let has_prefix: bool8 = bytes_starts_with(segment, prefix);
+        transition term.payload_start == term.payload_end || prefix.length == 0u64 || prefix.length > split.segment_end - split.segment_start
+                || !has_prefix {
+            true -> false,
+            false -> compare_and_advance(result_type, term, prefix.length, dispatch, split, remaining)
+        }
+    }
+
+    machine compare_and_advance(
+        result_type: @[u8],
+        term: TermRef,
+        prefix_len: u64,
+        dispatch: @[u8],
+        split: SegmentSplit,
+        remaining: u64
+    ) -> bool8
+        requires term.payload_start <= term.payload_end
+            && term.payload_end <= result_type.length
+            && split.segment_start <= split.segment_end
+            && split.segment_end <= dispatch.length
+            && split.next_cursor <= dispatch.length
+            && prefix_len <= split.segment_end - split.segment_start
+            && remaining > 0u64
+        reaches none
+        terminates by remaining
+    {
+        let actual_name: @[u8] = @dispatch[split.segment_start + prefix_len..split.segment_end];
+        let matched: bool8 = term_equals_plain(result_type, term.payload_start, term.payload_end, term.unescape, actual_name, 0u64);
+        let next_term: TermRef = match matched {
+            false -> empty_term_ref(),
+            true -> find_next_min_term(result_type, true, term)
+        };
+        transition matched {
+            false -> false,
+            true -> match_stream(result_type, next_term, dispatch, split.next_cursor, split.next_exhausted, remaining - 1u64)
+        }
+    }
+}

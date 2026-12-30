@@ -234,7 +234,7 @@ public machine diagnostic(
                 108u8 -> "invalid checked Build publication (formals: machine_overloads)",
                 109u8 -> "invalid checked Build publication (formals: req authored name)",
                 110u8 -> "invalid checked Build publication (formals: param span/count)",
-                111u8 -> "invalid checked Build publication (formals: plain_return)",
+                111u8 -> "invalid checked Build publication (formals: return_dispatch)",
                 112u8 -> "invalid checked Build publication (formals: signature_parameters)",
                 113u8 -> "invalid checked Build publication (formals: names.ok/len)",
                 114u8 -> "invalid checked Build publication (formals: parameter_type empty)",

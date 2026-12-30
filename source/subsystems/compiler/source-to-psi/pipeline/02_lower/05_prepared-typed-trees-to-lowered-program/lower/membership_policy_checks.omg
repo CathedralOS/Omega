@@ -394,7 +394,40 @@ public machine freeze_domain_access_states(
                 false -> resolved.symbol_kind.length
             }
     };
-    walk(resolved, typed, prepared, output, 0u64, limit)
+    |frozen_types|::clear_domain_issuer_routes(output);
+    let route_limit: u64 = |prepared_syntax_side_table|::domain_issuer_route_count(prepared);
+    walk(resolved, typed, prepared, output, 0u64, limit, route_limit)
+
+    machine copy_domain_issuer_routes(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        domain_sym: u32,
+        policy_sym: u32,
+        cursor: u64,
+        route_limit: u64,
+        output: @mutable |frozen_types|::LoweredTypes
+    ) -> bool8
+        requires cursor <= route_limit
+        terminates by route_limit - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor == route_limit {
+            true -> true,
+            false -> {
+                let row: |prepared_syntax_side_table|::DomainIssuerRoute = |prepared_syntax_side_table|::domain_issuer_route_get(prepared, cursor);
+                let owner_matches: bool8 = (row.owner_sym == domain_sym && domain_sym != 0u32) || (policy_sym != 0u32 && row.owner_sym == policy_sym);
+                let recorded: bool8 = match owner_matches && row.route_sym != 0u32 && !is_conformance_symbol(resolved, row.route_sym) {
+                    true -> |frozen_types|::record_domain_issuer_route(output, domain_sym, row.route_sym),
+                    false -> true
+                };
+                match recorded {
+                    true -> copy_domain_issuer_routes(resolved, prepared, domain_sym, policy_sym, cursor + 1u64, route_limit, output),
+                    false -> false
+                }
+            }
+        };
+        outcome
+    }
 
     machine walk(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -402,7 +435,8 @@ public machine freeze_domain_access_states(
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         output: @mutable |frozen_types|::LoweredTypes,
         slot: u64,
-        limit: u64
+        limit: u64,
+        route_limit: u64
     ) -> bool8
         requires slot <= limit
         terminates by limit - slot
@@ -435,13 +469,17 @@ public machine freeze_domain_access_states(
                                         |frozen_types|::DOMAIN_ACCESS_UNRESTRICTED,
                                     _ -> |frozen_types|::DOMAIN_ACCESS_NONE
                                 };
-                                |frozen_types|::set_domain_access_state(output, slot, classified)
+                                let state_saved: bool8 = |frozen_types|::set_domain_access_state(output, slot, classified);
+                                match state_saved && classified == |frozen_types|::DOMAIN_ACCESS_RESTRICTED && domain_sym != 0u32 {
+                                    true -> copy_domain_issuer_routes(resolved, prepared, domain_sym, policy_sym, 0u64, route_limit, output),
+                                    false -> state_saved
+                                }
                             }
                         }
                     }
                 };
                 match step_ok {
-                    true -> walk(resolved, typed, prepared, output, slot + 1u64, limit),
+                    true -> walk(resolved, typed, prepared, output, slot + 1u64, limit, route_limit),
                     false -> false
                 }
             }

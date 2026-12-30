@@ -862,8 +862,10 @@ machine exercise_function_field_twins(
     let field_bad: u32 = frozen_declaration(@mutable program.types.publication, table_sym, |facts|::KIND_FIELD, "hits");
     let dom_restricted: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DOMAIN, "FirmwareTable");
     let dom_unrestricted: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DOMAIN, "OpenTable");
+    let host_get_provider: u32 = frozen_declaration(@mutable program.types.publication, trait_sym, |facts|::KIND_STATE, "get_provider");
+    let local_forger: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_MACHINE, "forge_provider");
     expect(scope != 0u32 && entry_sym != 0u32 && trait_sym != 0u32 && notify_sym != 0u32 && param_provider != 0u32 && param_value != 0u32 && table_sym != 0u32
-        && field_notify != 0u32 && field_bad != 0u32 && dom_restricted != 0u32 && dom_unrestricted != 0u32);
+        && field_notify != 0u32 && field_bad != 0u32 && dom_restricted != 0u32 && dom_unrestricted != 0u32 && host_get_provider != 0u32 && local_forger != 0u32);
 
     // Link children of `notify` (parameters) and `SchedulerProvider` (fields).
     expect(|facts|::set_first_member(@mutable program.types.publication, (notify_sym - 1u32) as u64, param_provider));
@@ -921,9 +923,30 @@ machine exercise_function_field_twins(
     expect(|types|::set_param_provenance_domain(@mutable program.types, (param_provider - 1u32) as u64, dom_unrestricted));
     expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::UnprovenFunctionTable);
 
-    // Positive twin: restricted foreign-issuer domain on `provider` -> Admitted!
+    // Negative twin 2b: restricted domain with zero issuer routes and no entry supply -> UnprovenFunctionTable.
     expect(|types|::set_domain_access_state(@mutable program.types, (dom_restricted - 1u32) as u64, |types|::DOMAIN_ACCESS_RESTRICTED));
     expect(|types|::set_param_provenance_domain(@mutable program.types, (param_provider - 1u32) as u64, dom_restricted));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::UnprovenFunctionTable);
+
+    // Negative twin 2c: restricted domain issued by an unrooted local machine -> UnprovenFunctionTable.
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_restricted, local_forger));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::UnprovenFunctionTable);
+
+    // Positive twin: restricted foreign-issuer domain rooted in an admitted DLL import -> Admitted!
+    |types|::clear_domain_issuer_routes(@mutable program.types);
+    expect(|ir|::record_native_binding(
+        program,
+        host_get_provider,
+        |ir|::NATIVE_BINDING_DLL_IMPORT,
+        0u8,
+        |targets|::PROFILE_LINUX_X64,
+        0u16,
+        0u64,
+        "libhost.so",
+        "get_provider",
+        ""
+    ));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_restricted, host_get_provider));
     expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::Admitted);
 
     // Negative twin 3a: erased field flag -> InvalidFunctionField.
@@ -969,4 +992,251 @@ machine exercise_function_field_twins(
 
     // Negative twin 3d: empty reflection bytes rejected fail-closed at record_function_field_binding.
     expect(!|ir|::record_function_field_binding(program, notify_sym, |targets|::PROFILE_LINUX_X64, 0u64, false, "", "notify", "param"));
+}
+
+public machine test_chained_function_field_provenance_acyclic_cyclic_and_forged()
+    satisfies DependencyReachTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let hosted: |reach|::Selection = |reach|::Selection { registered: false, target: |targets|::PROFILE_LINUX_X64 };
+    mutable graph: |packages|::Closure;
+    mutable graph_buffers: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
+        |packages|::ClosureBuffersOutcome::Ok { buffers } -> move buffers,
+        |packages|::ClosureBuffersOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            |packages|::release_closure_buffers(move graph_buffers);
+            crash Trap;
+        }
+    };
+    mutable verdict: |checked|::CheckedProgramVerdict = match |checked|::verdict_create() {
+        |checked|::VerdictCreateOutcome::Ok { verdict } -> move verdict,
+        |checked|::VerdictCreateOutcome::Failed -> {
+            |ir|::lowered_program_release(move program);
+            |packages|::release_closure_buffers(move graph_buffers);
+            crash Trap;
+        }
+    };
+    run_chained_function_field_twins(hosted, @mutable graph, @mutable graph_buffers, @mutable program, @mutable verdict);
+    |checked|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
+    |packages|::release_closure_buffers(move graph_buffers);
+}
+
+machine run_chained_function_field_twins(
+    hosted: |reach|::Selection,
+    graph: @mutable |packages|::Closure,
+    graph_buffers: @mutable |packages|::ClosureBuffers,
+    program: @mutable |ir|::LoweredProgram,
+    verdict: @mutable |checked|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |vm_pages|::allocate_zeroed::<|pub_test_storage|::TestPublishInputStorage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_in } -> {
+            mutable in_page: |vm_pages|::PageBuffer<|pub_test_storage|::TestPublishInputStorage> = move raw_in;
+            let in_slots: @mutable [|pub_test_storage|::TestPublishInputStorage] = |vm_pages|::as_mut_slice::<|pub_test_storage|::TestPublishInputStorage>(@mutable in_page);
+            match in_slots.length >= 1u64 {
+                true -> {
+                    mutable scratch: |canonical|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable in_slots[0u64]);
+                    exercise_chained_function_field_twins(hosted, graph, graph_buffers, program, verdict, @mutable scratch);
+                    |vm_pages|::release_plain::<|pub_test_storage|::TestPublishInputStorage>(move in_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<|pub_test_storage|::TestPublishInputStorage>(move in_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+}
+
+machine exercise_chained_function_field_twins(
+    hosted: |reach|::Selection,
+    graph: @mutable |packages|::Closure,
+    graph_buffers: @mutable |packages|::ClosureBuffers,
+    program: @mutable |ir|::LoweredProgram,
+    verdict: @mutable |checked|::CheckedProgramVerdict,
+    scratch: @mutable |canonical|::CanonicalPublishInput
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let scope: u32 = frozen_declaration(@mutable program.types.publication, 0u32, |facts|::KIND_MODULE, "clap.omg");
+    let entry_sym: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_MACHINE, "start");
+    let entry_param_root: u32 = frozen_declaration(@mutable program.types.publication, entry_sym, |facts|::KIND_PARAMETER, "entry_table");
+    let trait_sym: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_TRAIT, "ClapOps");
+    let host_get_entry: u32 = frozen_declaration(@mutable program.types.publication, trait_sym, |facts|::KIND_STATE, "host_get_entry");
+    let get_factory: u32 = frozen_declaration(@mutable program.types.publication, trait_sym, |facts|::KIND_STATE, "get_factory");
+    let param_entry: u32 = frozen_declaration(@mutable program.types.publication, get_factory, |facts|::KIND_PARAMETER, "entry");
+    let create_plugin: u32 = frozen_declaration(@mutable program.types.publication, trait_sym, |facts|::KIND_STATE, "create_plugin");
+    let param_factory: u32 = frozen_declaration(@mutable program.types.publication, create_plugin, |facts|::KIND_PARAMETER, "factory");
+    let compute: u32 = frozen_declaration(@mutable program.types.publication, trait_sym, |facts|::KIND_STATE, "compute");
+    let param_plugin: u32 = frozen_declaration(@mutable program.types.publication, compute, |facts|::KIND_PARAMETER, "plugin");
+    let local_forger: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_MACHINE, "forge_entry");
+
+    let entry_table_sym: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DATA, "EntryTable");
+    let field_get_factory: u32 = frozen_declaration(@mutable program.types.publication, entry_table_sym, |facts|::KIND_FIELD, "get_factory");
+    let factory_table_sym: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DATA, "FactoryTable");
+    let field_create_plugin: u32 = frozen_declaration(@mutable program.types.publication, factory_table_sym, |facts|::KIND_FIELD, "create_plugin");
+    let plugin_table_sym: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DATA, "PluginTable");
+    let field_compute: u32 = frozen_declaration(@mutable program.types.publication, plugin_table_sym, |facts|::KIND_FIELD, "compute");
+
+    let dom_entry: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DOMAIN, "EntryLive");
+    let dom_factory: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DOMAIN, "FactoryLive");
+    let dom_plugin: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DOMAIN, "PluginLive");
+    let dom_open: u32 = frozen_declaration(@mutable program.types.publication, scope, |facts|::KIND_DOMAIN, "OpenTable");
+
+    expect(scope != 0u32 && entry_sym != 0u32 && entry_param_root != 0u32 && trait_sym != 0u32 && host_get_entry != 0u32 && get_factory != 0u32
+        && param_entry != 0u32 && create_plugin != 0u32 && param_factory != 0u32 && compute != 0u32 && param_plugin != 0u32 && local_forger != 0u32
+        && entry_table_sym != 0u32 && field_get_factory != 0u32 && factory_table_sym != 0u32 && field_create_plugin != 0u32 && plugin_table_sym != 0u32
+        && field_compute != 0u32 && dom_entry != 0u32 && dom_factory != 0u32 && dom_plugin != 0u32 && dom_open != 0u32);
+
+    expect(|facts|::set_first_member(@mutable program.types.publication, (get_factory - 1u32) as u64, param_entry));
+    expect(|facts|::set_first_member(@mutable program.types.publication, (create_plugin - 1u32) as u64, param_factory));
+    expect(|facts|::set_first_member(@mutable program.types.publication, (compute - 1u32) as u64, param_plugin));
+    expect(|facts|::set_first_member(@mutable program.types.publication, (entry_table_sym - 1u32) as u64, field_get_factory));
+    expect(|facts|::set_first_member(@mutable program.types.publication, (factory_table_sym - 1u32) as u64, field_create_plugin));
+    expect(|facts|::set_first_member(@mutable program.types.publication, (plugin_table_sym - 1u32) as u64, field_compute));
+
+    // Seed TypePool slots (1-based TypeIds -> 0-based slots):
+    // 18: EntryTable, 19: @EntryTable, 20: get_factory sig (arg 0 = 19)
+    // 21: FactoryTable, 22: @FactoryTable, 23: create_plugin sig (arg 1 = 22)
+    // 24: PluginTable, 25: @PluginTable, 26: compute sig (arg 2 = 25)
+    expect(|types|::ensure_type_pool_capacity(@mutable program.types.pool, 32u64));
+    seed_pool_slot(@mutable program.types.pool, 17u64, |types|::TY_KIND_DATA, entry_table_sym, 0u32, 0u32);
+    seed_pool_slot(@mutable program.types.pool, 18u64, |types|::TY_KIND_REFERENCE, 18u32, |types|::REF_ACCESS_SHARED, 0u32);
+    seed_pool_slot(@mutable program.types.pool, 19u64, |types|::TY_KIND_MACHINE, 0u32, 1u32, 22u32);
+    seed_pool_slot(@mutable program.types.pool, 20u64, |types|::TY_KIND_DATA, factory_table_sym, 0u32, 0u32);
+    seed_pool_slot(@mutable program.types.pool, 21u64, |types|::TY_KIND_REFERENCE, 21u32, |types|::REF_ACCESS_SHARED, 0u32);
+    seed_pool_slot(@mutable program.types.pool, 22u64, |types|::TY_KIND_MACHINE, 1u32, 1u32, 25u32);
+    seed_pool_slot(@mutable program.types.pool, 23u64, |types|::TY_KIND_DATA, plugin_table_sym, 0u32, 0u32);
+    seed_pool_slot(@mutable program.types.pool, 24u64, |types|::TY_KIND_REFERENCE, 24u32, |types|::REF_ACCESS_SHARED, 0u32);
+    seed_pool_slot(@mutable program.types.pool, 25u64, |types|::TY_KIND_MACHINE, 2u32, 1u32, |types|::TYPE_U64);
+    program.types.pool.count = 27u32;
+    expect(|types|::set_pool_arg_at(@mutable program.types.pool, 0u64, 19u32));
+    expect(|types|::set_pool_arg_at(@mutable program.types.pool, 1u64, 22u32));
+    expect(|types|::set_pool_arg_at(@mutable program.types.pool, 2u64, 25u32));
+    program.types.pool.args_count = 3u32;
+
+    expect(|types|::set_sym_type_at(@mutable program.types, (get_factory - 1u32) as u64, 20u32));
+    expect(|types|::set_sym_type_at(@mutable program.types, (create_plugin - 1u32) as u64, 23u32));
+    expect(|types|::set_sym_type_at(@mutable program.types, (compute - 1u32) as u64, 26u32));
+    expect(|types|::set_sym_type_at(@mutable program.types, (field_get_factory - 1u32) as u64, |types|::TYPE_ADDRESS));
+    expect(|types|::set_sym_type_at(@mutable program.types, (field_create_plugin - 1u32) as u64, |types|::TYPE_ADDRESS));
+    expect(|types|::set_sym_type_at(@mutable program.types, (field_compute - 1u32) as u64, |types|::TYPE_ADDRESS));
+    expect(|types|::set_boundary_owner(@mutable program.types, (compute - 1u32) as u64, trait_sym));
+
+    expect(|types|::set_domain_access_state(@mutable program.types, (dom_entry - 1u32) as u64, |types|::DOMAIN_ACCESS_RESTRICTED));
+    expect(|types|::set_domain_access_state(@mutable program.types, (dom_factory - 1u32) as u64, |types|::DOMAIN_ACCESS_RESTRICTED));
+    expect(|types|::set_domain_access_state(@mutable program.types, (dom_plugin - 1u32) as u64, |types|::DOMAIN_ACCESS_RESTRICTED));
+    expect(|types|::set_domain_access_state(@mutable program.types, (dom_open - 1u32) as u64, |types|::DOMAIN_ACCESS_UNRESTRICTED));
+    expect(|types|::set_param_provenance_domain(@mutable program.types, (param_entry - 1u32) as u64, dom_entry));
+    expect(|types|::set_param_provenance_domain(@mutable program.types, (param_factory - 1u32) as u64, dom_factory));
+    expect(|types|::set_param_provenance_domain(@mutable program.types, (param_plugin - 1u32) as u64, dom_plugin));
+
+    // Entry machine calls the 3rd-hop `Plugin::compute`.
+    expect(|ir|::set_machines_at(program, 0u64, |ir|::LoweredMachine { sym_id: entry_sym, block_start: 0u32, block_count: 1u32,.. }));
+    program.machine_count = 1u32;
+    verdict.admitted = true;
+    verdict.checked_machine_count = 1u32;
+    expect(|ir|::set_blocks_at(program, 0u64, |ir|::LoweredBlock { first_edge: 0u64, edge_count: 1u32,.. }));
+    program.block_count = 1u32;
+    expect(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(@mutable program.service_edges, |ir|::ServiceEdge { application: 1u32,.. }));
+    program.types.boundary_count = 1u64;
+    expect(|types|::set_boundary_application_at(@mutable program.types, 0u64, |types|::BoundaryApplication { symbol: compute, signature: 26u32,.. }));
+
+    // Native bindings for the full 3-hop chain: Import -> FunctionField -> FunctionField -> FunctionField.
+    expect(|ir|::record_native_binding(
+        program,
+        host_get_entry,
+        |ir|::NATIVE_BINDING_DLL_IMPORT,
+        0u8,
+        |targets|::PROFILE_LINUX_X64,
+        0u16,
+        0u64,
+        "libclap.so",
+        "clap_entry",
+        ""
+    ));
+    expect(|ir|::record_function_field_binding(
+        program,
+        get_factory,
+        |targets|::PROFILE_LINUX_X64,
+        0u64,
+        false,
+        "local::clap.omg::EntryTable",
+        "get_factory",
+        "local::clap.omg::ClapOps::get_factory::entry"
+    ));
+    expect(|ir|::record_function_field_binding(
+        program,
+        create_plugin,
+        |targets|::PROFILE_LINUX_X64,
+        0u64,
+        false,
+        "local::clap.omg::FactoryTable",
+        "create_plugin",
+        "local::clap.omg::ClapOps::create_plugin::factory"
+    ));
+    expect(|ir|::record_function_field_binding(
+        program,
+        compute,
+        |targets|::PROFILE_LINUX_X64,
+        0u64,
+        false,
+        "local::clap.omg::PluginTable",
+        "compute",
+        "local::clap.omg::ClapOps::compute::plugin"
+    ));
+
+    // Positive twin A: 3-hop acyclic chain rooted in DLL import -> Admitted!
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_entry, host_get_entry));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_factory, get_factory));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_plugin, create_plugin));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::Admitted);
+
+    // Positive twin B: 3-hop acyclic chain rooted in an external entry parameter (zero issuer routes on EntryLive) -> Admitted!
+    |types|::clear_domain_issuer_routes(@mutable program.types);
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_factory, get_factory));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_plugin, create_plugin));
+    // Without entry parameter supply, zero-route EntryLive fails closed.
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::UnprovenFunctionTable);
+    expect(|facts|::set_first_member(@mutable program.types.publication, (entry_sym - 1u32) as u64, entry_param_root));
+    expect(|types|::set_param_provenance_domain(@mutable program.types, (entry_param_root - 1u32) as u64, dom_entry));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::Admitted);
+    // Clear entry parameter supply for negative twins below.
+    expect(|facts|::set_first_member(@mutable program.types.publication, (entry_sym - 1u32) as u64, 0u32));
+
+    // Negative twin A: cyclic FunctionFieldBinding chain (EntryLive <- create_plugin, FactoryLive <- get_factory) -> UnprovenFunctionTable!
+    |types|::clear_domain_issuer_routes(@mutable program.types);
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_entry, create_plugin));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_factory, get_factory));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_plugin, create_plugin));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::UnprovenFunctionTable);
+
+    // Negative twin B: forged intermediate table (FactoryTable parameter qualified by unrestricted domain) -> UnprovenFunctionTable!
+    |types|::clear_domain_issuer_routes(@mutable program.types);
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_entry, host_get_entry));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_factory, get_factory));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_plugin, create_plugin));
+    expect(|types|::set_param_provenance_domain(@mutable program.types, (param_factory - 1u32) as u64, dom_open));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::UnprovenFunctionTable);
+    expect(|types|::set_param_provenance_domain(@mutable program.types, (param_factory - 1u32) as u64, dom_factory));
+
+    // Negative twin C: unrooted chain (EntryLive issued by a local machine without a native binding) -> UnprovenFunctionTable!
+    |types|::clear_domain_issuer_routes(@mutable program.types);
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_entry, local_forger));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_factory, get_factory));
+    expect(|types|::record_domain_issuer_route(@mutable program.types, dom_plugin, create_plugin));
+    expect(|reach|::check(graph, graph_buffers, hosted, program, verdict, 1u64, scratch) in |reach|::Result::UnprovenFunctionTable);
 }

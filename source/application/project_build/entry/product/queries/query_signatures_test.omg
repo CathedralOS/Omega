@@ -1308,3 +1308,335 @@ machine check_provider(
     writer = |encoding|::start();
     check(|applications|::parameter(file, source, basic, 7, true, tables, product, typed, instance, @mutable output[..], @mutable writer).len == 0);
 }
+
+public machine test_constrained_and_borrowed_returns_emit_canonical_result_dispatch(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let pool: @[u8] = "/p/page.omgpublic boundary trait Ops { machine get(this: address) -> @Header in Valid & Small; }";
+    check(pool.length == 96u64);
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    file.source = |custody|::TextSpan { start: 11, len: 85 };
+    file.path = |custody|::TextSpan { start: 0, len: 11 };
+    file.package_root = |custody|::TextSpan { start: 0, len: 2 };
+
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
+    |trees|::clear(@mutable tables);
+    _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 85);
+    let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    mutable second: |syntax|::PageHandleSpan = first;
+    second.start.arena_index = 2;
+    mutable third: |syntax|::PageHandleSpan = first;
+    third.start.arena_index = 3;
+    mutable fourth: |syntax|::PageHandleSpan = first;
+    fourth.start.arena_index = 4;
+    mutable definition: |machines|::TraitDefinition = |machines|::TraitDefinition {
+        is_boundary: true,
+        is_public: true,
+        name: name(22, 25),
+        machines: first,
+        ..
+    };
+    mutable members: [|ids|::Identifier; 1];
+    members[0] = name(36, 39);
+
+    // Type names: [0] = address, [1] = Header, [2] = Valid, [3] = Small.
+    tables.type_references.used = 4;
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(46, 53));
+    |types|::tref_names_set(@mutable tables.type_references, 1, name(59, 65));
+    |types|::tref_names_set(@mutable tables.type_references, 2, name(69, 74));
+    |types|::tref_names_set(@mutable tables.type_references, 3, name(77, 82));
+
+    // TypeReference nodes:
+    // 1 (slot 0): Named(address)
+    // 2 (slot 1): Named(Header)
+    // 3 (slot 2): Reference(@Header)
+    // 4 (slot 3): Constrained(Header, Valid & Small)
+    // 5 (slot 4): Reference(@(Header in Valid & Small))
+    // 6 (slot 5): Constrained(@Header, Valid & Small)
+    // 7 (slot 6): Reference(@'named Header) — negative twin (named lifetime)
+    let param_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: first,.. } }
+    );
+    let header_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: second,.. } }
+    );
+    let borrowed_header_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: header_ref,
+            access: |typing|::REF_ACCESS_SHARED as u8,
+            lifetime: |ids|::ident_missing()
+        }
+    );
+    tables.type_references.constraint_count = 2;
+    |types|::tref_constraints_set(@mutable tables.type_references, 0, |types|::DomainConstraint { name: |types|::StaticName { path: third,.. },.. });
+    |types|::tref_constraints_set(@mutable tables.type_references, 1, |types|::DomainConstraint { name: |types|::StaticName { path: fourth,.. },.. });
+    let constraints: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 2
+    };
+    let constrained_header_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Constrained { base_type: header_ref, constraints: constraints }
+    );
+    let ref_of_constrained_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: constrained_header_ref,
+            access: |typing|::REF_ACCESS_SHARED as u8,
+            lifetime: |ids|::ident_missing()
+        }
+    );
+    let constrained_of_ref_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Constrained { base_type: borrowed_header_ref, constraints: constraints }
+    );
+    let named_lifetime_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Reference {
+            referee: header_ref,
+            access: |typing|::REF_ACCESS_SHARED as u8,
+            lifetime: name(40, 44)
+        }
+    );
+    check(param_ref.arena_index == 1 && header_ref.arena_index == 2 && borrowed_header_ref.arena_index == 3 && constrained_header_ref.arena_index == 4
+        && ref_of_constrained_ref.arena_index == 5 && constrained_of_ref_ref.arena_index == 6 && named_lifetime_ref.arena_index == 7);
+
+    let owner: u32 = insert(product, "Ops", |symbols|::ROOT_SYMBOL, |symbols|::KIND_TRAIT, 0, 22);
+    let requirement: u32 = insert(product, "get", owner, |symbols|::KIND_STATE, 0, 36);
+    let formal: u32 = insert(product, "this", requirement, |symbols|::KIND_PARAMETER, 0, 40);
+    let header_sym: u32 = insert(product, "Header", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 1, 59);
+    let valid_sym: u32 = insert(product, "Valid", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DOMAIN, 2, 69);
+    let small_sym: u32 = insert(product, "Small", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DOMAIN, 3, 77);
+    let address_id: u32 = |symbols|::find_child_by_name_and_kind(
+        product,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@product.names, "address"),
+        |symbols|::KIND_BUILTIN_TYPE
+    );
+    check(owner > 0 && requirement > 0 && formal > 0 && header_sym > 0 && valid_sym > 0 && small_sym > 0 && address_id > 0);
+    product.has_file_selection = true;
+    product.active_module = |symbols|::ROOT_SYMBOL;
+    |symbols|::module_filename_set(product, 0, |symbols|::intern_name(@mutable product.names, "page.omg"));
+    |symbols|::symbol_is_boundary_trait_set(product, (owner - 1) as u64, true);
+    let req_index: u64 = (requirement - 1) as u64;
+    |symbols|::machine_name_spans_set(product, req_index, members[0].source_span);
+    mutable req_overload: |symbols|::MachineOverload = |symbols|::machine_overloads_get(product, req_index);
+    req_overload.parameters = 1;
+    req_overload.parameter_count = 1;
+    |symbols|::machine_overloads_set(product, req_index, req_overload);
+    let header_name: u32 = |symbols|::symbol_name_get(product, (header_sym - 1) as u64);
+    check(|dynamic_buffer|::resize_zeroed_in_place::<|symbols|::MembershipDomain>(@mutable product.domains, 2u64));
+    product.domain_count = 2;
+    let valid_leaf: u32 = |symbols|::intern_name(@mutable product.names, "Valid");
+    let small_leaf: u32 = |symbols|::intern_name(@mutable product.names, "Small");
+    let domain_rows: @mutable [|symbols|::MembershipDomain] = |dynamic_buffer|::as_mut_slice::<|symbols|::MembershipDomain>(@mutable product.domains);
+    check(domain_rows.length >= 2u64);
+    domain_rows[0] = |symbols|::MembershipDomain {
+        symbol: valid_sym,
+        owner_name: header_name,
+        owner_scope: |symbols|::ROOT_SYMBOL,
+        leaf_name: valid_leaf,
+        ..
+    };
+    domain_rows[1] = |symbols|::MembershipDomain {
+        symbol: small_sym,
+        owner_name: header_name,
+        owner_scope: |symbols|::ROOT_SYMBOL,
+        leaf_name: small_leaf,
+        ..
+    };
+
+    mutable page: |machines|::MachinePage = create_machine_page();
+    page.used = 1;
+    mutable parameters: |machines|::ParameterPage = create_parameter_page();
+    parameters.used = 1;
+    |machines|::param_items_set(@mutable parameters, 0, |machines|::StateParameterNode { name: name(40, 44), type_reference: param_ref,.. });
+
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
+    |typing|::init_typed_side_table(@mutable typed);
+    check(|symbols|::ensure_type_sym_len(product, 7u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 7u64));
+    check(|typing|::ensure_type_args(@mutable typed.pool, 1u64));
+    typed.pool.args_count = 1;
+    |typing|::pool_args_set(@mutable typed.pool, 0, |typing|::TYPE_ADDRESS);
+    let header_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, header_sym, 0, 0);
+    let borrowed_header_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, header_ty, |typing|::REF_ACCESS_SHARED, 0);
+    |symbols|::type_syms_set(product, 0, address_id);
+    |symbols|::type_syms_set(product, 1, header_sym);
+    |typing|::sym_types_set(@mutable typed, (address_id - 1) as u64, |typing|::TYPE_ADDRESS);
+    |typing|::sym_types_set(@mutable typed, (formal - 1) as u64, |typing|::TYPE_ADDRESS);
+    |typing|::sym_types_set(@mutable typed, (header_sym - 1) as u64, header_ty);
+    |typing|::type_ref_types_set(@mutable typed, 0, |typing|::TYPE_ADDRESS);
+    |typing|::type_ref_types_set(@mutable typed, 1, header_ty);
+    |typing|::type_ref_types_set(@mutable typed, 2, borrowed_header_ty);
+    |typing|::type_ref_types_set(@mutable typed, 3, header_ty);
+    |typing|::type_ref_types_set(@mutable typed, 4, borrowed_header_ty);
+    |typing|::type_ref_types_set(@mutable typed, 5, borrowed_header_ty);
+    |typing|::type_ref_types_set(@mutable typed, 6, borrowed_header_ty);
+
+    let expected_plain_app: @[u8] = "named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::get\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(address\\)\\)\\)),result-dispatch())";
+    let expected_constrained_app: @[u8] = "named-callable(path(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(page.omg::Ops::get\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(address\\)\\)\\)),result-dispatch(declared:declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(page.omg::Header::Small\\\\\\)\\\\\\)\\)\\)&declared:declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(page.omg::Header::Valid\\\\\\)\\\\\\)\\)\\)))";
+
+    mutable rows: [|answers|::Declaration; 3];
+    mutable arena: [u8; 4096];
+
+    // 1. Plain nominal return `-> Header`: succeeds with empty result-dispatch.
+    |machines|::mach_items_set(@mutable page, 0, |machines|::Machine { bodyless: true, path: first, parameters: first, return_type: header_ref,.. });
+    |typing|::sym_types_set(@mutable typed, req_index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 0, 1, header_ty));
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        formal,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(@arena[..], rows[1].application, expected_plain_app));
+
+    // 2. Plain borrowed return `-> @Header`: succeeds with empty result-dispatch.
+    |machines|::mach_items_set(@mutable page, 0, |machines|::Machine { bodyless: true, path: first, parameters: first, return_type: borrowed_header_ref,.. });
+    |typing|::sym_types_set(@mutable typed, req_index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 0, 1, borrowed_header_ty));
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        formal,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(@arena[..], rows[1].application, expected_plain_app));
+
+    // 3. Constrained nominal return `-> Header in Valid & Small`: emits canonical sorted result-dispatch.
+    |machines|::mach_items_set(@mutable page, 0, |machines|::Machine { bodyless: true, path: first, parameters: first, return_type: constrained_header_ref,.. });
+    |typing|::sym_types_set(@mutable typed, req_index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 0, 1, header_ty));
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        formal,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(@arena[..], rows[1].application, expected_constrained_app));
+
+    // 4a. Borrowed constrained return `@(Header in Valid & Small)` (Reference wrapping Constrained).
+    |machines|::mach_items_set(@mutable page, 0, |machines|::Machine { bodyless: true, path: first, parameters: first, return_type: ref_of_constrained_ref,.. });
+    |typing|::sym_types_set(@mutable typed, req_index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 0, 1, borrowed_header_ty));
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        formal,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(@arena[..], rows[1].application, expected_constrained_app));
+
+    // 4b. Borrowed constrained return `@Header in Valid & Small` (Constrained wrapping Reference).
+    |machines|::mach_items_set(@mutable page, 0, |machines|::Machine { bodyless: true, path: first, parameters: first, return_type: constrained_of_ref_ref,.. });
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        formal,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(@arena[..], rows[1].application, expected_constrained_app));
+
+    // Negative twin 1: named lifetime on borrowed return fails closed with reason 21.
+    |machines|::mach_items_set(@mutable page, 0, |machines|::Machine { bodyless: true, path: first, parameters: first, return_type: named_lifetime_ref,.. });
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        formal,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 21u8);
+
+    // Negative twin 2: unresolved domain on constrained return fails closed with reason 21.
+    |machines|::mach_items_set(@mutable page, 0, |machines|::Machine { bodyless: true, path: first, parameters: first, return_type: ref_of_constrained_ref,.. });
+    mutable detached: |symbols|::MembershipDomain = |symbols|::domains_get(product, 1);
+    detached.owner_scope = 999u32;
+    let detached_rows: @mutable [|symbols|::MembershipDomain] = |dynamic_buffer|::as_mut_slice::<|symbols|::MembershipDomain>(@mutable product.domains);
+    check(1u64 < detached_rows.length);
+    detached_rows[1] = detached;
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        formal,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 21u8);
+
+    |typing|::typed_syntax_side_table_release(move typed);
+    |machines|::parameter_page_release(move parameters);
+    |machines|::machine_page_release(move page);
+    |trees|::syntax_tree_tables_release(move tables);
+}

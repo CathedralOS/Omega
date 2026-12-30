@@ -2829,9 +2829,16 @@ machine nominal_cleanup_table_clear(
     };
 }
 
+public data DomainIssuerRoute [copy] {
+    domain_sym: u32;
+    route_sym: u32;
+}
+
 public data LoweredTypes [linear] {
     requirement_entries: |ir|::ServiceRows;
     assembly: |dynamic_buffer|::DynamicBuffer<|assembly_contracts|::Row>;
+    domain_issuer_routes: |dynamic_buffer|::DynamicBuffer<DomainIssuerRoute>;
+    domain_issuer_route_count: u64;
     publication: |publication|::Publication;
     selection_names: |publication|::NamePool;
     boundary_types: BoundaryTypes;
@@ -2863,6 +2870,7 @@ public data LoweredTypesCreateOutcome {
 
 data ContractStorage [linear] {
     assembly: |dynamic_buffer|::DynamicBuffer<|assembly_contracts|::Row>;
+    domain_issuer_routes: |dynamic_buffer|::DynamicBuffer<DomainIssuerRoute>;
     requirement_entries: |ir|::ServiceRows;
     postconditions: |dynamic_buffer|::DynamicBuffer<PostconditionTerm>;
 }
@@ -2879,38 +2887,49 @@ machine contract_storage_create(
     let storage: ContractStorageCreate = match |dynamic_buffer|::allocate::<|assembly_contracts|::Row>(0) {
         |dynamic_buffer|::CreateOutcome::Failed -> ContractStorageCreate::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as assembly } ->
-            match |dynamic_buffer|::allocate::<|ir|::ServiceRowHeader>(0) {
+            match |dynamic_buffer|::allocate::<DomainIssuerRoute>(0) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
                     ContractStorageCreate::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } ->
-                    match |dynamic_buffer|::allocate::<u64>(0) {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as domain_issuer_routes } ->
+                    match |dynamic_buffer|::allocate::<|ir|::ServiceRowHeader>(0) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|ir|::ServiceRowHeader>(move rows);
+                            |dynamic_buffer|::release::<DomainIssuerRoute>(move domain_issuer_routes);
                             |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
                             ContractStorageCreate::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } ->
-                            match |dynamic_buffer|::allocate::<PostconditionTerm>(0) {
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } ->
+                            match |dynamic_buffer|::allocate::<u64>(0) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u64>(move symbols);
                                     |dynamic_buffer|::release::<|ir|::ServiceRowHeader>(move rows);
+                                    |dynamic_buffer|::release::<DomainIssuerRoute>(move domain_issuer_routes);
                                     |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
                                     ContractStorageCreate::Failed
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as postconditions } ->
-                                    ContractStorageCreate::Ok {
-                                        storage: ContractStorage {
-                                            assembly: move assembly,
-                                            postconditions: move postconditions,
-                                            requirement_entries: |ir|::ServiceRows {
-                                                rows: move rows,
-                                                symbols: move symbols,
-                                                row_count: 0,
-                                                overflowed: false
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as symbols } ->
+                                    match |dynamic_buffer|::allocate::<PostconditionTerm>(0) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move symbols);
+                                            |dynamic_buffer|::release::<|ir|::ServiceRowHeader>(move rows);
+                                            |dynamic_buffer|::release::<DomainIssuerRoute>(move domain_issuer_routes);
+                                            |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
+                                            ContractStorageCreate::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as postconditions } ->
+                                            ContractStorageCreate::Ok {
+                                                storage: ContractStorage {
+                                                    assembly: move assembly,
+                                                    domain_issuer_routes: move domain_issuer_routes,
+                                                    postconditions: move postconditions,
+                                                    requirement_entries: |ir|::ServiceRows {
+                                                        rows: move rows,
+                                                        symbols: move symbols,
+                                                        row_count: 0,
+                                                        overflowed: false
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                             }
                     }
@@ -3023,8 +3042,14 @@ machine types_dense_bundle_release(
         sym_types,
         erased_data
     } = move bundle;
-    let { assembly, requirement_entries, postconditions } = move contracts;
+    let {
+        assembly,
+        domain_issuer_routes,
+        requirement_entries,
+        postconditions
+    } = move contracts;
     |ir|::service_rows_release(move requirement_entries);
+    |dynamic_buffer|::release::<DomainIssuerRoute>(move domain_issuer_routes);
     |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
     |dynamic_buffer|::release::<PostconditionTerm>(move postconditions);
     |dynamic_buffer|::release::<u32>(move erased_data);
@@ -3198,11 +3223,18 @@ machine lowered_types_create_finish(
                         data_parameters,
                         waiting
                     } = move sparse;
-                    let { assembly, requirement_entries, postconditions } = move contracts;
+                    let {
+                        assembly,
+                        domain_issuer_routes,
+                        requirement_entries,
+                        postconditions
+                    } = move contracts;
                     LoweredTypesCreateOutcome::Ok {
                         types: LoweredTypes {
                             requirement_entries: move requirement_entries,
                             assembly: move assembly,
+                            domain_issuer_routes: move domain_issuer_routes,
+                            domain_issuer_route_count: 0u64,
                             publication: move pub_facts,
                             selection_names: move selection_names,
                             boundary_types: move boundary_types,
@@ -3266,6 +3298,8 @@ public machine lowered_types_release(
 {
     let {
         assembly,
+        domain_issuer_routes,
+        domain_issuer_route_count as _,
         requirement_entries,
         publication as pub_facts,
         selection_names,
@@ -3290,6 +3324,7 @@ public machine lowered_types_release(
         nominal_cleanups
     } = move facts;
     |ir|::service_rows_release(move requirement_entries);
+    |dynamic_buffer|::release::<DomainIssuerRoute>(move domain_issuer_routes);
     |dynamic_buffer|::release::<|assembly_contracts|::Row>(move assembly);
     nominal_cleanup_table_release(move nominal_cleanups);
     sparse_wait_release(move waiting);
@@ -3316,6 +3351,8 @@ public machine clear_lowered_types_sparse_tables(
 {
     |ir|::clear_service_row_table(@mutable facts.requirement_entries);
     |dynamic_buffer|::clear::<|assembly_contracts|::Row>(@mutable facts.assembly);
+    |dynamic_buffer|::clear::<DomainIssuerRoute>(@mutable facts.domain_issuer_routes);
+    facts.domain_issuer_route_count = 0u64;
     type_sparse_scalar_clear(@mutable facts.sparse_scalars);
     |dynamic_buffer|::clear::<PostconditionTerm>(@mutable facts.postconditions);
     sparse_cc_clear(@mutable facts.callable_contracts);
@@ -5035,6 +5072,83 @@ public machine find_nominal_cleanup_policy(
             index == limit || target == 0u32 -> NominalCleanupPolicy { .. },
             entries[index].owner_sym == target -> entries[index],
             _ -> scan(entries, target, index + 1u64, limit)
+        }
+    }
+}
+
+public machine clear_domain_issuer_routes(
+    facts: @mutable LoweredTypes
+)
+    reaches none
+{
+    match facts.domain_issuer_route_count != 0u64 {
+        true -> {
+            |dynamic_buffer|::clear::<DomainIssuerRoute>(@mutable facts.domain_issuer_routes);
+            facts.domain_issuer_route_count = 0u64;
+        },
+        false -> {}
+    };
+}
+
+public machine domain_issuer_routes_slice(
+    facts: @LoweredTypes
+) -> @[DomainIssuerRoute]
+    ensures result.length == facts.domain_issuer_routes.length
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<DomainIssuerRoute>(@facts.domain_issuer_routes)
+}
+
+public machine domain_issuer_route_count(
+    facts: @LoweredTypes
+) -> u64
+    reaches none
+{
+    facts.domain_issuer_route_count
+}
+
+public machine record_domain_issuer_route(
+    facts: @mutable LoweredTypes,
+    domain_sym: u32,
+    route_sym: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = facts.domain_issuer_route_count;
+    let existing: @[DomainIssuerRoute] = |dynamic_buffer|::as_slice::<DomainIssuerRoute>(@facts.domain_issuer_routes);
+    let limit: u64 = match count <= existing.length {
+        true -> count,
+        false -> existing.length
+    };
+    let outcome: bool8 = match {
+        domain_sym == 0u32 || route_sym == 0u32 -> false,
+        has_route(existing, domain_sym, route_sym, 0u64, limit) -> true,
+        count >= 4294967295u64 -> false,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<DomainIssuerRoute>(@mutable facts.domain_issuer_routes, count + 1u64) -> false,
+        _ -> {
+            let slice: @mutable [DomainIssuerRoute] = |dynamic_buffer|::as_mut_slice::<DomainIssuerRoute>(@mutable facts.domain_issuer_routes);
+            slice[count] = DomainIssuerRoute { domain_sym: domain_sym, route_sym: route_sym };
+            facts.domain_issuer_route_count = count + 1u64;
+            true
+        }
+    };
+    outcome
+
+    machine has_route(
+        rows: @[DomainIssuerRoute],
+        domain_sym: u32,
+        route_sym: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= rows.length
+        reaches none
+        terminates by limit - index
+    {
+        transition {
+            index == limit -> false,
+            rows[index].domain_sym == domain_sym && rows[index].route_sym == route_sym -> true,
+            _ -> has_route(rows, domain_sym, route_sym, index + 1u64, limit)
         }
     }
 }

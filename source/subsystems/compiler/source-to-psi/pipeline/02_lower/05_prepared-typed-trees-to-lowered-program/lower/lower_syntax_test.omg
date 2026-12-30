@@ -15505,6 +15505,95 @@ public machine test_executable_membership_access_policy_and_conformance_requires
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
 }
 
+public machine test_freeze_domain_access_states_copies_restricted_callable_issuer_routes()
+    satisfies PolicyLoweringTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+
+    let restricted_domain: u32 = |support|::declare_domain(@mutable resolved, "RestrictedTable", 0u32, 0u64, 15u64);
+    let restricted_policy: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "RestrictedPolicy"),
+        true,
+        1u32,
+        16u64,
+        32u64
+    );
+    let direct_issuer: u32 = |support|::declare_machine(@mutable resolved, "open_table", 2u32, 33u64, 43u64);
+    let policy_issuer: u32 = |support|::declare_machine(@mutable resolved, "chain_table", 3u32, 44u64, 55u64);
+
+    let open_domain: u32 = |support|::declare_domain(@mutable resolved, "OpenTable", 4u32, 56u64, 65u64);
+    let open_policy: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_CONFORMANCE,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "OpenPolicy"),
+        true,
+        5u32,
+        66u64,
+        76u64
+    );
+    let open_issuer: u32 = |support|::declare_machine(@mutable resolved, "open_any", 6u32, 77u64, 85u64);
+
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 0u64, restricted_policy);
+    |resolved_syntax_side_table|::static_syms_set(@mutable resolved, 1u64, open_policy);
+    |typed_syntax_side_table|::access_policies_set(
+        @mutable typed,
+        (restricted_domain -| 1u32) as u64,
+        |typed_syntax_side_table|::AccessPolicySelection {
+            application: |support|::make_handle(0u64),
+            subject: |typed_syntax_side_table|::TYPE_U32
+        }
+    );
+    |typed_syntax_side_table|::access_policies_set(
+        @mutable typed,
+        (open_domain -| 1u32) as u64,
+        |typed_syntax_side_table|::AccessPolicySelection {
+            application: |support|::make_handle(1u64),
+            subject: |typed_syntax_side_table|::TYPE_U32
+        }
+    );
+    |prepared_syntax_side_table|::set_const_eval_state(@mutable prepared, restricted_policy, 11u8);
+    |prepared_syntax_side_table|::set_const_eval_state(@mutable prepared, open_policy, 10u8);
+
+    // Record: (1) conformance policy link (must be excluded), (2) callable route keyed by domain,
+    // (3) callable route keyed by policy conformance, (4) callable route for unrestricted domain (must be excluded).
+    |prepared_syntax_side_table|::record_domain_issuer_route(@mutable prepared, restricted_domain, restricted_policy);
+    |prepared_syntax_side_table|::record_domain_issuer_route(@mutable prepared, restricted_domain, direct_issuer);
+    |prepared_syntax_side_table|::record_domain_issuer_route(@mutable prepared, restricted_policy, policy_issuer);
+    |prepared_syntax_side_table|::record_domain_issuer_route(@mutable prepared, open_domain, open_policy);
+    |prepared_syntax_side_table|::record_domain_issuer_route(@mutable prepared, open_domain, open_issuer);
+
+    match |frozen|::lowered_types_create() {
+        |frozen|::LoweredTypesCreateOutcome::Failed -> |support|::require_ok(false),
+        |frozen|::LoweredTypesCreateOutcome::Ok { types as frozen_types } -> {
+            mutable lowered_types: |frozen|::LoweredTypes = move frozen_types;
+            |support|::require_ok(|membership_policy_checks|::freeze_domain_access_states(@resolved, @typed, @prepared, @mutable lowered_types));
+            |support|::require_ok(|frozen|::domain_access_state_at(@lowered_types, (restricted_domain -| 1u32) as u64) == |frozen|::DOMAIN_ACCESS_RESTRICTED);
+            |support|::require_ok(|frozen|::domain_access_state_at(@lowered_types, (open_domain -| 1u32) as u64) == |frozen|::DOMAIN_ACCESS_UNRESTRICTED);
+            |support|::require_ok(|frozen|::domain_issuer_route_count(@lowered_types) == 2u64);
+            let rows: @[|frozen|::DomainIssuerRoute] = |frozen|::domain_issuer_routes_slice(@lowered_types);
+            |support|::require_ok(rows.length >= 2u64);
+            |support|::require_ok(rows[0u64].domain_sym == restricted_domain && rows[0u64].route_sym == direct_issuer);
+            |support|::require_ok(rows[1u64].domain_sym == restricted_domain && rows[1u64].route_sym == policy_issuer);
+
+            // Re-freezing clears prior frozen routes rather than duplicating entries.
+            |support|::require_ok(|membership_policy_checks|::freeze_domain_access_states(@resolved, @typed, @prepared, @mutable lowered_types));
+            |support|::require_ok(|frozen|::domain_issuer_route_count(@lowered_types) == 2u64);
+            |frozen|::lowered_types_release(move lowered_types);
+        }
+    };
+
+    |prepared_syntax_side_table|::prepared_syntax_side_table_release(move prepared);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
 public trait FloatAndDeferredConstLowerTests {
     machine run()
         crashes? Trap;

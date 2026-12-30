@@ -9,6 +9,7 @@ use opaque_representations.omg as orep;
 use conformance_identity.omg;
 use callback_declarations.omg;
 use applications.omg;
+use result_dispatch.omg;
 use system_boundary.omg;
 use {psi_application_identity_display_and_package_apps}/callable_display.omg as cdisp;
 
@@ -511,6 +512,77 @@ public machine test_system_boundary_entries(
         mutable writer: |encoding|::Writer = |encoding|::start();
         |applications|::apps_system_boundary_entry(@mutable output[..], @mutable writer, boundary);
         match writer.ok && writer.length == expected.length && writer.length <= output.length {
+            true -> require_true(bytes_equal(@output[0..writer.length], expected)),
+            _ -> require_true(false)
+        };
+    }
+}
+
+public machine test_normalized_result_dispatch_and_matching(
+    _bufs: @mutable AppIdTestBufs
+)
+    satisfies PsiApplicationIdentityTests::run
+    crashes? Trap
+{
+    // 1. Plain unit/named/reference types produce empty dispatch and match only empty dispatch.
+    check_dispatch("unit", "");
+    check_dispatch("named(name(compiler-type\\(atom\\(u64\\)\\)))", "");
+    check_dispatch("ref(named(name(Table)),elided-region)", "");
+    require_true(|result_dispatch|::result_dispatch_matches_result_type("", "unit"));
+    require_true(!|result_dispatch|::result_dispatch_matches_result_type("declared:Table::Live", "unit"));
+
+    // 2. Single and multiple unordered + duplicate declared domains behind ref/ref-mut/ref-write.
+    let single_constrained: @[u8] = "ref(constrained(named(name(Table)),declared-domain(name(Table::Live))),elided-region)";
+    check_dispatch(single_constrained, "declared:Table::Live");
+    require_true(|result_dispatch|::result_dispatch_matches_result_type("declared:Table::Live", single_constrained));
+
+    // Refinement expansion into multiple strictly ascending declared terms is accepted; unsorted/duplicate/empty rejected.
+    require_true(|result_dispatch|::result_dispatch_matches_result_type("declared:Table::Alpha&declared:Table::Live", single_constrained));
+    require_true(!|result_dispatch|::result_dispatch_matches_result_type("declared:Table::Live&declared:Table::Alpha", single_constrained));
+    require_true(!|result_dispatch|::result_dispatch_matches_result_type("declared:Table::Live&declared:Table::Live", single_constrained));
+    require_true(!|result_dispatch|::result_dispatch_matches_result_type("", single_constrained));
+    require_true(!|result_dispatch|::result_dispatch_matches_result_type("declared:", single_constrained));
+
+    // 3. Unordered + duplicate arithmetic, compiler, and escaped declared domains sort canonically:
+    //    arithmetic < compiler < declared, deduplicated, with name(...) unescaped.
+    let multi_constrained: @[u8] = "ref-mut(constrained(constrained(named(name(Header)),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:01\\\\\\)\\\\\\,path\\\\\\(b.omg::Z\\\\\\)\\\\\\)\\)\\))),compiler-domain(family(value),domain(Strict)),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:01\\\\\\)\\\\\\,path\\\\\\(a.omg::A\\\\\\)\\\\\\)\\)\\)))),arithmetic-domain(name(Wrapping)),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:01\\\\\\)\\\\\\,path\\\\\\(a.omg::A\\\\\\)\\\\\\)\\)\\)))),elided-region)";
+    let expected_multi: @[u8] = "arithmetic:Wrapping&compiler:compiler-domain(family(value),domain(Strict))&declared:declared-domain(name(nominal\\(package-owner\\(32:01\\)\\,path\\(a.omg::A\\)\\)))&declared:declared-domain(name(nominal\\(package-owner\\(32:01\\)\\,path\\(b.omg::Z\\)\\)))";
+    check_dispatch(multi_constrained, expected_multi);
+    require_true(|applications|::apps_result_dispatch_matches_result_type(expected_multi, multi_constrained));
+
+    // Negative twins: mismatched arithmetic or compiler prefix fails closed even when declared matches.
+    require_true(!|result_dispatch|::result_dispatch_matches_result_type(
+        "arithmetic:Trapping&compiler:compiler-domain(family(value),domain(Strict))&declared:a",
+        multi_constrained
+    ));
+    require_true(!|result_dispatch|::result_dispatch_matches_result_type("arithmetic:Wrapping&declared:a", multi_constrained));
+    require_true(!|result_dispatch|::result_dispatch_matches_result_type(
+        "arithmetic:Wrapping&compiler:compiler-domain(family(value),domain(Strict))",
+        multi_constrained
+    ));
+
+    // 4. Arithmetic-only constraint requires exact match with no trailing terms.
+    let arith_only: @[u8] = "constrained(named(name(u64)),arithmetic-domain(name(Saturating)))";
+    check_dispatch(arith_only, "arithmetic:Saturating");
+    require_true(|result_dispatch|::result_dispatch_matches_result_type("arithmetic:Saturating", arith_only));
+    require_true(!|result_dispatch|::result_dispatch_matches_result_type("arithmetic:Saturating&declared:Extra", arith_only));
+
+    // 5. Truncated output buffer fails closed.
+    mutable tiny: [u8; 8];
+    mutable tiny_writer: |encoding|::Writer = |encoding|::start();
+    require_true(!|applications|::apps_normalized_result_dispatch(single_constrained, @mutable tiny[..], @mutable tiny_writer));
+    require_true(!tiny_writer.ok);
+
+    machine check_dispatch(
+        result_type: @[u8],
+        expected: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable output: [u8; 512];
+        mutable writer: |encoding|::Writer = |encoding|::start();
+        let ok: bool8 = |applications|::apps_normalized_result_dispatch(result_type, @mutable output[..], @mutable writer);
+        match ok && writer.ok && writer.length == expected.length && writer.length <= output.length {
             true -> require_true(bytes_equal(@output[0..writer.length], expected)),
             _ -> require_true(false)
         };
