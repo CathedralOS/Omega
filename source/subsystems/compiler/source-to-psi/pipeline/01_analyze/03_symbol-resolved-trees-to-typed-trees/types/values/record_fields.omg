@@ -561,11 +561,12 @@ machine check_fields(
                         && |typed_syntax_side_table|::type_data_a(@typed.pool, resolved_expected_type) == |typed_syntax_side_table|::type_data_a(
                         @typed.pool,
                         actual_type
-                    ) && |compatibility|::compatible_application(@typed.pool, false, resolved_expected_type, actual_type),
+                    ) && |compatibility|::compatible_application_with_binders(resolved, typed, false, resolved_expected_type, actual_type),
                 |typed_syntax_side_table|::is_never_type(typed, actual_type) -> true,
                 |typed_syntax_side_table|::type_kind(@typed.pool, resolved_expected_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && |typed_syntax_side_table|::type_kind(@typed.pool, actual_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && |typed_syntax_side_table|::type_data_a(@typed.pool, resolved_expected_type) == |typed_syntax_side_table|::type_data_a(@typed.pool, actual_type) ->
-                    |compatibility|::compatible_application(
-                        @typed.pool,
+                    |compatibility|::compatible_application_with_binders(
+                        resolved,
+                        typed,
                         unspecialized_generic_data(resolved, typed, receiver),
                         resolved_expected_type,
                         actual_type

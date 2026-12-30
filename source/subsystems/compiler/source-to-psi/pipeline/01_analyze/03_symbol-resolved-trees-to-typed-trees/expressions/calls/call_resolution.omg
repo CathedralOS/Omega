@@ -938,7 +938,7 @@ machine direct_signature(
     let raw: u32 = |queries|::get_expr_type(typed, call.callee);
     let head: u64 = call.callee.arena_index as u64;
     let symbol: u32 = match selected == |resolved_syntax_side_table|::SYMBOL_NONE && call.receiver.arena_index == 0 && (call.is_runtime_invoke
-            || (call.machine_arguments.count == 0 && call.lifetime_arguments.count == 0 && call.evidence_arguments.count == 0)) && head > 0 && head <= resolved.expr_syms.length {
+            || (call.machine_arguments.count == 0 && call.evidence_arguments.count == 0)) && head > 0 && head <= resolved.expr_syms.length {
         true -> |resolved_syntax_side_table|::expr_syms_get(resolved, head - 1),
         false -> selected
     };
@@ -1323,7 +1323,7 @@ machine check_call_arguments(
 
     machine accepts_generic_call_argument(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        pool: @|typed_syntax_side_table|::TypePool,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         infer: bool8,
         formal: u32,
         actual: u32,
@@ -1331,6 +1331,7 @@ machine check_call_arguments(
     ) -> bool8
         terminates by depth
     {
+        let pool: @|typed_syntax_side_table|::TypePool = @typed.pool;
         let outcome: bool8 = match {
             actual == |typed_syntax_side_table|::TYPE_NONE || formal == |typed_syntax_side_table|::TYPE_NONE -> false,
             |typed_syntax_side_table|::accepts_call_argument(pool, formal, actual) -> true,
@@ -1340,7 +1341,7 @@ machine check_call_arguments(
             _ -> {
                 let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, pool, formal);
                 match layout_carrier != |typed_syntax_side_table|::TYPE_NONE {
-                    true -> accepts_generic_call_argument(resolved, pool, infer, layout_carrier, actual, depth - 1u64),
+                    true -> accepts_generic_call_argument(resolved, typed, infer, layout_carrier, actual, depth - 1u64),
                     false -> {
                         let fk: u8 = |typed_syntax_side_table|::type_kind(pool, formal);
                         let ak: u8 = |typed_syntax_side_table|::type_kind(pool, actual);
@@ -1352,7 +1353,7 @@ machine check_call_arguments(
                                     true ->
                                         accepts_generic_call_argument(
                                             resolved,
-                                            pool,
+                                            typed,
                                             infer,
                                             |typed_syntax_side_table|::type_data_a(pool, formal),
                                             |typed_syntax_side_table|::type_data_a(pool, actual),
@@ -1371,7 +1372,7 @@ machine check_call_arguments(
                                     _ ->
                                         accepts_generic_call_argument(
                                             resolved,
-                                            pool,
+                                            typed,
                                             infer,
                                             |typed_syntax_side_table|::type_data_a(pool, formal),
                                             |typed_syntax_side_table|::type_data_a(pool, actual),
@@ -1382,14 +1383,14 @@ machine check_call_arguments(
                             fk == |typed_syntax_side_table|::TY_KIND_SLICE && ak == |typed_syntax_side_table|::TY_KIND_SLICE ->
                                 accepts_generic_call_argument(
                                     resolved,
-                                    pool,
+                                    typed,
                                     infer,
                                     |typed_syntax_side_table|::type_data_a(pool, formal),
                                     |typed_syntax_side_table|::type_data_a(pool, actual),
                                     depth - 1
                                 ),
                             fk == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && (ak == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || ak == |typed_syntax_side_table|::TY_KIND_DATA) ->
-                                |compatibility|::compatible_application(pool, infer, formal, actual),
+                                |compatibility|::compatible_application_with_binders(resolved, typed, infer, formal, actual),
                             fk == |typed_syntax_side_table|::TY_KIND_MACHINE && ak == |typed_syntax_side_table|::TY_KIND_MACHINE ->
                                 |compatibility|::machine_types_compatible(pool, formal, actual, 0u8),
                             _ -> false
@@ -1427,12 +1428,13 @@ machine check_call_arguments(
                 let expected_type: u32 = |input_indices|::bind_result(@tables.expressions, resolved, callee, arguments, declared, typed);
                 // construction_destinations pairs each argument with its selected formal.
                 let argument_type: u32 = |destinations|::destination_type(tables, resolved, argument, expected_type, typed);
-                match (declared == expected_type || expected_type == argument_type || |compatibility|::compatible_application(
-                        @typed.pool,
+                match (declared == expected_type || expected_type == argument_type || |compatibility|::compatible_application_with_binders(
+                        resolved,
+                        typed,
                         false,
                         expected_type,
                         argument_type
-                    )) && accepts_generic_call_argument(resolved, @typed.pool, infer, expected_type, argument_type, 8u64) {
+                    )) && accepts_generic_call_argument(resolved, typed, infer, expected_type, argument_type, 8u64) {
                     true -> check_record_argument_domain(tables, resolved, callee, offset, expected_type, argument_type, argument, typed),
                     false ->
                         |destinations|::reject_destination(

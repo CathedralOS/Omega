@@ -11831,7 +11831,228 @@ public machine test_dependent_value_param_equality_and_generic_literal_inference
     // Negative twin 2: distinct concrete const integers (0u64 vs 1u64) still fail closed.
     require_ok(!|compatibility|::compatible_application(@typed.pool, false, each_local, each_diff_const));
 
+    // Dependent value generic binders (`<base: address, length: u64>`) match
+    // sibling runtime `TY_KIND_INPUT_INDEX` and const-integer arguments when
+    // their declared scalar carriers match, while type generic params, bare
+    // scalar types, and mismatched carriers fail closed.
+    let region_symbol: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, 5u32, false, 0u32, 0u64, 0u64);
+    let runtime_base_symbol: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, 6u32, false, 0u32, 0u64, 0u64);
+    let runtime_len_symbol: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, 7u32, false, 0u32, 0u64, 0u64);
+    let base_binder: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, 8u32, false, 0u32, 0u64, 0u64);
+    let len_binder: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, 9u32, false, 0u32, 0u64, 0u64);
+    let other_len_binder: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, 10u32, false, 0u32, 0u64, 0u64);
+    let type_binder: u32 = insert_root_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, 11u32, false, 0u32, 0u64, 0u64);
+    require_ok(base_binder > 0u32 && len_binder > 0u32 && other_len_binder > 0u32 && type_binder > 0u32);
+    |resolved_table|::parameter_role_set(@mutable resolved, (base_binder - 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, (len_binder - 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, (other_len_binder - 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, (type_binder - 1u32) as u64, |resolved_table|::PARAMETER_TYPE);
+
+    |type_declarations|::set_sym_type(@mutable typed, runtime_base_symbol, |typed_table|::TYPE_ADDRESS);
+    |type_declarations|::set_sym_type(@mutable typed, runtime_len_symbol, |typed_table|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, base_binder, |typed_table|::TYPE_ADDRESS);
+    |type_declarations|::set_sym_type(@mutable typed, len_binder, |typed_table|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, other_len_binder, |typed_table|::TYPE_U64);
+    let type_binder_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, type_binder, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, type_binder, type_binder_ty);
+
+    let runtime_base_idx: u32 = |type_declarations|::index_argument(
+        @mutable typed,
+        |typed_table|::IndexValue::Input { symbol: runtime_base_symbol, position: 0u32 }
+    );
+    let runtime_len_idx: u32 = |type_declarations|::index_argument(
+        @mutable typed,
+        |typed_table|::IndexValue::Input { symbol: runtime_len_symbol, position: 1u32 }
+    );
+    let base_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, base_binder, 0u32, 0u32);
+    let len_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, len_binder, 0u32, 0u32);
+    let other_len_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, other_len_binder, 0u32, 0u32);
+
+    let reg_runtime_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, runtime_base_idx);
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, runtime_len_idx);
+    let reg_runtime: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, region_symbol, reg_runtime_start, 2u32);
+
+    let reg_binders_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, base_param_ty);
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, len_param_ty);
+    let reg_binders: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, region_symbol, reg_binders_start, 2u32);
+
+    let reg_other_binders_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, base_param_ty);
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, other_len_param_ty);
+    let reg_other_binders: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_GENERIC_INSTANCE,
+        region_symbol,
+        reg_other_binders_start,
+        2u32
+    );
+
+    let reg_zero_len_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, base_param_ty);
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, zero_u64);
+    let reg_zero_len: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, region_symbol, reg_zero_len_start, 2u32);
+
+    let reg_swapped_carrier_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, len_param_ty);
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, base_param_ty);
+    let reg_swapped_carrier: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_GENERIC_INSTANCE,
+        region_symbol,
+        reg_swapped_carrier_start,
+        2u32
+    );
+
+    let reg_type_param_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, base_param_ty);
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, type_binder_ty);
+    let reg_type_param: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_GENERIC_INSTANCE,
+        region_symbol,
+        reg_type_param_start,
+        2u32
+    );
+
+    let reg_bare_scalar_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, base_param_ty);
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64);
+    let reg_bare_scalar: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_GENERIC_INSTANCE,
+        region_symbol,
+        reg_bare_scalar_start,
+        2u32
+    );
+
+    // Positive twins: matching-carrier value generic binders accept runtime input indices, const integers, and sibling value generic binders.
+    require_ok(|compatibility|::compatible_application_with_binders(@resolved, @typed, false, reg_runtime, reg_binders));
+    require_ok(|compatibility|::compatible_application_with_binders(@resolved, @typed, false, reg_binders, reg_runtime));
+    require_ok(|compatibility|::compatible_application_with_binders(@resolved, @typed, false, reg_binders, reg_other_binders));
+    require_ok(|compatibility|::compatible_application_with_binders(@resolved, @typed, false, reg_binders, reg_zero_len));
+
+    // Negative twins: mismatched carriers (u64 vs address), type generic param (PARAMETER_TYPE), and bare scalar type (`u64`) fail closed.
+    require_ok(!|compatibility|::compatible_application_with_binders(@resolved, @typed, false, reg_runtime, reg_swapped_carrier));
+    require_ok(!|compatibility|::compatible_application_with_binders(@resolved, @typed, false, reg_binders, reg_swapped_carrier));
+    require_ok(!|compatibility|::compatible_application_with_binders(@resolved, @typed, false, reg_runtime, reg_type_param));
+    require_ok(!|compatibility|::compatible_application_with_binders(@resolved, @typed, false, reg_binders, reg_type_param));
+    require_ok(!|compatibility|::compatible_application_with_binders(@resolved, @typed, false, reg_binders, reg_bare_scalar));
+
     |typed_table|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_direct_signature_explicit_lifetime_arguments_twins()
+    satisfies PolicyIntegerBindingTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    let machine_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "establish_owned", true, 0u32, 0u64, 15u64);
+    let type_param_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, machine_symbol, "T", false, 0u32, 16u64, 17u64);
+    let data_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Owned", true, 1u32, 18u64, 23u64);
+    require_ok(machine_symbol > 0u32 && type_param_symbol > 0u32 && data_symbol > 0u32);
+    |resolved_table|::type_parameters_set(@mutable resolved, (machine_symbol - 1u32) as u64, make_span(0u64, 1u64));
+    |resolved_table|::generic_binders_set(
+        @mutable resolved,
+        (machine_symbol - 1u32) as u64,
+        |resolved_table|::GenericBinders { plain_types: true, lifetimes: 1u32, .. }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        0,
+        |declarations|::TypeParameter {
+            name: make_ident(16u64, 17u64),
+            kind: |declarations|::TypeParameterKind::Type,
+            ..
+        }
+    );
+    tables.generics.type_count = 1u32;
+
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, type_param_symbol, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, type_param_symbol, param_ty);
+    let ret_args_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, param_ty);
+    let raw_return_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, data_symbol, ret_args_start, 1u32);
+    let concrete_args_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64);
+    let concrete_return_ty: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_GENERIC_INSTANCE,
+        data_symbol,
+        concrete_args_start,
+        1u32
+    );
+    let sig_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, param_ty);
+    let raw_signature: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, sig_start, 1u32, raw_return_ty);
+    |type_declarations|::set_sym_type(@mutable typed, machine_symbol, raw_signature);
+
+    // Expression 0: callee name; Expression 1: u64 value argument; Expression 2: call slot (positive); Expression 3: call slot (negative).
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0u64, |expressions|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        1u64,
+        |expressions|::ExpressionNode::Integer {
+            slot: |expressions|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(7i64), |relocation|::SyntaxSpan { .. }, 0u64)
+        }
+    );
+    |expressions|::expr_expression_handles_set(@mutable tables.expressions, 0u64, make_handle(1u64));
+    tables.expressions.handle_count = 1u32;
+    tables.expressions.count = 4u64;
+    |resolved_table|::expr_syms_set(@mutable resolved, 0u64, machine_symbol);
+    |typed_table|::expr_types_set(@mutable typed, 0u64, raw_signature);
+    |typed_table|::expr_types_set(@mutable typed, 1u64, |typed_table|::TYPE_U64);
+
+    // Positive twin: explicit call lifetime argument with inferred type argument (`selected == SYMBOL_NONE`) instantiates `Owned<u64>`.
+    let inferred_lt_call: |expressions|::TableCallExpression = |expressions|::TableCallExpression {
+        callee: make_handle(0u64),
+        arguments: make_span(0u64, 1u64),
+        lifetime_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    let instantiated: u32 = |calls|::direct_signature(
+        @tables,
+        @resolved,
+        inferred_lt_call,
+        |resolved_table|::SYMBOL_NONE,
+        concrete_return_ty,
+        2u64,
+        0u64,
+        15u64,
+        @mutable typed
+    );
+    require_ok(|typed_table|::is_ok(@typed));
+    require_ok(|typed_table|::type_data_c(@typed.pool, instantiated) == concrete_return_ty);
+    require_ok(|typed_table|::call_targets_get(@typed, 2u64) == machine_symbol);
+
+    // Negative twin: evidence_arguments != 0 with `selected == SYMBOL_NONE` fails closed without recovering callee symbol.
+    |typed_table|::expr_types_set(@mutable typed, 0u64, raw_signature);
+    let evidence_call: |expressions|::TableCallExpression = |expressions|::TableCallExpression {
+        callee: make_handle(0u64),
+        arguments: make_span(0u64, 1u64),
+        lifetime_arguments: make_span(0u64, 1u64),
+        evidence_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    let unchanged: u32 = |calls|::direct_signature(
+        @tables,
+        @resolved,
+        evidence_call,
+        |resolved_table|::SYMBOL_NONE,
+        concrete_return_ty,
+        3u64,
+        0u64,
+        15u64,
+        @mutable typed
+    );
+    require_ok(unchanged == raw_signature && |typed_table|::call_targets_get(@typed, 3u64) == |resolved_table|::SYMBOL_NONE);
+
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 
