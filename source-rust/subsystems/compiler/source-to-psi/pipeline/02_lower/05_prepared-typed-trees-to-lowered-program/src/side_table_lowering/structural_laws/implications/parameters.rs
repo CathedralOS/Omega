@@ -30,10 +30,10 @@ pub(super) fn has_carrier(context: &SideTableContext<'_>, parameters: &[TypePara
     })
 }
 
-impl Reader<'_, '_> {
+impl<'syntax> Reader<'_, 'syntax> {
     pub(super) fn parameters(
         &mut self,
-        binders: &mut Vec<Option<SymbolId>>,
+        binders: &mut Vec<Binder<'syntax>>,
         domains: &mut Vec<TermHandle>,
         parameters: &[TypeParameter],
     ) -> Option<std::ops::Range<usize>> {
@@ -57,10 +57,15 @@ impl Reader<'_, '_> {
                         _ => None,
                     };
                     self.carriers.push((symbol, level.clone()));
-                    let domain = self.arena.insert(Term::Sort(Sort::Type(level)));
-                    domains.push(domain);
-                    binders.push(Some(symbol));
-                    self.bind_name(domain, Some(parameter.name.as_str(self.context.syntax)));
+                    let sort = self.signature.arena.insert(Term::Sort(Sort::Type(level)));
+                    domains.push(sort);
+                    binders.push(Binder {
+                        symbol: Some(symbol),
+                        pattern_name: None,
+                        ty: sort,
+                        kind: BinderKind::Parameter,
+                    });
+                    self.bind_name(sort, Some(parameter.name.as_str(self.context.syntax)));
                     self.layouts.push(Parameter::Carrier(level_index));
                 }
                 _ => return None,
@@ -116,18 +121,34 @@ impl Reader<'_, '_> {
         )
     }
 
-    pub(super) fn instantiate(
+    pub(super) fn static_carrier_type(
         &mut self,
-        binders: &[Option<SymbolId>],
-        symbol: SymbolId,
-        arguments: &[StaticMachineArgument],
+        binders: &[Binder<'syntax>],
+        argument: &StaticMachineArgument,
     ) -> Option<TermHandle> {
-        let position = self
-            .definitions
-            .binary_search_by_key(&symbol, |row| row.0)
-            .ok()?;
-        let definition = self.definitions[position].1.as_ref()?;
-        let layout = &self.layouts[definition.layout.clone()];
+        if argument.application.is_some()
+            || argument.evidence_projection.is_some()
+            || argument.const_literal.is_some()
+        {
+            return None;
+        }
+        if argument.type_reference.is_valid() {
+            return self.reference_ty(binders, argument.type_reference);
+        }
+        let symbol = self
+            .context
+            .resolved
+            .static_argument_symbol(self.context.dense_index, argument)?;
+        self.variable(binders, symbol)
+    }
+
+    pub(super) fn instantiate_layout(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        layout_range: std::ops::Range<usize>,
+        arguments: &[StaticMachineArgument],
+    ) -> Option<(Vec<Level>, Vec<TermHandle>)> {
+        let layout: Vec<Parameter> = self.layouts[layout_range].to_vec();
         // Only leading levels can be omitted. Recover them from declared
         // carrier universes, without consulting the definition body.
         let omitted = layout.len().checked_sub(arguments.len())?;
@@ -138,43 +159,73 @@ impl Reader<'_, '_> {
             return None;
         }
         let mut levels = vec![None; omitted];
-        let mut carriers = Vec::new();
+        let mut carrier_terms = Vec::new();
         for (&slot, argument) in layout[omitted..].iter().zip(arguments) {
             match slot {
                 Parameter::Level => levels.push(Some(self.static_level(argument)?)),
                 Parameter::Carrier(parameter) => {
-                    if argument.application.is_some()
-                        || argument.evidence_projection.is_some()
-                        || argument.const_literal.is_some()
-                    {
-                        return None;
-                    }
-                    let carrier = self
-                        .context
-                        .resolved
-                        .static_argument_symbol(self.context.dense_index, argument)?;
-                    let (_, level) = self.carriers.iter().find(|(id, _)| *id == carrier)?;
+                    let carrier_term = self.static_carrier_type(binders, argument)?;
                     if let Some(index) = parameter
                         && let Some(inferred) = levels[..omitted].get_mut(index as usize)
                     {
-                        if inferred.as_ref().is_some_and(|previous| previous != level) {
+                        let level = if !argument.type_reference.is_valid()
+                            && let Some(carrier) = self
+                                .context
+                                .resolved
+                                .static_argument_symbol(self.context.dense_index, argument)
+                            && let Some((_, declared)) =
+                                self.carriers.iter().find(|(id, _)| *id == carrier)
+                        {
+                            declared.clone()
+                        } else {
+                            let kernel_context = self.kernel_context(binders)?;
+                            let Sort::Type(level) = mathematical_kernel::infer_sort(
+                                &mut self.signature.arena,
+                                &kernel_context,
+                                carrier_term,
+                                &mut Default::default(),
+                            )
+                            .ok()?
+                            else {
+                                return None;
+                            };
+                            level
+                        };
+                        if inferred.as_ref().is_some_and(|previous| *previous != level) {
                             return None;
                         }
-                        *inferred = Some(level.clone());
+                        *inferred = Some(level);
                     }
-                    carriers.push(carrier);
+                    carrier_terms.push(carrier_term);
                 }
             }
         }
         let levels = levels.into_iter().collect::<Option<Vec<_>>>()?;
-        let mut function = self.arena.insert(Term::Constant {
-            declaration: definition.index,
+        Some((levels, carrier_terms))
+    }
+
+    pub(super) fn instantiate(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        symbol: SymbolId,
+        arguments: &[StaticMachineArgument],
+    ) -> Option<TermHandle> {
+        let position = self
+            .definitions
+            .binary_search_by_key(&symbol, |row| row.0)
+            .ok()?;
+        let definition = self.definitions[position].1.as_ref()?;
+        let declaration = definition.index;
+        let layout_range = definition.layout.clone();
+        let (levels, carrier_terms) = self.instantiate_layout(binders, layout_range, arguments)?;
+        let function = self.signature.arena.insert(Term::Constant {
+            declaration,
             levels,
         });
-        for carrier in carriers {
-            let argument = self.variable(binders, carrier)?;
-            function = self.arena.insert(Term::Apply { function, argument });
-        }
-        Some(function)
+        Some(
+            self.signature
+                .arena
+                .apply_arguments(function, &carrier_terms),
+        )
     }
 }

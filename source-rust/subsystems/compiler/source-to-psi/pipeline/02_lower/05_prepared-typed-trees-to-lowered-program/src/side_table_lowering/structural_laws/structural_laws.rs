@@ -1100,11 +1100,10 @@ pub(super) fn lower<'syntax>(
     Ok(true)
 }
 
-pub(super) fn append(
+pub(super) fn append_quotient_scheme(
     context: &SideTableContext<'_>,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
     signature: &mut MathematicalSignature,
-) -> Checked<()> {
+) {
     let has_quotient = context
         .resolved
         .quotient_carriers
@@ -1122,6 +1121,14 @@ pub(super) fn append(
             signature.declarations.push(declaration);
         }
     }
+}
+
+pub(super) fn append(
+    context: &SideTableContext<'_>,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    signature: &mut MathematicalSignature,
+) -> Checked<()> {
+    append_quotient_scheme(context, signature);
     let mut fuel_ctx = FuelContext::default();
 
     for &(machine, owner, id, symbol) in &context.structural_laws {

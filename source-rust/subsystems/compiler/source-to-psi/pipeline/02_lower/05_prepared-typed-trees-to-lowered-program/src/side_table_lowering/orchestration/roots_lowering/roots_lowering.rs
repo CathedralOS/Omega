@@ -563,7 +563,6 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
             )
             .at_machine(entry));
         }
-        let output = &mut mathematics;
         if !context.indexed.records.is_empty() {
             for (theorem_id, _, theorem_names, _) in &mut context.indexed.theorems {
                 if let Some(machine_names) = names.get(*theorem_id) {
@@ -575,13 +574,17 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
                     }
                 }
             }
-            *output = context.indexed.signature(entry)?;
+            mathematics = context.indexed.signature(entry)?;
         }
-        structural_laws::append(&context, sources, output)?;
+        structural_laws::append_quotient_scheme(&context, &mut mathematics);
     }
     // Mathematical definitions need a judgment even with no law or runtime caller.
-    // Append after indexed and quotient declarations, whose prefixes are fixed.
+    // Append after fixed indexed/quotient prefixes and before structural-law
+    // carriers so saved carrier signatures retain preceding named definitions.
     structural_laws::implications::append(&context, &mut mathematics, entry, collect_mathematics)?;
+    if !context.structural_laws.is_empty() {
+        structural_laws::append(&context, sources, &mut mathematics)?;
+    }
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
     let domains = access::declarations(&mut context, &signatures, entry)?;
