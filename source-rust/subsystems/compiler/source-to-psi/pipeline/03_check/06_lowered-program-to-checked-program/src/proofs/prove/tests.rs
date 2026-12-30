@@ -154,6 +154,49 @@ fn assert_unproved(
     assert_unproved_with_activity(context, assumptions, axioms, values, &mut activity, goal);
 }
 
+#[test]
+fn zero_xor_proves_operand_equality_with_checked_evidence() {
+    for integer in [
+        unsigned_integer_type(64),
+        signed_integer_type(8),
+        unsigned_integer_type(129),
+    ] {
+        let (values, context, [left, right, delta]) = parameter_terms(ScalarType::Integer(integer));
+        let zero = match integer.sign() {
+            IntegerSign::Unsigned => unsigned_literal(integer, 0),
+            IntegerSign::Signed => signed_literal(integer, 0),
+        };
+        let difference =
+            ScalarTerm::integer_bitwise_xor(integer, right.clone(), left.clone()).unwrap();
+        let definition = Proposition::Equal(delta.clone(), difference);
+        let same = Proposition::Equal(left.clone(), right.clone());
+        let empty = Proposition::Equal(delta.clone(), zero.clone());
+        let forward = implication_proposition(empty.clone(), same.clone());
+        let backward = implication_proposition(same.clone(), empty.clone());
+        let equivalence = Proposition::Conjunction(vec![forward.clone(), backward]);
+        let (_, evidence) = prove_and_admit(
+            &context,
+            &[],
+            std::slice::from_ref(&definition),
+            &values,
+            &equivalence,
+        );
+        assert_eq!(evidence.semantic_axioms.len(), 1);
+        assert!(evidence.assumptions.is_empty());
+        assert!(
+            evidence
+                .rules
+                .contains(&proof_admission::AcceptedProofRule::ValueEqualityTransport)
+        );
+        assert_unproved(&context, &[], &[], &values, &forward);
+        let masked = ScalarTerm::integer_bitwise_and(integer, left.clone(), right.clone()).unwrap();
+        let wrong_definition = Proposition::Equal(delta.clone(), masked);
+        assert_unproved(&context, &[], &[wrong_definition], &values, &forward);
+        let reversed = implication_proposition(Proposition::Equal(zero, delta), same);
+        prove_and_admit(&context, &[definition], &[], &values, &reversed);
+    }
+}
+
 // A later machine must keep the reduced proof limit after an earlier goal
 // exhausted the shared allowance, including across another result batch.
 #[test]
