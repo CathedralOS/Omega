@@ -176,7 +176,11 @@ public machine emit_scalar_float_op(
     let has_right: bool8 = operation.right_value_id != 0u64;
     let envelope_ok: bool8 = operation.operation_kind == |abstract_operation_program|::ADMIT_OP_SCALAR_FLOAT && !operation.has_immediate && !operation.immediate_negative
         && operation.arithmetic.policy == 0u8 && operation.arithmetic.operator == 0u8 && operation.arguments.count == 0u32 && operation.result_field_count == 0u32
-        && |abstract_operation_program|::valid_scalar_float_op(operation.immediate_magnitude, operation.result_scalar_type, has_right);
+        && operation.third_value_id == 0u64 && |abstract_operation_program|::valid_scalar_float_op(
+        operation.immediate_magnitude,
+        operation.result_scalar_type,
+        has_right
+    );
     let outcome: u64 = match {
         !envelope_ok || operation.immediate_magnitude >= (|abstract_operation_program|::FLOAT_OP_COUNT as u64) -> ops_pool.length + 3u64,
         destination.value_id == 0u64 || left.value_id == 0u64 || (has_right && right.value_id == 0u64) -> ops_pool.length + 2u64,

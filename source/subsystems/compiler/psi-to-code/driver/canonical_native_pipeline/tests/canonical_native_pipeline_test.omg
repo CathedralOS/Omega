@@ -2378,3 +2378,314 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
     );
     require_ok(!bad_float.admitted && bad_float.failed_stage == |driver|::STAGE_ADMIT);
 }
+
+machine seed_extended_float_and_record_input(
+    buffers: @mutable CanonicalNativeTestBufs,
+    target_arch: u8,
+    target_profile: u8
+) {
+    seed_constant_add_input(
+        @mutable buffers.bridge_workspace.input_program,
+        @mutable buffers.ad_fns[..],
+        @mutable buffers.ad_blks[..],
+        @mutable buffers.ad_ops[..],
+        @mutable buffers.ad_types[..],
+        target_arch
+    );
+    mutable fingerprint: [u8; 32];
+    fingerprint[31u64] = 77u8;
+    buffers.bridge_workspace.input_program.entry = |abstract_ir|::EntryInput::Published {
+        entry: |publication|::PublishedEntry {
+            terminal: |function_identity|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fingerprint },
+            target_profile: target_profile,
+            ..
+        }
+    };
+    buffers.bridge_workspace.input_program.function_count = 2u64;
+    buffers.bridge_workspace.input_program.block_count = 2u64;
+    buffers.bridge_workspace.input_program.operation_count = 14u64;
+    buffers.bridge_workspace.input_program.arguments.count = 3u64;
+    buffers.bridge_workspace.input_program.scalar_types.count = 3u64;
+    buffers.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_F64;
+    buffers.ad_types[1u64] = |abstract_ir|::SCALAR_TYPE_F32;
+    buffers.ad_types[2u64] = |abstract_ir|::SCALAR_TYPE_F64;
+    // fn 1 (entry): calls fn 2 returning indirect [f64, f32, f64] (24 bytes), runs sqrt/neg/fma/add_tz/is_finite/to_i32_trap
+    buffers.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        ..
+    };
+    // fn 2: constructs [f64, f32, f64] via FROM_U64_F64, F64_TO_F32, SQRT_F64 and returns all 3 fields
+    buffers.ad_fns[1u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 2u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        entry_block_id: 2u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        result_kind: 2u8,
+        result_structural_type: 1u64,
+        result_fields: |abstract_ir|::scalar_type_span(0u32, 3u32),
+        ..
+    };
+    buffers.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 10u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 12u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    buffers.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        operations_start: 10u32,
+        operations_len: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_return_kind: 2u8,
+        returned_fields: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 3u32 },
+        ..
+    };
+    buffers.ad_args[0u64] = 2u32;
+    buffers.ad_args[1u64] = 3u32;
+    buffers.ad_args[2u64] = 4u32;
+    // fn 1 ops (0..9): call fn 2 -> vregs 1 (f64), 2 (f32), 3 (f64)
+    buffers.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_operation: 1u64,
+        result_value_id: 1u64,
+        result_field_count: 3u32,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 2u64,
+        ..
+    };
+    buffers.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 2u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 2u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_F32_TO_F64 as u64,
+        ..
+    };
+    buffers.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 3u64,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_NEG_F64 as u64,
+        ..
+    };
+    buffers.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 4u64,
+        result_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 5u64,
+        right_value_id: 3u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_MAX_F64 as u64,
+        ..
+    };
+    buffers.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 5u64,
+        result_value_id: 7u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        right_value_id: 4u64,
+        third_value_id: 6u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_FMA_F64 as u64,
+        ..
+    };
+    buffers.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 6u64,
+        result_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 7u64,
+        right_value_id: 3u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_ADD_TZ_F64 as u64,
+        ..
+    };
+    buffers.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 7u64,
+        result_value_id: 9u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 8u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_IS_FINITE_F64 as u64,
+        ..
+    };
+    buffers.ad_ops[7u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 8u64,
+        result_value_id: 10u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 8u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_U32_EXACT_F64 as u64,
+        ..
+    };
+    buffers.ad_ops[8u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 9u64,
+        result_value_id: 11u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 10u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_U32_F64 as u64,
+        ..
+    };
+    buffers.ad_ops[9u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 10u64,
+        result_value_id: 12u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 11u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I32_TRAP_F64 as u64,
+        ..
+    };
+    // fn 2 ops (10..13)
+    buffers.ad_ops[10u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_operation: 11u64,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 16u64,
+        ..
+    };
+    buffers.ad_ops[11u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 12u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_U64_F64 as u64,
+        ..
+    };
+    buffers.ad_ops[12u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 13u64,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 2u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_F64_TO_F32 as u64,
+        ..
+    };
+    buffers.ad_ops[13u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        psi_operation: 14u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 2u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_SQRT_F64 as u64,
+        ..
+    };
+}
+
+public machine test_canonical_extended_float_builtins_ternary_and_float_record_return(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativeEntrypointsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive 1: Linux ELF64 x86-64 (full Native PCC verification of FMA, MXCSR directed rounding, trapping trunc, indirect float record return).
+    seed_extended_float_and_record_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
+    let linux_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(linux_x64.admitted && linux_x64.failed_stage == |driver|::STAGE_NONE && linux_x64.text_byte_length > 0u64 && linux_x64.pcc_verified_functions >= 1u64);
+
+    // Positive 2: macOS Mach-O AArch64 (full Native PCC verification of AArch64 FMADD, FPCR directed rounding, trapping trunc, indirect float record return).
+    seed_extended_float_and_record_input(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_MACOS_ARM64);
+    let mac_a64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(mac_a64.admitted && mac_a64.failed_stage == |driver|::STAGE_NONE && mac_a64.image_byte_length > 0u64 && mac_a64.pcc_verified_functions >= 1u64);
+
+    // Positive 3: Windows PE64 x86-64.
+    seed_extended_float_and_record_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    let win_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(win_x64.admitted && win_x64.failed_stage == |driver|::STAGE_NONE && win_x64.image_byte_length >= 1024u64 && win_x64.pcc_verified_functions >= 1u64);
+
+    // Negative twin: ternary FMA_F64 missing third_value_id fails closed at Stage 00.
+    seed_extended_float_and_record_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
+    bufs.ad_ops[4u64].third_value_id = 0u64;
+    let bad_fma: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        "",
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_fma.admitted && bad_fma.failed_stage == |driver|::STAGE_ADMIT);
+}

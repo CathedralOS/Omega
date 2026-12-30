@@ -5291,6 +5291,88 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
     let invalid_unary: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(0u8, 1u8, 2u8, |machine_forms|::FLOAT_OP_FROM_I32_F64);
     require_ok(encode_x86_64_test_instruction(bufs, @invalid_unary, 6u64, initial_cursor).status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
     require_ok(encode_aarch64_test_instruction(bufs, @invalid_unary, 6u64, initial_cursor).status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+
+    // Positive extended builtins, unsigned/exact/trapping conversions, directed rounding, and ternary ops on both x86-64 and AArch64.
+    let neg_f64: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(0u8, 1u8, |bound_ir|::PHYS_REG_NONE, |machine_forms|::FLOAT_OP_NEG_F64);
+    let sqrt_f64: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(0u8, 1u8, |bound_ir|::PHYS_REG_NONE, |machine_forms|::FLOAT_OP_SQRT_F64);
+    let min_f32: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(0u8, 1u8, 2u8, |machine_forms|::FLOAT_OP_MIN_F32);
+    let max_f64: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(0u8, 1u8, 2u8, |machine_forms|::FLOAT_OP_MAX_F64);
+    let is_finite_f64: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(
+        0u8,
+        1u8,
+        |bound_ir|::PHYS_REG_NONE,
+        |machine_forms|::FLOAT_OP_IS_FINITE_F64
+    );
+    let from_u64_f64: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(
+        0u8,
+        1u8,
+        |bound_ir|::PHYS_REG_NONE,
+        |machine_forms|::FLOAT_OP_FROM_U64_F64
+    );
+    let to_u16_exact: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(
+        0u8,
+        1u8,
+        |bound_ir|::PHYS_REG_NONE,
+        |machine_forms|::FLOAT_OP_TO_U16_EXACT_F64
+    );
+    let to_i32_trap: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(
+        0u8,
+        1u8,
+        |bound_ir|::PHYS_REG_NONE,
+        |machine_forms|::FLOAT_OP_TO_I32_TRAP_F64
+    );
+    let dir_add_tz: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(0u8, 1u8, 2u8, |machine_forms|::FLOAT_OP_ADD_TZ_F64);
+    let dir_sqrt_tp: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(
+        0u8,
+        1u8,
+        |bound_ir|::PHYS_REG_NONE,
+        |machine_forms|::FLOAT_OP_SQRT_TP_F32
+    );
+    mutable fma_f64: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(0u8, 1u8, 2u8, |machine_forms|::FLOAT_OP_FMA_F64);
+    fma_f64.source_third_preg = 3u8;
+    mutable mul_add_f32: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(0u8, 1u8, 2u8, |machine_forms|::FLOAT_OP_MUL_ADD_F32);
+    mul_add_f32.source_third_preg = 3u8;
+    mutable dir_fma_tn: |bound_ir|::BoundInstructionEntry = |test_support|::float_instruction(0u8, 1u8, 2u8, |machine_forms|::FLOAT_OP_FMA_TN_F64);
+    dir_fma_tn.source_third_preg = 3u8;
+
+    require_ok(encode_x86_64_test_instruction(bufs, @neg_f64, 10u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @sqrt_f64, 11u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @min_f32, 12u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @max_f64, 13u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @is_finite_f64, 14u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @from_u64_f64, 15u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @to_u16_exact, 16u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @to_i32_trap, 17u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @dir_add_tz, 18u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @dir_sqrt_tp, 19u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @fma_f64, 20u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @mul_add_f32, 21u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_x86_64_test_instruction(bufs, @dir_fma_tn, 22u64, initial_cursor).status == |emitter|::EMIT_OK);
+
+    require_ok(encode_aarch64_test_instruction(bufs, @neg_f64, 10u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @sqrt_f64, 11u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @min_f32, 12u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @max_f64, 13u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @is_finite_f64, 14u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @from_u64_f64, 15u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @to_u16_exact, 16u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @to_i32_trap, 17u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @dir_add_tz, 18u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @dir_sqrt_tp, 19u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @fma_f64, 20u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @mul_add_f32, 21u64, initial_cursor).status == |emitter|::EMIT_OK);
+    require_ok(encode_aarch64_test_instruction(bufs, @dir_fma_tn, 22u64, initial_cursor).status == |emitter|::EMIT_OK);
+
+    // Negative twin 3: ternary FMA missing source_third_preg fails closed on both targets.
+    fma_f64.source_third_preg = |bound_ir|::PHYS_REG_NONE;
+    require_ok(encode_x86_64_test_instruction(bufs, @fma_f64, 23u64, initial_cursor).status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    require_ok(encode_aarch64_test_instruction(bufs, @fma_f64, 23u64, initial_cursor).status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+
+    // Negative twin 4: binary MIN with stray source_third_preg fails closed on both targets.
+    mutable stray_third: |bound_ir|::BoundInstructionEntry = min_f32;
+    stray_third.source_third_preg = 3u8;
+    require_ok(encode_x86_64_test_instruction(bufs, @stray_third, 24u64, initial_cursor).status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    require_ok(encode_aarch64_test_instruction(bufs, @stray_third, 24u64, initial_cursor).status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
 }
 
 public machine test_emit_ror32_x64_and_arm64_with_negative_twins(

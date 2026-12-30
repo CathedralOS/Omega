@@ -186,6 +186,22 @@ public machine validate_selected_instruction_shape(
                     }
             }
         },
+        opc == |selected_ir|::SEL_OP_SCALAR_FLOAT -> {
+            let sub_operation: u8 = inst.auxiliary_kind;
+            let arity: u8 = |machine_forms|::float_op_arity(sub_operation);
+            let operands_ok: bool8 = match arity {
+                1u8 -> inst.source_right_vreg == 0u16 && inst.source_third_vreg == 0u16,
+                2u8 -> inst.source_right_vreg != 0u16 && inst.source_third_vreg == 0u16,
+                3u8 -> inst.source_right_vreg != 0u16 && inst.source_third_vreg != 0u16,
+                _ -> false
+            };
+            let shape_ok: bool8 = reg_cls == |selected_ir|::SEL_REG_CLASS_GPR64 && sub_operation < |machine_forms|::FLOAT_OP_COUNT && inst.destination_vreg != 0u16
+                && inst.source_left_vreg != 0u16 && operands_ok;
+            match shape_ok {
+                true -> |bound_ir|::ALLOC_OK,
+                false -> |bound_ir|::ALLOC_REFUSAL_INVALID_VREG
+            }
+        },
         reg_cls == |selected_ir|::SEL_REG_CLASS_VEC128 ->
             match {
                 !is_vec_target -> |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET,

@@ -1,6 +1,7 @@
 // A result can have several definitions in a selected function. Index
 // every removable producer, then visit its inputs only when the result
 // reaches an effect or a terminator. A cycle alone supplies no root.
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 
 // Every pass classifies every instruction, so an opcode family is one bit
@@ -65,7 +66,7 @@ public machine opcode_reads_third_operand(
     opcode: u8
 ) -> bool8 {
     opcode == |selected_ir|::SEL_OP_PACKED_INTEGER_TERNARY || opcode == |selected_ir|::SEL_OP_PACKED_FLOAT_TERNARY || opcode == |selected_ir|::SEL_OP_ATOMIC_CAS
-        || opcode == |selected_ir|::SEL_OP_CORE_RESIDENT_COPY_BYTES
+        || opcode == |selected_ir|::SEL_OP_CORE_RESIDENT_COPY_BYTES || opcode == |selected_ir|::SEL_OP_SCALAR_FLOAT
 }
 
 public machine removable(
@@ -77,7 +78,9 @@ public machine removable(
 machine removable_row(
     instruction: @|selected_ir|::SelectedInstructionEntry
 ) -> bool8 {
-    opcode_is_pure_dce_candidate(instruction.opcode) && !instruction.writes_flags && instruction.trapping_index == 0u16
+    let blocked_float: bool8 = instruction.opcode == |selected_ir|::SEL_OP_SCALAR_FLOAT && (|machine_forms|::float_op_is_trapping(instruction.auxiliary_kind)
+        || |machine_forms|::float_op_is_ternary(instruction.auxiliary_kind));
+    opcode_is_pure_dce_candidate(instruction.opcode) && !blocked_float && !instruction.writes_flags && instruction.trapping_index == 0u16
 }
 
 machine reset_used(

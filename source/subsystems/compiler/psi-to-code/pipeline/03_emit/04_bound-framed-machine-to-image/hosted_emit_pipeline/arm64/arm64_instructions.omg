@@ -1316,7 +1316,16 @@ public machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SCALAR_FLOAT ->
-            encode_aarch64_scalar_float(text_store, left_operand, right_operand, destination, instruction.auxiliary_kind, site, cursor),
+            encode_aarch64_scalar_float(
+                text_store,
+                left_operand,
+                right_operand,
+                instruction.source_third_preg,
+                destination,
+                instruction.auxiliary_kind,
+                site,
+                cursor
+            ),
         _ -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -1327,17 +1336,48 @@ public machine encode_aarch64_instruction(
     outcome
 }
 
+machine arm64_float_integer_carrier(
+    carrier_index: u8
+) -> u8 {
+    transition carrier_index {
+        0u8 -> |arm64_scalar|::CARRIER_I8,
+        1u8 -> |arm64_scalar|::CARRIER_I16,
+        2u8 -> |arm64_scalar|::CARRIER_I32,
+        3u8 -> |arm64_scalar|::CARRIER_I64,
+        4u8 -> |arm64_scalar|::CARRIER_U8,
+        5u8 -> |arm64_scalar|::CARRIER_U16,
+        6u8 -> |arm64_scalar|::CARRIER_U32,
+        7u8 -> |arm64_scalar|::CARRIER_U64,
+        _ -> |arm64_scalar|::CARRIER_I32
+    }
+}
+
+machine arm64_float_directed_rounding(
+    sub_operation: u8
+) -> u8
+    requires sub_operation >= |machine_forms|::FLOAT_OP_ADD_TZ_F32 && sub_operation < |machine_forms|::FLOAT_OP_COUNT
+{
+    let slot: u8 = ((sub_operation - |machine_forms|::FLOAT_OP_ADD_TZ_F32) >> 1u8) % 3u8;
+    transition slot {
+        0u8 -> |arm64_bytes|::ROUND_TOWARD_ZERO,
+        1u8 -> |arm64_bytes|::ROUND_TOWARD_POS_INF,
+        _ -> |arm64_bytes|::ROUND_TOWARD_NEG_INF
+    }
+}
+
 machine encode_aarch64_scalar_float(
     text_store: @mutable [u8],
     left_operand: u8,
     right_operand: u8,
+    third_operand: u8,
     destination: u8,
     sub_operation: u8,
     site: u64,
     cursor: |text|::EncodeCursor
 ) -> |text|::EncodeCursor {
-    let binary: bool8 = |machine_forms|::float_op_is_binary(sub_operation);
-    let registers_valid: bool8 = destination <= 30u8 && left_operand <= 30u8 && ((binary && right_operand <= 30u8) || (!binary && right_operand == |bound_ir|::PHYS_REG_NONE));
+    let arity: u8 = |machine_forms|::float_op_arity(sub_operation);
+    let registers_valid: bool8 = destination <= 30u8 && left_operand <= 30u8 && ((arity >= 2u8 && right_operand <= 30u8) || (arity == 1u8 && right_operand == |bound_ir|::PHYS_REG_NONE))
+        && ((arity == 3u8 && third_operand <= 30u8) || (arity < 3u8 && third_operand == |bound_ir|::PHYS_REG_NONE));
     let outcome: |text|::EncodeCursor = match {
         sub_operation >= |machine_forms|::FLOAT_OP_COUNT ->
             |text|::EncodeCursor {
@@ -1361,8 +1401,12 @@ machine encode_aarch64_scalar_float(
                 encoded_count: cursor.encoded_count
             },
         _ -> {
-            let effective_right_operand: u8 = match binary {
+            let effective_right_operand: u8 = match arity >= 2u8 {
                 true -> right_operand,
+                false -> 0u8
+            };
+            let effective_third_operand: u8 = match arity == 3u8 {
+                true -> third_operand,
                 false -> 0u8
             };
             let is_double: bool8 = match {
@@ -1378,7 +1422,31 @@ machine encode_aarch64_scalar_float(
                 sub_operation <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |arm64_bytes|::IEEE_COMPARE,
                 sub_operation <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |arm64_bytes|::IEEE_FROM_INT,
                 sub_operation <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |arm64_bytes|::IEEE_TRUNC_SATURATING,
-                _ -> |arm64_bytes|::IEEE_CONVERT_FORMAT
+                sub_operation <= |machine_forms|::FLOAT_OP_F64_TO_F32 -> |arm64_bytes|::IEEE_CONVERT_FORMAT,
+                sub_operation <= |machine_forms|::FLOAT_OP_FROM_U64_F64 -> |arm64_bytes|::IEEE_FROM_INT,
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_EXACT_F64 -> |arm64_bytes|::IEEE_TRUNC_SATURATING,
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_TRAP_F64 -> |arm64_bytes|::IEEE_TRUNC_TRAPPING,
+                sub_operation <= |machine_forms|::FLOAT_OP_NEG_F64 -> |arm64_bytes|::IEEE_NEGATE,
+                sub_operation <= |machine_forms|::FLOAT_OP_SQRT_F64 -> |arm64_bytes|::IEEE_SQRT,
+                sub_operation <= |machine_forms|::FLOAT_OP_MIN_F64 -> |arm64_bytes|::IEEE_MIN,
+                sub_operation <= |machine_forms|::FLOAT_OP_MAX_F64 -> |arm64_bytes|::IEEE_MAX,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_FINITE_F64 -> |arm64_bytes|::IEEE_IS_FINITE,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_NAN_F64 -> |arm64_bytes|::IEEE_IS_NAN,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_INF_F64 -> |arm64_bytes|::IEEE_IS_INFINITE,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_NORMAL_F64 -> |arm64_bytes|::IEEE_IS_NORMAL,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_SUBNORMAL_F64 -> |arm64_bytes|::IEEE_IS_SUBNORMAL,
+                sub_operation <= |machine_forms|::FLOAT_OP_MUL_ADD_F64 -> |arm64_bytes|::IEEE_MUL_THEN_ADD,
+                sub_operation <= |machine_forms|::FLOAT_OP_FMA_F64 -> |arm64_bytes|::IEEE_FMA,
+                sub_operation <= |machine_forms|::FLOAT_OP_ADD_TN_F64 -> |arm64_bytes|::IEEE_DIRECTED_ADD,
+                sub_operation <= |machine_forms|::FLOAT_OP_SUB_TN_F64 -> |arm64_bytes|::IEEE_DIRECTED_SUB,
+                sub_operation <= |machine_forms|::FLOAT_OP_MUL_TN_F64 -> |arm64_bytes|::IEEE_DIRECTED_MUL,
+                sub_operation <= |machine_forms|::FLOAT_OP_DIV_TN_F64 -> |arm64_bytes|::IEEE_DIRECTED_DIV,
+                sub_operation <= |machine_forms|::FLOAT_OP_SQRT_TN_F64 -> |arm64_bytes|::IEEE_DIRECTED_SQRT,
+                _ -> |arm64_bytes|::IEEE_DIRECTED_FMA
+            };
+            let rounding_mode: u8 = match sub_operation >= |machine_forms|::FLOAT_OP_ADD_TZ_F32 {
+                true -> arm64_float_directed_rounding(sub_operation),
+                false -> |arm64_bytes|::ROUND_TOWARD_ZERO
             };
             let cmp_rel: u8 = match {
                 sub_operation >= |machine_forms|::FLOAT_OP_CMP_EQ_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |arm64_scalar|::FLOAT_REL_EQ,
@@ -1398,17 +1466,29 @@ machine encode_aarch64_scalar_float(
                     |arm64_scalar|::CARRIER_I32,
                 sub_operation >= |machine_forms|::FLOAT_OP_TO_I64_SAT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 ->
                     |arm64_scalar|::CARRIER_I64,
+                sub_operation >= |machine_forms|::FLOAT_OP_FROM_I8_F32 && sub_operation <= |machine_forms|::FLOAT_OP_FROM_I16_F64 ->
+                    arm64_float_integer_carrier((sub_operation - |machine_forms|::FLOAT_OP_FROM_I8_F32) >> 1u8),
+                sub_operation >= |machine_forms|::FLOAT_OP_FROM_U8_F32 && sub_operation <= |machine_forms|::FLOAT_OP_FROM_U64_F64 ->
+                    arm64_float_integer_carrier(4u8 + ((sub_operation - |machine_forms|::FLOAT_OP_FROM_U8_F32) >> 1u8)),
+                sub_operation >= |machine_forms|::FLOAT_OP_TO_I8_SAT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_I16_SAT_F64 ->
+                    arm64_float_integer_carrier((sub_operation - |machine_forms|::FLOAT_OP_TO_I8_SAT_F32) >> 1u8),
+                sub_operation >= |machine_forms|::FLOAT_OP_TO_U8_SAT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_SAT_F64 ->
+                    arm64_float_integer_carrier(4u8 + ((sub_operation - |machine_forms|::FLOAT_OP_TO_U8_SAT_F32) >> 1u8)),
+                sub_operation >= |machine_forms|::FLOAT_OP_TO_I8_EXACT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_EXACT_F64 ->
+                    arm64_float_integer_carrier((sub_operation - |machine_forms|::FLOAT_OP_TO_I8_EXACT_F32) >> 1u8),
+                sub_operation >= |machine_forms|::FLOAT_OP_TO_I8_TRAP_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_TRAP_F64 ->
+                    arm64_float_integer_carrier((sub_operation - |machine_forms|::FLOAT_OP_TO_I8_TRAP_F32) >> 1u8),
                 _ -> |arm64_scalar|::CARRIER_I32
             };
             let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_ieee_float_arithmetic(
                 ieee_operation,
                 is_double,
-                0u8,
+                rounding_mode,
                 cmp_rel,
                 integer_carrier,
                 left_operand,
                 effective_right_operand,
-                0u8,
+                effective_third_operand,
                 destination,
                 @mutable text_store[cursor.text_len..]
             );

@@ -534,6 +534,49 @@ machine external_call_target_id(
     }
 }
 
+const FLOAT_FORMAT_BINARY32: u8 = 1u8;
+const FLOAT_FORMAT_BINARY64: u8 = 2u8;
+
+machine float_builtin_sub_op(
+    semantic: u8,
+    format: u8
+) -> u8 {
+    let format_bit: u8 = match format == FLOAT_FORMAT_BINARY64 {
+        true -> 1u8,
+        false -> 0u8
+    };
+    transition {
+        format != FLOAT_FORMAT_BINARY32 && format != FLOAT_FORMAT_BINARY64 -> 255u8,
+        semantic <= 3u8 -> (semantic * 2u8) + format_bit,
+        semantic == 4u8 -> |abstract_ir|::FLOAT_OP_NEG_F32 + format_bit,
+        semantic == 5u8 -> |abstract_ir|::FLOAT_OP_SQRT_F32 + format_bit,
+        semantic == 7u8 -> |abstract_ir|::FLOAT_OP_MUL_ADD_F32 + format_bit,
+        semantic == 8u8 -> |abstract_ir|::FLOAT_OP_FMA_F32 + format_bit,
+        semantic == 9u8 -> |abstract_ir|::FLOAT_OP_MIN_F32 + format_bit,
+        semantic == 10u8 -> |abstract_ir|::FLOAT_OP_MAX_F32 + format_bit,
+        semantic >= 11u8 && semantic <= 16u8 -> |abstract_ir|::FLOAT_OP_CMP_EQ_F32 + ((semantic - 11u8) * 2u8) + format_bit,
+        semantic == 18u8 -> |abstract_ir|::FLOAT_OP_IS_FINITE_F32 + format_bit,
+        semantic == 19u8 -> |abstract_ir|::FLOAT_OP_IS_NAN_F32 + format_bit,
+        semantic == 20u8 -> |abstract_ir|::FLOAT_OP_IS_INF_F32 + format_bit,
+        semantic == 21u8 -> |abstract_ir|::FLOAT_OP_IS_NORMAL_F32 + format_bit,
+        semantic == 22u8 -> |abstract_ir|::FLOAT_OP_IS_SUBNORMAL_F32 + format_bit,
+        semantic >= 23u8 && semantic <= 34u8 -> |abstract_ir|::FLOAT_OP_ADD_TZ_F32 + ((semantic - 23u8) * 2u8) + format_bit,
+        semantic >= 35u8 && semantic <= 37u8 -> |abstract_ir|::FLOAT_OP_SQRT_TZ_F32 + ((semantic - 35u8) * 2u8) + format_bit,
+        semantic >= 38u8 && semantic <= 40u8 -> |abstract_ir|::FLOAT_OP_FMA_TZ_F32 + ((semantic - 38u8) * 2u8) + format_bit,
+        _ -> 255u8
+    }
+}
+
+machine external_float_sub_op(
+    external: |scalar_body|::ExternalCall
+) -> u8 {
+    transition external {
+        |scalar_body|::ExternalCall::NumericFloat { sub_op } -> sub_op,
+        |scalar_body|::ExternalCall::FloatBuiltin { semantic, format } -> float_builtin_sub_op(semantic, format),
+        _ -> 255u8
+    }
+}
+
 machine supports_call(
     target: u8,
     types: @[|scalar_body|::ScalarType],
@@ -554,13 +597,14 @@ machine supports_call(
                 |value_types|::get(types, arguments[operation.argument_start]),
                 |scalar_body|::unsigned_type(8)
             ),
-        // The semantic catalogue includes operations with no abstract opcode.
-        |scalar_body|::ExternalCall::FloatBuiltin { .. } -> false,
+        |scalar_body|::ExternalCall::FloatBuiltin { semantic, format } -> {
+            let sub_op: u8 = float_builtin_sub_op(semantic, format);
+            let expected_arity: u64 = |abstract_ir|::float_op_arity(sub_op) as u64;
+            !alpha_target && operation.callee == 0 && operation.kind == |scalar_body|::SCALAR_CALL && operation.record_arguments.count == 0 && rec_result.count == 0
+                && sub_op < |abstract_ir|::FLOAT_OP_COUNT && operation.argument_count == expected_arity && map_scalar_type(operation.result.scalar_type) == |abstract_ir|::float_op_result_type(sub_op)
+        },
         |scalar_body|::ExternalCall::NumericFloat { sub_op } -> {
-            let expected_arity: u64 = match |abstract_ir|::float_op_is_binary(sub_op) {
-                true -> 2u64,
-                false -> 1u64
-            };
+            let expected_arity: u64 = |abstract_ir|::float_op_arity(sub_op) as u64;
             !alpha_target && operation.callee == 0 && operation.kind == |scalar_body|::SCALAR_CALL && operation.record_arguments.count == 0 && rec_result.count == 0
                 && sub_op < |abstract_ir|::FLOAT_OP_COUNT && operation.argument_count == expected_arity && map_scalar_type(operation.result.scalar_type) == |abstract_ir|::float_op_result_type(sub_op)
         },
@@ -1246,19 +1290,22 @@ machine lower_one_scalar_op(
                             failed_scalar_op(destination_cursor),
                         destination_cursor >= admitted_operations.length || start > admitted_arguments.length || argument_count > admitted_arguments.length - start || argument_count > |abstract_ir|::ABSTRACT_CALL_ARGS_U32_LIMIT ->
                             failed_scalar_op(destination_cursor),
-                        operation.external in |scalar_body|::ExternalCall::NumericFloat -> {
-                            let sub_operation: u8 = match operation.external {
-                                |scalar_body|::ExternalCall::NumericFloat { sub_op as code } -> code,
-                                _ -> 255u8
-                            };
-                            let binary: bool8 = |abstract_ir|::float_op_is_binary(sub_operation);
+                        operation.external in |scalar_body|::ExternalCall::NumericFloat || operation.external in |scalar_body|::ExternalCall::FloatBuiltin -> {
+                            let sub_operation: u8 = external_float_sub_op(operation.external);
+                            let arity: u8 = |abstract_ir|::float_op_arity(sub_operation);
                             let second_index: u64 = argument_start +| 1u64;
-                            match argument_start < arguments.length && (!binary || second_index < arguments.length) {
+                            let third_index: u64 = argument_start +| 2u64;
+                            match sub_operation < |abstract_ir|::FLOAT_OP_COUNT && argument_start < arguments.length && (arity < 2u8 || second_index < arguments.length)
+                                    && (arity < 3u8 || third_index < arguments.length) {
                                 false -> failed_scalar_op(destination_cursor),
                                 true -> {
                                     let left_value: u64 = arguments[argument_start];
-                                    let right_value: u64 = match binary {
+                                    let right_value: u64 = match arity >= 2u8 {
                                         true -> arguments[second_index],
+                                        false -> 0u64
+                                    };
+                                    let third_value: u64 = match arity == 3u8 {
+                                        true -> arguments[third_index],
                                         false -> 0u64
                                     };
                                     admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
@@ -1268,6 +1315,7 @@ machine lower_one_scalar_op(
                                         result_value_id: operation.result.id,
                                         left_value_id: left_value,
                                         right_value_id: right_value,
+                                        third_value_id: third_value,
                                         result_scalar_type: mapped_result_type,
                                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                                         immediate_magnitude: sub_operation as u64,
@@ -3553,7 +3601,7 @@ public machine populate_tail_plan_rows(
                     true -> operation.result_value_id +| ((operation.result_field_count as u64) -| 1u64),
                     false -> operation.result_value_id
                 };
-                let step0: u64 = max_u64(best, max_u64(res_end, max_u64(operation.left_value_id, operation.right_value_id)));
+                let step0: u64 = max_u64(best, max_u64(res_end, max_u64(operation.left_value_id, max_u64(operation.right_value_id, operation.third_value_id))));
                 let step1: u64 = max_arg_reg(
                     @input.arguments,
                     admitted_arguments,

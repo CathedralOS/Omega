@@ -1640,6 +1640,286 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     require_ok(!bad_cmp.ok);
 }
 
+// Extended scalar float builtins (unary, binary, ternary, directed rounding) and
+// unsigned/exact/trapping numeric float conversions lower cleanly and fail closed on bad metadata.
+public machine test_lower_float_builtins_conversions_and_ternary_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let u16_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(16u16);
+    let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
+    let f64_type: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    bufs.program.identity.vocabulary_marker = 143u16;
+    bufs.program.identity.program_fingerprint[0u64] = 11u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 1u64;
+    bufs.machines[0u64].id = 1u64;
+    bufs.machines[0u64].recursive_group = 0u64;
+    bufs.machines[0u64].first_parameter = 0u64;
+    bufs.machines[0u64].first_operation = 0u64;
+    bufs.machines[0u64].body.ok = true;
+    bufs.machines[0u64].body.parameter_count = 0u64;
+    bufs.machines[0u64].body.operation_count = 10u64;
+    bufs.machines[0u64].body.argument_end = 13u64;
+    bufs.machines[0u64].body.entry_block = 1u64;
+    bufs.machines[0u64].body.first_block = 0u64;
+    bufs.machines[0u64].body.block_count = 1u64;
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 10u64, scalar_type: i32_type };
+    // 0: u64 const 9 -> id 1
+    bufs.operations[0u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_type },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 9u64,
+        ..
+    };
+    // 1: FROM_U64_F64(1) -> id 2
+    bufs.operations[1u64] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: f64_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_FROM_U64_F64 },
+        argument_start: 0u64,
+        argument_count: 1u64,
+        ..
+    };
+    // 2: FloatBuiltin square_root(2) (semantic 5, binary64=2) -> id 3
+    bufs.operations[2u64] = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: f64_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 5u8, format: 2u8 },
+        argument_start: 1u64,
+        argument_count: 1u64,
+        ..
+    };
+    // 3: FloatBuiltin negate(3) (semantic 4, binary64=2) -> id 4
+    bufs.operations[3u64] = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: f64_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 4u8, format: 2u8 },
+        argument_start: 2u64,
+        argument_count: 1u64,
+        ..
+    };
+    // 4: FloatBuiltin minimum(3, 4) (semantic 9, binary64=2) -> id 5
+    bufs.operations[4u64] = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: f64_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 9u8, format: 2u8 },
+        argument_start: 3u64,
+        argument_count: 2u64,
+        ..
+    };
+    // 5: FloatBuiltin fused_multiply_add(2, 3, 5) (semantic 8, binary64=2) -> id 6
+    bufs.operations[5u64] = |scalar_body|::ScalarOperation {
+        id: 6u64,
+        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: f64_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 8u8, format: 2u8 },
+        argument_start: 5u64,
+        argument_count: 3u64,
+        ..
+    };
+    // 6: FloatBuiltin add_toward_zero(6, 2) (semantic 23, binary64=2) -> id 7
+    bufs.operations[6u64] = |scalar_body|::ScalarOperation {
+        id: 7u64,
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: f64_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 23u8, format: 2u8 },
+        argument_start: 8u64,
+        argument_count: 2u64,
+        ..
+    };
+    // 7: FloatBuiltin is_finite(7) (semantic 18, binary64=2) -> id 8 (bool)
+    bufs.operations[7u64] = |scalar_body|::ScalarOperation {
+        id: 8u64,
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: bool_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        external: |scalar_body|::ExternalCall::FloatBuiltin { semantic: 18u8, format: 2u8 },
+        argument_start: 10u64,
+        argument_count: 1u64,
+        ..
+    };
+    // 8: TO_U16_EXACT_F64(7) -> id 9 (u16)
+    bufs.operations[8u64] = |scalar_body|::ScalarOperation {
+        id: 9u64,
+        result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: u16_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_TO_U16_EXACT_F64 },
+        argument_start: 11u64,
+        argument_count: 1u64,
+        ..
+    };
+    // 9: TO_I32_TRAP_F64(7) -> id 10 (i32)
+    bufs.operations[9u64] = |scalar_body|::ScalarOperation {
+        id: 10u64,
+        result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: i32_type },
+        kind: |scalar_body|::SCALAR_CALL,
+        external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_TO_I32_TRAP_F64 },
+        argument_start: 12u64,
+        argument_count: 1u64,
+        ..
+    };
+    bufs.arguments[0u64] = 1u64;
+    bufs.arguments[1u64] = 2u64;
+    bufs.arguments[2u64] = 3u64;
+    bufs.arguments[3u64] = 3u64;
+    bufs.arguments[4u64] = 4u64;
+    bufs.arguments[5u64] = 2u64;
+    bufs.arguments[6u64] = 3u64;
+    bufs.arguments[7u64] = 5u64;
+    bufs.arguments[8u64] = 6u64;
+    bufs.arguments[9u64] = 2u64;
+    bufs.arguments[10u64] = 7u64;
+    bufs.arguments[11u64] = 7u64;
+    bufs.arguments[12u64] = 7u64;
+    bufs.program.blocks.param_count = 0u64;
+    bufs.program.blocks.count = 1u64;
+    bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 10u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 10u64 },
+        ..
+    };
+
+    // Positive twin: lowers FloatBuiltin unary/binary/ternary/directed + unsigned/exact/trapping conversions.
+    let ok_res: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(ok_res.ok && bufs.input_program.operation_count == 10u64);
+    require_ok(bufs.ad_ops[1u64].immediate_magnitude == (|abstract_ir|::FLOAT_OP_FROM_U64_F64 as u64));
+    require_ok(bufs.ad_ops[2u64].immediate_magnitude == (|abstract_ir|::FLOAT_OP_SQRT_F64 as u64) && bufs.ad_ops[2u64].right_value_id == 0u64
+        && bufs.ad_ops[2u64].third_value_id == 0u64);
+    require_ok(bufs.ad_ops[5u64].immediate_magnitude == (|abstract_ir|::FLOAT_OP_FMA_F64 as u64) && bufs.ad_ops[5u64].left_value_id == 2u64 && bufs.ad_ops[5u64].right_value_id == 3u64
+        && bufs.ad_ops[5u64].third_value_id == 5u64);
+    require_ok(bufs.ad_ops[6u64].immediate_magnitude == (|abstract_ir|::FLOAT_OP_ADD_TZ_F64 as u64));
+    require_ok(bufs.ad_ops[7u64].immediate_magnitude == (|abstract_ir|::FLOAT_OP_IS_FINITE_F64 as u64) && bufs.ad_ops[7u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(bufs.ad_ops[8u64].immediate_magnitude == (|abstract_ir|::FLOAT_OP_TO_U16_EXACT_F64 as u64));
+    require_ok(bufs.ad_ops[9u64].immediate_magnitude == (|abstract_ir|::FLOAT_OP_TO_I32_TRAP_F64 as u64));
+
+    // Negative twin 1: non-scalar FloatClass semantic (17 = classify) fails closed.
+    bufs.operations[2u64].external = |scalar_body|::ExternalCall::FloatBuiltin { semantic: 17u8, format: 2u8 };
+    let bad_classify: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_classify.ok);
+
+    // Negative twin 2: invalid FloatBuiltin format (3u8) fails closed.
+    bufs.operations[2u64].external = |scalar_body|::ExternalCall::FloatBuiltin { semantic: 5u8, format: 3u8 };
+    let bad_fmt: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_fmt.ok);
+    bufs.operations[2u64].external = |scalar_body|::ExternalCall::FloatBuiltin { semantic: 5u8, format: 2u8 };
+
+    // Negative twin 3: ternary FMA given only 2 arguments fails closed.
+    bufs.operations[5u64].argument_count = 2u64;
+    let bad_arity: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!bad_arity.ok);
+}
+
 // Regression twin for move_fields copying FieldBytes from source slot base to destination slot base.
 public machine test_move_fields_preserves_moved_record_field_bytes_twins(
     bufs: @mutable BridgeLookupTestBufs

@@ -9272,6 +9272,7 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
                 true -> 17u8,
                 false -> |bound|::PHYS_REG_NONE
             },
+            source_third_preg: |bound|::PHYS_REG_NONE,
             ..
         };
         |support|::require_true(|support|::emit_without_traps(@mutable target, code_buffer, @function_entry, @instruction));
@@ -9386,6 +9387,7 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
             source_left_spill_slot: 1u16,
             source_right_preg: |bound|::PHYS_REG_NONE,
             source_right_spill_slot: 1u16,
+            source_third_preg: |bound|::PHYS_REG_NONE,
             ..
         };
         fixture.instructions[2] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 17u8, f64_3_0);
@@ -9396,6 +9398,7 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
             source_left_preg: |bound|::PHYS_REG_NONE,
             source_left_spill_slot: 2u16,
             source_right_preg: 17u8,
+            source_third_preg: |bound|::PHYS_REG_NONE,
             ..
         };
         fixture.terminators[0] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 16u8);
@@ -9454,12 +9457,32 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
             16u8,
             17u8
         );
+        let stray_third_operand: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_ADD_F64,
+            destination_preg: 18u8,
+            source_left_preg: 16u8,
+            source_right_preg: 17u8,
+            source_third_preg: 19u8,
+            ..
+        };
+        let unsupported_ternary_fma: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+            opcode: |machine_forms|::OP_SCALAR_FLOAT,
+            auxiliary_kind: |machine_forms|::FLOAT_OP_FMA_F64,
+            destination_preg: 18u8,
+            source_left_preg: 16u8,
+            source_right_preg: 17u8,
+            source_third_preg: |bound|::PHYS_REG_NONE,
+            ..
+        };
         |support|::require_true(!|support|::emit_without_traps(@mutable target, code_buffer, @function_entry, @bad_sub_operation));
         |support|::require_true(!|support|::emit_without_traps(@mutable target, code_buffer, @function_entry, @unary_with_right_operand_register));
         |support|::require_true(!|support|::emit_without_traps(@mutable target, code_buffer, @function_entry, @unary_with_right_operand_spill));
         |support|::require_true(!|support|::emit_without_traps(@mutable target, code_buffer, @function_entry, @trunc_with_right_operand_register));
         |support|::require_true(!|support|::emit_without_traps(@mutable target, code_buffer, @function_entry, @binary_missing_right_operand));
         |support|::require_true(!|support|::emit_without_traps(@mutable target, code_buffer, @function_entry, @bad_destination));
+        |support|::require_true(!|support|::emit_without_traps(@mutable target, code_buffer, @function_entry, @stray_third_operand));
+        |support|::require_true(!|support|::emit_without_traps(@mutable target, code_buffer, @function_entry, @unsupported_ternary_fma));
     }
 }
 

@@ -1771,7 +1771,16 @@ public machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_SCALAR_FLOAT ->
-            encode_x86_64_scalar_float(text_store, left_operand, right_operand, destination, instruction.auxiliary_kind, site, cursor),
+            encode_x86_64_scalar_float(
+                text_store,
+                left_operand,
+                right_operand,
+                instruction.source_third_preg,
+                destination,
+                instruction.auxiliary_kind,
+                site,
+                cursor
+            ),
         _ -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -1782,17 +1791,48 @@ public machine encode_x86_64_instruction(
     outcome
 }
 
+machine x86_float_integer_carrier(
+    carrier_index: u8
+) -> u8 {
+    transition carrier_index {
+        0u8 -> |x86_ieee|::IC_I8,
+        1u8 -> |x86_ieee|::IC_I16,
+        2u8 -> |x86_ieee|::IC_I32,
+        3u8 -> |x86_ieee|::IC_I64,
+        4u8 -> |x86_ieee|::IC_U8,
+        5u8 -> |x86_ieee|::IC_U16,
+        6u8 -> |x86_ieee|::IC_U32,
+        7u8 -> |x86_ieee|::IC_U64,
+        _ -> 255u8
+    }
+}
+
+machine x86_float_directed_rounding(
+    sub_operation: u8
+) -> u8
+    requires sub_operation >= |machine_forms|::FLOAT_OP_ADD_TZ_F32 && sub_operation < |machine_forms|::FLOAT_OP_COUNT
+{
+    let slot: u8 = ((sub_operation - |machine_forms|::FLOAT_OP_ADD_TZ_F32) >> 1u8) % 3u8;
+    transition slot {
+        0u8 -> |x86_ieee|::RND_TOWARD_ZERO,
+        1u8 -> |x86_ieee|::RND_TOWARD_POS,
+        _ -> |x86_ieee|::RND_TOWARD_NEG
+    }
+}
+
 machine encode_x86_64_scalar_float(
     text_store: @mutable [u8],
     left_operand: u8,
     right_operand: u8,
+    third_operand: u8,
     destination: u8,
     sub_operation: u8,
     site: u64,
     cursor: |text|::EncodeCursor
 ) -> |text|::EncodeCursor {
-    let binary: bool8 = |machine_forms|::float_op_is_binary(sub_operation);
-    let registers_valid: bool8 = destination < 16u8 && left_operand < 16u8 && ((binary && right_operand < 16u8) || (!binary && right_operand == |bound_ir|::PHYS_REG_NONE));
+    let arity: u8 = |machine_forms|::float_op_arity(sub_operation);
+    let registers_valid: bool8 = destination < 16u8 && left_operand < 16u8 && ((arity >= 2u8 && right_operand < 16u8) || (arity == 1u8 && right_operand == |bound_ir|::PHYS_REG_NONE))
+        && ((arity == 3u8 && third_operand < 16u8) || (arity < 3u8 && third_operand == |bound_ir|::PHYS_REG_NONE));
     let outcome: |text|::EncodeCursor = match {
         sub_operation >= |machine_forms|::FLOAT_OP_COUNT ->
             |text|::EncodeCursor {
@@ -1816,8 +1856,12 @@ machine encode_x86_64_scalar_float(
                 encoded_count: cursor.encoded_count
             },
         _ -> {
-            let effective_right_operand: u8 = match binary {
+            let effective_right_operand: u8 = match arity >= 2u8 && right_operand < 16u8 {
                 true -> right_operand,
+                false -> 0u8
+            };
+            let effective_third_operand: u8 = match arity == 3u8 && third_operand < 16u8 {
+                true -> third_operand,
                 false -> 0u8
             };
             let is_binary32: bool8 = match {
@@ -1833,24 +1877,57 @@ machine encode_x86_64_scalar_float(
                 sub_operation <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |x86_ieee|::IFA_CMP,
                 sub_operation <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |x86_ieee|::IFA_FROM_INT,
                 sub_operation <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |x86_ieee|::IFA_TRUNC_SAT,
-                _ -> |x86_ieee|::IFA_CVT_FMT
+                sub_operation <= |machine_forms|::FLOAT_OP_F64_TO_F32 -> |x86_ieee|::IFA_CVT_FMT,
+                sub_operation <= |machine_forms|::FLOAT_OP_FROM_U64_F64 -> |x86_ieee|::IFA_FROM_INT,
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_EXACT_F64 -> |x86_ieee|::IFA_TRUNC_SAT,
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_TRAP_F64 -> |x86_ieee|::IFA_TRUNC_TRAP,
+                sub_operation <= |machine_forms|::FLOAT_OP_NEG_F64 -> |x86_ieee|::IFA_NEG,
+                sub_operation <= |machine_forms|::FLOAT_OP_SQRT_F64 -> |x86_ieee|::IFA_SQRT,
+                sub_operation <= |machine_forms|::FLOAT_OP_MIN_F64 -> |x86_ieee|::IFA_MIN,
+                sub_operation <= |machine_forms|::FLOAT_OP_MAX_F64 -> |x86_ieee|::IFA_MAX,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_FINITE_F64 -> |x86_ieee|::IFA_IS_FINITE,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_NAN_F64 -> |x86_ieee|::IFA_IS_NAN,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_INF_F64 -> |x86_ieee|::IFA_IS_INF,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_NORMAL_F64 -> |x86_ieee|::IFA_IS_NORMAL,
+                sub_operation <= |machine_forms|::FLOAT_OP_IS_SUBNORMAL_F64 -> |x86_ieee|::IFA_IS_SUBNORMAL,
+                sub_operation <= |machine_forms|::FLOAT_OP_MUL_ADD_F64 -> |x86_ieee|::IFA_MUL_ADD,
+                sub_operation <= |machine_forms|::FLOAT_OP_FMA_F64 -> |x86_ieee|::IFA_FMA,
+                sub_operation <= |machine_forms|::FLOAT_OP_ADD_TN_F64 -> |x86_ieee|::IFA_DIR_ADD,
+                sub_operation <= |machine_forms|::FLOAT_OP_SUB_TN_F64 -> |x86_ieee|::IFA_DIR_SUB,
+                sub_operation <= |machine_forms|::FLOAT_OP_MUL_TN_F64 -> |x86_ieee|::IFA_DIR_MUL,
+                sub_operation <= |machine_forms|::FLOAT_OP_DIV_TN_F64 -> |x86_ieee|::IFA_DIR_DIV,
+                sub_operation <= |machine_forms|::FLOAT_OP_SQRT_TN_F64 -> |x86_ieee|::IFA_DIR_SQRT,
+                _ -> |x86_ieee|::IFA_DIR_FMA
             };
             let parameter_none: u8 = 0u8;
             let parameter_invalid: u8 = 255u8;
             let ifa_parameter: u8 = match {
                 sub_operation <= |machine_forms|::FLOAT_OP_DIV_F64 -> parameter_none,
-                sub_operation >= |machine_forms|::FLOAT_OP_CMP_EQ_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |x86_ieee|::CMP_REL_EQ,
-                sub_operation >= |machine_forms|::FLOAT_OP_CMP_NE_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |x86_ieee|::CMP_REL_NE,
-                sub_operation >= |machine_forms|::FLOAT_OP_CMP_LT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |x86_ieee|::CMP_REL_LT,
-                sub_operation >= |machine_forms|::FLOAT_OP_CMP_LE_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_LE_F64 -> |x86_ieee|::CMP_REL_LE,
-                sub_operation >= |machine_forms|::FLOAT_OP_CMP_GT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_GT_F64 -> |x86_ieee|::CMP_REL_GT,
-                sub_operation >= |machine_forms|::FLOAT_OP_CMP_GE_F32 && sub_operation <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |x86_ieee|::CMP_REL_GE,
-                sub_operation >= |machine_forms|::FLOAT_OP_FROM_I32_F32 && sub_operation <= |machine_forms|::FLOAT_OP_FROM_I32_F64 -> |x86_ieee|::IC_I32,
-                sub_operation >= |machine_forms|::FLOAT_OP_FROM_I64_F32 && sub_operation <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |x86_ieee|::IC_I64,
-                sub_operation >= |machine_forms|::FLOAT_OP_TO_I32_SAT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_I32_SAT_F64 -> |x86_ieee|::IC_I32,
-                sub_operation >= |machine_forms|::FLOAT_OP_TO_I64_SAT_F32 && sub_operation <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |x86_ieee|::IC_I64,
-                sub_operation == |machine_forms|::FLOAT_OP_F32_TO_F64 || sub_operation == |machine_forms|::FLOAT_OP_F64_TO_F32 -> parameter_none,
-                _ -> parameter_invalid
+                sub_operation <= |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |x86_ieee|::CMP_REL_EQ,
+                sub_operation <= |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |x86_ieee|::CMP_REL_NE,
+                sub_operation <= |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |x86_ieee|::CMP_REL_LT,
+                sub_operation <= |machine_forms|::FLOAT_OP_CMP_LE_F64 -> |x86_ieee|::CMP_REL_LE,
+                sub_operation <= |machine_forms|::FLOAT_OP_CMP_GT_F64 -> |x86_ieee|::CMP_REL_GT,
+                sub_operation <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |x86_ieee|::CMP_REL_GE,
+                sub_operation <= |machine_forms|::FLOAT_OP_FROM_I32_F64 -> |x86_ieee|::IC_I32,
+                sub_operation <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |x86_ieee|::IC_I64,
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_I32_SAT_F64 -> |x86_ieee|::IC_I32,
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |x86_ieee|::IC_I64,
+                sub_operation <= |machine_forms|::FLOAT_OP_F64_TO_F32 -> parameter_none,
+                sub_operation <= |machine_forms|::FLOAT_OP_FROM_I16_F64 ->
+                    x86_float_integer_carrier((sub_operation - |machine_forms|::FLOAT_OP_FROM_I8_F32) >> 1u8),
+                sub_operation <= |machine_forms|::FLOAT_OP_FROM_U64_F64 ->
+                    x86_float_integer_carrier(4u8 + ((sub_operation - |machine_forms|::FLOAT_OP_FROM_U8_F32) >> 1u8)),
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_I16_SAT_F64 ->
+                    x86_float_integer_carrier((sub_operation - |machine_forms|::FLOAT_OP_TO_I8_SAT_F32) >> 1u8),
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_SAT_F64 ->
+                    x86_float_integer_carrier(4u8 + ((sub_operation - |machine_forms|::FLOAT_OP_TO_U8_SAT_F32) >> 1u8)),
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_EXACT_F64 ->
+                    x86_float_integer_carrier((sub_operation - |machine_forms|::FLOAT_OP_TO_I8_EXACT_F32) >> 1u8),
+                sub_operation <= |machine_forms|::FLOAT_OP_TO_U64_TRAP_F64 ->
+                    x86_float_integer_carrier((sub_operation - |machine_forms|::FLOAT_OP_TO_I8_TRAP_F32) >> 1u8),
+                sub_operation <= |machine_forms|::FLOAT_OP_FMA_F64 -> parameter_none,
+                _ -> x86_float_directed_rounding(sub_operation)
             };
             match ifa_parameter == parameter_invalid {
                 true -> |text|::EncodeCursor {
@@ -1866,7 +1943,7 @@ machine encode_x86_64_scalar_float(
                         ifa_parameter,
                         left_operand,
                         effective_right_operand,
-                        0u8,
+                        effective_third_operand,
                         destination,
                         @mutable text_store[cursor.text_len..]
                     );

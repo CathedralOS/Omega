@@ -325,12 +325,152 @@ public const FLOAT_OP_TO_I64_SAT_F32: u8 = 26u8;
 public const FLOAT_OP_TO_I64_SAT_F64: u8 = 27u8;
 public const FLOAT_OP_F32_TO_F64: u8 = 28u8;
 public const FLOAT_OP_F64_TO_F32: u8 = 29u8;
-public const FLOAT_OP_COUNT: u8 = 30u8;
+public const FLOAT_OP_FROM_I8_F32: u8 = 30u8;
+public const FLOAT_OP_FROM_I8_F64: u8 = 31u8;
+public const FLOAT_OP_FROM_I16_F32: u8 = 32u8;
+public const FLOAT_OP_FROM_I16_F64: u8 = 33u8;
+public const FLOAT_OP_FROM_U8_F32: u8 = 34u8;
+public const FLOAT_OP_FROM_U8_F64: u8 = 35u8;
+public const FLOAT_OP_FROM_U16_F32: u8 = 36u8;
+public const FLOAT_OP_FROM_U16_F64: u8 = 37u8;
+public const FLOAT_OP_FROM_U32_F32: u8 = 38u8;
+public const FLOAT_OP_FROM_U32_F64: u8 = 39u8;
+public const FLOAT_OP_FROM_U64_F32: u8 = 40u8;
+public const FLOAT_OP_FROM_U64_F64: u8 = 41u8;
+public const FLOAT_OP_TO_I8_SAT_F32: u8 = 42u8;
+public const FLOAT_OP_TO_I8_SAT_F64: u8 = 43u8;
+public const FLOAT_OP_TO_I16_SAT_F32: u8 = 44u8;
+public const FLOAT_OP_TO_I16_SAT_F64: u8 = 45u8;
+public const FLOAT_OP_TO_U8_SAT_F32: u8 = 46u8;
+public const FLOAT_OP_TO_U8_SAT_F64: u8 = 47u8;
+public const FLOAT_OP_TO_U16_SAT_F32: u8 = 48u8;
+public const FLOAT_OP_TO_U16_SAT_F64: u8 = 49u8;
+public const FLOAT_OP_TO_U32_SAT_F32: u8 = 50u8;
+public const FLOAT_OP_TO_U32_SAT_F64: u8 = 51u8;
+public const FLOAT_OP_TO_U64_SAT_F32: u8 = 52u8;
+public const FLOAT_OP_TO_U64_SAT_F64: u8 = 53u8;
+public const FLOAT_OP_TO_I8_EXACT_F32: u8 = 54u8;
+public const FLOAT_OP_TO_I8_EXACT_F64: u8 = 55u8;
+public const FLOAT_OP_TO_I16_EXACT_F32: u8 = 56u8;
+public const FLOAT_OP_TO_I16_EXACT_F64: u8 = 57u8;
+public const FLOAT_OP_TO_I32_EXACT_F32: u8 = 58u8;
+public const FLOAT_OP_TO_I32_EXACT_F64: u8 = 59u8;
+public const FLOAT_OP_TO_I64_EXACT_F32: u8 = 60u8;
+public const FLOAT_OP_TO_I64_EXACT_F64: u8 = 61u8;
+public const FLOAT_OP_TO_U8_EXACT_F32: u8 = 62u8;
+public const FLOAT_OP_TO_U8_EXACT_F64: u8 = 63u8;
+public const FLOAT_OP_TO_U16_EXACT_F32: u8 = 64u8;
+public const FLOAT_OP_TO_U16_EXACT_F64: u8 = 65u8;
+public const FLOAT_OP_TO_U32_EXACT_F32: u8 = 66u8;
+public const FLOAT_OP_TO_U32_EXACT_F64: u8 = 67u8;
+public const FLOAT_OP_TO_U64_EXACT_F32: u8 = 68u8;
+public const FLOAT_OP_TO_U64_EXACT_F64: u8 = 69u8;
+public const FLOAT_OP_TO_I8_TRAP_F32: u8 = 70u8;
+public const FLOAT_OP_TO_I8_TRAP_F64: u8 = 71u8;
+public const FLOAT_OP_TO_I16_TRAP_F32: u8 = 72u8;
+public const FLOAT_OP_TO_I16_TRAP_F64: u8 = 73u8;
+public const FLOAT_OP_TO_I32_TRAP_F32: u8 = 74u8;
+public const FLOAT_OP_TO_I32_TRAP_F64: u8 = 75u8;
+public const FLOAT_OP_TO_I64_TRAP_F32: u8 = 76u8;
+public const FLOAT_OP_TO_I64_TRAP_F64: u8 = 77u8;
+public const FLOAT_OP_TO_U8_TRAP_F32: u8 = 78u8;
+public const FLOAT_OP_TO_U8_TRAP_F64: u8 = 79u8;
+public const FLOAT_OP_TO_U16_TRAP_F32: u8 = 80u8;
+public const FLOAT_OP_TO_U16_TRAP_F64: u8 = 81u8;
+public const FLOAT_OP_TO_U32_TRAP_F32: u8 = 82u8;
+public const FLOAT_OP_TO_U32_TRAP_F64: u8 = 83u8;
+public const FLOAT_OP_TO_U64_TRAP_F32: u8 = 84u8;
+public const FLOAT_OP_TO_U64_TRAP_F64: u8 = 85u8;
+public const FLOAT_OP_NEG_F32: u8 = 86u8;
+public const FLOAT_OP_NEG_F64: u8 = 87u8;
+public const FLOAT_OP_SQRT_F32: u8 = 88u8;
+public const FLOAT_OP_SQRT_F64: u8 = 89u8;
+public const FLOAT_OP_MIN_F32: u8 = 90u8;
+public const FLOAT_OP_MIN_F64: u8 = 91u8;
+public const FLOAT_OP_MAX_F32: u8 = 92u8;
+public const FLOAT_OP_MAX_F64: u8 = 93u8;
+public const FLOAT_OP_IS_FINITE_F32: u8 = 94u8;
+public const FLOAT_OP_IS_FINITE_F64: u8 = 95u8;
+public const FLOAT_OP_IS_NAN_F32: u8 = 96u8;
+public const FLOAT_OP_IS_NAN_F64: u8 = 97u8;
+public const FLOAT_OP_IS_INF_F32: u8 = 98u8;
+public const FLOAT_OP_IS_INF_F64: u8 = 99u8;
+public const FLOAT_OP_IS_NORMAL_F32: u8 = 100u8;
+public const FLOAT_OP_IS_NORMAL_F64: u8 = 101u8;
+public const FLOAT_OP_IS_SUBNORMAL_F32: u8 = 102u8;
+public const FLOAT_OP_IS_SUBNORMAL_F64: u8 = 103u8;
+public const FLOAT_OP_MUL_ADD_F32: u8 = 104u8;
+public const FLOAT_OP_MUL_ADD_F64: u8 = 105u8;
+public const FLOAT_OP_FMA_F32: u8 = 106u8;
+public const FLOAT_OP_FMA_F64: u8 = 107u8;
+public const FLOAT_OP_ADD_TZ_F32: u8 = 108u8;
+public const FLOAT_OP_ADD_TZ_F64: u8 = 109u8;
+public const FLOAT_OP_ADD_TP_F32: u8 = 110u8;
+public const FLOAT_OP_ADD_TP_F64: u8 = 111u8;
+public const FLOAT_OP_ADD_TN_F32: u8 = 112u8;
+public const FLOAT_OP_ADD_TN_F64: u8 = 113u8;
+public const FLOAT_OP_SUB_TZ_F32: u8 = 114u8;
+public const FLOAT_OP_SUB_TZ_F64: u8 = 115u8;
+public const FLOAT_OP_SUB_TP_F32: u8 = 116u8;
+public const FLOAT_OP_SUB_TP_F64: u8 = 117u8;
+public const FLOAT_OP_SUB_TN_F32: u8 = 118u8;
+public const FLOAT_OP_SUB_TN_F64: u8 = 119u8;
+public const FLOAT_OP_MUL_TZ_F32: u8 = 120u8;
+public const FLOAT_OP_MUL_TZ_F64: u8 = 121u8;
+public const FLOAT_OP_MUL_TP_F32: u8 = 122u8;
+public const FLOAT_OP_MUL_TP_F64: u8 = 123u8;
+public const FLOAT_OP_MUL_TN_F32: u8 = 124u8;
+public const FLOAT_OP_MUL_TN_F64: u8 = 125u8;
+public const FLOAT_OP_DIV_TZ_F32: u8 = 126u8;
+public const FLOAT_OP_DIV_TZ_F64: u8 = 127u8;
+public const FLOAT_OP_DIV_TP_F32: u8 = 128u8;
+public const FLOAT_OP_DIV_TP_F64: u8 = 129u8;
+public const FLOAT_OP_DIV_TN_F32: u8 = 130u8;
+public const FLOAT_OP_DIV_TN_F64: u8 = 131u8;
+public const FLOAT_OP_SQRT_TZ_F32: u8 = 132u8;
+public const FLOAT_OP_SQRT_TZ_F64: u8 = 133u8;
+public const FLOAT_OP_SQRT_TP_F32: u8 = 134u8;
+public const FLOAT_OP_SQRT_TP_F64: u8 = 135u8;
+public const FLOAT_OP_SQRT_TN_F32: u8 = 136u8;
+public const FLOAT_OP_SQRT_TN_F64: u8 = 137u8;
+public const FLOAT_OP_FMA_TZ_F32: u8 = 138u8;
+public const FLOAT_OP_FMA_TZ_F64: u8 = 139u8;
+public const FLOAT_OP_FMA_TP_F32: u8 = 140u8;
+public const FLOAT_OP_FMA_TP_F64: u8 = 141u8;
+public const FLOAT_OP_FMA_TN_F32: u8 = 142u8;
+public const FLOAT_OP_FMA_TN_F64: u8 = 143u8;
+public const FLOAT_OP_COUNT: u8 = 144u8;
+
+public machine float_op_arity(
+    sub_op: u8
+) -> u8 {
+    transition {
+        sub_op >= FLOAT_OP_COUNT -> 0u8,
+        sub_op <= FLOAT_OP_CMP_GE_F64 -> 2u8,
+        sub_op >= FLOAT_OP_MIN_F32 && sub_op <= FLOAT_OP_MAX_F64 -> 2u8,
+        sub_op >= FLOAT_OP_MUL_ADD_F32 && sub_op <= FLOAT_OP_FMA_F64 -> 3u8,
+        sub_op >= FLOAT_OP_ADD_TZ_F32 && sub_op <= FLOAT_OP_DIV_TN_F64 -> 2u8,
+        sub_op >= FLOAT_OP_FMA_TZ_F32 && sub_op <= FLOAT_OP_FMA_TN_F64 -> 3u8,
+        _ -> 1u8
+    }
+}
 
 public machine float_op_is_binary(
     sub_op: u8
 ) -> bool8 {
-    sub_op < FLOAT_OP_FROM_I32_F32
+    float_op_arity(sub_op) == 2u8
+}
+
+public machine float_op_is_ternary(
+    sub_op: u8
+) -> bool8 {
+    float_op_arity(sub_op) == 3u8
+}
+
+public machine float_op_is_trapping(
+    sub_op: u8
+) -> bool8 {
+    sub_op >= FLOAT_OP_TO_I8_TRAP_F32 && sub_op <= FLOAT_OP_TO_U64_TRAP_F64
 }
 
 // Auxiliary tags on ordinary arithmetic and division.
