@@ -216,7 +216,9 @@ impl TerminalExecution<'_> {
                 expected,
                 parameter.access == StructuralAccess::SharedBorrow,
             )
-        } else if let Some(mut element) = self.byte_element_storage(argument)? {
+        } else if let Some(mut element) =
+            self.byte_element_storage(argument.place, &argument.path, argument.access)?
+        {
             element.referent.structural_type = parameter.structural_type;
             (
                 element.referent,
@@ -356,14 +358,15 @@ impl TerminalExecution<'_> {
 
     pub(super) fn byte_element_storage(
         &self,
-        argument: &StructuralArgument,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        access: StructuralAccess,
     ) -> Result<Option<ByteElementStorage>, TerminalInterpretError> {
-        let Some((StructuralPathSegment::FixedIndex(index), prefix)) = argument.path.split_last()
-        else {
+        let Some((StructuralPathSegment::FixedIndex(index), prefix)) = path.split_last() else {
             return Ok(None);
         };
         let types = self.structural_types();
-        let root = self.live_structural_type(argument.place)?;
+        let root = self.live_structural_type(place)?;
         if !terminal_semantics::runtime_structural_path_tip(types, root, prefix).is_some_and(
             |row| {
                 row.shape.is_borrowed_byte_carrier() || row.shape.is_bounded_owned_byte_sequence()
@@ -372,14 +375,14 @@ impl TerminalExecution<'_> {
             return Ok(None);
         }
         let source = StructuralArgument {
-            place: argument.place,
+            place,
             path: (prefix.to_vec()).into(),
-            access: argument.access,
+            access,
         };
-        self.validate_descriptor_borrow(&source, argument.access)?;
+        self.validate_descriptor_borrow(&source, access)?;
         let descriptor = self.resolve_live_projection(source.place, prefix, source.access)?;
         let binding = self.byte_descriptor_binding(&source, &descriptor)?;
-        self.bound_byte_element_storage(&descriptor, &binding, *index, argument.access)
+        self.bound_byte_element_storage(&descriptor, &binding, *index, access)
             .map(Some)
     }
 

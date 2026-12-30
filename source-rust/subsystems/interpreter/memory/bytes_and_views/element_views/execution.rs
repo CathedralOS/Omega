@@ -1184,6 +1184,18 @@ impl TerminalExecution<'_> {
         let index_path = [StructuralPathSegment::FixedIndex(
             u64::try_from(index).map_err(|_| malformed())?,
         )];
+        // A scalar element has no field suffix. scalar_storage validates the
+        // window and backing directly; don't project the same index twice.
+        if path.is_empty() {
+            let (storage, logical, shared) = view.scalar_storage(self, &index_path, false)?;
+            return self.read_primitive_storage(
+                view.diagnostic_source,
+                storage,
+                logical,
+                scalar_type,
+                shared,
+            );
+        }
         let (collection, selection) =
             view.structural_projection(&self.structural_types(), &index_path, false)?;
         if let Some((field, stored_type)) = self.scalar_field_in_projection(
@@ -1279,11 +1291,9 @@ impl TerminalExecution<'_> {
             Ok(())
         } else {
             if let Some(home) = &view.home {
-                self.store_primitive_home(
-                    home.storage,
-                    &home.selected_path(position, path)?,
-                    scalar,
-                )
+                home.with_selected_path(position, path, |selected| {
+                    self.store_primitive_home(home.storage, selected, scalar)
+                })
             } else {
                 let (storage, logical, _) = self.resident_element_storage(
                     collection,

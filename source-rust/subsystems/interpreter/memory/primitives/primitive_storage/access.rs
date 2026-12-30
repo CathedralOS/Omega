@@ -44,15 +44,15 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         if home.depth == self.call_stack.current()
-            && let Some(element) = self.byte_element_storage(&StructuralArgument {
+            && let Some(element) = self.byte_element_storage(
                 place,
-                path: (path.to_vec()).into(),
-                access: if writing {
+                path,
+                if writing {
                     StructuralAccess::MutableBorrow
                 } else {
                     StructuralAccess::SharedBorrow
                 },
-            })?
+            )?
         {
             let (_, shared_view) = self.primitive_home_contract(home, writing, path, replaced)?;
             return Ok((

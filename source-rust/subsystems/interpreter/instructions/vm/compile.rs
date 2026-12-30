@@ -1130,6 +1130,36 @@ impl CompiledProgram {
     }
 }
 
+// An array can be the entire place or a field. Keep the path shape explicit:
+// a field identity of zero is not a sentinel for the root.
+fn indexed_array(
+    path: &[StructuralPathSegment],
+) -> Option<(Option<terminal_psi::TerminalIdentityIndex>, ValueId)> {
+    match path {
+        [StructuralPathSegment::RuntimeIndex { index, .. }] => Some((None, *index)),
+        [
+            StructuralPathSegment::Field(field),
+            StructuralPathSegment::RuntimeIndex { index, .. },
+        ] => Some((Some(*field), *index)),
+        _ => None,
+    }
+}
+
+fn array_type(
+    root: &terminal_psi::StructuralTypeDeclaration,
+    field: Option<terminal_psi::TerminalIdentityIndex>,
+) -> Option<StructuralTypeId> {
+    let Some(field) = field else {
+        return Some(root.id);
+    };
+    let terminal_psi::StructuralTypeShape::Record { fields, .. } = &root.shape else {
+        return None;
+    };
+    terminal_psi::live_field(fields, field)?
+        .field_type
+        .as_structural()
+}
+
 pub(super) fn compile_op(
     operation: &Operation,
     machine: &terminal_psi::TerminalMachine,
@@ -2061,14 +2091,11 @@ pub(super) fn compile_op(
                     scalar_type: res.scalar_type,
                 };
             }
-            if let [
-                StructuralPathSegment::Field(field_identity),
-                StructuralPathSegment::RuntimeIndex { index, .. },
-            ] = path.as_slice()
+            if let Some((field_identity, index)) = indexed_array(path.as_slice())
                 && let Some(res) = operation.result.scalar()
                 && !matches!(res.scalar_type, ScalarType::Callable(_))
                 && let Some(dst) = dense(res.id)
-                && let Some(index_slot) = dense(*index)
+                && let Some(index_slot) = dense(index)
                 && package_sites
                     .is_some_and(|sites| sites.projected_field(machine.id, operation.id).is_none())
                 && !matches!(
@@ -2081,10 +2108,7 @@ pub(super) fn compile_op(
                 )
                 && let Some(expected_type) = machine.structural_place_type(*source)
                 && let Some(decl) = types.get(&expected_type)
-                && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(field_declaration) = terminal_psi::live_field(fields, *field_identity)
-                && let terminal_psi::StructuralFieldType::Structural(array_type) =
-                    field_declaration.field_type
+                && let Some(array_type) = array_type(decl, field_identity)
                 && let Some(array_decl) = types.get(&array_type)
                 && let StructuralTypeShape::FixedArray {
                     element,
@@ -2094,11 +2118,11 @@ pub(super) fn compile_op(
                 && let StructuralTypeShape::PrimitiveScalar(element_scalar) = element_decl.shape
                 && element_scalar == res.scalar_type
             {
-                return CompiledOp::FastRecordFixedArrayRead {
+                return CompiledOp::FastFixedArrayRead {
                     dst,
                     source: *source,
                     expected_type,
-                    field_identity: *field_identity,
+                    field_identity,
                     index_slot,
                     array_len: *array_len,
                     scalar_type: res.scalar_type,
@@ -2111,13 +2135,10 @@ pub(super) fn compile_op(
             value,
             ..
         } => {
-            if let [
-                StructuralPathSegment::Field(field_identity),
-                StructuralPathSegment::RuntimeIndex { index, .. },
-            ] = path.as_slice()
+            if let Some((field_identity, index)) = indexed_array(path.as_slice())
                 && matches!(operation.result, terminal_psi::OperationResult::Unit)
                 && let Some(value_slot) = dense(*value)
-                && let Some(index_slot) = dense(*index)
+                && let Some(index_slot) = dense(index)
                 && let Some(param) = machine_or_block_structural_parameter(
                     machine,
                     has_block_structural_params,
@@ -2133,10 +2154,7 @@ pub(super) fn compile_op(
                 && param.projected_qualifications.is_empty()
                 && machine.content_entry_claims.is_empty()
                 && let Some(decl) = types.get(&param.structural_type)
-                && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(field_declaration) = terminal_psi::live_field(fields, *field_identity)
-                && let terminal_psi::StructuralFieldType::Structural(array_type) =
-                    field_declaration.field_type
+                && let Some(array_type) = array_type(decl, field_identity)
                 && let Some(array_decl) = types.get(&array_type)
                 && let StructuralTypeShape::FixedArray {
                     element,
@@ -2146,29 +2164,36 @@ pub(super) fn compile_op(
                 && let Some(element_decl) = types.get(element)
                 && let StructuralTypeShape::PrimitiveScalar(element_scalar) = element_decl.shape
                 && !matches!(element_scalar, ScalarType::Callable(_))
-                && let probe_path = [
-                    StructuralPathSegment::Field(*field_identity),
-                    StructuralPathSegment::FixedIndex(0),
-                ]
-                && terminal_semantics::primitive_store_preserves_custody(
+            {
+                let field_path;
+                let probe_path: &[StructuralPathSegment] = if let Some(field) = field_identity {
+                    field_path = [
+                        StructuralPathSegment::Field(field),
+                        StructuralPathSegment::FixedIndex(0),
+                    ];
+                    &field_path
+                } else {
+                    &[StructuralPathSegment::FixedIndex(0)]
+                };
+                if terminal_semantics::primitive_store_preserves_custody(
                     param.multiplicity,
                     false,
-                    &probe_path,
-                )
-                && let Ok(plan) =
-                    program.primitive_store_plan(machine.id, operation, *destination, &probe_path)
-                && !plan.validates_utf8
-                && plan.restriction.is_none()
-            {
-                return CompiledOp::FastRecordFixedArrayStore {
-                    destination: *destination,
-                    expected_type: param.structural_type,
-                    field_identity: *field_identity,
-                    index_slot,
-                    value_slot,
-                    array_len: *array_len,
-                    scalar_type: element_scalar,
-                };
+                    probe_path,
+                ) && let Ok(plan) =
+                    program.primitive_store_plan(machine.id, operation, *destination, probe_path)
+                    && !plan.validates_utf8
+                    && plan.restriction.is_none()
+                {
+                    return CompiledOp::FastFixedArrayStore {
+                        destination: *destination,
+                        expected_type: param.structural_type,
+                        field_identity,
+                        index_slot,
+                        value_slot,
+                        array_len: *array_len,
+                        scalar_type: element_scalar,
+                    };
+                }
             }
         }
         OperationKind::StructuralScalarFieldStore {
