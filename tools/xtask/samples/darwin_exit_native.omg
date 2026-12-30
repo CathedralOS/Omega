@@ -419,8 +419,8 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
         let observed: |darwin_exit|::DarwinObserveOutcome = execute_with_altstack(@mutable cstr_buffer);
         |byte_buffer|::buffer_release(move cstr_buffer);
         let outcome: bool8 = match |darwin_exit|::format_darwin_record(observed) {
-            |samples_runtime|::BufferLookup::Missing -> false,
-            |samples_runtime|::BufferLookup::Found { value as ready_json } -> {
+            |host_io|::BufferLookup::Missing -> false,
+            |host_io|::BufferLookup::Found { value as ready_json } -> {
                 let wrote: bool8 = match blocks? |host_io|::write_whole_file(record_path, |byte_buffer|::buffer_as_bytes(@ready_json)) {
                     |host_io|::FileWriteOutcome::Ok -> true,
                     |host_io|::FileWriteOutcome::Failed { kind as _ } -> false

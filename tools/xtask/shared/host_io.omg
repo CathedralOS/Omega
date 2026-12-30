@@ -41,6 +41,21 @@ public data ArgReadOutcome {
     case Ok(value: |byte_buffer|::ByteBuffer);
 }
 
+public machine buffer_lookup_missing(
+) -> BufferLookup
+    reaches none
+{
+    BufferLookup::Missing
+}
+
+public machine buffer_lookup_found(
+    value: |byte_buffer|::ByteBuffer
+) -> BufferLookup
+    reaches none
+{
+    BufferLookup::Found { value: move value }
+}
+
 public machine buffer_lookup_release(
     lookup: BufferLookup
 )
@@ -855,20 +870,44 @@ public machine symlink_stat(
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery
 {
+    blocks? stat_path(target_path, false)
+}
+
+public machine stat(
+    target_path: @[u8]
+) -> FileStatInfo
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
+    blocks? stat_path(target_path, true)
+}
+
+machine stat_path(
+    target_path: @[u8],
+    follow_links: bool8
+) -> FileStatInfo
+    blocks?
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+{
     let valid_path: bool8 = |byte_observation|::no_nul(target_path);
     transition valid_path {
         false -> FileStatInfo::Error { kind: |filesystem|::ErrorKind::InvalidInput },
-        true -> blocks? stat_validated_path(target_path)
+        true -> blocks? stat_validated_path(target_path, follow_links)
     }
 
     machine stat_validated_path(
-        valid_path: @[u8]
+        valid_path: @[u8],
+        follow_links: bool8
     ) -> FileStatInfo
         requires |byte_observation|::no_nul(valid_path)
         blocks?
         reaches |filesystem_authority|::FilesystemMetadataQuery
     {
-        let queried: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::symlink_metadata(valid_path as + |filesystem_host|::Path);
+        let path: @[u8] in |filesystem_host|::Path = valid_path as + |filesystem_host|::Path;
+        let queried: |filesystem|::MetadataResult = match follow_links {
+            true -> blocks? |filesystem|::Filesystem::metadata_path(path),
+            false -> blocks? |filesystem|::Filesystem::symlink_metadata(path)
+        };
         let outcome: FileStatInfo = match queried {
             |filesystem|::MetadataResult::Error { kind } ->
                 match kind {

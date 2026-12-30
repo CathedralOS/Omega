@@ -176,44 +176,7 @@ public machine read_u64_le_at(
     (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
 }
 
-// --- Abort-on-OOM host/environment/path lookups ---
-
-public data BufferLookup {
-    case Missing;
-    case Found(value: |byte_buffer|::ByteBuffer);
-}
-
-public machine buffer_lookup_release(
-    lookup: BufferLookup
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    match move lookup {
-        BufferLookup::Missing -> {},
-        BufferLookup::Found { value } -> |byte_buffer|::buffer_release(move value)
-    };
-}
-
-machine from_shared_lookup(
-    lookup: |host_io|::BufferLookup
-) -> BufferLookup
-    reaches none
-{
-    transition move lookup {
-        |host_io|::BufferLookup::Missing -> BufferLookup::Missing,
-        |host_io|::BufferLookup::Found { value } -> BufferLookup::Found { value: move value }
-    }
-}
-
-public machine read_env_buffer(
-    variable_name: @[u8]
-) -> BufferLookup
-    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    from_shared_lookup(|host_io|::read_env_value(variable_name))
-}
+// --- Environment and child process helpers ---
 
 public machine append_env_pair(
     environment: @mutable |text_list|::TextList,
@@ -228,236 +191,22 @@ public machine append_env_pair(
     |byte_buffer|::buffer_release(move entry);
 }
 
-public machine append_standard_inherited_env(
-    environment: @mutable |text_list|::TextList,
-    skip_first: @[u8],
-    skip_second: @[u8],
-    skip_third: @[u8]
-)
-    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    |host_io|::append_standard_inherited_env(environment, skip_first, skip_second, skip_third);
-}
-
-public machine buffer_lookup_found(
-    value: |byte_buffer|::ByteBuffer
-) -> BufferLookup
-    reaches none
-{
-    BufferLookup::Found { value: move value }
-}
-
-public machine buffer_lookup_missing(
-) -> BufferLookup
-    reaches none
-{
-    BufferLookup::Missing
-}
-
-public machine canonicalize_path_buffer(
-    path: @[u8]
-) -> BufferLookup
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    from_shared_lookup(blocks? |host_io|::canonicalize_path(path))
-}
-
-public machine read_executable_path_buffer(
-) -> BufferLookup
-    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    from_shared_lookup(|host_io|::read_executable_path())
-}
-
-public machine discover_tool_buffer(
-    tool_name: @[u8]
-) -> BufferLookup
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    from_shared_lookup(blocks? |process|::discover_tool_path(tool_name))
-}
-
-public machine discover_omega_buffer(
-    repo_root: @[u8],
-    host_target: |process|::HostTarget
-) -> BufferLookup
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    from_shared_lookup(blocks? |process|::discover_omega_binary(repo_root, |process|::host_target_is_windows(host_target)))
-}
-
-public machine find_repo_root_buffer(
-) -> BufferLookup
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
-    crashes? Trap
-    crashes? Abort
-{
-    let found: |process|::RepoRootOutcome = blocks? |process|::find_repo_root();
-    transition move found {
-        |process|::RepoRootOutcome::NotFound -> BufferLookup::Missing,
-        |process|::RepoRootOutcome::Ok { root_path } -> BufferLookup::Found { value: move root_path }
-    }
-}
-
-// --- Abort-on-OOM child process runner (supports dynamic TextList args/env, stdin, signal_number, cpu limit) ---
-
-public data ProcessOutcome {
-    spawned: bool8;
-    timed_out: bool8;
-    exited: bool8;
-    signaled: bool8;
-    exit_code: u32;
-    signal_number: u32;
-    error_kind: |console_process|::ProcessErrorKind;
-    stdout_bytes: |byte_buffer|::ByteBuffer;
-    stderr_bytes: |byte_buffer|::ByteBuffer;
-}
-
-public machine process_outcome_succeeded(
-    outcome: @ProcessOutcome
-) -> bool8
-    reaches none
-{
-    outcome.spawned && !outcome.timed_out && outcome.exited && outcome.exit_code == 0u32
-}
-
-public machine process_outcome_stdout<'view>(
-    outcome: @'view ProcessOutcome
-) -> @'view [u8]
-    reaches none
-{
-    |byte_buffer|::buffer_as_bytes(@outcome.stdout_bytes)
-}
-
-public machine process_outcome_stderr<'view>(
-    outcome: @'view ProcessOutcome
-) -> @'view [u8]
-    reaches none
-{
-    |byte_buffer|::buffer_as_bytes(@outcome.stderr_bytes)
-}
-
-public machine process_outcome_release(
-    outcome: ProcessOutcome
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let ProcessOutcome {
-        spawned as _,
-        timed_out as _,
-        exited as _,
-        signaled as _,
-        exit_code as _,
-        signal_number as _,
-        error_kind as _,
-        stdout_bytes,
-        stderr_bytes
-    } = move outcome;
-    |byte_buffer|::buffer_release(move stdout_bytes);
-    |byte_buffer|::buffer_release(move stderr_bytes);
-}
-
-public machine failed_process_outcome(
-    error_kind: |console_process|::ProcessErrorKind
-) -> ProcessOutcome
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    ProcessOutcome {
-        spawned: false,
-        timed_out: false,
-        exited: false,
-        signaled: false,
-        exit_code: 1u32,
-        signal_number: 0u32,
-        error_kind: error_kind,
-        stdout_bytes: |byte_buffer|::buffer_create(64u64),
-        stderr_bytes: |byte_buffer|::buffer_create(64u64)
-    }
-}
-
-public machine run_process_captured(
-    executable: @[u8],
-    arguments: @|text_list|::TextList,
-    working_directory: @[u8],
-    environment: @|text_list|::TextList,
-    stdin_bytes: @[u8],
-    wall_timeout_ms: u64,
-    cpu_seconds: u32
-) -> ProcessOutcome
-    blocks?
-    terminates?
-    reaches |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
-    crashes? Trap
-    crashes? Abort
-{
-    let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
-        executable,
-        arguments,
-        working_directory,
-        environment,
-        stdin_bytes,
-        wall_timeout_ms,
-        cpu_seconds
-    );
-    let |process|::ProcessCapture {
-        spawned,
-        timed_out,
-        exited,
-        signaled,
-        exit_code,
-        signal_number,
-        error_kind,
-        stdout_bytes,
-        stderr_bytes
-    } = move captured;
-    ProcessOutcome {
-        spawned: spawned,
-        timed_out: timed_out,
-        exited: exited,
-        signaled: signaled,
-        exit_code: exit_code,
-        signal_number: signal_number,
-        error_kind: error_kind,
-        stdout_bytes: move stdout_bytes,
-        stderr_bytes: move stderr_bytes
-    }
-}
-
 public machine run_git_captured_inherited(
     working_directory: @[u8],
     arguments: @|text_list|::TextList
-) -> ProcessOutcome
+) -> |process|::ProcessCapture
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let outcome: ProcessOutcome = match blocks? discover_tool_buffer("git") {
-        BufferLookup::Missing -> failed_process_outcome(|console_process|::ProcessErrorKind::NotFound),
-        BufferLookup::Found { value as git_path } -> {
+    let outcome: |process|::ProcessCapture = match blocks? |process|::discover_tool_path("git") {
+        |host_io|::BufferLookup::Missing -> |process|::failed_process_capture(|console_process|::ProcessErrorKind::NotFound),
+        |host_io|::BufferLookup::Found { value as git_path } -> {
             mutable environment: |text_list|::TextList = |text_list|::text_list_create();
-            append_standard_inherited_env(@mutable environment, "", "", "");
-            let captured: ProcessOutcome = blocks? run_process_captured(
+            |host_io|::append_standard_inherited_env(@mutable environment, "", "", "");
+            let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                 |byte_buffer|::buffer_as_bytes(@git_path),
                 arguments,
                 working_directory,
@@ -475,21 +224,21 @@ public machine run_git_captured_inherited(
 }
 
 public machine process_stdout_trimmed(
-    outcome: ProcessOutcome
-) -> BufferLookup
+    outcome: |process|::ProcessCapture
+) -> |host_io|::BufferLookup
     reaches |virtual_memory|::OsPageMemory
     crashes? Abort
 {
-    let succeeded: bool8 = process_outcome_succeeded(@outcome);
-    let result: BufferLookup = match succeeded {
+    let succeeded: bool8 = |process|::process_capture_succeeded(@outcome);
+    let result: |host_io|::BufferLookup = match succeeded {
         false -> {
-            process_outcome_release(move outcome);
-            BufferLookup::Missing
+            |process|::process_capture_release(move outcome);
+            |host_io|::BufferLookup::Missing
         },
         true -> {
-            let trimmed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|byte_buffer|::trim_ascii_bytes(process_outcome_stdout(@outcome)));
-            process_outcome_release(move outcome);
-            BufferLookup::Found { value: move trimmed }
+            let trimmed: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_from_bytes(|byte_buffer|::trim_ascii_bytes(|process|::process_capture_stdout(@outcome)));
+            |process|::process_capture_release(move outcome);
+            |host_io|::BufferLookup::Found { value: move trimmed }
         }
     };
     move result

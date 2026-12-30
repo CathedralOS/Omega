@@ -133,11 +133,3 @@ public machine scale_family_name(
         _ -> "none"
     }
 }
-
-public machine is_ms_only_name(
-    name: @[u8]
-) -> bool8
-    terminates?
-{
-    |text|::bytes_equal(name, "floor")
-}

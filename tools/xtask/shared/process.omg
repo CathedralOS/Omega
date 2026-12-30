@@ -1499,7 +1499,7 @@ public machine spawn_from_text_lists(
     }
 }
 
-machine failed_process_capture(
+public machine failed_process_capture(
     kind: |console_process|::ProcessErrorKind
 ) -> ProcessCapture
     reaches |virtual_memory|::OsPageMemory

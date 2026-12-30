@@ -1028,7 +1028,7 @@ machine compute_dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
     {
-        let stat_outcome: |arithmetic|::SymlinkStatOutcome = blocks? |arithmetic|::symlink_stat_path(|byte_buffer|::buffer_as_bytes(@full_path_buffer));
+        let stat_outcome: |shared_host_io|::FileStatInfo = blocks? |shared_host_io|::symlink_stat(|byte_buffer|::buffer_as_bytes(@full_path_buffer));
         let advanced_meta: DirtyFrameMeta = DirtyFrameMeta {
             frame_bytes_base: current_frame.frame_bytes_base,
             repo_root_start: current_frame.repo_root_start,
@@ -1040,18 +1040,18 @@ machine compute_dirty_inputs_digest(
             saved_accum_length: current_frame.saved_accum_length
         };
         let outcome: |arithmetic|::OptionalBuffer = match stat_outcome {
-            |arithmetic|::SymlinkStatOutcome::Missing -> {
+            |shared_host_io|::FileStatInfo::Missing -> {
                 |byte_buffer|::buffer_release(move full_path_buffer);
                 let updated: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_bytes(move accumulator, "deleted");
                 blocks? step_dirty_stack(dirty_stack_replace_top(move stack, advanced_meta), move updated)
             },
-            |arithmetic|::SymlinkStatOutcome::Error { kind as _ } -> {
+            |shared_host_io|::FileStatInfo::Error { kind as _ } -> {
                 |byte_buffer|::buffer_release(move full_path_buffer);
                 |byte_buffer|::buffer_release(move accumulator);
                 dirty_stack_release(move stack);
                 |arithmetic|::optional_buffer_missing()
             },
-            |arithmetic|::SymlinkStatOutcome::Ok { kind, byte_count as _ } ->
+            |shared_host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
                 match kind {
                     |filesystem|::FileKind::File -> {
                         let read_outcome: |shared_host_io|::FileReadOutcome = blocks? |shared_host_io|::read_whole_file(|byte_buffer|::buffer_as_bytes(@full_path_buffer));
@@ -2667,10 +2667,10 @@ machine symlink_is_directory(
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery
 {
-    let outcome: bool8 = match blocks? |arithmetic|::symlink_stat_path(candidate_path) {
-        |arithmetic|::SymlinkStatOutcome::Missing -> false,
-        |arithmetic|::SymlinkStatOutcome::Error { kind as _ } -> false,
-        |arithmetic|::SymlinkStatOutcome::Ok { kind, byte_count as _ } ->
+    let outcome: bool8 = match blocks? |shared_host_io|::symlink_stat(candidate_path) {
+        |shared_host_io|::FileStatInfo::Missing -> false,
+        |shared_host_io|::FileStatInfo::Error { kind as _ } -> false,
+        |shared_host_io|::FileStatInfo::Ok { kind, byte_count as _ } ->
             match kind {
                 |filesystem|::FileKind::Directory -> true,
                 |filesystem|::FileKind::File -> false,

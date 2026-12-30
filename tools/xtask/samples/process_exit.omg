@@ -9,6 +9,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/process.omg;
 use {xtask_shared}/text_list.omg;
 
 // ELF64 `PT_LOAD` program-header parser and Linux `strace` (`strace -k`)
@@ -43,7 +44,7 @@ public data ObservedExitOutcome [copy] {
 }
 
 public data TracedLinuxExecution {
-    capture: |samples_runtime|::ProcessOutcome;
+    capture: |process|::ProcessCapture;
     observed_exit: ObservedExitOutcome;
     untraceable_foreign_limitation: bool8;
 }
@@ -803,9 +804,9 @@ public machine probe_linux_strace(
     crashes? Trap
     crashes? Abort
 {
-    let outcome: bool8 = match blocks? |samples_runtime|::discover_tool_buffer("strace") {
-        |samples_runtime|::BufferLookup::Missing -> false,
-        |samples_runtime|::BufferLookup::Found { value as strace_path } -> {
+    let outcome: bool8 = match blocks? |process|::discover_tool_path("strace") {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value as strace_path } -> {
             mutable arguments: |text_list|::TextList = |text_list|::text_list_create();
             |text_list|::text_list_append(@mutable arguments, "-qq");
             |samples_runtime|::text_list_append_if(@mutable arguments, with_stack, "-k");
@@ -816,8 +817,8 @@ public machine probe_linux_strace(
             |text_list|::text_list_append(@mutable arguments, "--");
             |text_list|::text_list_append(@mutable arguments, "/bin/true");
             mutable environment: |text_list|::TextList = |text_list|::text_list_create();
-            |samples_runtime|::append_standard_inherited_env(@mutable environment, "", "", "");
-            let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+            |host_io|::append_standard_inherited_env(@mutable environment, "", "", "");
+            let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                 |byte_buffer|::buffer_as_bytes(@strace_path),
                 @arguments,
                 working_directory,
@@ -829,8 +830,8 @@ public machine probe_linux_strace(
             |byte_buffer|::buffer_release(move strace_path);
             |text_list|::text_list_release(move arguments);
             |text_list|::text_list_release(move environment);
-            let succeeded: bool8 = |samples_runtime|::process_outcome_succeeded(@captured);
-            |samples_runtime|::process_outcome_release(move captured);
+            let succeeded: bool8 = |process|::process_capture_succeeded(@captured);
+            |process|::process_capture_release(move captured);
             succeeded
         }
     };
@@ -883,7 +884,7 @@ public machine run_linux_attributed(
         crashes? Abort
     {
         TracedLinuxExecution {
-            capture: |samples_runtime|::failed_process_outcome(error_kind),
+            capture: |process|::failed_process_capture(error_kind),
             observed_exit: ObservedExitOutcome::Error,
             untraceable_foreign_limitation: false
         }
@@ -917,7 +918,7 @@ public machine run_linux_attributed(
         let outcome: TracedLinuxExecution = match !can_trace_any {
             true -> {
                 let empty_arguments: |text_list|::TextList = |text_list|::text_list_create();
-                let direct_capture: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+                let direct_capture: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                     artifact_path,
                     @empty_arguments,
                     scratch_directory,
@@ -934,9 +935,9 @@ public machine run_linux_attributed(
                 }
             },
             false ->
-                match blocks? |samples_runtime|::discover_tool_buffer("strace") {
-                    |samples_runtime|::BufferLookup::Missing -> failed_traced(|console_process|::ProcessErrorKind::NotFound),
-                    |samples_runtime|::BufferLookup::Found { value as strace_path } -> {
+                match blocks? |process|::discover_tool_path("strace") {
+                    |host_io|::BufferLookup::Missing -> failed_traced(|console_process|::ProcessErrorKind::NotFound),
+                    |host_io|::BufferLookup::Found { value as strace_path } -> {
                         let trace_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(evidence_directory, "native-process.trace");
                         mutable arguments: |text_list|::TextList = |text_list|::text_list_create();
                         |samples_runtime|::text_list_append_if(@mutable arguments, trace_foreign, "-k");
@@ -951,7 +952,7 @@ public machine run_linux_attributed(
                         |text_list|::text_list_append(@mutable arguments, |byte_buffer|::buffer_as_bytes(@trace_path));
                         |text_list|::text_list_append(@mutable arguments, "--");
                         |text_list|::text_list_append(@mutable arguments, artifact_path);
-                        let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+                        let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                             |byte_buffer|::buffer_as_bytes(@strace_path),
                             @arguments,
                             scratch_directory,

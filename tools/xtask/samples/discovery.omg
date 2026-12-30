@@ -1076,14 +1076,14 @@ public machine discover_sample_inventory_shared(
             true -> blocks? child_file_exists(@current_directory[0..slash_offset], "build.omg"),
             false -> false
         };
-        let stripped_lookup: |samples_runtime|::BufferLookup = blocks? load_stripped_build(current_directory, has_build);
+        let stripped_lookup: |host_io|::BufferLookup = blocks? load_stripped_build(current_directory, has_build);
         let manifest_outcome: ManifestMetadataOutcome = blocks? load_manifest_metadata(current_directory, has_manifest);
         let outcome: bool8 = match move stripped_lookup {
-            |samples_runtime|::BufferLookup::Missing -> {
+            |host_io|::BufferLookup::Missing -> {
                 release_manifest_metadata(move manifest_outcome);
                 false
             },
-            |samples_runtime|::BufferLookup::Found { value as stripped_build } ->
+            |host_io|::BufferLookup::Found { value as stripped_build } ->
                 match move manifest_outcome {
                     ManifestMetadataOutcome::Failed -> {
                         |byte_buffer|::buffer_release(move stripped_build);
@@ -1107,16 +1107,16 @@ public machine discover_sample_inventory_shared(
                                 true
                             },
                             false -> {
-                                let resolved_entry: |samples_runtime|::BufferLookup = match !|byte_buffer|::buffer_is_empty(@manifest_entry) {
-                                    true -> |samples_runtime|::buffer_lookup_found(move manifest_entry),
+                                let resolved_entry: |host_io|::BufferLookup = match !|byte_buffer|::buffer_is_empty(@manifest_entry) {
+                                    true -> |host_io|::buffer_lookup_found(move manifest_entry),
                                     false -> {
                                         |byte_buffer|::buffer_release(move manifest_entry);
                                         blocks? resolve_default_entry_name(current_directory, role_slice, has_build, is_staged_workflow)
                                     }
                                 };
                                 match move resolved_entry {
-                                    |samples_runtime|::BufferLookup::Missing -> false,
-                                    |samples_runtime|::BufferLookup::Found { value as entry_buffer } -> {
+                                    |host_io|::BufferLookup::Missing -> false,
+                                    |host_io|::BufferLookup::Found { value as entry_buffer } -> {
                                         |text_list|::text_list_append(@mutable inventory.directories, current_directory);
                                         |text_list|::text_list_append(@mutable inventory.rel_paths, relative_path);
                                         |text_list|::text_list_append(@mutable inventory.roles, role_slice);
@@ -1153,25 +1153,25 @@ public machine discover_sample_inventory_shared(
     machine load_stripped_build(
         current_directory: @[u8],
         has_build: bool8
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let outcome: |samples_runtime|::BufferLookup = match !has_build {
-            true -> |samples_runtime|::BufferLookup::Found { value: |byte_buffer|::buffer_create(64u64) },
+        let outcome: |host_io|::BufferLookup = match !has_build {
+            true -> |host_io|::buffer_lookup_found(|byte_buffer|::buffer_create(64u64)),
             false -> {
                 let build_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(current_directory, "build.omg");
                 let read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_whole_file(|byte_buffer|::buffer_as_bytes(@build_path));
                 |byte_buffer|::buffer_release(move build_path);
                 match move read_outcome {
-                    |host_io|::FileReadOutcome::Missing -> |samples_runtime|::BufferLookup::Missing,
-                    |host_io|::FileReadOutcome::Failed { kind as _ } -> |samples_runtime|::BufferLookup::Missing,
+                    |host_io|::FileReadOutcome::Missing -> |host_io|::buffer_lookup_missing(),
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> |host_io|::buffer_lookup_missing(),
                     |host_io|::FileReadOutcome::Ok { contents } -> {
                         let stripped: |byte_buffer|::ByteBuffer = strip_omega_comments_buffer(|byte_buffer|::buffer_as_bytes(@contents));
                         |byte_buffer|::buffer_release(move contents);
-                        |samples_runtime|::BufferLookup::Found { value: move stripped }
+                        |host_io|::buffer_lookup_found(move stripped)
                     }
                 }
             }
@@ -1262,7 +1262,7 @@ public machine discover_sample_inventory_shared(
         role_slice: @[u8],
         has_build: bool8,
         is_staged_workflow: bool8
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -1272,14 +1272,14 @@ public machine discover_sample_inventory_shared(
             role_slice,
             "expected-incomplete"
         );
-        let outcome: |samples_runtime|::BufferLookup = match is_negative_or_incomplete && has_build {
-            true -> |samples_runtime|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes("build.omg") },
+        let outcome: |host_io|::BufferLookup = match is_negative_or_incomplete && has_build {
+            true -> |host_io|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes("build.omg")),
             false ->
                 match blocks? child_file_exists(sample_directory, "main.omg") {
-                    true -> |samples_runtime|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes("main.omg") },
+                    true -> |host_io|::buffer_lookup_found(|byte_buffer|::buffer_from_bytes("main.omg")),
                     false ->
                         match blocks? list_directory_entries_sorted(sample_directory) {
-                            DirectoryEntriesOutcome::Failed -> |samples_runtime|::BufferLookup::Missing,
+                            DirectoryEntriesOutcome::Failed -> |host_io|::buffer_lookup_missing(),
                             DirectoryEntriesOutcome::Ok { entries as sorted_names } -> {
                                 let picked: |byte_buffer|::ByteBuffer = pick_unique_omg_entry(
                                     @sorted_names,
@@ -1292,7 +1292,7 @@ public machine discover_sample_inventory_shared(
                                     is_staged_workflow
                                 );
                                 |text_list|::text_list_release(move sorted_names);
-                                |samples_runtime|::BufferLookup::Found { value: move picked }
+                                |host_io|::buffer_lookup_found(move picked)
                             }
                         }
                 }

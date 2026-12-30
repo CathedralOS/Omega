@@ -13,6 +13,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/json_codec.omg;
+use {xtask_shared}/process.omg;
 use {xtask_shared}/sha256.omg;
 use {xtask_shared}/text_list.omg;
 
@@ -305,13 +306,13 @@ public machine build_hosted_compiler(
         |text_list|::text_list_append(@mutable arguments, |byte_buffer|::buffer_as_bytes(@entry_path));
         |byte_buffer|::buffer_release(move entry_path);
         mutable environment: |text_list|::TextList = |text_list|::text_list_create();
-        |samples_runtime|::append_standard_inherited_env(@mutable environment, "OMEGA_LIBRARY_ROOT", "RAYON_NUM_THREADS", "");
+        |host_io|::append_standard_inherited_env(@mutable environment, "OMEGA_LIBRARY_ROOT", "RAYON_NUM_THREADS", "");
         |samples_runtime|::append_env_pair(@mutable environment, "OMEGA_LIBRARY_ROOT", library_root);
         let safe_threads: u64 = |byte_buffer|::max_u64(worker_threads, 1u64);
         let rayon_entry: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_push_u64(|byte_buffer|::buffer_from_bytes("RAYON_NUM_THREADS="), safe_threads);
         |text_list|::text_list_append(@mutable environment, |byte_buffer|::buffer_as_bytes(@rayon_entry));
         |byte_buffer|::buffer_release(move rayon_entry);
-        let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+        let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
             rust_cli_path,
             @arguments,
             repo_root,
@@ -322,8 +323,8 @@ public machine build_hosted_compiler(
         );
         |text_list|::text_list_release(move arguments);
         |text_list|::text_list_release(move environment);
-        let build_succeeded: bool8 = |samples_runtime|::process_outcome_succeeded(@captured);
-        |samples_runtime|::process_outcome_release(move captured);
+        let build_succeeded: bool8 = |process|::process_capture_succeeded(@captured);
+        |process|::process_capture_release(move captured);
         let outcome: HostedBuildOutcome = match build_succeeded && blocks? verify_producer_digest(rust_cli_path, producer_sha256_hex) {
             false -> hosted_build_failed(),
             true ->
@@ -396,8 +397,8 @@ public machine build_hosted_compiler(
                             false -> |host_io|::path_join(repo_root, executable_slice)
                         };
                         |native_report|::native_publication_close(move publication);
-                        let canonical_build: |samples_runtime|::BufferLookup = blocks? |samples_runtime|::canonicalize_path_buffer(build_output);
-                        let canonical_executable: |samples_runtime|::BufferLookup = blocks? |samples_runtime|::canonicalize_path_buffer(|byte_buffer|::buffer_as_bytes(@candidate_path));
+                        let canonical_build: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(build_output);
+                        let canonical_executable: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(|byte_buffer|::buffer_as_bytes(@candidate_path));
                         |byte_buffer|::buffer_release(move candidate_path);
                         blocks? finalize_executable(
                             repo_root,
@@ -419,8 +420,8 @@ public machine build_hosted_compiler(
         target_name: @[u8],
         source_revision: @[u8],
         compiler_json_path: @[u8],
-        canonical_build: |samples_runtime|::BufferLookup,
-        canonical_executable: |samples_runtime|::BufferLookup
+        canonical_build: |host_io|::BufferLookup,
+        canonical_executable: |host_io|::BufferLookup
     ) -> HostedBuildOutcome
         blocks?
         terminates?
@@ -429,17 +430,17 @@ public machine build_hosted_compiler(
         crashes? Abort
     {
         let outcome: HostedBuildOutcome = match move canonical_build {
-            |samples_runtime|::BufferLookup::Missing -> {
-                |samples_runtime|::buffer_lookup_release(move canonical_executable);
+            |host_io|::BufferLookup::Missing -> {
+                |host_io|::buffer_lookup_release(move canonical_executable);
                 HostedBuildOutcome::Failed
             },
-            |samples_runtime|::BufferLookup::Found { value as build_path } ->
+            |host_io|::BufferLookup::Found { value as build_path } ->
                 match move canonical_executable {
-                    |samples_runtime|::BufferLookup::Missing -> {
+                    |host_io|::BufferLookup::Missing -> {
                         |byte_buffer|::buffer_release(move build_path);
                         HostedBuildOutcome::Failed
                     },
-                    |samples_runtime|::BufferLookup::Found { value as executable_path } -> {
+                    |host_io|::BufferLookup::Found { value as executable_path } -> {
                         let executable_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@executable_path);
                         let valid_location: bool8 = |host_io|::path_is_inside_directory(executable_slice, |byte_buffer|::buffer_as_bytes(@build_path))
                             && blocks? |host_io|::path_is_file(executable_slice);
@@ -504,32 +505,27 @@ public machine build_hosted_compiler(
         crashes? Trap
         crashes? Abort
     {
-        let tree_lookup: |samples_runtime|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(
-            repo_root,
-            "rev-parse",
-            "HEAD^{tree}",
-            ""
-        ));
+        let tree_lookup: |host_io|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(repo_root, "rev-parse", "HEAD^{tree}", ""));
         let outcome: bool8 = match move tree_lookup {
-            |samples_runtime|::BufferLookup::Missing -> false,
-            |samples_runtime|::BufferLookup::Found { value as tree_buffer } -> {
-                let tracked_lookup: |samples_runtime|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(
+            |host_io|::BufferLookup::Missing -> false,
+            |host_io|::BufferLookup::Found { value as tree_buffer } -> {
+                let tracked_lookup: |host_io|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(
                     repo_root,
                     "status",
                     "--porcelain",
                     "--untracked-files=normal"
                 ));
                 let wrote: bool8 = match move tracked_lookup {
-                    |samples_runtime|::BufferLookup::Missing -> false,
-                    |samples_runtime|::BufferLookup::Found { value as tracked_buffer } -> {
+                    |host_io|::BufferLookup::Missing -> false,
+                    |host_io|::BufferLookup::Found { value as tracked_buffer } -> {
                         let is_dirty: bool8 = !|byte_buffer|::buffer_is_empty(@tracked_buffer);
-                        let dirty_lookup: |samples_runtime|::BufferLookup = match is_dirty {
-                            false -> |samples_runtime|::buffer_lookup_found(|byte_buffer|::buffer_create(64u64)),
+                        let dirty_lookup: |host_io|::BufferLookup = match is_dirty {
+                            false -> |host_io|::buffer_lookup_found(|byte_buffer|::buffer_create(64u64)),
                             true -> blocks? compute_dirty_digest_hex(repo_root)
                         };
                         let write_ok: bool8 = match move dirty_lookup {
-                            |samples_runtime|::BufferLookup::Missing -> false,
-                            |samples_runtime|::BufferLookup::Found { value as dirty_buffer } -> {
+                            |host_io|::BufferLookup::Missing -> false,
+                            |host_io|::BufferLookup::Found { value as dirty_buffer } -> {
                                 let formatted: |byte_buffer|::ByteBuffer = format_compiler_receipt_json(
                                     executable_path,
                                     sha256_hex,
@@ -566,7 +562,7 @@ public machine run_git_args(
     first_arg: @[u8],
     second_arg: @[u8],
     third_arg: @[u8]
-) -> |samples_runtime|::ProcessOutcome
+) -> |process|::ProcessCapture
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -577,14 +573,14 @@ public machine run_git_args(
     |text_list|::text_list_append(@mutable arguments, first_arg);
     |samples_runtime|::text_list_append_if(@mutable arguments, second_arg.length > 0u64, second_arg);
     |samples_runtime|::text_list_append_if(@mutable arguments, third_arg.length > 0u64, third_arg);
-    let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_git_captured_inherited(repo_root, @arguments);
+    let captured: |process|::ProcessCapture = blocks? |samples_runtime|::run_git_captured_inherited(repo_root, @arguments);
     |text_list|::text_list_release(move arguments);
     move captured
 }
 
 machine run_git_porcelain_v2(
     target_repo: @[u8]
-) -> |samples_runtime|::ProcessOutcome
+) -> |process|::ProcessCapture
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -597,7 +593,7 @@ machine run_git_porcelain_v2(
     |text_list|::text_list_append(@mutable arguments, "-z");
     |text_list|::text_list_append(@mutable arguments, "--no-renames");
     |text_list|::text_list_append(@mutable arguments, "--untracked-files=all");
-    let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_git_captured_inherited(target_repo, @arguments);
+    let captured: |process|::ProcessCapture = blocks? |samples_runtime|::run_git_captured_inherited(target_repo, @arguments);
     |text_list|::text_list_release(move arguments);
     move captured
 }
@@ -615,26 +611,26 @@ data ReadLinkStep [copy] {
 
 public machine compute_dirty_digest_hex(
     repo_root: @[u8]
-) -> |samples_runtime|::BufferLookup
+) -> |host_io|::BufferLookup
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort
 {
-    let status_capture: |samples_runtime|::ProcessOutcome = blocks? run_git_porcelain_v2(repo_root);
-    let outcome: |samples_runtime|::BufferLookup = match !|samples_runtime|::process_outcome_succeeded(@status_capture) {
+    let status_capture: |process|::ProcessCapture = blocks? run_git_porcelain_v2(repo_root);
+    let outcome: |host_io|::BufferLookup = match !|process|::process_capture_succeeded(@status_capture) {
         true -> {
-            |samples_runtime|::process_outcome_release(move status_capture);
-            |samples_runtime|::BufferLookup::Missing
+            |process|::process_capture_release(move status_capture);
+            |host_io|::buffer_lookup_missing()
         },
         false -> {
             mutable payload: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(4096u64);
             mutable frames: |dynamic_buffer|::DynamicBuffer<DirtyFrame> = |samples_runtime|::vec_create::<DirtyFrame>(8u64);
             mutable manifest: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(4096u64);
-            push_frame(@mutable payload, @mutable frames, repo_root, |samples_runtime|::process_outcome_stdout(@status_capture), 0u64);
-            |samples_runtime|::process_outcome_release(move status_capture);
-            let digest_lookup: |samples_runtime|::BufferLookup = blocks? step_dirty_frames(@mutable payload, @mutable frames, @mutable manifest);
+            push_frame(@mutable payload, @mutable frames, repo_root, |process|::process_capture_stdout(@status_capture), 0u64);
+            |process|::process_capture_release(move status_capture);
+            let digest_lookup: |host_io|::BufferLookup = blocks? step_dirty_frames(@mutable payload, @mutable frames, @mutable manifest);
             |byte_buffer|::buffer_release(move payload);
             |samples_runtime|::vec_release::<DirtyFrame>(move frames);
             |byte_buffer|::buffer_release(move manifest);
@@ -676,7 +672,7 @@ public machine compute_dirty_digest_hex(
         payload: @mutable |byte_buffer|::ByteBuffer,
         frames: @mutable |dynamic_buffer|::DynamicBuffer<DirtyFrame>,
         manifest: @mutable |byte_buffer|::ByteBuffer
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -757,8 +753,8 @@ public machine compute_dirty_digest_hex(
             }
         };
         transition move step {
-            DirtyFrameStep::Missing -> |samples_runtime|::buffer_lookup_missing(),
-            DirtyFrameStep::Found { value } -> |samples_runtime|::buffer_lookup_found(move value),
+            DirtyFrameStep::Missing -> |host_io|::buffer_lookup_missing(),
+            DirtyFrameStep::Found { value } -> |host_io|::buffer_lookup_found(move value),
             DirtyFrameStep::Continue -> blocks? step_dirty_frames(payload, frames, manifest)
         }
 
@@ -1005,42 +1001,42 @@ public machine compute_dirty_digest_hex(
         crashes? Trap
         crashes? Abort
     {
-        let prefix_lookup: |samples_runtime|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(
+        let prefix_lookup: |host_io|::BufferLookup = |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(
             path_slice,
             "rev-parse",
             "--show-prefix",
             ""
         ));
         let outcome: bool8 = match move prefix_lookup {
-            |samples_runtime|::BufferLookup::Missing -> false,
-            |samples_runtime|::BufferLookup::Found { value as prefix_buffer } -> {
+            |host_io|::BufferLookup::Missing -> false,
+            |host_io|::BufferLookup::Found { value as prefix_buffer } -> {
                 let is_root: bool8 = |byte_buffer|::buffer_is_empty(@prefix_buffer);
                 |byte_buffer|::buffer_release(move prefix_buffer);
                 match !is_root {
                     true -> false,
                     false ->
                         match |samples_runtime|::process_stdout_trimmed(blocks? run_git_args(path_slice, "rev-parse", "--revs-only", "HEAD")) {
-                            |samples_runtime|::BufferLookup::Missing -> false,
-                            |samples_runtime|::BufferLookup::Found { value as revision_buffer } -> {
+                            |host_io|::BufferLookup::Missing -> false,
+                            |host_io|::BufferLookup::Found { value as revision_buffer } -> {
                                 let revision_digest: [u8; 32] = |sha256|::sha256_digest(|byte_buffer|::buffer_as_bytes(@revision_buffer));
                                 |byte_buffer|::buffer_release(move revision_buffer);
                                 |byte_buffer|::buffer_append_bytes(manifest, "repository");
                                 |byte_buffer|::buffer_append_bytes(manifest, @revision_digest[..]);
-                                let child_status: |samples_runtime|::ProcessOutcome = blocks? run_git_porcelain_v2(path_slice);
-                                let ok: bool8 = match |samples_runtime|::process_outcome_succeeded(@child_status) {
+                                let child_status: |process|::ProcessCapture = blocks? run_git_porcelain_v2(path_slice);
+                                let ok: bool8 = match |process|::process_capture_succeeded(@child_status) {
                                     false -> false,
                                     true -> {
                                         push_frame(
                                             payload,
                                             frames,
                                             path_slice,
-                                            |samples_runtime|::process_outcome_stdout(@child_status),
+                                            |process|::process_capture_stdout(@child_status),
                                             |byte_buffer|::buffer_length(manifest)
                                         );
                                         true
                                     }
                                 };
-                                |samples_runtime|::process_outcome_release(move child_status);
+                                |process|::process_capture_release(move child_status);
                                 ok
                             }
                         }

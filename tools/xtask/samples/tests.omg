@@ -538,8 +538,8 @@ machine verify_darwin_record_formatting(
             wait_status: 256i32,
             signed_code: 305419896i32
         }) {
-        |samples_runtime|::BufferLookup::Missing -> false,
-        |samples_runtime|::BufferLookup::Found { value } -> {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value } -> {
             let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@value), "[256,305419896]\n");
             |byte_buffer|::buffer_release(move value);
             matched
@@ -549,8 +549,8 @@ machine verify_darwin_record_formatting(
             wait_status: 9i32,
             signal_number: 9i32
         }) {
-        |samples_runtime|::BufferLookup::Missing -> false,
-        |samples_runtime|::BufferLookup::Found { value } -> {
+        |host_io|::BufferLookup::Missing -> false,
+        |host_io|::BufferLookup::Found { value } -> {
             let matched: bool8 = |byte_buffer|::bytes_equal(|byte_buffer|::buffer_as_bytes(@value), "[9,null]\n");
             |byte_buffer|::buffer_release(move value);
             matched
@@ -1338,8 +1338,8 @@ machine verify_darwin_observer_args_and_signals(
                 wait_status: wait_status,
                 signed_code: signed_code
             }) {
-            |samples_runtime|::BufferLookup::Missing -> false,
-            |samples_runtime|::BufferLookup::Found { value as encoded } -> {
+            |host_io|::BufferLookup::Missing -> false,
+            |host_io|::BufferLookup::Found { value as encoded } -> {
                 let parsed: |darwin_exit|::DarwinRecordParsed = |darwin_exit|::parse_darwin_record_json(|byte_buffer|::buffer_as_bytes(@encoded));
                 |byte_buffer|::buffer_release(move encoded);
                 match parsed {

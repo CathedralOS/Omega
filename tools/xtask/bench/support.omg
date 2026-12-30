@@ -81,12 +81,6 @@ public data PathFindOutcome {
     case Found(path: |byte_buffer|::ByteBuffer);
 }
 
-public data FileStatOutcome [copy] {
-    case Missing;
-    case Error(kind: |filesystem|::ErrorKind);
-    case Ok(kind: |filesystem|::FileKind, byte_count: u64);
-}
-
 public data TimedCommandResult [linear] {
     elapsed_ns: u64;
     result: |shared_process|::CommandResult;
@@ -1919,94 +1913,16 @@ public machine discover_omega_binary(
 
 // --- Filesystem, path, and SHA-256 helpers ---
 
-public machine symlink_stat(
-    target_path: @[u8]
-) -> FileStatOutcome
-    blocks?
-    reaches |filesystem_authority|::FilesystemMetadataQuery
-{
-    let outcome: FileStatOutcome = match !|byte_observation|::no_nul(target_path) {
-        true -> FileStatOutcome::Error { kind: |filesystem|::ErrorKind::InvalidInput },
-        false -> {
-            let typed_path: @[u8] in |filesystem_host|::Path = target_path as + |filesystem_host|::Path;
-            match blocks? |filesystem|::Filesystem::symlink_metadata(typed_path) {
-                |filesystem|::MetadataResult::Ok { meta } -> {
-                    let byte_count: u64 = match meta.length > 0i64 {
-                        true -> meta.length as u64,
-                        false -> 0u64
-                    };
-                    FileStatOutcome::Ok { kind: meta.kind, byte_count: byte_count }
-                },
-                |filesystem|::MetadataResult::Error { kind } ->
-                    match kind {
-                        |filesystem|::ErrorKind::NotFound -> FileStatOutcome::Missing,
-                        |filesystem|::ErrorKind::PermissionDenied -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::AlreadyExists -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::BadDescriptor -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::IsADirectory -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::WouldBlock -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::Unsupported -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::InvalidInput -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::WriteZero -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::BrokenPipe -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::Interrupted -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::Other -> FileStatOutcome::Error { kind: kind }
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-public machine query_file_metadata(
-    target_path: @[u8]
-) -> FileStatOutcome
-    blocks?
-    reaches |filesystem_authority|::FilesystemMetadataQuery
-{
-    let outcome: FileStatOutcome = match !|byte_observation|::no_nul(target_path) {
-        true -> FileStatOutcome::Error { kind: |filesystem|::ErrorKind::InvalidInput },
-        false -> {
-            let typed_path: @[u8] in |filesystem_host|::Path = target_path as + |filesystem_host|::Path;
-            match blocks? |filesystem|::Filesystem::metadata_path(typed_path) {
-                |filesystem|::MetadataResult::Ok { meta } -> {
-                    let byte_count: u64 = match meta.length > 0i64 {
-                        true -> meta.length as u64,
-                        false -> 0u64
-                    };
-                    FileStatOutcome::Ok { kind: meta.kind, byte_count: byte_count }
-                },
-                |filesystem|::MetadataResult::Error { kind } ->
-                    match kind {
-                        |filesystem|::ErrorKind::NotFound -> FileStatOutcome::Missing,
-                        |filesystem|::ErrorKind::PermissionDenied -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::AlreadyExists -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::BadDescriptor -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::IsADirectory -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::WouldBlock -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::Unsupported -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::InvalidInput -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::WriteZero -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::BrokenPipe -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::Interrupted -> FileStatOutcome::Error { kind: kind },
-                        |filesystem|::ErrorKind::Other -> FileStatOutcome::Error { kind: kind }
-                    }
-            }
-        }
-    };
-    outcome
-}
-
 public machine query_file_bytes(
     file_path: @[u8]
 ) -> u64
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery
 {
-    let outcome: u64 = match blocks? query_file_metadata(file_path) {
-        FileStatOutcome::Ok { kind as _, byte_count } -> byte_count,
-        FileStatOutcome::Missing -> 0u64,
-        FileStatOutcome::Error { kind as _ } -> 0u64
+    let outcome: u64 = match blocks? |host_io|::stat(file_path) {
+        |host_io|::FileStatInfo::Ok { kind as _, byte_count } -> byte_count,
+        |host_io|::FileStatInfo::Missing -> 0u64,
+        |host_io|::FileStatInfo::Error { kind as _ } -> 0u64
     };
     outcome
 }

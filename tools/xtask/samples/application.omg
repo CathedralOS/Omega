@@ -407,7 +407,7 @@ machine build_compiler_environment(
     crashes? Abort
 {
     mutable environment: |text_list|::TextList = |text_list|::text_list_create();
-    |samples_runtime|::append_standard_inherited_env(@mutable environment, "OMEGA_LIBRARY_ROOT", "RAYON_NUM_THREADS", "");
+    |host_io|::append_standard_inherited_env(@mutable environment, "OMEGA_LIBRARY_ROOT", "RAYON_NUM_THREADS", "");
     |samples_runtime|::append_env_pair(@mutable environment, "OMEGA_LIBRARY_ROOT", library_root);
     let effective_threads: u64 = match worker_threads == 0u64 {
         true -> 1u64,
@@ -1299,20 +1299,20 @@ machine load_sample_manifest(
         false -> PackageWorkflow::Staged
     };
     mutable manifest: SampleManifest = create_empty_sample_manifest(default_workflow, 10000000u64, |text_list|::text_list_create());
-    let json_error: |samples_runtime|::BufferLookup = blocks? apply_optional_sample_json(sample_directory, role, has_manifest, @mutable manifest);
+    let json_error: |host_io|::BufferLookup = blocks? apply_optional_sample_json(sample_directory, role, has_manifest, @mutable manifest);
     let outcome: ManifestLoadOutcome = match move json_error {
-        |samples_runtime|::BufferLookup::Found { value as error_message } -> {
+        |host_io|::BufferLookup::Found { value as error_message } -> {
             sample_manifest_release(move manifest);
             ManifestLoadOutcome::Error { message: move error_message }
         },
-        |samples_runtime|::BufferLookup::Missing -> {
-            let companion_error: |samples_runtime|::BufferLookup = blocks? load_entry_and_companions(sample_directory, role, entry_name, @mutable manifest);
+        |host_io|::BufferLookup::Missing -> {
+            let companion_error: |host_io|::BufferLookup = blocks? load_entry_and_companions(sample_directory, role, entry_name, @mutable manifest);
             match move companion_error {
-                |samples_runtime|::BufferLookup::Found { value as error_message } -> {
+                |host_io|::BufferLookup::Found { value as error_message } -> {
                     sample_manifest_release(move manifest);
                     ManifestLoadOutcome::Error { message: move error_message }
                 },
-                |samples_runtime|::BufferLookup::Missing -> ManifestLoadOutcome::Ready { manifest: move manifest }
+                |host_io|::BufferLookup::Missing -> ManifestLoadOutcome::Ready { manifest: move manifest }
             }
         }
     };
@@ -1323,32 +1323,32 @@ machine load_sample_manifest(
         role: @[u8],
         has_manifest: bool8,
         manifest: @mutable SampleManifest
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
         transition has_manifest {
-            false -> |samples_runtime|::BufferLookup::Missing,
+            false -> |host_io|::BufferLookup::Missing,
             true -> blocks? apply_sample_json_file(sample_directory, role, manifest)
         }
     }
 
     machine error_lookup(
         message: @[u8]
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        |samples_runtime|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes(message) }
+        |host_io|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes(message) }
     }
 
     machine apply_sample_json_file(
         sample_directory: @[u8],
         role: @[u8],
         manifest: @mutable SampleManifest
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -1357,11 +1357,11 @@ machine load_sample_manifest(
         let json_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(sample_directory, "sample.json");
         let read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_whole_file(|byte_buffer|::buffer_as_bytes(@json_path));
         |byte_buffer|::buffer_release(move json_path);
-        let outcome: |samples_runtime|::BufferLookup = match move read_outcome {
+        let outcome: |host_io|::BufferLookup = match move read_outcome {
             |host_io|::FileReadOutcome::Missing -> error_lookup("failed reading sample.json"),
             |host_io|::FileReadOutcome::Failed { kind as _ } -> error_lookup("failed reading sample.json"),
             |host_io|::FileReadOutcome::Ok { contents } -> {
-                let result: |samples_runtime|::BufferLookup = apply_sample_json_bytes(|byte_buffer|::buffer_as_bytes(@contents), role, manifest);
+                let result: |host_io|::BufferLookup = apply_sample_json_bytes(|byte_buffer|::buffer_as_bytes(@contents), role, manifest);
                 |byte_buffer|::buffer_release(move contents);
                 move result
             }
@@ -1373,13 +1373,13 @@ machine load_sample_manifest(
         json_bytes: @[u8],
         role: @[u8],
         manifest: @mutable SampleManifest
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
         let root_span: |json_codec|::JsonSpan = |json_codec|::json_value_span(json_bytes, 0u64);
         let valid_syntax: bool8 = root_span.found && |json_codec|::json_skip_whitespace(json_bytes, root_span.end) == json_bytes.length;
-        let outcome: |samples_runtime|::BufferLookup = match !valid_syntax {
+        let outcome: |host_io|::BufferLookup = match !valid_syntax {
             true -> error_lookup("invalid sample.json"),
             false ->
                 match !is_json_kind(json_bytes, root_span, |json_codec|::JsonValueKind::Object) || |samples_runtime|::json_object_has_duplicate_keys(
@@ -1398,7 +1398,7 @@ machine load_sample_manifest(
         root_span: |json_codec|::JsonSpan,
         role: @[u8],
         manifest: @mutable SampleManifest
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
@@ -1447,7 +1447,7 @@ machine load_sample_manifest(
                     }
                 }
         };
-        let outcome: |samples_runtime|::BufferLookup = match {
+        let outcome: |host_io|::BufferLookup = match {
             !workflow_ok -> error_lookup("invalid package_workflow in sample.json"),
             !budget_ok || !casefold_ok -> error_lookup("invalid psi_work_budget or rejection_casefold in sample.json"),
             _ -> parse_manifest_arrays_and_objects(json_bytes, root_span, role, manifest)
@@ -1507,7 +1507,7 @@ machine load_sample_manifest(
         root_span: |json_codec|::JsonSpan,
         role: @[u8],
         manifest: @mutable SampleManifest
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         reaches |virtual_memory|::OsPageMemory
         crashes? Abort
     {
@@ -1547,7 +1547,7 @@ machine load_sample_manifest(
             manifest
         );
         let role_expects_incomplete: bool8 = |byte_buffer|::bytes_equal(role, "expected-incomplete");
-        let outcome: |samples_runtime|::BufferLookup = match {
+        let outcome: |host_io|::BufferLookup = match {
             !cli_array_ok -> error_lookup("cli_args in sample.json must be an array of strings"),
             !cli_valid -> error_lookup("invalid cli_args in sample.json"),
             !sources_ok -> error_lookup("source_inputs in sample.json requires a non-empty array of relative paths"),
@@ -1555,7 +1555,7 @@ machine load_sample_manifest(
             !outputs_ok -> error_lookup("invalid output_files declaration in sample.json"),
             !site_ok || !incomplete_ok || !saved_psi_ok || role_expects_incomplete != manifest.has_incomplete ->
                 error_lookup("invalid rejection_at, incomplete, or saved_psi_inspection in sample.json"),
-            _ -> |samples_runtime|::BufferLookup::Missing
+            _ -> |host_io|::BufferLookup::Missing
         };
         move outcome
     }
@@ -1914,7 +1914,7 @@ machine load_sample_manifest(
         role: @[u8],
         entry_name: @[u8],
         manifest: @mutable SampleManifest
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -1996,13 +1996,13 @@ machine load_sample_manifest(
                 |byte_buffer|::buffer_release(move input_file_path);
             }
         };
-        let outcome: |samples_runtime|::BufferLookup = match {
+        let outcome: |host_io|::BufferLookup = match {
             !inputs_ok -> error_lookup("failed collecting sample source inputs"),
             !header_ok -> error_lookup("failed reading sample entry file"),
             !rejection_fallback_ok -> error_lookup("failed loading expected rejection diagnostic file"),
             !native_rejection_ok -> error_lookup("failed reading expected_native_error.txt"),
             !stdout_ok || !stderr_ok -> error_lookup("failed reading expected stdout or stderr file"),
-            _ -> |samples_runtime|::BufferLookup::Missing
+            _ -> |host_io|::BufferLookup::Missing
         };
         move outcome
     }
@@ -2772,17 +2772,17 @@ public machine verify_single_sample_shared(
                 ManifestLoadOutcome::Error { message } -> shared_failed(move message),
                 ManifestLoadOutcome::Ready { manifest } -> {
                     mutable effective_manifest: SampleManifest = move manifest;
-                    let override_error: |samples_runtime|::BufferLookup = blocks? apply_target_native_exit_override(
+                    let override_error: |host_io|::BufferLookup = blocks? apply_target_native_exit_override(
                         sample_directory,
                         target_name,
                         @mutable effective_manifest
                     );
                     match move override_error {
-                        |samples_runtime|::BufferLookup::Found { value as error_message } -> {
+                        |host_io|::BufferLookup::Found { value as error_message } -> {
                             sample_manifest_release(move effective_manifest);
                             shared_failed(move error_message)
                         },
-                        |samples_runtime|::BufferLookup::Missing -> {
+                        |host_io|::BufferLookup::Missing -> {
                             let result: SharedSampleOutcome = match blocks? |host_io|::ensure_directory(evidence_directory) {
                                 false -> failed_pair("failed creating evidence directory: ", evidence_directory),
                                 true ->
@@ -2819,7 +2819,7 @@ public machine verify_single_sample_shared(
         sample_directory: @[u8],
         target_name: @[u8],
         manifest: @mutable SampleManifest
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -2829,7 +2829,7 @@ public machine verify_single_sample_shared(
         let target_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(sample_directory, |byte_buffer|::buffer_as_bytes(@target_filename));
         |byte_buffer|::buffer_release(move target_filename);
         let has_target_file: bool8 = blocks? |host_io|::path_is_file(|byte_buffer|::buffer_as_bytes(@target_path));
-        let outcome: |samples_runtime|::BufferLookup = blocks? dispatch_override_choice(
+        let outcome: |host_io|::BufferLookup = blocks? dispatch_override_choice(
             has_target_file,
             sample_directory,
             |byte_buffer|::buffer_as_bytes(@target_path),
@@ -2843,7 +2843,7 @@ public machine verify_single_sample_shared(
             sample_directory: @[u8],
             target_path: @[u8],
             manifest: @mutable SampleManifest
-        ) -> |samples_runtime|::BufferLookup
+        ) -> |host_io|::BufferLookup
             blocks?
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -2864,7 +2864,7 @@ public machine verify_single_sample_shared(
         machine load_base_exit_override(
             sample_directory: @[u8],
             manifest: @mutable SampleManifest
-        ) -> |samples_runtime|::BufferLookup
+        ) -> |host_io|::BufferLookup
             blocks?
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
@@ -2872,7 +2872,7 @@ public machine verify_single_sample_shared(
         {
             let base_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(sample_directory, "expected_native_exit.txt");
             let has_base_file: bool8 = blocks? |host_io|::path_is_file(|byte_buffer|::buffer_as_bytes(@base_path));
-            let base_result: |samples_runtime|::BufferLookup = blocks? load_exit_override_if_present(
+            let base_result: |host_io|::BufferLookup = blocks? load_exit_override_if_present(
                 has_base_file,
                 |byte_buffer|::buffer_as_bytes(@base_path),
                 manifest
@@ -2885,14 +2885,14 @@ public machine verify_single_sample_shared(
             has_base_file: bool8,
             base_path: @[u8],
             manifest: @mutable SampleManifest
-        ) -> |samples_runtime|::BufferLookup
+        ) -> |host_io|::BufferLookup
             blocks?
             terminates?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Abort
         {
             transition has_base_file {
-                false -> |samples_runtime|::BufferLookup::Missing,
+                false -> |host_io|::BufferLookup::Missing,
                 true ->
                     blocks? load_exit_override_file(
                         base_path,
@@ -2909,24 +2909,23 @@ public machine verify_single_sample_shared(
         read_error_message: @[u8],
         parse_error_message: @[u8],
         manifest: @mutable SampleManifest
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let outcome: |samples_runtime|::BufferLookup = match blocks? |host_io|::read_whole_file(file_path) {
-            |host_io|::FileReadOutcome::Missing -> |samples_runtime|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes(read_error_message) },
-            |host_io|::FileReadOutcome::Failed { kind as _ } ->
-                |samples_runtime|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes(read_error_message) },
+        let outcome: |host_io|::BufferLookup = match blocks? |host_io|::read_whole_file(file_path) {
+            |host_io|::FileReadOutcome::Missing -> |host_io|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes(read_error_message) },
+            |host_io|::FileReadOutcome::Failed { kind as _ } -> |host_io|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes(read_error_message) },
             |host_io|::FileReadOutcome::Ok { contents } -> {
                 let parsed: TerminationParseOutcome = parse_termination_bytes(|byte_buffer|::buffer_as_bytes(@contents));
                 |byte_buffer|::buffer_release(move contents);
                 match parsed {
-                    TerminationParseOutcome::Invalid -> |samples_runtime|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes(parse_error_message) },
+                    TerminationParseOutcome::Invalid -> |host_io|::BufferLookup::Found { value: |byte_buffer|::buffer_from_bytes(parse_error_message) },
                     TerminationParseOutcome::Ready { termination } -> {
                         manifest.expected_termination = termination;
-                        |samples_runtime|::BufferLookup::Missing
+                        |host_io|::BufferLookup::Missing
                     }
                 }
             }
@@ -3508,9 +3507,9 @@ machine run_verified_sample_in_evidence(
                 let host_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@host_name);
                 let host_is_windows: bool8 = |byte_buffer|::bytes_equal(host_slice, "windows_x86_64") || |byte_buffer|::bytes_equal(host_slice, "windows_arm64");
                 |byte_buffer|::buffer_release(move host_name);
-                match blocks? |wasm|::discover_wasmtime_buffer(host_is_windows) {
-                    |samples_runtime|::BufferLookup::Missing -> false,
-                    |samples_runtime|::BufferLookup::Found { value as wasmtime_binary } -> {
+                match blocks? |wasm|::discover_wasmtime(host_is_windows) {
+                    |host_io|::BufferLookup::Missing -> false,
+                    |host_io|::BufferLookup::Found { value as wasmtime_binary } -> {
                         |byte_buffer|::buffer_release(move wasmtime_binary);
                         true
                     }
@@ -3784,28 +3783,20 @@ machine run_plain_check_verdict(
             }
         },
         false -> {
-            let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
-                omega_bin,
-                @argv,
-                ".",
-                @environment,
-                "",
-                1800000u64,
-                0u32
-            );
+            let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(omega_bin, @argv, ".", @environment, "", 1800000u64, 0u32);
             |text_list|::text_list_release(move argv);
             |text_list|::text_list_release(move environment);
             match !captured.spawned {
                 true -> {
                     let error_kind: |console_process|::ProcessErrorKind = captured.error_kind;
-                    |samples_runtime|::process_outcome_release(move captured);
+                    |process|::process_capture_release(move captured);
                     CheckVerdictOutcome::Failed {
                         message: |byte_buffer|::buffer_join2("check-fail: failed spawning compiler: ", process_error_kind_label(error_kind))
                     }
                 },
                 false -> {
-                    let succeeded: bool8 = |samples_runtime|::process_outcome_succeeded(@captured);
-                    let |samples_runtime|::ProcessOutcome {
+                    let succeeded: bool8 = |process|::process_capture_succeeded(@captured);
+                    let |process|::ProcessCapture {
                         spawned as _,
                         timed_out as _,
                         exited as _,
@@ -3880,15 +3871,7 @@ machine build_no_oracle_native(
             failed_pair("no-native-build: ", "invalid cli_args")
         },
         false -> {
-            let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
-                omega_bin,
-                @argv,
-                ".",
-                @environment,
-                "",
-                1800000u64,
-                0u32
-            );
+            let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(omega_bin, @argv, ".", @environment, "", 1800000u64, 0u32);
             |text_list|::text_list_release(move argv);
             |text_list|::text_list_release(move environment);
             finalize_status_capture(move captured, "no-oracle", "no-native-build: ")
@@ -3898,7 +3881,7 @@ machine build_no_oracle_native(
 }
 
 machine finalize_status_capture(
-    captured: |samples_runtime|::ProcessOutcome,
+    captured: |process|::ProcessCapture,
     ready_text: @[u8],
     fail_prefix: @[u8]
 ) -> SharedSampleOutcome
@@ -3908,24 +3891,24 @@ machine finalize_status_capture(
     let outcome: SharedSampleOutcome = match !captured.spawned {
         true -> {
             let error_kind: |console_process|::ProcessErrorKind = captured.error_kind;
-            |samples_runtime|::process_outcome_release(move captured);
+            |process|::process_capture_release(move captured);
             SharedSampleOutcome::Failed {
                 message: |byte_buffer|::buffer_join3(fail_prefix, "failed spawning compiler: ", process_error_kind_label(error_kind))
             }
         },
         false -> {
-            let succeeded: bool8 = |samples_runtime|::process_outcome_succeeded(@captured);
+            let succeeded: bool8 = |process|::process_capture_succeeded(@captured);
             let result: SharedSampleOutcome = match succeeded {
                 true -> ready_label(ready_text),
                 false -> {
-                    let stderr_slice: @[u8] = |samples_runtime|::process_outcome_stderr(@captured);
+                    let stderr_slice: @[u8] = |process|::process_capture_stderr(@captured);
                     match stderr_slice.length > 0u64 {
                         true -> failed_pair(fail_prefix, stderr_slice),
-                        false -> failed_pair(fail_prefix, |samples_runtime|::process_outcome_stdout(@captured))
+                        false -> failed_pair(fail_prefix, |process|::process_capture_stdout(@captured))
                     }
                 }
             };
-            |samples_runtime|::process_outcome_release(move captured);
+            |process|::process_capture_release(move captured);
             move result
         }
     };
@@ -4020,26 +4003,18 @@ machine verify_negative_single_verdict(
             }
         },
         false -> {
-            let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
-                omega_bin,
-                @argv,
-                ".",
-                @environment,
-                "",
-                1800000u64,
-                0u32
-            );
+            let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(omega_bin, @argv, ".", @environment, "", 1800000u64, 0u32);
             |text_list|::text_list_release(move argv);
             |text_list|::text_list_release(move environment);
             match !captured.spawned {
                 true -> {
-                    |samples_runtime|::process_outcome_release(move captured);
+                    |process|::process_capture_release(move captured);
                     CheckVerdictOutcome::Failed {
                         message: |byte_buffer|::buffer_from_bytes("check spawn failed")
                     }
                 },
                 false -> {
-                    let |samples_runtime|::ProcessOutcome {
+                    let |process|::ProcessCapture {
                         spawned as _,
                         timed_out,
                         exited,
@@ -4208,7 +4183,7 @@ machine settle_review(
     crashes? Trap
     crashes? Abort
 {
-    let initial_capture: |samples_runtime|::ProcessOutcome = blocks? run_pkg_update(
+    let initial_capture: |process|::ProcessCapture = blocks? run_pkg_update(
         omega_bin,
         library_root,
         worker_threads,
@@ -4218,7 +4193,7 @@ machine settle_review(
         cli_arguments,
         false
     );
-    let initial_succeeded: bool8 = |samples_runtime|::process_outcome_succeeded(@initial_capture);
+    let initial_succeeded: bool8 = |process|::process_capture_succeeded(@initial_capture);
     let initial_error: |byte_buffer|::ByteBuffer = extract_capture_error(move initial_capture, "update failed");
     let relative_review_path: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3("build/package-manager/review-", target_name, ".txt");
     let review_file_path: |byte_buffer|::ByteBuffer = |host_io|::path_join(sample_directory, |byte_buffer|::buffer_as_bytes(@relative_review_path));
@@ -4272,7 +4247,7 @@ machine settle_review(
     }
 
     machine extract_capture_error(
-        captured: |samples_runtime|::ProcessOutcome,
+        captured: |process|::ProcessCapture,
         failure_label: @[u8]
     ) -> |byte_buffer|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
@@ -4280,7 +4255,7 @@ machine settle_review(
     {
         let outcome: |byte_buffer|::ByteBuffer = match !captured.spawned {
             true -> {
-                |samples_runtime|::process_outcome_release(move captured);
+                |process|::process_capture_release(move captured);
                 |byte_buffer|::buffer_join2(failure_label, " (spawn failed)")
             },
             false -> {
@@ -4298,10 +4273,10 @@ machine settle_review(
                     _ -> |byte_buffer|::buffer_append_bytes(@mutable message, "terminated")
                 };
                 |byte_buffer|::buffer_append_bytes(@mutable message, "): ");
-                |byte_buffer|::buffer_append_bytes(@mutable message, |samples_runtime|::process_outcome_stdout(@captured));
+                |byte_buffer|::buffer_append_bytes(@mutable message, |process|::process_capture_stdout(@captured));
                 let prefix_length: u64 = |byte_buffer|::buffer_length(@message);
-                append_filtered_review_stderr(|samples_runtime|::process_outcome_stderr(@captured), 0u64, prefix_length, 16777216u64, @mutable message);
-                |samples_runtime|::process_outcome_release(move captured);
+                append_filtered_review_stderr(|process|::process_capture_stderr(@captured), 0u64, prefix_length, 16777216u64, @mutable message);
+                |process|::process_capture_release(move captured);
                 move message
             }
         };
@@ -4370,7 +4345,7 @@ machine settle_review(
         source_inputs: @|text_list|::TextList,
         cli_arguments: @|text_list|::TextList,
         resume: bool8
-    ) -> |samples_runtime|::ProcessOutcome
+    ) -> |process|::ProcessCapture
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -4395,9 +4370,9 @@ machine settle_review(
             true -> {},
             false -> append_source_inputs(@mutable argv, source_inputs)
         };
-        let captured: |samples_runtime|::ProcessOutcome = match !args_ok {
-            true -> |samples_runtime|::failed_process_outcome(|console_process|::ProcessErrorKind::InvalidInput),
-            false -> blocks? |samples_runtime|::run_process_captured(omega_bin, @argv, ".", @environment, "", 1800000u64, 0u32)
+        let captured: |process|::ProcessCapture = match !args_ok {
+            true -> |process|::failed_process_capture(|console_process|::ProcessErrorKind::InvalidInput),
+            false -> blocks? |process|::run_captured_text_lists(omega_bin, @argv, ".", @environment, "", 1800000u64, 0u32)
         };
         |text_list|::text_list_release(move argv);
         |text_list|::text_list_release(move environment);
@@ -4492,7 +4467,7 @@ machine settle_review(
                                             !wrote_accepted_json ->
                                                 review_aborted(|byte_buffer|::buffer_join2("failed writing review artifacts: ", review_path)),
                                             _ -> {
-                                                let resume_capture: |samples_runtime|::ProcessOutcome = blocks? run_pkg_update(
+                                                let resume_capture: |process|::ProcessCapture = blocks? run_pkg_update(
                                                     omega_bin,
                                                     library_root,
                                                     worker_threads,
@@ -4502,7 +4477,7 @@ machine settle_review(
                                                     cli_arguments,
                                                     true
                                                 );
-                                                let next_succeeded: bool8 = |samples_runtime|::process_outcome_succeeded(@resume_capture);
+                                                let next_succeeded: bool8 = |process|::process_capture_succeeded(@resume_capture);
                                                 review_settled(next_succeeded, extract_capture_error(move resume_capture, "resume-failed"))
                                             }
                                         }
@@ -4815,7 +4790,7 @@ machine verify_native_rejection_standalone(
                     let result: SharedSampleOutcome = match !args_ok {
                         true -> failed_pair("invalid cli_args for native rejection build", ""),
                         false -> {
-                            let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+                            let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                                 omega_bin,
                                 @argv,
                                 sample_directory,
@@ -4836,7 +4811,7 @@ machine verify_native_rejection_standalone(
     move outcome
 
     machine judge_native_fail(
-        captured: |samples_runtime|::ProcessOutcome,
+        captured: |process|::ProcessCapture,
         fragments: @|text_list|::TextList
     ) -> SharedSampleOutcome
         terminates?
@@ -4845,19 +4820,19 @@ machine verify_native_rejection_standalone(
     {
         let outcome: SharedSampleOutcome = match !captured.spawned {
             true -> {
-                |samples_runtime|::process_outcome_release(move captured);
+                |process|::process_capture_release(move captured);
                 failed_pair("native rejection spawn failed", "")
             },
             false -> {
                 let combined: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_join3(
-                    |samples_runtime|::process_outcome_stdout(@captured),
+                    |process|::process_capture_stdout(@captured),
                     "\n",
-                    |samples_runtime|::process_outcome_stderr(@captured)
+                    |process|::process_capture_stderr(@captured)
                 );
                 let diagnostics: @[u8] = |byte_buffer|::buffer_as_bytes(@combined);
                 let exited_cleanly: bool8 = !captured.timed_out && captured.exited;
                 let exit_code_i32: i32 = |numeric_conversion|::narrow_u32_to_i32_wrapping(captured.exit_code);
-                |samples_runtime|::process_outcome_release(move captured);
+                |process|::process_capture_release(move captured);
                 let empty_any: |text_list|::TextList = |text_list|::text_list_create();
                 let verdict: |rejection|::RejectionVerdict = |rejection|::judge_normal_rejection(
                     exited_cleanly,
@@ -4893,7 +4868,7 @@ machine capture_saved_command(
     worker_threads: u64,
     working_directory: @[u8],
     arguments: @[@[u8]]
-) -> |samples_runtime|::ProcessOutcome
+) -> |process|::ProcessCapture
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -4903,15 +4878,7 @@ machine capture_saved_command(
     mutable argv: |text_list|::TextList = |text_list|::text_list_create();
     append_slice_arguments(@mutable argv, arguments, 0u64);
     let environment: |text_list|::TextList = build_compiler_environment(library_root, worker_threads, false);
-    let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
-        compiler,
-        @argv,
-        working_directory,
-        @environment,
-        "",
-        1800000u64,
-        0u32
-    );
+    let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(compiler, @argv, working_directory, @environment, "", 1800000u64, 0u32);
     |text_list|::text_list_release(move environment);
     |text_list|::text_list_release(move argv);
     move captured
@@ -4971,7 +4938,7 @@ machine emit_saved_psi_artifact(
     let outcome: SharedSampleOutcome = match !args_ok {
         true -> failed_pair(failure_prefix, "invalid cli_args"),
         false -> {
-            let captured: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+            let captured: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                 omega_bin,
                 @argv,
                 working_directory,
@@ -4982,13 +4949,13 @@ machine emit_saved_psi_artifact(
             );
             match !captured.spawned {
                 true -> {
-                    |samples_runtime|::process_outcome_release(move captured);
+                    |process|::process_capture_release(move captured);
                     failed_pair("emit-psi spawn failed", "")
                 },
                 false -> {
-                    let exit_zero: bool8 = |samples_runtime|::process_outcome_succeeded(@captured);
+                    let exit_zero: bool8 = |process|::process_capture_succeeded(@captured);
                     let artifact_exists: bool8 = blocks? |host_io|::path_is_file(artifact_path);
-                    let |samples_runtime|::ProcessOutcome {
+                    let |process|::ProcessCapture {
                         spawned as _,
                         timed_out as _,
                         exited as _,
@@ -5244,7 +5211,7 @@ machine verify_saved_psi_inspection(
         artifact_path: @[u8],
         action_flag: @[u8],
         profile_path: @[u8]
-    ) -> |samples_runtime|::ProcessOutcome
+    ) -> |process|::ProcessCapture
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
@@ -5277,7 +5244,7 @@ machine verify_saved_psi_inspection(
         crashes? Trap
         crashes? Abort
     {
-        let captured: |samples_runtime|::ProcessOutcome = blocks? run_inspect_command(
+        let captured: |process|::ProcessCapture = blocks? run_inspect_command(
             reader,
             library_root,
             worker_threads,
@@ -5286,11 +5253,8 @@ machine verify_saved_psi_inspection(
             "--verify-observation-profile",
             profile_path
         );
-        let ok: bool8 = |samples_runtime|::process_outcome_succeeded(@captured) && same_inspection_identity(
-            emitted,
-            |samples_runtime|::process_outcome_stdout(@captured)
-        );
-        |samples_runtime|::process_outcome_release(move captured);
+        let ok: bool8 = |process|::process_capture_succeeded(@captured) && same_inspection_identity(emitted, |process|::process_capture_stdout(@captured));
+        |process|::process_capture_release(move captured);
         ok
     }
 
@@ -5312,7 +5276,7 @@ machine verify_saved_psi_inspection(
         crashes? Trap
         crashes? Abort
     {
-        let emitted: |samples_runtime|::ProcessOutcome = blocks? run_inspect_command(
+        let emitted: |process|::ProcessCapture = blocks? run_inspect_command(
             omega_bin,
             library_root,
             worker_threads,
@@ -5321,8 +5285,8 @@ machine verify_saved_psi_inspection(
             "--emit-observation-profile",
             profile_path
         );
-        let emitted_ok: bool8 = |samples_runtime|::process_outcome_succeeded(@emitted) && blocks? |host_io|::path_is_file(profile_path);
-        let emitted_stdout: @[u8] = |samples_runtime|::process_outcome_stdout(@emitted);
+        let emitted_ok: bool8 = |process|::process_capture_succeeded(@emitted) && blocks? |host_io|::path_is_file(profile_path);
+        let emitted_stdout: @[u8] = |process|::process_capture_stdout(@emitted);
         let status: ProfileCheck = match {
             !emitted_ok -> ProfileCheck::EmitFailed,
             !blocks? verify_profile(omega_bin, library_root, worker_threads, inspect_directory, artifact_path, profile_path, emitted_stdout) ->
@@ -5331,7 +5295,7 @@ machine verify_saved_psi_inspection(
                 ProfileCheck::PeerFailed,
             _ -> ProfileCheck::Verified
         };
-        |samples_runtime|::process_outcome_release(move emitted);
+        |process|::process_capture_release(move emitted);
         let profile_outcome: SharedSampleOutcome = match status {
             ProfileCheck::EmitFailed -> failed_pair("emit observation profile failed", ""),
             ProfileCheck::ProducerFailed -> failed_pair("producer failed to verify its observation profile or fingerprint: ", omega_bin),
@@ -5562,7 +5526,7 @@ machine verify_saved_psi_inspection(
         crashes? Trap
         crashes? Abort
     {
-        let own: |samples_runtime|::ProcessOutcome = blocks? run_inspect_command(
+        let own: |process|::ProcessCapture = blocks? run_inspect_command(
             producer,
             library_root,
             worker_threads,
@@ -5578,7 +5542,7 @@ machine verify_saved_psi_inspection(
                     true -> shared_ready(move state),
                     false -> {
                         |byte_buffer|::buffer_release(move state);
-                        let other: |samples_runtime|::ProcessOutcome = blocks? run_inspect_command(
+                        let other: |process|::ProcessCapture = blocks? run_inspect_command(
                             peer,
                             library_root,
                             worker_threads,
@@ -5596,7 +5560,7 @@ machine verify_saved_psi_inspection(
 
     machine judge_inspect_rejection(
         sample_directory: @[u8],
-        captured: |samples_runtime|::ProcessOutcome,
+        captured: |process|::ProcessCapture,
         manifest: @SampleManifest
     ) -> SharedSampleOutcome
         terminates?
@@ -5605,11 +5569,11 @@ machine verify_saved_psi_inspection(
     {
         let outcome: SharedSampleOutcome = match !captured.spawned {
             true -> {
-                |samples_runtime|::process_outcome_release(move captured);
+                |process|::process_capture_release(move captured);
                 failed_pair("inspect tamper verification spawn failed", "")
             },
             false -> {
-                let diagnostics: @[u8] = |samples_runtime|::process_outcome_stderr(@captured);
+                let diagnostics: @[u8] = |process|::process_capture_stderr(@captured);
                 let verdict: |rejection|::RejectionVerdict = judge_manifest_rejection(
                     sample_directory,
                     !captured.timed_out && captured.exited,
@@ -5626,7 +5590,7 @@ machine verify_saved_psi_inspection(
                     |rejection|::RejectionVerdict::MissingFragment -> failed_pair("tamper verification missing fragment: ", diagnostics),
                     |rejection|::RejectionVerdict::MissingSiteMatch -> failed_pair("tamper verification wrong site: ", diagnostics)
                 };
-                |samples_runtime|::process_outcome_release(move captured);
+                |process|::process_capture_release(move captured);
                 move formatted
             }
         };
@@ -5822,8 +5786,8 @@ machine compare_native_and_psi(
         true -> failed_pair("native/Psi execution requires host target or Wasm target, requested ", target_name),
         false ->
             match blocks? load_optional_stdin(manifest) {
-                |samples_runtime|::BufferLookup::Missing -> failed_pair("cannot read input.txt", ""),
-                |samples_runtime|::BufferLookup::Found { value as stdin_buffer } -> {
+                |host_io|::BufferLookup::Missing -> failed_pair("cannot read input.txt", ""),
+                |host_io|::BufferLookup::Found { value as stdin_buffer } -> {
                     let stdin_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@stdin_buffer);
                     let rust_run: ProgramRunResult = blocks? run_single_program_verification(
                         omega_bin,
@@ -5884,19 +5848,19 @@ machine compare_native_and_psi(
 
     machine load_optional_stdin(
         manifest: @SampleManifest
-    ) -> |samples_runtime|::BufferLookup
+    ) -> |host_io|::BufferLookup
         blocks?
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Abort
     {
-        let loaded: |samples_runtime|::BufferLookup = match manifest.has_input_file {
-            false -> |samples_runtime|::BufferLookup::Found { value: |byte_buffer|::buffer_create(64u64) },
+        let loaded: |host_io|::BufferLookup = match manifest.has_input_file {
+            false -> |host_io|::BufferLookup::Found { value: |byte_buffer|::buffer_create(64u64) },
             true ->
                 match blocks? |host_io|::read_whole_file(|byte_buffer|::buffer_as_bytes(@manifest.input_path)) {
-                    |host_io|::FileReadOutcome::Missing -> |samples_runtime|::BufferLookup::Missing,
-                    |host_io|::FileReadOutcome::Failed { kind as _ } -> |samples_runtime|::BufferLookup::Missing,
-                    |host_io|::FileReadOutcome::Ok { contents } -> |samples_runtime|::BufferLookup::Found { value: move contents }
+                    |host_io|::FileReadOutcome::Missing -> |host_io|::BufferLookup::Missing,
+                    |host_io|::FileReadOutcome::Failed { kind as _ } -> |host_io|::BufferLookup::Missing,
+                    |host_io|::FileReadOutcome::Ok { contents } -> |host_io|::BufferLookup::Found { value: move contents }
                 }
         };
         move loaded
@@ -6531,7 +6495,7 @@ machine compare_native_and_psi(
                 let result: ParsedObservation = match !args_ok {
                     true -> create_observation_record(true, "invalid cli_args for native build"),
                     false -> {
-                        let build_capture: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+                        let build_capture: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                             omega_bin,
                             @argv,
                             scratch_directory,
@@ -6540,18 +6504,18 @@ machine compare_native_and_psi(
                             1800000u64,
                             0u32
                         );
-                        let build_succeeded: bool8 = |samples_runtime|::process_outcome_succeeded(@build_capture);
+                        let build_succeeded: bool8 = |process|::process_capture_succeeded(@build_capture);
                         match !build_succeeded {
                             true -> {
                                 let detail_observation: ParsedObservation = match !build_capture.spawned {
                                     true -> create_observation_record(true, "failed running compiler build"),
-                                    false -> create_observation_record(true, |samples_runtime|::process_outcome_stderr(@build_capture))
+                                    false -> create_observation_record(true, |process|::process_capture_stderr(@build_capture))
                                 };
-                                |samples_runtime|::process_outcome_release(move build_capture);
+                                |process|::process_capture_release(move build_capture);
                                 move detail_observation
                             },
                             false -> {
-                                |samples_runtime|::process_outcome_release(move build_capture);
+                                |process|::process_capture_release(move build_capture);
                                 match blocks? |host_io|::read_whole_file(report_path) {
                                     |host_io|::FileReadOutcome::Missing -> create_observation_record(true, "cannot read native build report"),
                                     |host_io|::FileReadOutcome::Failed { kind as _ } -> create_observation_record(true, "cannot read native build report"),
@@ -6614,23 +6578,23 @@ machine compare_native_and_psi(
         crashes? Abort
     {
         let candidate_path: |byte_buffer|::ByteBuffer = resolve_path_buffer(scratch_directory, |byte_buffer|::buffer_as_bytes(@publication.executable));
-        let canonical_build_lookup: |samples_runtime|::BufferLookup = blocks? |samples_runtime|::canonicalize_path_buffer(build_directory);
-        let canonical_artifact_lookup: |samples_runtime|::BufferLookup = blocks? |samples_runtime|::canonicalize_path_buffer(|byte_buffer|::buffer_as_bytes(@candidate_path));
+        let canonical_build_lookup: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(build_directory);
+        let canonical_artifact_lookup: |host_io|::BufferLookup = blocks? |host_io|::canonicalize_path(|byte_buffer|::buffer_as_bytes(@candidate_path));
         |byte_buffer|::buffer_release(move candidate_path);
         let outcome: ParsedObservation = match move canonical_build_lookup {
-            |samples_runtime|::BufferLookup::Missing -> {
-                |samples_runtime|::buffer_lookup_release(move canonical_artifact_lookup);
+            |host_io|::BufferLookup::Missing -> {
+                |host_io|::buffer_lookup_release(move canonical_artifact_lookup);
                 |native_report|::native_publication_close(move publication);
                 create_observation_record(true, "cannot canonicalize native build directory")
             },
-            |samples_runtime|::BufferLookup::Found { value as canonical_build_dir } ->
+            |host_io|::BufferLookup::Found { value as canonical_build_dir } ->
                 match move canonical_artifact_lookup {
-                    |samples_runtime|::BufferLookup::Missing -> {
+                    |host_io|::BufferLookup::Missing -> {
                         |byte_buffer|::buffer_release(move canonical_build_dir);
                         |native_report|::native_publication_close(move publication);
                         create_observation_record(true, "cannot canonicalize published executable")
                     },
-                    |samples_runtime|::BufferLookup::Found { value as canonical_artifact } -> {
+                    |host_io|::BufferLookup::Found { value as canonical_artifact } -> {
                         let artifact_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@canonical_artifact);
                         let valid_location: bool8 = blocks? |host_io|::path_is_file(artifact_slice) && |host_io|::path_is_inside_directory(
                             artifact_slice,
@@ -6697,7 +6661,7 @@ machine compare_native_and_psi(
         crashes? Abort
     {
         mutable inherited: |text_list|::TextList = |text_list|::text_list_create();
-        |samples_runtime|::append_standard_inherited_env(@mutable inherited, "", "", "");
+        |host_io|::append_standard_inherited_env(@mutable inherited, "", "", "");
         let child_environment: |text_list|::TextList = match has_fixture {
             true -> |foreign_fixture|::with_loader_env(move inherited, @fixture_reference.library_paths, is_windows_host, is_darwin_host),
             false -> move inherited
@@ -6747,7 +6711,7 @@ machine compare_native_and_psi(
             },
             _ -> {
                 let empty_argv: |text_list|::TextList = |text_list|::text_list_create();
-                let direct_capture: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+                let direct_capture: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                     artifact_slice,
                     @empty_argv,
                     scratch_directory,
@@ -6921,7 +6885,7 @@ machine compare_native_and_psi(
     }
 
     machine write_direct_result(
-        captured: |samples_runtime|::ProcessOutcome,
+        captured: |process|::ProcessCapture,
         output_directory: @[u8],
         admission: |native_report|::ProcessExitAdmission,
         expected_trap: @[u8],
@@ -6939,8 +6903,8 @@ machine compare_native_and_psi(
             _ -> {
                 let wrote: bool8 = blocks? record_generic_outcome(
                     output_directory,
-                    |samples_runtime|::process_outcome_stdout(@captured),
-                    |samples_runtime|::process_outcome_stderr(@captured),
+                    |process|::process_capture_stdout(@captured),
+                    |process|::process_capture_stderr(@captured),
                     false,
                     captured.exited,
                     captured.exit_code,
@@ -6961,7 +6925,7 @@ machine compare_native_and_psi(
                 }
             }
         };
-        |samples_runtime|::process_outcome_release(move captured);
+        |process|::process_capture_release(move captured);
         move outcome
     }
 
@@ -7023,8 +6987,8 @@ machine compare_native_and_psi(
             false -> {
                 let wrote: bool8 = blocks? record_generic_outcome(
                     output_directory,
-                    |samples_runtime|::process_outcome_stdout(@capture),
-                    |samples_runtime|::process_outcome_stderr(@capture),
+                    |process|::process_capture_stdout(@capture),
+                    |process|::process_capture_stderr(@capture),
                     false,
                     capture.exited,
                     capture.exit_code,
@@ -7045,7 +7009,7 @@ machine compare_native_and_psi(
                 }
             }
         };
-        |samples_runtime|::process_outcome_release(move capture);
+        |process|::process_capture_release(move capture);
         move outcome
     }
 
@@ -7203,7 +7167,7 @@ machine compare_native_and_psi(
                                     true -> |byte_buffer|::buffer_from_bytes(|byte_buffer|::buffer_as_bytes(@fixture_reference.host_binary)),
                                     false -> |byte_buffer|::buffer_from_bytes(compiler_bin)
                                 };
-                                let run_capture: |samples_runtime|::ProcessOutcome = blocks? |samples_runtime|::run_process_captured(
+                                let run_capture: |process|::ProcessCapture = blocks? |process|::run_captured_text_lists(
                                     |byte_buffer|::buffer_as_bytes(@executable_buffer),
                                     @argv,
                                     scratch_slice,
@@ -7217,9 +7181,9 @@ machine compare_native_and_psi(
                                 match !has_fixture {
                                     true -> blocks? build_direct_psi_observation(move run_capture, scratch_slice, output_slice, manifest),
                                     false ->
-                                        match |samples_runtime|::process_outcome_succeeded(@run_capture) {
+                                        match |process|::process_capture_succeeded(@run_capture) {
                                             true -> {
-                                                |samples_runtime|::process_outcome_release(move run_capture);
+                                                |process|::process_capture_release(move run_capture);
                                                 mutable parsed_obs: ParsedObservation = blocks? parse_termination_tsv_directory(output_slice, "psi");
                                                 blocks? collect_observation_outputs(scratch_slice, output_slice, manifest, @mutable parsed_obs);
                                                 move parsed_obs
@@ -7302,7 +7266,7 @@ machine compare_native_and_psi(
         }
 
         machine format_psi_failure_observation(
-            captured: |samples_runtime|::ProcessOutcome,
+            captured: |process|::ProcessCapture,
             tsv_error: @[u8]
         ) -> ParsedObservation
             reaches |virtual_memory|::OsPageMemory
@@ -7322,7 +7286,7 @@ machine compare_native_and_psi(
                     };
                     |byte_buffer|::buffer_append_bytes(@mutable message, ": ");
                     |byte_buffer|::buffer_append_bytes(@mutable message, tsv_error);
-                    let stderr_slice: @[u8] = |samples_runtime|::process_outcome_stderr(@captured);
+                    let stderr_slice: @[u8] = |process|::process_capture_stderr(@captured);
                     match tsv_error.length > 0u64 && stderr_slice.length > 0u64 {
                         true -> |byte_buffer|::buffer_append_byte(@mutable message, 32u8),
                         false -> {}
@@ -7333,12 +7297,12 @@ machine compare_native_and_psi(
                     move obs
                 }
             };
-            |samples_runtime|::process_outcome_release(move captured);
+            |process|::process_capture_release(move captured);
             move outcome
         }
 
         machine build_direct_psi_observation(
-            run_capture: |samples_runtime|::ProcessOutcome,
+            run_capture: |process|::ProcessCapture,
             scratch_directory: @[u8],
             output_directory: @[u8],
             manifest: @SampleManifest
@@ -7351,7 +7315,7 @@ machine compare_native_and_psi(
         {
             let outcome: ParsedObservation = match !run_capture.spawned {
                 true -> {
-                    |samples_runtime|::process_outcome_release(move run_capture);
+                    |process|::process_capture_release(move run_capture);
                     create_observation_record(true, "failed running Psi command")
                 },
                 false ->
@@ -7359,7 +7323,7 @@ machine compare_native_and_psi(
                         true -> format_psi_failure_observation(move run_capture, ""),
                         false -> {
                             mutable built: ParsedObservation = build_psi_observation_from_capture(@run_capture);
-                            |samples_runtime|::process_outcome_release(move run_capture);
+                            |process|::process_capture_release(move run_capture);
                             blocks? collect_observation_outputs(scratch_directory, output_directory, manifest, @mutable built);
                             move built
                         }
@@ -7368,23 +7332,23 @@ machine compare_native_and_psi(
             move outcome
 
             machine psi_capture_is_cli_error(
-                capture: @|samples_runtime|::ProcessOutcome
+                capture: @|process|::ProcessCapture
             ) -> bool8
                 reaches none
             {
-                let stderr_raw: @[u8] = |samples_runtime|::process_outcome_stderr(capture);
+                let stderr_raw: @[u8] = |process|::process_capture_stderr(capture);
                 let stderr_after_warnings: u64 = skip_leading_compiler_warnings(stderr_raw, 0u64);
                 let has_cli_stderr: bool8 = stderr_after_warnings < stderr_raw.length;
                 capture.timed_out || !capture.exited || ((capture.exit_code == 200u32 || capture.exit_code == 202u32) && has_cli_stderr)
             }
 
             machine build_psi_observation_from_capture(
-                capture: @|samples_runtime|::ProcessOutcome
+                capture: @|process|::ProcessCapture
             ) -> ParsedObservation
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Abort
             {
-                let stderr_raw: @[u8] = |samples_runtime|::process_outcome_stderr(capture);
+                let stderr_raw: @[u8] = |process|::process_capture_stderr(capture);
                 let is_crash: bool8 = capture.exit_code == 203u32;
                 let crash_marker: u64 = match is_crash {
                     true -> find_last_psi_crash_marker(stderr_raw, 0u64, stderr_raw.length),
@@ -7412,7 +7376,7 @@ machine compare_native_and_psi(
                 built.exit_code = exit_code_i32;
                 built.has_trap = true;
                 built.trap_is_true = crash_is_trap;
-                |byte_buffer|::buffer_append_bytes(@mutable built.stdout, |samples_runtime|::process_outcome_stdout(capture));
+                |byte_buffer|::buffer_append_bytes(@mutable built.stdout, |process|::process_capture_stdout(capture));
                 |byte_buffer|::buffer_append_bytes(@mutable built.stderr, guest_stderr_slice);
                 move built
             }
@@ -7800,12 +7764,11 @@ machine compare_native_and_psi(
                         |byte_buffer|::buffer_release(move message);
                     },
                     SharedSampleOutcome::Ready { state as pub_stdout } -> {
-                        let manifest_lookup: |samples_runtime|::BufferLookup = extract_single_psi_manifest(|byte_buffer|::buffer_as_bytes(@pub_stdout));
+                        let manifest_lookup: |host_io|::BufferLookup = extract_single_psi_manifest(|byte_buffer|::buffer_as_bytes(@pub_stdout));
                         |byte_buffer|::buffer_release(move pub_stdout);
                         match move manifest_lookup {
-                            |samples_runtime|::BufferLookup::Missing ->
-                                append_failure(failure_log, "saved-psi: ", "invalid or ambiguous published Psi manifest"),
-                            |samples_runtime|::BufferLookup::Found { value as manifest_id } -> {
+                            |host_io|::BufferLookup::Missing -> append_failure(failure_log, "saved-psi: ", "invalid or ambiguous published Psi manifest"),
+                            |host_io|::BufferLookup::Found { value as manifest_id } -> {
                                 blocks? run_replay_readers(
                                     omega_bin,
                                     peer_bin,
@@ -8079,7 +8042,7 @@ machine compare_native_and_psi(
                         destination,
                         artifact
                     ];
-                    let captured: |samples_runtime|::ProcessOutcome = blocks? capture_saved_command(
+                    let captured: |process|::ProcessCapture = blocks? capture_saved_command(
                         peer,
                         library_root,
                         worker_threads,
@@ -8090,13 +8053,13 @@ machine compare_native_and_psi(
                         !captured.spawned -> append_failure(failure_log, "cross-native: could not start ", peer),
                         captured.timed_out -> append_failure(failure_log, "cross-native: timed out: ", peer),
                         !captured.exited || captured.exit_code != 0u32 ->
-                            append_failure(failure_log, "cross-native: build failed: ", |samples_runtime|::process_outcome_stderr(@captured)),
-                        !saved_native_receipt_matches(|samples_runtime|::process_outcome_stdout(@captured), expected_slice, windows) ->
-                            append_failure(failure_log, "cross-native: unexpected executable report: ", |samples_runtime|::process_outcome_stdout(@captured)),
+                            append_failure(failure_log, "cross-native: build failed: ", |process|::process_capture_stderr(@captured)),
+                        !saved_native_receipt_matches(|process|::process_capture_stdout(@captured), expected_slice, windows) ->
+                            append_failure(failure_log, "cross-native: unexpected executable report: ", |process|::process_capture_stdout(@captured)),
                         !blocks? |host_io|::path_is_file(expected_slice) -> append_failure(failure_log, "cross-native: missing executable: ", expected_slice),
                         _ -> {}
                     };
-                    |samples_runtime|::process_outcome_release(move captured);
+                    |process|::process_capture_release(move captured);
                     |byte_buffer|::buffer_release(move expected);
                 }
             };
@@ -8104,7 +8067,7 @@ machine compare_native_and_psi(
 
         machine extract_single_psi_manifest(
             stdout_bytes: @[u8]
-        ) -> |samples_runtime|::BufferLookup
+        ) -> |host_io|::BufferLookup
             reaches |virtual_memory|::OsPageMemory
             crashes? Abort
         {
@@ -8112,9 +8075,9 @@ machine compare_native_and_psi(
             scan_manifest_lines(stdout_bytes, 0u64, @mutable scan_state);
             let valid: bool8 = scan_state.hits == 1u64 && scan_state.start < scan_state.end && scan_state.end <= stdout_bytes.length && scan_state.end - scan_state.start == 64u64
                 && is_hex_64(@stdout_bytes[scan_state.start..scan_state.end], 0u64);
-            let outcome: |samples_runtime|::BufferLookup = match valid {
-                false -> |samples_runtime|::BufferLookup::Missing,
-                true -> |samples_runtime|::BufferLookup::Found {
+            let outcome: |host_io|::BufferLookup = match valid {
+                false -> |host_io|::BufferLookup::Missing,
+                true -> |host_io|::BufferLookup::Found {
                         value: |byte_buffer|::buffer_from_bytes(@stdout_bytes[scan_state.start..scan_state.end])
                     }
             };
