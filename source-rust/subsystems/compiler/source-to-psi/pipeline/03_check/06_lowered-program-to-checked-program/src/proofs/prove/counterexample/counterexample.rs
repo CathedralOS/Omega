@@ -980,6 +980,26 @@ impl Prover<'_> {
         goal: &Proposition,
         allow_guided: bool,
     ) -> bool {
+        // Never treat an identity as a free truth. The shared model checks
+        // all clause applications (including equal-valued, distinct inputs).
+        if self
+            .assumptions
+            .iter()
+            .chain(self.axioms)
+            .any(proposition_contains_opaque_atom)
+        {
+            if self.assumptions.scoped_depth != 0 {
+                return false;
+            }
+            let assumptions: Vec<_> = self.assumptions.iter().collect();
+            let axioms: Vec<_> = self.axioms.iter().collect();
+            return crate::reports::branch_warnings::has_call_counterexample(
+                self.values,
+                &assumptions,
+                &axioms,
+                goal,
+            );
+        }
         let allow_structural_cases = true;
         let allow_inert_opaque = false;
         if self.assumptions.iter().chain(self.axioms).any(|premise| {
