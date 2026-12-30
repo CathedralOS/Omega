@@ -1,0 +1,678 @@
+// Zero-copy `SymbolicPropArena` + `WaveCheckTables` IR adapter for Stage 06
+// `proofs/reuse_and_oracle`.
+//
+// Strictly `reaches none`, iterative worklist lowering, fail-closed on invalid
+// handles or unsupported node kinds.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/knowledge.omg as lp_know;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as stbl;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use model.omg as m;
+use terms_and_equality.omg as te;
+
+public data ReuseScalarFrame [copy] {
+    term_id: u32;
+    stage: u8;
+    left_idx: u64;
+}
+
+public data ReuseMathFrame [copy] {
+    term_id: u32;
+    stage: u8;
+    left_idx: u64;
+}
+
+public data ReuseLowerResult [copy] {
+    ok: bool8;
+    root_idx: u64;
+    next_count: u64;
+}
+
+public data ReusePropLowerResult [copy] {
+    ok: bool8;
+    prop_idx: u64;
+    next_scalar_count: u64;
+    next_math_count: u64;
+    next_prop_count: u64;
+}
+
+public data WaveProjectResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+public machine symbolic_map_int_type_to_reuse(
+    arena: @|sa|::SymbolicPropArena,
+    int_type_id: u32
+) -> |m|::ScalarTypeLookup
+    reaches none
+{
+    let lk: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, int_type_id);
+    let outcome: |m|::ScalarTypeLookup = match !lk.found {
+        true -> |m|::ScalarTypeLookup { present: false, scalar_type: |te|::scalar_type_boolean() },
+        false -> {
+            let sign: u8 = match lk.row.sign != 0u8 {
+                true -> |m|::INT_SIGN_SIGNED,
+                false -> |m|::INT_SIGN_UNSIGNED
+            };
+            let carrier: u8 = match lk.row.carrier == 1u8 {
+                true -> |m|::INT_CARRIER_ADDRESS,
+                false -> |m|::INT_CARRIER_FIXED
+            };
+            |m|::ScalarTypeLookup {
+                present: true,
+                scalar_type: |m|::ScalarTypeDesc {
+                    kind: |m|::SCALAR_KIND_INTEGER,
+                    integer_sign: sign,
+                    integer_carrier: carrier,
+                    width_kind: |m|::INT_WIDTH_FIXED,
+                    fixed_bits: lk.row.bits as u64,
+                    width_owner_machine_id: 0u64,
+                    width_parameter_value_id: 0u64,
+                    float_format: |m|::FLOAT_FORMAT_BINARY32
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_map_scalar_type_to_reuse(
+    arena: @|sa|::SymbolicPropArena,
+    scalar_type_id: u32
+) -> |m|::ScalarTypeLookup
+    reaches none
+{
+    let lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar_type_id);
+    let outcome: |m|::ScalarTypeLookup = match !lk.found {
+        true -> |m|::ScalarTypeLookup { present: false, scalar_type: |te|::scalar_type_boolean() },
+        false ->
+            match {
+                lk.row.kind == 0u8 -> |m|::ScalarTypeLookup { present: true, scalar_type: |te|::scalar_type_boolean() },
+                lk.row.kind == 1u8 -> {
+                    let sign: u8 = match lk.row.int_sign != 0u8 {
+                        true -> |m|::INT_SIGN_SIGNED,
+                        false -> |m|::INT_SIGN_UNSIGNED
+                    };
+                    let carrier: u8 = match lk.row.int_carrier == 1u8 {
+                        true -> |m|::INT_CARRIER_ADDRESS,
+                        false -> |m|::INT_CARRIER_FIXED
+                    };
+                    |m|::ScalarTypeLookup {
+                        present: true,
+                        scalar_type: |m|::ScalarTypeDesc {
+                            kind: |m|::SCALAR_KIND_INTEGER,
+                            integer_sign: sign,
+                            integer_carrier: carrier,
+                            width_kind: |m|::INT_WIDTH_FIXED,
+                            fixed_bits: lk.row.int_bits as u64,
+                            width_owner_machine_id: 0u64,
+                            width_parameter_value_id: 0u64,
+                            float_format: |m|::FLOAT_FORMAT_BINARY32
+                        }
+                    }
+                },
+                lk.row.kind == 2u8 -> {
+                    let fmt: u8 = match lk.row.float_format == 0u8 {
+                        true -> |m|::FLOAT_FORMAT_BINARY32,
+                        false -> |m|::FLOAT_FORMAT_BINARY64
+                    };
+                    |m|::ScalarTypeLookup {
+                        present: true,
+                        scalar_type: |te|::scalar_type_ieee_float(fmt)
+                    }
+                },
+                _ -> |m|::ScalarTypeLookup { present: false, scalar_type: |te|::scalar_type_boolean() }
+            }
+    };
+    outcome
+}
+
+machine lower_reuse_scalar_step(
+    arena: @|sa|::SymbolicPropArena,
+    fuel: u64,
+    stack: @mutable [ReuseScalarFrame],
+    sp: u64,
+    last_idx: u64,
+    out_nodes: @mutable [|m|::ScalarTermNode],
+    node_count: u64
+) -> ReuseLowerResult
+    requires sp <= stack.length
+    requires node_count <= out_nodes.length
+    ensures result.next_count <= out_nodes.length
+    terminates by fuel
+    reaches none
+{
+    let fail: ReuseLowerResult = ReuseLowerResult {
+        ok: false,
+        root_idx: |m|::INVALID_INDEX,
+        next_count: node_count
+    };
+    let z_lit: |m|::IntegerLiteralValue = |te|::integer_literal_unsigned(0u64);
+    let outcome: ReuseLowerResult = match sp == 0u64 {
+        true -> ReuseLowerResult { ok: true, root_idx: last_idx, next_count: node_count },
+        false ->
+            match fuel == 0u64 {
+                true -> fail,
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let f: ReuseScalarFrame = stack[top];
+                    let slk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, f.term_id);
+                    match !slk.found {
+                        true -> fail,
+                        false ->
+                            match f.stage {
+                                0u8 ->
+                                    match {
+                                        slk.node.kind == |st|::SCALAR_KIND_VALUE -> {
+                                            let ty: |m|::ScalarTypeLookup = symbolic_map_scalar_type_to_reuse(arena, slk.node.b);
+                                            match !ty.present || node_count >= out_nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    out_nodes[node_count] = |m|::ScalarTermNode {
+                                                        kind: |m|::SCALAR_TERM_VALUE,
+                                                        value_id: slk.node.a as u64,
+                                                        scalar_type: ty.scalar_type,
+                                                        integer_value: z_lit,
+                                                        boolean_value: false,
+                                                        float_format: 0u8,
+                                                        float_bits: 0u64,
+                                                        left_term: 0u64,
+                                                        right_term: 0u64
+                                                    };
+                                                    lower_reuse_scalar_step(arena, fuel - 1u64, stack, top, node_count, out_nodes, node_count + 1u64)
+                                                }
+                                            }
+                                        },
+                                        slk.node.kind == |st|::SCALAR_KIND_BOOLEAN ->
+                                            match node_count >= out_nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    out_nodes[node_count] = |m|::ScalarTermNode {
+                                                        kind: |m|::SCALAR_TERM_BOOLEAN,
+                                                        value_id: 0u64,
+                                                        scalar_type: |te|::scalar_type_boolean(),
+                                                        integer_value: z_lit,
+                                                        boolean_value: slk.node.a != 0u32,
+                                                        float_format: 0u8,
+                                                        float_bits: 0u64,
+                                                        left_term: 0u64,
+                                                        right_term: 0u64
+                                                    };
+                                                    lower_reuse_scalar_step(arena, fuel - 1u64, stack, top, node_count, out_nodes, node_count + 1u64)
+                                                }
+                                            },
+                                        slk.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                                            let ty: |m|::ScalarTypeLookup = symbolic_map_int_type_to_reuse(arena, slk.node.a);
+                                            let mag: u64 = (slk.node.b as u64) | ((slk.node.aux as u64) *| 4294967296u64);
+                                            let is_neg: bool8 = slk.node.flags != 0u16;
+                                            let lit: |m|::IntegerLiteralValue = match is_neg {
+                                                false -> |te|::integer_literal_unsigned(mag),
+                                                true ->
+                                                    match mag <= 9223372036854775807u64 {
+                                                        true -> |te|::integer_literal_signed(0i64 - (mag as i64)),
+                                                        false -> |te|::integer_literal_signed(-9223372036854775807i64 - 1i64)
+                                                    }
+                                            };
+                                            match !ty.present || node_count >= out_nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    out_nodes[node_count] = |m|::ScalarTermNode {
+                                                        kind: |m|::SCALAR_TERM_INTEGER,
+                                                        value_id: 0u64,
+                                                        scalar_type: ty.scalar_type,
+                                                        integer_value: lit,
+                                                        boolean_value: false,
+                                                        float_format: 0u8,
+                                                        float_bits: 0u64,
+                                                        left_term: 0u64,
+                                                        right_term: 0u64
+                                                    };
+                                                    lower_reuse_scalar_step(arena, fuel - 1u64, stack, top, node_count, out_nodes, node_count + 1u64)
+                                                }
+                                            }
+                                        },
+                                        slk.node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL -> {
+                                            let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, slk.node.a);
+                                            match !cold.found || node_count >= out_nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    let fl: |sa|::FloatLitLookup = |sa|::symbolic_arena_get_float_lit(arena, cold.row.primary_id);
+                                                    match !fl.found {
+                                                        true -> fail,
+                                                        false -> {
+                                                            let fmt: u8 = match fl.row.format == 0u8 {
+                                                                true -> |m|::FLOAT_FORMAT_BINARY32,
+                                                                false -> |m|::FLOAT_FORMAT_BINARY64
+                                                            };
+                                                            out_nodes[node_count] = |m|::ScalarTermNode {
+                                                                kind: |m|::SCALAR_TERM_IEEE_FLOAT_LITERAL,
+                                                                value_id: 0u64,
+                                                                scalar_type: |te|::scalar_type_ieee_float(fmt),
+                                                                integer_value: z_lit,
+                                                                boolean_value: false,
+                                                                float_format: fmt,
+                                                                float_bits: fl.row.bits,
+                                                                left_term: 0u64,
+                                                                right_term: 0u64
+                                                            };
+                                                            lower_reuse_scalar_step(arena, fuel - 1u64, stack, top, node_count, out_nodes, node_count + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        slk.node.kind == |st|::SCALAR_KIND_EXACT_ADD || slk.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || slk.node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY ->
+                                            match sp < stack.length {
+                                                false -> fail,
+                                                true -> {
+                                                    stack[top] = ReuseScalarFrame { term_id: f.term_id, stage: 1u8, left_idx: 0u64 };
+                                                    stack[sp] = ReuseScalarFrame { term_id: slk.node.a, stage: 0u8, left_idx: 0u64 };
+                                                    lower_reuse_scalar_step(arena, fuel - 1u64, stack, sp + 1u64, last_idx, out_nodes, node_count)
+                                                }
+                                            },
+                                        _ -> fail
+                                    },
+                                1u8 ->
+                                    match sp < stack.length {
+                                        false -> fail,
+                                        true -> {
+                                            stack[top] = ReuseScalarFrame { term_id: f.term_id, stage: 2u8, left_idx: last_idx };
+                                            stack[sp] = ReuseScalarFrame { term_id: slk.node.b, stage: 0u8, left_idx: 0u64 };
+                                            lower_reuse_scalar_step(arena, fuel - 1u64, stack, sp + 1u64, last_idx, out_nodes, node_count)
+                                        }
+                                    },
+                                _ -> {
+                                    let ty: |m|::ScalarTypeLookup = symbolic_map_int_type_to_reuse(arena, slk.node.aux);
+                                    match !ty.present || node_count >= out_nodes.length {
+                                        true -> fail,
+                                        false -> {
+                                            let rk: u8 = match {
+                                                slk.node.kind == |st|::SCALAR_KIND_EXACT_ADD -> |m|::SCALAR_TERM_EXACT_ADD,
+                                                slk.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT -> |m|::SCALAR_TERM_EXACT_SUBTRACT,
+                                                _ -> |m|::SCALAR_TERM_EXACT_MULTIPLY
+                                            };
+                                            out_nodes[node_count] = |m|::ScalarTermNode {
+                                                kind: rk,
+                                                value_id: 0u64,
+                                                scalar_type: ty.scalar_type,
+                                                integer_value: z_lit,
+                                                boolean_value: false,
+                                                float_format: 0u8,
+                                                float_bits: 0u64,
+                                                left_term: f.left_idx,
+                                                right_term: last_idx
+                                            };
+                                            lower_reuse_scalar_step(arena, fuel - 1u64, stack, top, node_count, out_nodes, node_count + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_lower_scalar_term_to_reuse(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32,
+    worklist: @mutable [ReuseScalarFrame],
+    out_nodes: @mutable [|m|::ScalarTermNode],
+    node_count: u64
+) -> ReuseLowerResult
+    requires node_count <= out_nodes.length
+    ensures result.next_count <= out_nodes.length
+    reaches none
+{
+    let outcome: ReuseLowerResult = match worklist.length == 0u64 {
+        true -> ReuseLowerResult {
+                ok: false,
+                root_idx: |m|::INVALID_INDEX,
+                next_count: node_count
+            },
+        false -> {
+            worklist[0u64] = ReuseScalarFrame { term_id: term_id, stage: 0u8, left_idx: 0u64 };
+            let fuel: u64 = (out_nodes.length *| 4u64) +| 16u64;
+            lower_reuse_scalar_step(arena, fuel, worklist, 1u64, 0u64, out_nodes, node_count)
+        }
+    };
+    outcome
+}
+
+// Lowers a scalar relation/truth/falsehood/float-cmp `SymbolicPropArena` proposition into `reuse_and_oracle::model`.
+public machine symbolic_lower_prop_to_reuse(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32,
+    scalar_wl: @mutable [ReuseScalarFrame],
+    out_scalars: @mutable [|m|::ScalarTermNode],
+    scalar_count: u64,
+    out_props: @mutable [|m|::PropositionNode],
+    prop_count: u64
+) -> ReusePropLowerResult
+    requires scalar_count <= out_scalars.length
+    requires prop_count <= out_props.length
+    ensures result.next_scalar_count <= out_scalars.length
+    ensures result.next_prop_count <= out_props.length
+    reaches none
+{
+    let fail: ReusePropLowerResult = ReusePropLowerResult {
+        ok: false,
+        prop_idx: |m|::INVALID_INDEX,
+        next_scalar_count: scalar_count,
+        next_math_count: 0u64,
+        next_prop_count: prop_count
+    };
+    let p_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let outcome: ReusePropLowerResult = match !p_lk.found || prop_count >= out_props.length {
+        true -> fail,
+        false ->
+            match {
+                p_lk.node.kind == |sa|::PROP_NODE_TRUTH || p_lk.node.kind == |sa|::PROP_NODE_FALSEHOOD -> {
+                    out_props[prop_count] = |m|::PropositionNode {
+                        kind: match p_lk.node.kind == |sa|::PROP_NODE_TRUTH {
+                            true -> |m|::PROP_TRUTH,
+                            false -> |m|::PROP_FALSEHOOD
+                        },
+                        left_index: 0u64,
+                        right_index: 0u64,
+                        float_cmp_kind: 0u8,
+                        float_format: 0u8,
+                        target_scalar_type: |te|::scalar_type_boolean(),
+                        operation_identity: 0u64,
+                        is_float_meaning: false,
+                        child_start: 0u64,
+                        child_count: 0u64
+                    };
+                    ReusePropLowerResult {
+                        ok: true,
+                        prop_idx: prop_count,
+                        next_scalar_count: scalar_count,
+                        next_math_count: 0u64,
+                        next_prop_count: prop_count + 1u64
+                    }
+                },
+                p_lk.node.kind == |sa|::PROP_NODE_EQUAL || p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN || p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || p_lk.node.kind == |sa|::PROP_NODE_FLOAT_SCALARS -> {
+                    let lr: ReuseLowerResult = symbolic_lower_scalar_term_to_reuse(arena, p_lk.node.a, scalar_wl, out_scalars, scalar_count);
+                    match !lr.ok {
+                        true -> fail,
+                        false -> {
+                            let rr: ReuseLowerResult = symbolic_lower_scalar_term_to_reuse(arena, p_lk.node.b, scalar_wl, out_scalars, lr.next_count);
+                            match !rr.ok {
+                                true ->
+                                    ReusePropLowerResult {
+                                        ok: false,
+                                        prop_idx: |m|::INVALID_INDEX,
+                                        next_scalar_count: rr.next_count,
+                                        next_math_count: 0u64,
+                                        next_prop_count: prop_count
+                                    },
+                                false -> {
+                                    let pk: u8 = match {
+                                        p_lk.node.kind == |sa|::PROP_NODE_EQUAL -> |m|::PROP_EQUAL,
+                                        p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN -> |m|::PROP_LESS_THAN,
+                                        p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> |m|::PROP_LESS_OR_EQUAL,
+                                        _ -> |m|::PROP_SCALAR_IEEE_FLOAT_COMPARISON
+                                    };
+                                    out_props[prop_count] = |m|::PropositionNode {
+                                        kind: pk,
+                                        left_index: lr.root_idx,
+                                        right_index: rr.root_idx,
+                                        float_cmp_kind: p_lk.node.sub_kind,
+                                        float_format: match p_lk.node.aux == 0u32 {
+                                            true -> |m|::FLOAT_FORMAT_BINARY32,
+                                            false -> |m|::FLOAT_FORMAT_BINARY64
+                                        },
+                                        target_scalar_type: |te|::scalar_type_boolean(),
+                                        operation_identity: 0u64,
+                                        is_float_meaning: false,
+                                        child_start: 0u64,
+                                        child_count: 0u64
+                                    };
+                                    ReusePropLowerResult {
+                                        ok: true,
+                                        prop_idx: prop_count,
+                                        next_scalar_count: rr.next_count,
+                                        next_math_count: 0u64,
+                                        next_prop_count: prop_count + 1u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> fail
+            }
+    };
+    outcome
+}
+
+machine project_wave_values_loop(
+    src: @[|lp_val|::ValueRow],
+    start: u64,
+    index: u64,
+    count: u64,
+    out_rows: @mutable [|m|::ValueTableRow]
+)
+    requires index <= count
+    requires start <= src.length
+    requires count <= src.length - start
+    requires count <= out_rows.length
+    terminates by count - index
+    reaches none
+{
+    match index < count {
+        true -> {
+            let v: |lp_val|::ValueRow = src[start + index];
+            let okind: u8 = match {
+                v.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER -> |m|::VALUE_ORIGIN_MACHINE_PARAMETER,
+                v.origin.kind == |lp_val|::ORIGIN_MACHINE_RESULT -> |m|::VALUE_ORIGIN_MACHINE_RESULT,
+                v.origin.kind == |lp_val|::ORIGIN_OPERATION -> |m|::VALUE_ORIGIN_OPERATION,
+                v.origin.kind == |lp_val|::ORIGIN_STORAGE_CONTENT || v.origin.kind == |lp_val|::ORIGIN_STORAGE_CASE -> |m|::VALUE_ORIGIN_STORAGE_OBSERVATION,
+                _ -> |m|::VALUE_ORIGIN_OTHER
+            };
+            let stype: |m|::ScalarTypeDesc = match v.scalar_type == 0u8 {
+                true -> |te|::scalar_type_boolean(),
+                false -> |te|::scalar_type_fixed_integer(|m|::INT_SIGN_UNSIGNED, 64u64)
+            };
+            out_rows[index] = |m|::ValueTableRow {
+                value_id: start + index,
+                scalar_type: stype,
+                origin_kind: okind,
+                origin_position: v.origin.secondary_id,
+                has_rigid_type: v.is_rigid,
+                rigid_type_ordinal: v.rigid_param as u64
+            };
+            project_wave_values_loop(src, start, index + 1u64, count, out_rows)
+        },
+        false -> {}
+    };
+}
+
+// Projects a machine's `WaveCheckTables.values` slice zero-copy into `reuse_and_oracle::model::ValueTableRow`.
+public machine symbolic_project_wave_values(
+    wave: @|stbl|::WaveCheckTables,
+    span: |stbl|::MachineWaveSpan,
+    out_rows: @mutable [|m|::ValueTableRow]
+) -> WaveProjectResult
+    reaches none
+{
+    let src: @[|lp_val|::ValueRow] = |db|::as_slice::<|lp_val|::ValueRow>(@wave.values);
+    let start: u64 = span.value_start as u64;
+    let count: u64 = span.value_len as u64;
+    let outcome: WaveProjectResult = match start > src.length || count > src.length - start || count > out_rows.length {
+        true -> WaveProjectResult { ok: false, count: 0u64 },
+        false -> {
+            project_wave_values_loop(src, start, 0u64, count, out_rows);
+            WaveProjectResult { ok: true, count: count }
+        }
+    };
+    outcome
+}
+
+machine project_wave_knowledge_loop(
+    kt: @|lp_know|::KnowledgeTable,
+    start: u64,
+    index: u64,
+    count: u64,
+    out_rows: @mutable [|m|::KnowledgeRow]
+) -> bool8
+    requires index <= count
+    requires count <= out_rows.length
+    terminates by count - index
+    reaches none
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true -> {
+            let kid: u64 = start +| index;
+            let klk: |lp_know|::KnowledgeLookupResult = match kid <= 4294967294u64 {
+                true -> |lp_know|::knowledge_table_get(kt, (kid + 1u64) as u32),
+                false ->
+                    |lp_know|::KnowledgeLookupResult {
+                        found: false,
+                        row: |lp_val|::KnowledgeRow {
+                            proposition: 0u32,
+                            available_from: |lp_obl|::ProgramPoint { kind: 0u8, primary_id: 0u64, action_ordinal: 0u32 },
+                            justification: |lp_val|::Justification {
+                                kind: 0u8,
+                                primary_id: 0u64,
+                                clause_or_selected: 0u64,
+                                holds: false
+                            },
+                            premise_start: 0u32,
+                            premise_len: 0u32
+                        }
+                    }
+            };
+            match !klk.found {
+                true -> false,
+                false -> {
+                    let jk: u8 = match {
+                        klk.row.justification.kind == |lp_val|::JUST_ENTRY_REQUIREMENT -> |m|::JUSTIFICATION_ENTRY_REQUIREMENT,
+                        klk.row.justification.kind == |lp_val|::JUST_CALLEE_GUARANTEE -> |m|::JUSTIFICATION_CALLEE_GUARANTEE,
+                        klk.row.justification.kind == |lp_val|::JUST_BRANCH_CONDITION -> |m|::JUSTIFICATION_BRANCH_GUARD,
+                        klk.row.justification.kind == |lp_val|::JUST_OPERATION_SEMANTICS -> |m|::JUSTIFICATION_OPERATION_AXIOM,
+                        _ -> |m|::JUSTIFICATION_OTHER
+                    };
+                    out_rows[index] = |m|::KnowledgeRow {
+                        knowledge_id: kid,
+                        justification_kind: jk,
+                        justification_invocation_id: klk.row.justification.primary_id,
+                        justification_tag: klk.row.justification.clause_or_selected
+                    };
+                    project_wave_knowledge_loop(kt, start, index + 1u64, count, out_rows)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Projects a machine's `WaveCheckTables.knowledge` rows into `reuse_and_oracle::model::KnowledgeRow`.
+public machine symbolic_project_wave_knowledge(
+    wave: @|stbl|::WaveCheckTables,
+    span: |stbl|::MachineWaveSpan,
+    out_rows: @mutable [|m|::KnowledgeRow]
+) -> WaveProjectResult
+    reaches none
+{
+    let count: u64 = span.knowledge_len as u64;
+    let outcome: WaveProjectResult = match count > out_rows.length {
+        true -> WaveProjectResult { ok: false, count: 0u64 },
+        false -> {
+            let ok: bool8 = project_wave_knowledge_loop(@wave.knowledge, span.knowledge_start as u64, 0u64, count, out_rows);
+            WaveProjectResult {
+                ok: ok,
+                count: match ok {
+                    true -> count,
+                    false -> 0u64
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine project_wave_obligations_loop(
+    ot: @|lp_obl|::ObligationTable,
+    start: u64,
+    index: u64,
+    count: u64,
+    out_rows: @mutable [|m|::ObligationRow]
+) -> bool8
+    requires index <= count
+    requires count <= out_rows.length
+    terminates by count - index
+    reaches none
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true -> {
+            let oid: u64 = start +| index;
+            let olk: |lp_obl|::ObligationLookup = match oid <= 4294967294u64 {
+                true -> |lp_obl|::obligation_table_get(ot, (oid + 1u64) as u32),
+                false -> |lp_obl|::ObligationLookup { found: false, row: |lp_obl|::obligation_row_empty() }
+            };
+            match !olk.found {
+                true -> false,
+                false -> {
+                    let okind: u8 = match {
+                        olk.row.kind == |lp_obl|::OBL_CALL_REQUIREMENT -> |m|::OBLIGATION_CALL_REQUIREMENT,
+                        olk.row.kind == |lp_obl|::OBL_NORMAL_GUARANTEE -> |m|::OBLIGATION_NORMAL_GUARANTEE,
+                        olk.row.kind == |lp_obl|::OBL_OPERATION_SAFETY -> |m|::OBLIGATION_OPERATION_SAFETY,
+                        olk.row.kind == |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT -> |m|::OBLIGATION_ASSEMBLY_CONTRACT,
+                        olk.row.kind == |lp_obl|::OBL_COLLECTION_REQUIREMENT -> |m|::OBLIGATION_COLLECTION_REQUIREMENT,
+                        olk.row.kind == |lp_obl|::OBL_DATA_DOMAIN -> |m|::OBLIGATION_DATA_DOMAIN,
+                        olk.row.kind == |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY -> |m|::OBLIGATION_RECORD_INDEX_COMPATIBILITY,
+                        olk.row.kind == |lp_obl|::OBL_PUBLISHED_GUARANTEE -> |m|::OBLIGATION_PUBLISHED_GUARANTEE,
+                        |lp_obl|::obligation_kind_is_conserved(olk.row.kind) -> |m|::OBLIGATION_CONSERVED,
+                        _ -> |m|::OBLIGATION_OTHER
+                    };
+                    out_rows[index] = |m|::ObligationRow {
+                        obligation_id: oid,
+                        kind: okind,
+                        invocation_id: olk.row.primary_id,
+                        exit_id: olk.row.aux_id,
+                        clause_index: olk.row.secondary_id,
+                        detail_tag: olk.row.aux_tag as u64,
+                        verdict_discharged: false,
+                        evidence_index: 0u64
+                    };
+                    project_wave_obligations_loop(ot, start, index + 1u64, count, out_rows)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Projects a machine's `WaveCheckTables.obligations` rows into `reuse_and_oracle::model::ObligationRow`.
+public machine symbolic_project_wave_obligations(
+    wave: @|stbl|::WaveCheckTables,
+    span: |stbl|::MachineWaveSpan,
+    out_rows: @mutable [|m|::ObligationRow]
+) -> WaveProjectResult
+    reaches none
+{
+    let count: u64 = span.obligation_len as u64;
+    let outcome: WaveProjectResult = match count > out_rows.length {
+        true -> WaveProjectResult { ok: false, count: 0u64 },
+        false -> {
+            let ok: bool8 = project_wave_obligations_loop(@wave.obligations, span.obligation_start as u64, 0u64, count, out_rows);
+            WaveProjectResult {
+                ok: ok,
+                count: match ok {
+                    true -> count,
+                    false -> 0u64
+                }
+            }
+        }
+    };
+    outcome
+}

@@ -1,0 +1,657 @@
+// Zero-copy `SymbolicPropArena` IR adapter for Stage 06 `proofs/floats`.
+//
+// Translates canonical 16-byte `PropositionNode` / `ScalarTermNode` handles from
+// `lowered_program_names::symbolic_arena` into `ieee_float_order`, `float_integer`,
+// and `float_meaning` slices with `reaches none` and fail-closed validation.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use float_integer.omg;
+use float_meaning.omg;
+use ieee_float_order.omg;
+
+public data FloatTermBindResult [copy] {
+    ok: bool8;
+    slot: u64;
+    next_term_count: u64;
+}
+
+public data FloatFactsExtractResult [copy] {
+    ok: bool8;
+    term_count: u64;
+    fact_count: u64;
+}
+
+public data FloatMeaningExtractResult [copy] {
+    ok: bool8;
+    subject_count: u64;
+    eq_count: u64;
+    pair_count: u64;
+}
+
+public data FloatIntExtractResult [copy] {
+    ok: bool8;
+    precondition_count: u64;
+    subject_count: u64;
+}
+
+// Exhaustively maps canonical `FLOAT_CMP_*` (`0..=5`) to `ieee_float_order::CMP_*` (`1..=6`),
+// failing closed to `FLOAT_CMP_INVALID` (255u8) on any unknown tag.
+public const FLOAT_CMP_INVALID: u8 = 255u8;
+
+public machine symbolic_map_float_cmp(
+    cmp_kind: u8
+) -> u8
+    reaches none
+{
+    transition {
+        cmp_kind == |st|::FLOAT_CMP_EQUAL -> |ieee_float_order|::CMP_EQ,
+        cmp_kind == |st|::FLOAT_CMP_NOT_EQUAL -> |ieee_float_order|::CMP_NE,
+        cmp_kind == |st|::FLOAT_CMP_LESS_THAN -> |ieee_float_order|::CMP_LT,
+        cmp_kind == |st|::FLOAT_CMP_LESS_OR_EQUAL -> |ieee_float_order|::CMP_LE,
+        cmp_kind == |st|::FLOAT_CMP_NOT_LESS_THAN -> |ieee_float_order|::CMP_NOT_LT,
+        cmp_kind == |st|::FLOAT_CMP_NOT_LESS_OR_EQUAL -> |ieee_float_order|::CMP_NOT_LE,
+        _ -> FLOAT_CMP_INVALID
+    }
+}
+
+machine find_u32_slot_step(
+    values: @[u32],
+    index: u64,
+    count: u64,
+    needle: u32
+) -> u64
+    requires index <= count
+    requires count <= values.length
+    ensures result <= count
+    terminates by count - index
+    reaches none
+{
+    let outcome: u64 = match index < count {
+        false -> count,
+        true ->
+            match values[index] == needle {
+                true -> index,
+                false -> find_u32_slot_step(values, index + 1u64, count, needle)
+            }
+    };
+    outcome
+}
+
+// Registers a `ScalarTermNode` handle into caller-owned dense `(term_ids, term_infos)` tables.
+// Recognizes `SCALAR_KIND_IEEE_FLOAT_LITERAL` (`FloatLitRow.bits`) as `TERM_F64_LIT`;
+// all other valid scalar term handles bind as `TERM_VAR`. Fails closed on invalid handles.
+public machine symbolic_bind_float_term(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32,
+    term_ids: @mutable [u32],
+    term_infos: @mutable [|ieee_float_order|::FloatTermInfo],
+    term_count: u64
+) -> FloatTermBindResult
+    requires term_count <= term_ids.length
+    requires term_count <= term_infos.length
+    ensures result.next_term_count <= term_ids.length
+    ensures result.next_term_count <= term_infos.length
+    reaches none
+{
+    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: FloatTermBindResult = match lookup.found {
+        false -> FloatTermBindResult { ok: false, slot: 0u64, next_term_count: term_count },
+        true -> {
+            let existing: u64 = find_u32_slot_step(@term_ids[..], 0u64, term_count, term_id);
+            match existing < term_count {
+                true -> FloatTermBindResult { ok: true, slot: existing, next_term_count: term_count },
+                false ->
+                    match term_count < term_ids.length && term_count < term_infos.length {
+                        false -> FloatTermBindResult { ok: false, slot: 0u64, next_term_count: term_count },
+                        true ->
+                            match lookup.node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL {
+                                true -> {
+                                    let cold_lk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
+                                    let lit_lookup: |sa|::FloatLitLookup = match cold_lk.found {
+                                        true -> |sa|::symbolic_arena_get_float_lit(arena, cold_lk.row.primary_id),
+                                        false -> |sa|::FloatLitLookup {
+                                                found: false,
+                                                row: |sa|::FloatLitRow { format: 0u8, bits: 0u64 }
+                                            }
+                                    };
+                                    match lit_lookup.found {
+                                        false -> FloatTermBindResult { ok: false, slot: 0u64, next_term_count: term_count },
+                                        true -> {
+                                            term_ids[term_count] = term_id;
+                                            term_infos[term_count] = |ieee_float_order|::FloatTermInfo {
+                                                kind: |ieee_float_order|::TERM_F64_LIT,
+                                                f64_bits: lit_lookup.row.bits
+                                            };
+                                            FloatTermBindResult {
+                                                ok: true,
+                                                slot: term_count,
+                                                next_term_count: term_count + 1u64
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    term_ids[term_count] = term_id;
+                                    term_infos[term_count] = |ieee_float_order|::FloatTermInfo { kind: |ieee_float_order|::TERM_VAR, f64_bits: 0u64 };
+                                    FloatTermBindResult {
+                                        ok: true,
+                                        slot: term_count,
+                                        next_term_count: term_count + 1u64
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine extract_float_facts_step(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    fact_is_axiom: @[bool8],
+    index: u64,
+    prop_count: u64,
+    term_ids: @mutable [u32],
+    term_infos: @mutable [|ieee_float_order|::FloatTermInfo],
+    term_count: u64,
+    out_facts: @mutable [|ieee_float_order|::FloatFactRow],
+    fact_count: u64
+) -> FloatFactsExtractResult
+    requires index <= prop_count
+    requires prop_count <= prop_ids.length
+    requires prop_count <= fact_is_axiom.length
+    requires term_count <= term_ids.length
+    requires term_count <= term_infos.length
+    requires fact_count <= out_facts.length
+    ensures result.term_count <= term_ids.length
+    ensures result.fact_count <= out_facts.length
+    terminates by prop_count - index
+    reaches none
+{
+    let outcome: FloatFactsExtractResult = match index < prop_count {
+        false -> FloatFactsExtractResult { ok: true, term_count: term_count, fact_count: fact_count },
+        true -> {
+            let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[index]);
+            match prop_lookup.found {
+                false -> FloatFactsExtractResult { ok: false, term_count: term_count, fact_count: fact_count },
+                true ->
+                    match prop_lookup.node.kind == |sa|::PROP_NODE_FLOAT_SCALARS {
+                        false ->
+                            extract_float_facts_step(
+                                arena,
+                                prop_ids,
+                                fact_is_axiom,
+                                index + 1u64,
+                                prop_count,
+                                term_ids,
+                                term_infos,
+                                term_count,
+                                out_facts,
+                                fact_count
+                            ),
+                        true -> {
+                            let mapped_cmp: u8 = symbolic_map_float_cmp(prop_lookup.node.sub_kind);
+                            match mapped_cmp == FLOAT_CMP_INVALID || fact_count >= out_facts.length {
+                                true -> FloatFactsExtractResult { ok: false, term_count: term_count, fact_count: fact_count },
+                                false -> {
+                                    let left_bind: FloatTermBindResult = symbolic_bind_float_term(arena, prop_lookup.node.a, term_ids, term_infos, term_count);
+                                    match left_bind.ok {
+                                        false -> FloatFactsExtractResult {
+                                                ok: false,
+                                                term_count: left_bind.next_term_count,
+                                                fact_count: fact_count
+                                            },
+                                        true -> {
+                                            let right_bind: FloatTermBindResult = symbolic_bind_float_term(
+                                                arena,
+                                                prop_lookup.node.b,
+                                                term_ids,
+                                                term_infos,
+                                                left_bind.next_term_count
+                                            );
+                                            match right_bind.ok {
+                                                false -> FloatFactsExtractResult {
+                                                        ok: false,
+                                                        term_count: right_bind.next_term_count,
+                                                        fact_count: fact_count
+                                                    },
+                                                true -> {
+                                                    out_facts[fact_count] = |ieee_float_order|::FloatFactRow {
+                                                        kind: mapped_cmp,
+                                                        format: (prop_lookup.node.flags & 255u16) as u8,
+                                                        left_term: left_bind.slot,
+                                                        right_term: right_bind.slot,
+                                                        is_axiom: fact_is_axiom[index]
+                                                    };
+                                                    extract_float_facts_step(
+                                                        arena,
+                                                        prop_ids,
+                                                        fact_is_axiom,
+                                                        index + 1u64,
+                                                        prop_count,
+                                                        term_ids,
+                                                        term_infos,
+                                                        right_bind.next_term_count,
+                                                        out_facts,
+                                                        fact_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Extracts all `PROP_NODE_FLOAT_SCALARS` propositions from `SymbolicPropArena` into
+// dense `ieee_float_order` tables (`term_ids`, `term_infos`, `out_facts`).
+public machine symbolic_extract_float_order_facts(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    fact_is_axiom: @[bool8],
+    prop_count: u64,
+    term_ids: @mutable [u32],
+    term_infos: @mutable [|ieee_float_order|::FloatTermInfo],
+    out_facts: @mutable [|ieee_float_order|::FloatFactRow]
+) -> FloatFactsExtractResult
+    requires prop_count <= prop_ids.length
+    requires prop_count <= fact_is_axiom.length
+    ensures result.term_count <= term_ids.length
+    ensures result.fact_count <= out_facts.length
+    reaches none
+{
+    extract_float_facts_step(arena, prop_ids, fact_is_axiom, 0u64, prop_count, term_ids, term_infos, 0u64, out_facts, 0u64)
+}
+
+machine scalar_is_nonzero_finite_f64(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: bool8 = match lookup.found && lookup.node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL {
+        false -> false,
+        true -> {
+            let cold_lk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
+            let lit_lookup: |sa|::FloatLitLookup = match cold_lk.found {
+                true -> |sa|::symbolic_arena_get_float_lit(arena, cold_lk.row.primary_id),
+                false -> |sa|::FloatLitLookup {
+                        found: false,
+                        row: |sa|::FloatLitRow { format: 0u8, bits: 0u64 }
+                    }
+            };
+            match lit_lookup.found {
+                false -> false,
+                true -> {
+                    let bits: u64 = lit_lookup.row.bits;
+                    let is_nan_or_inf: bool8 = (bits & |ieee_float_order|::F64_EXP_MASK) == |ieee_float_order|::F64_EXP_MASK;
+                    let is_zero: bool8 = |ieee_float_order|::is_f64_zero(bits);
+                    !is_nan_or_inf && !is_zero
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine extract_float_int_rows_step(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    index: u64,
+    prop_count: u64,
+    precond_rows: @mutable [|float_integer|::FloatIntKeyRow],
+    precond_count: u64,
+    subject_rows: @mutable [|float_integer|::FloatIntKeyRow],
+    subject_count: u64
+) -> FloatIntExtractResult
+    requires index <= prop_count
+    requires prop_count <= prop_ids.length
+    requires precond_count <= precond_rows.length
+    requires subject_count <= subject_rows.length
+    ensures result.precondition_count <= precond_rows.length
+    ensures result.subject_count <= subject_rows.length
+    terminates by prop_count - index
+    reaches none
+{
+    let outcome: FloatIntExtractResult = match index < prop_count {
+        false -> FloatIntExtractResult {
+                ok: true,
+                precondition_count: precond_count,
+                subject_count: subject_count
+            },
+        true -> {
+            let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[index]);
+            match prop_lookup.found {
+                false -> FloatIntExtractResult {
+                        ok: false,
+                        precondition_count: precond_count,
+                        subject_count: subject_count
+                    },
+                true ->
+                    match {
+                        prop_lookup.node.kind == |sa|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+                            let fie: |sa|::FloatIntExactLookup = |sa|::symbolic_arena_get_float_int_exact(arena, prop_lookup.node.a);
+                            match fie.found && precond_count < precond_rows.length {
+                                false -> FloatIntExtractResult {
+                                        ok: false,
+                                        precondition_count: precond_count,
+                                        subject_count: subject_count
+                                    },
+                                true -> {
+                                    let key: u64 = ((fie.row.target_int_type_id as u64) << 32u64) | (fie.row.source_term_id as u64);
+                                    precond_rows[precond_count] = |float_integer|::FloatIntKeyRow { key: key, fact_index: index };
+                                    extract_float_int_rows_step(
+                                        arena,
+                                        prop_ids,
+                                        index + 1u64,
+                                        prop_count,
+                                        precond_rows,
+                                        precond_count + 1u64,
+                                        subject_rows,
+                                        subject_count
+                                    )
+                                }
+                            }
+                        },
+                        prop_lookup.node.kind == |sa|::PROP_NODE_FLOAT_SCALARS -> {
+                            let is_eq: bool8 = prop_lookup.node.sub_kind == |st|::FLOAT_CMP_EQUAL;
+                            let right_nz: bool8 = is_eq && scalar_is_nonzero_finite_f64(arena, prop_lookup.node.b);
+                            let left_nz: bool8 = is_eq && !right_nz && scalar_is_nonzero_finite_f64(arena, prop_lookup.node.a);
+                            match right_nz || left_nz {
+                                false ->
+                                    extract_float_int_rows_step(
+                                        arena,
+                                        prop_ids,
+                                        index + 1u64,
+                                        prop_count,
+                                        precond_rows,
+                                        precond_count,
+                                        subject_rows,
+                                        subject_count
+                                    ),
+                                true ->
+                                    match subject_count < subject_rows.length {
+                                        false -> FloatIntExtractResult {
+                                                ok: false,
+                                                precondition_count: precond_count,
+                                                subject_count: subject_count
+                                            },
+                                        true -> {
+                                            let subj_id: u32 = match right_nz {
+                                                true -> prop_lookup.node.a,
+                                                false -> prop_lookup.node.b
+                                            };
+                                            subject_rows[subject_count] = |float_integer|::FloatIntKeyRow { key: subj_id as u64, fact_index: index };
+                                            extract_float_int_rows_step(
+                                                arena,
+                                                prop_ids,
+                                                index + 1u64,
+                                                prop_count,
+                                                precond_rows,
+                                                precond_count,
+                                                subject_rows,
+                                                subject_count + 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                        },
+                        _ -> extract_float_int_rows_step(arena, prop_ids, index + 1u64, prop_count, precond_rows, precond_count, subject_rows, subject_count)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Plans float-to-integer conversion discharge directly over `SymbolicPropArena`:
+// indexes `PROP_NODE_FLOAT_INTEGER_EXACT` preconditions and strictly nonzero finite
+// float equalities (refusing `+0.0`/`-0.0`/`NaN`/`Inf` substitution per Rust `float_integer.rs`).
+public machine symbolic_plan_float_integer_conversion(
+    arena: @|sa|::SymbolicPropArena,
+    premise_prop_ids: @[u32],
+    premise_count: u64,
+    goal_prop_id: u32,
+    precond_rows: @mutable [|float_integer|::FloatIntKeyRow],
+    subject_rows: @mutable [|float_integer|::FloatIntKeyRow]
+) -> |float_integer|::FloatIntCandidatePlan
+    requires premise_count <= premise_prop_ids.length
+    reaches none
+{
+    let none_plan: |float_integer|::FloatIntCandidatePlan = |float_integer|::FloatIntCandidatePlan {
+        kind: |float_integer|::PLAN_NONE,
+        primary_fact: |float_integer|::NO_FACT_INDEX,
+        secondary_fact: |float_integer|::NO_FACT_INDEX
+    };
+    let extracted: FloatIntExtractResult = extract_float_int_rows_step(arena, premise_prop_ids, 0u64, premise_count, precond_rows, 0u64, subject_rows, 0u64);
+    let goal_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: |float_integer|::FloatIntCandidatePlan = match extracted.ok && goal_lookup.found {
+        false -> none_plan,
+        true -> {
+            let p_len: u64 = |float_integer|::compact_earliest_key_rows(precond_rows, extracted.precondition_count);
+            let s_len: u64 = |float_integer|::compact_earliest_key_rows(subject_rows, extracted.subject_count);
+            match {
+                goal_lookup.node.kind == |sa|::PROP_NODE_CONVERSION -> {
+                    let conv: |sa|::FloatConversionLookup = |sa|::symbolic_arena_get_conversion(arena, goal_lookup.node.a);
+                    match conv.found {
+                        false -> none_plan,
+                        true -> {
+                            let goal_key: u64 = ((conv.row.int_type_id as u64) << 32u64) | (conv.row.source_term_id as u64);
+                            let goal: |float_integer|::FloatIntGoal = |float_integer|::FloatIntGoal {
+                                kind: |float_integer|::GOAL_EXACT,
+                                goal_key: goal_key,
+                                left_subject: conv.row.source_term_id as u64,
+                                right_subject: conv.row.result_term_id as u64
+                            };
+                            |float_integer|::plan_float_integer_conversion(goal, @precond_rows[..], p_len, @subject_rows[..], s_len)
+                        }
+                    }
+                },
+                goal_lookup.node.kind == |sa|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+                    let fie: |sa|::FloatIntExactLookup = |sa|::symbolic_arena_get_float_int_exact(arena, goal_lookup.node.a);
+                    match fie.found {
+                        false -> none_plan,
+                        true -> {
+                            let goal_key: u64 = ((fie.row.target_int_type_id as u64) << 32u64) | (fie.row.source_term_id as u64);
+                            let goal: |float_integer|::FloatIntGoal = |float_integer|::FloatIntGoal {
+                                kind: |float_integer|::GOAL_EXACT,
+                                goal_key: goal_key,
+                                left_subject: fie.row.source_term_id as u64,
+                                right_subject: fie.row.source_term_id as u64
+                            };
+                            |float_integer|::plan_float_integer_conversion(goal, @precond_rows[..], p_len, @subject_rows[..], s_len)
+                        }
+                    }
+                },
+                goal_lookup.node.kind == |sa|::PROP_NODE_FLOAT_SCALARS -> {
+                    let goal: |float_integer|::FloatIntGoal = |float_integer|::FloatIntGoal {
+                        kind: |float_integer|::GOAL_COMPARISON,
+                        goal_key: 0u64,
+                        left_subject: goal_lookup.node.a as u64,
+                        right_subject: goal_lookup.node.b as u64
+                    };
+                    |float_integer|::plan_float_integer_conversion(goal, @precond_rows[..], p_len, @subject_rows[..], s_len)
+                },
+                _ -> none_plan
+            }
+        }
+    };
+    outcome
+}
+
+machine bind_meaning_subject(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32,
+    subject_ids: @mutable [u32],
+    is_literal: @mutable [bool8],
+    subject_count: u64
+) -> FloatTermBindResult
+    requires subject_count <= subject_ids.length
+    requires subject_count <= is_literal.length
+    ensures result.next_term_count <= subject_ids.length
+    ensures result.next_term_count <= is_literal.length
+    reaches none
+{
+    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: FloatTermBindResult = match lookup.found {
+        false -> FloatTermBindResult { ok: false, slot: 0u64, next_term_count: subject_count },
+        true -> {
+            let existing: u64 = find_u32_slot_step(@subject_ids[..], 0u64, subject_count, term_id);
+            match existing < subject_count {
+                true -> FloatTermBindResult { ok: true, slot: existing, next_term_count: subject_count },
+                false ->
+                    match subject_count < subject_ids.length && subject_count < is_literal.length {
+                        false -> FloatTermBindResult { ok: false, slot: 0u64, next_term_count: subject_count },
+                        true -> {
+                            subject_ids[subject_count] = term_id;
+                            is_literal[subject_count] = lookup.node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL;
+                            FloatTermBindResult {
+                                ok: true,
+                                slot: subject_count,
+                                next_term_count: subject_count + 1u64
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine extract_float_meaning_step(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    index: u64,
+    prop_count: u64,
+    subject_ids: @mutable [u32],
+    is_literal: @mutable [bool8],
+    subject_count: u64,
+    out_pairs: @mutable [|float_meaning|::IncidencePair],
+    pair_count: u64,
+    eq_count: u64
+) -> FloatMeaningExtractResult
+    requires index <= prop_count
+    requires prop_count <= prop_ids.length
+    requires subject_count <= subject_ids.length
+    requires subject_count <= is_literal.length
+    requires pair_count <= out_pairs.length
+    requires eq_count <= index
+    ensures result.subject_count <= subject_ids.length
+    ensures result.pair_count <= out_pairs.length
+    terminates by prop_count - index
+    reaches none
+{
+    let outcome: FloatMeaningExtractResult = match index < prop_count {
+        false -> FloatMeaningExtractResult {
+                ok: true,
+                subject_count: subject_count,
+                eq_count: eq_count,
+                pair_count: pair_count
+            },
+        true -> {
+            let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[index]);
+            match prop_lookup.found {
+                false -> FloatMeaningExtractResult {
+                        ok: false,
+                        subject_count: subject_count,
+                        eq_count: eq_count,
+                        pair_count: pair_count
+                    },
+                true ->
+                    match prop_lookup.node.kind == |sa|::PROP_NODE_FLOAT_SCALARS && prop_lookup.node.sub_kind == |st|::FLOAT_CMP_EQUAL {
+                        false ->
+                            extract_float_meaning_step(
+                                arena,
+                                prop_ids,
+                                index + 1u64,
+                                prop_count,
+                                subject_ids,
+                                is_literal,
+                                subject_count,
+                                out_pairs,
+                                pair_count,
+                                eq_count
+                            ),
+                        true -> {
+                            let left_b: FloatTermBindResult = bind_meaning_subject(arena, prop_lookup.node.a, subject_ids, is_literal, subject_count);
+                            match left_b.ok {
+                                false ->
+                                    FloatMeaningExtractResult {
+                                        ok: false,
+                                        subject_count: left_b.next_term_count,
+                                        eq_count: eq_count,
+                                        pair_count: pair_count
+                                    },
+                                true -> {
+                                    let right_b: FloatTermBindResult = bind_meaning_subject(
+                                        arena,
+                                        prop_lookup.node.b,
+                                        subject_ids,
+                                        is_literal,
+                                        left_b.next_term_count
+                                    );
+                                    match right_b.ok && out_pairs.length >= 2u64 && pair_count <= out_pairs.length - 2u64 {
+                                        false ->
+                                            FloatMeaningExtractResult {
+                                                ok: false,
+                                                subject_count: right_b.next_term_count,
+                                                eq_count: eq_count,
+                                                pair_count: pair_count
+                                            },
+                                        true -> {
+                                            out_pairs[pair_count] = |float_meaning|::IncidencePair { subject_index: left_b.slot, equation_index: eq_count };
+                                            out_pairs[pair_count + 1u64] = |float_meaning|::IncidencePair {
+                                                subject_index: right_b.slot,
+                                                equation_index: eq_count
+                                            };
+                                            extract_float_meaning_step(
+                                                arena,
+                                                prop_ids,
+                                                index + 1u64,
+                                                prop_count,
+                                                subject_ids,
+                                                is_literal,
+                                                right_b.next_term_count,
+                                                out_pairs,
+                                                pair_count + 2u64,
+                                                eq_count + 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Extracts float meaning equation incidence pairs from `SymbolicPropArena` for
+// `float_meaning::build_meaning_csr_from_incidence` + `collect_connected_meaning_equations`.
+public machine symbolic_extract_float_meaning_incidence(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    prop_count: u64,
+    subject_ids: @mutable [u32],
+    is_literal: @mutable [bool8],
+    out_pairs: @mutable [|float_meaning|::IncidencePair]
+) -> FloatMeaningExtractResult
+    requires prop_count <= prop_ids.length
+    ensures result.subject_count <= subject_ids.length
+    ensures result.pair_count <= out_pairs.length
+    reaches none
+{
+    extract_float_meaning_step(arena, prop_ids, 0u64, prop_count, subject_ids, is_literal, 0u64, out_pairs, 0u64, 0u64)
+}

@@ -1078,3 +1078,215 @@ public machine test_frontier_push_and_witness_truncation_fail_closed()
     assert_true(run_contradiction_bounded(@graph, contradiction_metadata, @carriers[..], 5u64, @mutable scratch, 1u64, 16u64, 8u64).kind == |premise_order|::SEARCH_OVERFLOW);
     assert_true(run_contradiction_bounded(@graph, contradiction_metadata, @carriers[..], 5u64, @mutable scratch, 8u64, 16u64, 1u64).kind == |premise_order|::SEARCH_OVERFLOW);
 }
+
+public machine test_order_evidence_and_eval_proposition_twins()
+    satisfies OrderingTests::run
+    crashes? Trap
+{
+    // 1. `math_order_kind` positive + negative twin:
+    let m_lt: |premise_order|::MathOrderView = |premise_order|::math_order_kind(|premise_order|::MATH_PROP_LESS_THAN, 1u32, 2u32);
+    let m_le: |premise_order|::MathOrderView = |premise_order|::math_order_kind(|premise_order|::MATH_PROP_LESS_OR_EQUAL, 1u32, 2u32);
+    let m_bad: |premise_order|::MathOrderView = |premise_order|::math_order_kind(0u8, 1u32, 2u32);
+    assert_true(m_lt.is_order && m_lt.strict && m_le.is_order && !m_le.strict && !m_bad.is_order);
+
+    // 2. `build_order_proof_evidence`, `build_order_cycle_evidence`, `build_order_from_math_equality`:
+    // Chain: x1 < x2 (edge 0, weight +1), x2 <= x3 (edge 1, weight 0) proves x1 <= x3 with weakening!
+    let carriers: [u64; 4] = [
+        |premise_order|::CARRIER_NONE,
+        |premise_order|::CARRIER_U64,
+        |premise_order|::CARRIER_U64,
+        |premise_order|::CARRIER_U64
+    ];
+    let e0: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_THAN,
+        fact_index: 0u64
+    };
+    let e1: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 2u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
+        fact_index: 1u64
+    };
+    let e2_cyc: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
+        fact_index: 2u64
+    };
+    let edges: [|premise_order|::OrderEdge; 3] = [e0, e1, e2_cyc];
+    let steps_chain: [|premise_order|::Step; 2] = [
+        |premise_order|::Step {
+            premise_kind: |premise_order|::PREMISE_FACT,
+            fact_or_subject: 0u64,
+            reverse: false,
+            from: 1u64,
+            parent: |premise_order|::INVALID_INDEX
+        },
+        |premise_order|::Step {
+            premise_kind: |premise_order|::PREMISE_FACT,
+            fact_or_subject: 1u64,
+            reverse: false,
+            from: 2u64,
+            parent: 0u64
+        }
+    ];
+    let goal_lt: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_THAN,
+        fact_index: 0u64
+    };
+    let ev_lt: |premise_order|::OrderEvidencePlan = |premise_order|::build_order_proof_evidence(
+        goal_lt,
+        @edges[..],
+        @carriers[..],
+        4u64,
+        @steps_chain[..],
+        2u64
+    );
+    assert_true(ev_lt.ok && ev_lt.rule_kind == |premise_order|::ORDER_EVIDENCE_DIRECT_CHAIN && ev_lt.span_distance == 1i64);
+
+    // Negative twin: requiring x1 + 2 <= x3 fails closed (chain weight is only 1).
+    let goal_too_strong: |premise_order|::OrderEdge = |premise_order|::OrderEdge {
+        left: |premise_order|::Endpoint { subject: 1u64, offset: 2i64 },
+        right: |premise_order|::Endpoint { subject: 3u64, offset: 0i64 },
+        relation: |premise_order|::REL_LESS_OR_EQUAL,
+        fact_index: 0u64
+    };
+    let ev_fail: |premise_order|::OrderEvidencePlan = |premise_order|::build_order_proof_evidence(
+        goal_too_strong,
+        @edges[..],
+        @carriers[..],
+        4u64,
+        @steps_chain[..],
+        2u64
+    );
+    assert_true(!ev_fail.ok);
+
+    // Positive cycle refutation twin: x1 < x2 <= x3 <= x1 has weight +1 > 0 -> cycle refutation!
+    let cyc_steps: [|premise_order|::Step; 3] = [
+        |premise_order|::Step {
+            premise_kind: |premise_order|::PREMISE_FACT,
+            fact_or_subject: 0u64,
+            reverse: false,
+            from: 1u64,
+            parent: |premise_order|::INVALID_INDEX
+        },
+        |premise_order|::Step {
+            premise_kind: |premise_order|::PREMISE_FACT,
+            fact_or_subject: 1u64,
+            reverse: false,
+            from: 2u64,
+            parent: 0u64
+        },
+        |premise_order|::Step {
+            premise_kind: |premise_order|::PREMISE_FACT,
+            fact_or_subject: 2u64,
+            reverse: false,
+            from: 3u64,
+            parent: 1u64
+        }
+    ];
+    let cyc_ok: |premise_order|::OrderEvidencePlan = |premise_order|::build_order_cycle_evidence(@edges[..], @carriers[..], 4u64, @cyc_steps[..], 3u64);
+    assert_true(cyc_ok.ok && cyc_ok.rule_kind == |premise_order|::ORDER_EVIDENCE_CYCLE_REFUTATION && cyc_ok.span_distance == 1i64);
+    // Negative cycle twin: non-closed path fails closed!
+    let cyc_bad: |premise_order|::OrderEvidencePlan = |premise_order|::build_order_cycle_evidence(@edges[..], @carriers[..], 4u64, @steps_chain[..], 2u64);
+    assert_true(!cyc_bad.ok);
+
+    // Math equality substitution positive & negative twins:
+    let eq_ok: |premise_order|::OrderEvidencePlan = |premise_order|::build_order_from_math_equality(5u32, 6u32, 5u32, 6u32);
+    let eq_bad: |premise_order|::OrderEvidencePlan = |premise_order|::build_order_from_math_equality(5u32, 6u32, 5u32, 7u32);
+    assert_true(eq_ok.ok && eq_ok.rule_kind == |premise_order|::ORDER_EVIDENCE_EQUALITY_SUBST && !eq_bad.ok);
+
+    // 3. `eval_math_or_scalar_terms`, `eval_proposition_slice`, `floor_allows_closed_comparison`:
+    let terms: [|counterexample|::EvalTermNode; 4] = [
+        |counterexample|::EvalTermNode {
+            kind: |counterexample|::EVAL_TERM_VALUE,
+            is_math: true,
+            is_fixed_non_address: true,
+            literal: 0i128,
+            slot: 0u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |counterexample|::EvalTermNode {
+            kind: |counterexample|::EVAL_TERM_LITERAL,
+            is_math: true,
+            is_fixed_non_address: true,
+            literal: 10i128,
+            slot: 0u64,
+            left: 0u64,
+            right: 0u64
+        },
+        |counterexample|::EvalTermNode {
+            kind: |counterexample|::EVAL_TERM_ADD,
+            is_math: true,
+            is_fixed_non_address: true,
+            literal: 0i128,
+            slot: 0u64,
+            left: 0u64,
+            right: 1u64
+        },
+        |counterexample|::EvalTermNode {
+            kind: |counterexample|::EVAL_TERM_UNSUPPORTED,
+            is_math: true,
+            is_fixed_non_address: false,
+            literal: 0i128,
+            slot: 0u64,
+            left: 0u64,
+            right: 0u64
+        }
+    ];
+    let v_known: [bool8; 1] = [true];
+    let v_vals: [i128; 1] = [7i128];
+    let r_known: [bool8; 0] = [];
+    let r_vals: [i128; 0] = [];
+    mutable t_evals: [|counterexample|::EvalI128Result; 4];
+    let sum_res: |counterexample|::EvalI128Result = |counterexample|::eval_math_or_scalar_terms(
+        4u64,
+        2u64,
+        @terms[..],
+        @v_known[..],
+        @v_vals[..],
+        @r_known[..],
+        @r_vals[..],
+        @mutable t_evals[..]
+    );
+    assert_true(sum_res.known && sum_res.value == 17i128 && !t_evals[3u64].known);
+
+    let props: [|counterexample|::EvalPropNode; 3] = [
+        |counterexample|::EvalPropNode {
+            kind: |counterexample|::EVAL_PROP_MATH_LT,
+            left: 1u64,
+            right: 2u64,
+            member_start: 0u64,
+            member_count: 0u64
+        },
+        |counterexample|::EvalPropNode {
+            kind: |counterexample|::EVAL_PROP_FALSEHOOD,
+            left: 0u64,
+            right: 0u64,
+            member_start: 0u64,
+            member_count: 0u64
+        },
+        |counterexample|::EvalPropNode {
+            kind: |counterexample|::EVAL_PROP_IMP,
+            left: 0u64,
+            right: 1u64,
+            member_start: 0u64,
+            member_count: 0u64
+        }
+    ];
+    let members: [u64; 0] = [];
+    mutable p_evals: [u8; 3];
+    // 10 < 17 is TRUE, so (10 < 17) => Falsehood is FALSE!
+    let ev_imp: u8 = |counterexample|::eval_proposition_slice(3u64, 2u64, @props[..], @members[..], @t_evals[..], @mutable p_evals[..]);
+    assert_true(ev_imp == |counterexample|::EVAL_FALSE);
+    // `floor_allows_closed_comparison`: allowed on (10 < x+10) => False, refused on unsupported term!
+    mutable term_ok: [bool8; 4];
+    assert_true(|counterexample|::floor_allows_closed_comparison(2u64, @props[..], 4u64, @terms[..], @mutable term_ok[..], 8u64));
+    let bad_props: [|counterexample|::EvalPropNode; 1] = [|counterexample|::EvalPropNode { kind: |counterexample|::EVAL_PROP_MATH_LT, left: 0u64, right: 3u64, member_start: 0u64, member_count: 0u64 }];
+    assert_true(!|counterexample|::floor_allows_closed_comparison(0u64, @bad_props[..], 4u64, @terms[..], @mutable term_ok[..], 8u64));
+}

@@ -5903,3 +5903,507 @@ public machine bare_leaves_cannot_match(
         second_term
     )
 }
+
+// ============================================================================
+// Compound-order bound extraction (`compound_order_fact` / `compound_bound_from_fact`)
+// and iterative 3-color cycle-safe `prewarm_deep_bounds`
+// (Rust `proofs/prove/arithmetic/bounds.rs:465,1817,1870`).
+// ============================================================================
+
+public const COMPOUND_ORDER_NONE: u8 = 0u8;
+public const COMPOUND_ORDER_RELATION: u8 = 1u8;
+public const COMPOUND_ORDER_EQUALITY: u8 = 2u8;
+public const COMPOUND_ORDER_REVERSED_EQUALITY: u8 = 3u8;
+
+public const PREWARM_DEPTH_THRESHOLD: u64 = 4u64;
+public const PREWARM_STATE_UNVISITED: u8 = 0u8;
+public const PREWARM_STATE_ACTIVE: u8 = 1u8;
+public const PREWARM_STATE_SETTLED: u8 = 2u8;
+public const PREWARM_STATE_CYCLE: u8 = 3u8;
+
+public data CompoundOrderCandidate [copy] {
+    kind: u8;
+    fact_index: u64;
+    strict: bool8;
+    left_term: u64;
+    right_term: u64;
+}
+
+public data CompoundOrderExtractResult [copy] {
+    count: u64;
+    first: CompoundOrderCandidate;
+    second: CompoundOrderCandidate;
+}
+
+public data PrewarmFrame [copy] {
+    value_slot: u64;
+    direction: u8;
+    dep_cursor: u64;
+    dep_end: u64;
+    has_cycle: bool8;
+}
+
+public data PrewarmOrderItem [copy] {
+    value_slot: u64;
+    direction: u8;
+}
+
+public data PrewarmPlanResult [copy] {
+    should_prewarm: bool8;
+    max_depth: u64;
+    order_count: u64;
+    had_cycle: bool8;
+}
+
+// Mirrors Rust `bounds.rs::compound_bound_from_fact` candidate orientation:
+// accepts only non-bare `LessOrEqual`/`LessThan`/`Equal` facts on computational integer
+// carriers, orienting `subject_node` onto the bounded side (`left` for Upper, `right` for Lower).
+public machine extract_compound_order_candidates(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    fact_index: u64,
+    fact: BoundFact,
+    subject_node: u64,
+    carrier: IntegerCarrierSpec,
+    direction: u8,
+    work_stack: @mutable [u64]
+) -> CompoundOrderExtractResult
+    requires node_count <= nodes.length
+{
+    let empty_c: CompoundOrderCandidate = CompoundOrderCandidate {
+        kind: COMPOUND_ORDER_NONE,
+        fact_index: fact_index,
+        strict: false,
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    let none: CompoundOrderExtractResult = CompoundOrderExtractResult { count: 0u64, first: empty_c, second: empty_c };
+    let outcome: CompoundOrderExtractResult = match !carrier_is_computational(carrier) || fact.left_term >= node_count || fact.right_term >= node_count
+            || subject_node >= node_count {
+        true -> none,
+        false -> {
+            let left_bare: bool8 = term_is_bare_scalar(nodes, node_count, fact.left_term);
+            let right_bare: bool8 = term_is_bare_scalar(nodes, node_count, fact.right_term);
+            match left_bare && right_bare {
+                true -> none,
+                false ->
+                    match {
+                        fact.kind == FACT_LESS_OR_EQUAL || fact.kind == FACT_LESS_THAN -> {
+                            let wanted: u64 = match direction == DIRECTION_UPPER {
+                                true -> fact.left_term,
+                                false -> fact.right_term
+                            };
+                            match term_mentions_node_slice(nodes, node_count, wanted, subject_node, work_stack, (node_count *| 4u64) +| 16u64) {
+                                false -> none,
+                                true ->
+                                    CompoundOrderExtractResult {
+                                        count: 1u64,
+                                        first: CompoundOrderCandidate {
+                                            kind: COMPOUND_ORDER_RELATION,
+                                            fact_index: fact_index,
+                                            strict: fact.kind == FACT_LESS_THAN,
+                                            left_term: fact.left_term,
+                                            right_term: fact.right_term
+                                        },
+                                        second: empty_c
+                                    }
+                            }
+                        },
+                        fact.kind == FACT_EQUAL && !fact.is_definition_axiom && fact.left_term != fact.right_term -> {
+                            let mentions_l: bool8 = term_mentions_node_slice(
+                                nodes,
+                                node_count,
+                                fact.left_term,
+                                subject_node,
+                                work_stack,
+                                (node_count *| 4u64) +| 16u64
+                            );
+                            let mentions_r: bool8 = term_mentions_node_slice(
+                                nodes,
+                                node_count,
+                                fact.right_term,
+                                subject_node,
+                                work_stack,
+                                (node_count *| 4u64) +| 16u64
+                            );
+                            match direction == DIRECTION_UPPER {
+                                true ->
+                                    match {
+                                        mentions_l && mentions_r ->
+                                            CompoundOrderExtractResult {
+                                                count: 2u64,
+                                                first: CompoundOrderCandidate {
+                                                    kind: COMPOUND_ORDER_EQUALITY,
+                                                    fact_index: fact_index,
+                                                    strict: false,
+                                                    left_term: fact.left_term,
+                                                    right_term: fact.right_term
+                                                },
+                                                second: CompoundOrderCandidate {
+                                                    kind: COMPOUND_ORDER_REVERSED_EQUALITY,
+                                                    fact_index: fact_index,
+                                                    strict: false,
+                                                    left_term: fact.right_term,
+                                                    right_term: fact.left_term
+                                                }
+                                            },
+                                        mentions_l ->
+                                            CompoundOrderExtractResult {
+                                                count: 1u64,
+                                                first: CompoundOrderCandidate {
+                                                    kind: COMPOUND_ORDER_EQUALITY,
+                                                    fact_index: fact_index,
+                                                    strict: false,
+                                                    left_term: fact.left_term,
+                                                    right_term: fact.right_term
+                                                },
+                                                second: empty_c
+                                            },
+                                        mentions_r ->
+                                            CompoundOrderExtractResult {
+                                                count: 1u64,
+                                                first: CompoundOrderCandidate {
+                                                    kind: COMPOUND_ORDER_REVERSED_EQUALITY,
+                                                    fact_index: fact_index,
+                                                    strict: false,
+                                                    left_term: fact.right_term,
+                                                    right_term: fact.left_term
+                                                },
+                                                second: empty_c
+                                            },
+                                        _ -> none
+                                    },
+                                false ->
+                                    match {
+                                        mentions_r && mentions_l ->
+                                            CompoundOrderExtractResult {
+                                                count: 2u64,
+                                                first: CompoundOrderCandidate {
+                                                    kind: COMPOUND_ORDER_EQUALITY,
+                                                    fact_index: fact_index,
+                                                    strict: false,
+                                                    left_term: fact.left_term,
+                                                    right_term: fact.right_term
+                                                },
+                                                second: CompoundOrderCandidate {
+                                                    kind: COMPOUND_ORDER_REVERSED_EQUALITY,
+                                                    fact_index: fact_index,
+                                                    strict: false,
+                                                    left_term: fact.right_term,
+                                                    right_term: fact.left_term
+                                                }
+                                            },
+                                        mentions_r ->
+                                            CompoundOrderExtractResult {
+                                                count: 1u64,
+                                                first: CompoundOrderCandidate {
+                                                    kind: COMPOUND_ORDER_EQUALITY,
+                                                    fact_index: fact_index,
+                                                    strict: false,
+                                                    left_term: fact.left_term,
+                                                    right_term: fact.right_term
+                                                },
+                                                second: empty_c
+                                            },
+                                        mentions_l ->
+                                            CompoundOrderExtractResult {
+                                                count: 1u64,
+                                                first: CompoundOrderCandidate {
+                                                    kind: COMPOUND_ORDER_REVERSED_EQUALITY,
+                                                    fact_index: fact_index,
+                                                    strict: false,
+                                                    left_term: fact.right_term,
+                                                    right_term: fact.left_term
+                                                },
+                                                second: empty_c
+                                            },
+                                        _ -> none
+                                    }
+                            }
+                        },
+                        _ -> none
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine prewarm_dfs_loop(
+    fuel: u64,
+    value_count: u64,
+    dep_offsets: @[u64],
+    dep_values: @[u64],
+    dep_dirs: @[u8],
+    slot_is_unknown: @[bool8],
+    visit_state: @mutable [u8],
+    stack: @mutable [PrewarmFrame],
+    sp: u64,
+    max_depth: u64,
+    had_cycle: bool8,
+    out_order: @mutable [PrewarmOrderItem],
+    order_count: u64
+) -> PrewarmPlanResult
+    requires sp <= stack.length
+    requires order_count <= out_order.length
+    requires value_count *| 2u64 < dep_offsets.length
+    requires value_count *| 2u64 <= slot_is_unknown.length
+    requires value_count *| 2u64 <= visit_state.length
+    terminates by fuel
+{
+    let outcome: PrewarmPlanResult = match sp == 0u64 || fuel == 0u64 {
+        true -> PrewarmPlanResult {
+                should_prewarm: max_depth >= PREWARM_DEPTH_THRESHOLD,
+                max_depth: max_depth,
+                order_count: order_count,
+                had_cycle: had_cycle
+            },
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let frame: PrewarmFrame = stack[top_idx];
+            match frame.dep_cursor < frame.dep_end && frame.dep_cursor < dep_values.length && frame.dep_cursor < dep_dirs.length {
+                true -> {
+                    let dep_v: u64 = dep_values[frame.dep_cursor];
+                    let dep_d: u8 = dep_dirs[frame.dep_cursor];
+                    stack[top_idx] = PrewarmFrame {
+                        value_slot: frame.value_slot,
+                        direction: frame.direction,
+                        dep_cursor: frame.dep_cursor + 1u64,
+                        dep_end: frame.dep_end,
+                        has_cycle: frame.has_cycle
+                    };
+                    let d_key: u64 = (dep_v *| 2u64) +| (
+                        match dep_d == DIRECTION_LOWER {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    );
+                    match dep_v >= value_count || d_key >= value_count *| 2u64 || !slot_is_unknown[d_key] {
+                        true ->
+                            prewarm_dfs_loop(
+                                fuel - 1u64,
+                                value_count,
+                                dep_offsets,
+                                dep_values,
+                                dep_dirs,
+                                slot_is_unknown,
+                                visit_state,
+                                stack,
+                                sp,
+                                max_depth,
+                                had_cycle,
+                                out_order,
+                                order_count
+                            ),
+                        false -> {
+                            let st: u8 = visit_state[d_key];
+                            match {
+                                st == PREWARM_STATE_ACTIVE || st == PREWARM_STATE_CYCLE -> {
+                                    stack[top_idx] = PrewarmFrame {
+                                        value_slot: frame.value_slot,
+                                        direction: frame.direction,
+                                        dep_cursor: frame.dep_cursor + 1u64,
+                                        dep_end: frame.dep_end,
+                                        has_cycle: true
+                                    };
+                                    prewarm_dfs_loop(
+                                        fuel - 1u64,
+                                        value_count,
+                                        dep_offsets,
+                                        dep_values,
+                                        dep_dirs,
+                                        slot_is_unknown,
+                                        visit_state,
+                                        stack,
+                                        sp,
+                                        max_depth,
+                                        true,
+                                        out_order,
+                                        order_count
+                                    )
+                                },
+                                st == PREWARM_STATE_SETTLED ->
+                                    prewarm_dfs_loop(
+                                        fuel - 1u64,
+                                        value_count,
+                                        dep_offsets,
+                                        dep_values,
+                                        dep_dirs,
+                                        slot_is_unknown,
+                                        visit_state,
+                                        stack,
+                                        sp,
+                                        max_depth,
+                                        had_cycle,
+                                        out_order,
+                                        order_count
+                                    ),
+                                _ ->
+                                    match sp < stack.length {
+                                        false ->
+                                            PrewarmPlanResult {
+                                                should_prewarm: max_depth >= PREWARM_DEPTH_THRESHOLD,
+                                                max_depth: max_depth,
+                                                order_count: order_count,
+                                                had_cycle: had_cycle
+                                            },
+                                        true -> {
+                                            visit_state[d_key] = PREWARM_STATE_ACTIVE;
+                                            let next_depth: u64 = match sp + 1u64 > max_depth {
+                                                true -> sp + 1u64,
+                                                false -> max_depth
+                                            };
+                                            stack[sp] = PrewarmFrame {
+                                                value_slot: dep_v,
+                                                direction: dep_d,
+                                                dep_cursor: dep_offsets[d_key],
+                                                dep_end: dep_offsets[d_key + 1u64],
+                                                has_cycle: false
+                                            };
+                                            prewarm_dfs_loop(
+                                                fuel - 1u64,
+                                                value_count,
+                                                dep_offsets,
+                                                dep_values,
+                                                dep_dirs,
+                                                slot_is_unknown,
+                                                visit_state,
+                                                stack,
+                                                sp + 1u64,
+                                                next_depth,
+                                                had_cycle,
+                                                out_order,
+                                                order_count
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let f_key: u64 = (frame.value_slot *| 2u64) +| (
+                        match frame.direction == DIRECTION_LOWER {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                    );
+                    match f_key < value_count *| 2u64 {
+                        true -> {
+                            visit_state[f_key] = match frame.has_cycle {
+                                true -> PREWARM_STATE_CYCLE,
+                                false -> PREWARM_STATE_SETTLED
+                            };
+                        },
+                        false -> {}
+                    };
+                    let next_oc: u64 = match !frame.has_cycle && order_count < out_order.length {
+                        true -> {
+                            out_order[order_count] = PrewarmOrderItem { value_slot: frame.value_slot, direction: frame.direction };
+                            order_count + 1u64
+                        },
+                        false -> order_count
+                    };
+                    match frame.has_cycle && top_idx > 0u64 {
+                        true -> {
+                            let par: PrewarmFrame = stack[top_idx - 1u64];
+                            stack[top_idx - 1u64] = PrewarmFrame {
+                                value_slot: par.value_slot,
+                                direction: par.direction,
+                                dep_cursor: par.dep_cursor,
+                                dep_end: par.dep_end,
+                                has_cycle: true
+                            };
+                        },
+                        false -> {}
+                    };
+                    prewarm_dfs_loop(
+                        fuel - 1u64,
+                        value_count,
+                        dep_offsets,
+                        dep_values,
+                        dep_dirs,
+                        slot_is_unknown,
+                        visit_state,
+                        stack,
+                        top_idx,
+                        max_depth,
+                        had_cycle || frame.has_cycle,
+                        out_order,
+                        next_oc
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `bounds.rs::prewarm_deep_bounds`: computes cycle-safe bottom-up prewarm
+// settlement order over a CSR `(value_slot, direction)` dependency graph.
+public machine plan_prewarm_deep_bounds(
+    root_value: u64,
+    root_direction: u8,
+    value_count: u64,
+    dep_offsets: @[u64],
+    dep_values: @[u64],
+    dep_dirs: @[u8],
+    slot_is_unknown: @[bool8],
+    visit_state: @mutable [u8],
+    stack: @mutable [PrewarmFrame],
+    out_order: @mutable [PrewarmOrderItem]
+) -> PrewarmPlanResult
+    requires value_count *| 2u64 < dep_offsets.length
+    requires value_count *| 2u64 <= slot_is_unknown.length
+    requires value_count *| 2u64 <= visit_state.length
+{
+    let empty: PrewarmPlanResult = PrewarmPlanResult {
+        should_prewarm: false,
+        max_depth: 0u64,
+        order_count: 0u64,
+        had_cycle: false
+    };
+    let r_key: u64 = (root_value *| 2u64) +| (
+        match root_direction == DIRECTION_LOWER {
+            true -> 1u64,
+            false -> 0u64
+        }
+    );
+    let outcome: PrewarmPlanResult = match root_value >= value_count || r_key >= value_count *| 2u64 || stack.length == 0u64 {
+        true -> empty,
+        false -> {
+            let start: u64 = dep_offsets[r_key];
+            let end: u64 = dep_offsets[r_key + 1u64];
+            match start >= end {
+                true -> empty,
+                false -> {
+                    visit_state[r_key] = PREWARM_STATE_ACTIVE;
+                    stack[0u64] = PrewarmFrame {
+                        value_slot: root_value,
+                        direction: root_direction,
+                        dep_cursor: start,
+                        dep_end: end,
+                        has_cycle: false
+                    };
+                    let fuel: u64 = ((value_count *| 4u64) +| (dep_values.length *| 2u64)) +| 16u64;
+                    prewarm_dfs_loop(
+                        fuel,
+                        value_count,
+                        dep_offsets,
+                        dep_values,
+                        dep_dirs,
+                        slot_is_unknown,
+                        visit_state,
+                        stack,
+                        1u64,
+                        1u64,
+                        false,
+                        out_order,
+                        0u64
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}

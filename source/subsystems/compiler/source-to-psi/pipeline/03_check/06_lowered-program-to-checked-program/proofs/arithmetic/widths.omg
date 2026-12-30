@@ -865,3 +865,271 @@ public machine isolate_offset_from_with_scratch(
     };
     outcome
 }
+
+// ============================================================================
+// Exact-cast literal rebinding, relational width bounds, power-of-two order,
+// and width-parameter monotonicity parity
+// (Rust `proofs/prove/arithmetic/widths.rs:731,794,1048`).
+// ============================================================================
+
+public data ExactCastDefRow [copy] {
+    fact_index: u64;
+    cast_value_id: u32;
+    source_type_id: u32;
+    target_type_id: u32;
+    operand_is_literal: bool8;
+    operand_literal: i64;
+    operand_value_id: u32;
+}
+
+public data LiteralEqFactRow [copy] {
+    fact_index: u64;
+    value_id: u32;
+    literal_value: i64;
+}
+
+public data RebindCastResult [copy] {
+    found: bool8;
+    cast_value_id: u32;
+    def_fact_index: u64;
+    has_lit_fact: bool8;
+    lit_fact_index: u64;
+}
+
+public data PowerOrderResult [copy] {
+    proved: bool8;
+    reduced_exponent: bool8;
+    lower_exponent_bound: i64;
+}
+
+machine find_literal_eq_for_value(
+    lit_eqs: @[LiteralEqFactRow],
+    index: u64,
+    lit_count: u64,
+    operand_value_id: u32,
+    wanted_literal: i64
+) -> u64
+    requires index <= lit_count
+    requires lit_count <= lit_eqs.length
+    ensures result <= lit_count
+    terminates by lit_count - index
+{
+    let outcome: u64 = match index < lit_count {
+        false -> lit_count,
+        true -> {
+            let row: LiteralEqFactRow = lit_eqs[index];
+            match row.value_id == operand_value_id && row.literal_value == wanted_literal {
+                true -> index,
+                false -> find_literal_eq_for_value(lit_eqs, index + 1u64, lit_count, operand_value_id, wanted_literal)
+            }
+        }
+    };
+    outcome
+}
+
+machine rebind_cast_literal_loop(
+    casts: @[ExactCastDefRow],
+    index: u64,
+    cast_count: u64,
+    lit_eqs: @[LiteralEqFactRow],
+    lit_count: u64,
+    source_type_id: u32,
+    target_type_id: u32,
+    wanted_literal: i64
+) -> RebindCastResult
+    requires index <= cast_count
+    requires cast_count <= casts.length
+    requires lit_count <= lit_eqs.length
+    terminates by cast_count - index
+{
+    let none: RebindCastResult = RebindCastResult {
+        found: false,
+        cast_value_id: 0u32,
+        def_fact_index: 0u64,
+        has_lit_fact: false,
+        lit_fact_index: 0u64
+    };
+    let outcome: RebindCastResult = match index < cast_count {
+        false -> none,
+        true -> {
+            let c: ExactCastDefRow = casts[index];
+            match c.source_type_id == source_type_id && c.target_type_id == target_type_id {
+                false -> rebind_cast_literal_loop(casts, index + 1u64, cast_count, lit_eqs, lit_count, source_type_id, target_type_id, wanted_literal),
+                true ->
+                    match c.operand_is_literal && c.operand_literal == wanted_literal {
+                        true ->
+                            RebindCastResult {
+                                found: true,
+                                cast_value_id: c.cast_value_id,
+                                def_fact_index: c.fact_index,
+                                has_lit_fact: false,
+                                lit_fact_index: 0u64
+                            },
+                        false ->
+                            match !c.operand_is_literal {
+                                false ->
+                                    rebind_cast_literal_loop(
+                                        casts,
+                                        index + 1u64,
+                                        cast_count,
+                                        lit_eqs,
+                                        lit_count,
+                                        source_type_id,
+                                        target_type_id,
+                                        wanted_literal
+                                    ),
+                                true -> {
+                                    let hit: u64 = find_literal_eq_for_value(lit_eqs, 0u64, lit_count, c.operand_value_id, wanted_literal);
+                                    match hit < lit_count {
+                                        true ->
+                                            RebindCastResult {
+                                                found: true,
+                                                cast_value_id: c.cast_value_id,
+                                                def_fact_index: c.fact_index,
+                                                has_lit_fact: true,
+                                                lit_fact_index: lit_eqs[hit].fact_index
+                                            },
+                                        false ->
+                                            rebind_cast_literal_loop(
+                                                casts,
+                                                index + 1u64,
+                                                cast_count,
+                                                lit_eqs,
+                                                lit_count,
+                                                source_type_id,
+                                                target_type_id,
+                                                wanted_literal
+                                            )
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `widths.rs::rebind_cast_literal`.
+public machine rebind_cast_literal_slice(
+    casts: @[ExactCastDefRow],
+    cast_count: u64,
+    lit_eqs: @[LiteralEqFactRow],
+    lit_count: u64,
+    source_type_id: u32,
+    target_type_id: u32,
+    wanted_literal: i64
+) -> RebindCastResult
+    requires cast_count <= casts.length
+    requires lit_count <= lit_eqs.length
+{
+    rebind_cast_literal_loop(casts, 0u64, cast_count, lit_eqs, lit_count, source_type_id, target_type_id, wanted_literal)
+}
+
+// Mirrors Rust `widths.rs::relational_bound`: transports `endpoint_bound` across
+// a weak (`<=`) or strict (`<`, integer discreteness +/-1) relation.
+public machine derive_relational_width_bound(
+    endpoint_bound: WidthLinearBound,
+    strict: bool8,
+    direction: u8
+) -> WidthLinearBound {
+    let invalid: WidthLinearBound = WidthLinearBound {
+        ok: false,
+        power_coeff: 0i64,
+        power_is_half: false,
+        width_param: NO_WIDTH_PARAM,
+        const_offset: 0i64
+    };
+    let outcome: WidthLinearBound = match !endpoint_bound.ok {
+        true -> invalid,
+        false ->
+            match !strict {
+                true -> endpoint_bound,
+                false ->
+                    match direction == DIR_UPPER {
+                        true ->
+                            match endpoint_bound.const_offset > - 9223372036854775807i64 {
+                                true ->
+                                    WidthLinearBound {
+                                        ok: true,
+                                        power_coeff: endpoint_bound.power_coeff,
+                                        power_is_half: endpoint_bound.power_is_half,
+                                        width_param: endpoint_bound.width_param,
+                                        const_offset: endpoint_bound.const_offset - 1i64
+                                    },
+                                false -> invalid
+                            },
+                        false ->
+                            match endpoint_bound.const_offset < 9223372036854775807i64 {
+                                true ->
+                                    WidthLinearBound {
+                                        ok: true,
+                                        power_coeff: endpoint_bound.power_coeff,
+                                        power_is_half: endpoint_bound.power_is_half,
+                                        width_param: endpoint_bound.width_param,
+                                        const_offset: endpoint_bound.const_offset + 1i64
+                                    },
+                                false -> invalid
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Mirrors Rust `widths.rs::power_order`: proves `2^low <= 2^exponent` where `exponent`
+// is either `width` (`reduced = false`) or `width - 1` (`reduced = true`, requiring `least_width >= 1`).
+public machine prove_power_order(
+    exponent_is_reduced: bool8,
+    least_width: i64,
+    required_low_exponent: i64
+) -> PowerOrderResult {
+    let fail: PowerOrderResult = PowerOrderResult {
+        proved: false,
+        reduced_exponent: exponent_is_reduced,
+        lower_exponent_bound: 0i64
+    };
+    let outcome: PowerOrderResult = match least_width < 0i64 || required_low_exponent < 0i64 {
+        true -> fail,
+        false ->
+            match exponent_is_reduced {
+                true ->
+                    match least_width >= 1i64 && (least_width - 1i64) >= required_low_exponent {
+                        true -> PowerOrderResult {
+                                proved: true,
+                                reduced_exponent: true,
+                                lower_exponent_bound: least_width - 1i64
+                            },
+                        false -> fail
+                    },
+                false ->
+                    match least_width >= required_low_exponent {
+                        true -> PowerOrderResult {
+                                proved: true,
+                                reduced_exponent: false,
+                                lower_exponent_bound: least_width
+                            },
+                        false -> fail
+                    }
+            }
+    };
+    outcome
+}
+
+// Mirrors Rust `widths.rs::width_order`: proves `2^left_exp <= 2^right_exp` when both
+// share the same width parameter and `left_exp <= right_exp` (e.g. `N - 1 <= N`, or same shift).
+public machine prove_width_order(
+    left_width_param: u64,
+    left_is_reduced: bool8,
+    right_width_param: u64,
+    right_is_reduced: bool8,
+    min_width: i64
+) -> bool8 {
+    let same_param: bool8 = left_width_param != NO_WIDTH_PARAM && left_width_param == right_width_param;
+    let valid_min: bool8 = match left_is_reduced || right_is_reduced {
+        true -> min_width >= 1i64,
+        false -> min_width >= 0i64
+    };
+    let exp_le: bool8 = !right_is_reduced || left_is_reduced;
+    same_param && valid_min && exp_le
+}

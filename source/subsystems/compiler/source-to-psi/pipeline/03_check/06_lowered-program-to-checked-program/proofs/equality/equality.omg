@@ -527,3 +527,137 @@ public machine equality_prove_identity_with_decomposition_slice(
         workspace
     )
 }
+
+// ============================================================================
+// High-level `discharge_equality_identity` wiring scoped identity-table checks,
+// reflexive fast-path, `IdElim` evidence emission, and product/AC search
+// (Rust `proofs/equality/equality.rs::discharge`).
+// ============================================================================
+
+public data EqualityDischargeOutcome [copy] {
+    proved: bool8;
+    error_code: u8;
+    search_status: u8;
+    emitted_id_elim: bool8;
+    id_elim: |rear|::IdElimRecord;
+}
+
+public machine discharge_equality_identity(
+    nodes: @[|abstraction|::TermNode],
+    node_count: u64,
+    laws: @[|declarations|::IdentityTableLawSpec],
+    law_count: u64,
+    scope: |declarations|::LawScopeView,
+    allowed_suppliers: @[|declarations|::SupplierId],
+    lhs_term: u64,
+    rhs_term: u64,
+    motive_term: u64,
+    eq_proof_id: u64,
+    has_proved_eq: bool8,
+    out_licenses: @mutable [|declarations|::OperationLicense],
+    out_distributions: @mutable [|rear|::DistributionLaw],
+    out_unit_laws: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
+) -> EqualityDischargeOutcome
+    requires node_count <= nodes.length
+    requires law_count <= laws.length
+    requires scope.allowed_supplier_start <= allowed_suppliers.length
+    requires scope.allowed_supplier_count <= allowed_suppliers.length - scope.allowed_supplier_start
+{
+    let empty_elim: |rear|::IdElimRecord = |rear|::IdElimRecord {
+        ok: false,
+        step_kind: |rear|::EQ_STEP_ID_ELIM,
+        motive_term: |abstraction|::NO_TERM,
+        base_proof_id: 0u64,
+        eq_proof_id: 0u64,
+        lhs_term: |abstraction|::NO_TERM,
+        rhs_term: |abstraction|::NO_TERM,
+        result_term: |abstraction|::NO_TERM
+    };
+    let table_chk: |declarations|::IdentityTableCheckResult = |declarations|::check_identity_table_slice(
+        nodes,
+        node_count,
+        laws,
+        law_count,
+        scope,
+        allowed_suppliers,
+        out_licenses,
+        out_distributions,
+        out_unit_laws,
+        terms
+    );
+    let outcome: EqualityDischargeOutcome = match !table_chk.ok {
+        true ->
+            EqualityDischargeOutcome {
+                proved: false,
+                error_code: table_chk.error_code,
+                search_status: |declarations|::SEARCH_STATUS_KERNEL_ERROR,
+                emitted_id_elim: false,
+                id_elim: empty_elim
+            },
+        false ->
+            match lhs_term >= node_count || rhs_term >= node_count {
+                true ->
+                    EqualityDischargeOutcome {
+                        proved: false,
+                        error_code: |declarations|::DECL_ERR_MALFORMED_CLAUSE_IDENTITY,
+                        search_status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                        emitted_id_elim: false,
+                        id_elim: empty_elim
+                    },
+                false ->
+                    match lhs_term == rhs_term {
+                        true ->
+                            EqualityDischargeOutcome {
+                                proved: true,
+                                error_code: |declarations|::DECL_ERR_NONE,
+                                search_status: |declarations|::SEARCH_STATUS_PROVED,
+                                emitted_id_elim: false,
+                                id_elim: empty_elim
+                            },
+                        false ->
+                            match has_proved_eq {
+                                false ->
+                                    EqualityDischargeOutcome {
+                                        proved: false,
+                                        error_code: |declarations|::DECL_ERR_NONE,
+                                        search_status: |declarations|::SEARCH_STATUS_NO_PROOF,
+                                        emitted_id_elim: false,
+                                        id_elim: empty_elim
+                                    },
+                                true -> {
+                                    let elim: |rear|::IdElimRecord = |rear|::emit_id_elim(
+                                        nodes,
+                                        node_count,
+                                        motive_term,
+                                        eq_proof_id,
+                                        eq_proof_id,
+                                        lhs_term,
+                                        rhs_term,
+                                        rhs_term
+                                    );
+                                    match elim.ok {
+                                        true ->
+                                            EqualityDischargeOutcome {
+                                                proved: true,
+                                                error_code: |declarations|::DECL_ERR_NONE,
+                                                search_status: |declarations|::SEARCH_STATUS_PROVED,
+                                                emitted_id_elim: true,
+                                                id_elim: elim
+                                            },
+                                        false ->
+                                            EqualityDischargeOutcome {
+                                                proved: false,
+                                                error_code: |declarations|::DECL_ERR_MALFORMED_CLAUSE_IDENTITY,
+                                                search_status: |declarations|::SEARCH_STATUS_KERNEL_ERROR,
+                                                emitted_id_elim: false,
+                                                id_elim: empty_elim
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}

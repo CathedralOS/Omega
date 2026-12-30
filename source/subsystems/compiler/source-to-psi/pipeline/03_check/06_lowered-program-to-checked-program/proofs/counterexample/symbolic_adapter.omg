@@ -1,0 +1,787 @@
+// Zero-copy `SymbolicPropArena` IR adapter for Stage 06 `proofs/counterexample`
+// (`known_bits.omg` 128-bit refutation & `ranges.omg` integer seed generation).
+// Strictly `reaches none` and fail-closed on invalid handles or >128-bit widths.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use known_bits.omg;
+use ranges.omg;
+
+public data BitTermExtractResult [copy] {
+    ok: bool8;
+    root_node: u64;
+    next_node_count: u64;
+    next_value_count: u64;
+}
+
+public data RangeExtractResult [copy] {
+    ok: bool8;
+    var_count: u64;
+    constraint_count: u64;
+}
+
+machine find_u32_slot(
+    table: @[u32],
+    index: u64,
+    count: u64,
+    needle: u32
+) -> u64
+    requires index <= count
+    requires count <= table.length
+    ensures result <= count
+    terminates by count - index
+    reaches none
+{
+    let outcome: u64 = match index < count {
+        false -> count,
+        true ->
+            match table[index] == needle {
+                true -> index,
+                false -> find_u32_slot(table, index + 1u64, count, needle)
+            }
+    };
+    outcome
+}
+
+machine int_type_width_128(
+    arena: @|sa|::SymbolicPropArena,
+    int_type_id: u32
+) -> u32
+    reaches none
+{
+    let lookup: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, int_type_id);
+    let outcome: u32 = match lookup.found && lookup.row.bits >= 1u16 && lookup.row.bits <= 128u16 {
+        true -> lookup.row.bits as u32,
+        false -> 0u32
+    };
+    outcome
+}
+
+machine scalar_type_width_128(
+    arena: @|sa|::SymbolicPropArena,
+    scalar_type_id: u32
+) -> u32
+    reaches none
+{
+    let lookup: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar_type_id);
+    let outcome: u32 = match lookup.found {
+        false -> 0u32,
+        true ->
+            match lookup.row.kind {
+                0u8 -> 8u32,
+                1u8 ->
+                    match lookup.row.int_bits >= 1u16 && lookup.row.int_bits <= 128u16 {
+                        true -> lookup.row.int_bits as u32,
+                        false -> 0u32
+                    },
+                _ -> 0u32
+            }
+    };
+    outcome
+}
+
+const BIT_TERM_KIND_INVALID: u8 = 255u8;
+
+public data BitLowerFrame [copy] {
+    term_id: u32;
+    stage: u8;
+    left_root: u64;
+}
+
+machine bit_lower_step(
+    arena: @|sa|::SymbolicPropArena,
+    fuel: u64,
+    stack: @mutable [BitLowerFrame],
+    sp: u64,
+    last_root: u64,
+    value_ids: @mutable [u32],
+    values: @mutable [|known_bits|::KnownBits128],
+    value_count: u64,
+    nodes: @mutable [|known_bits|::BitTermNode128],
+    node_count: u64
+) -> BitTermExtractResult
+    requires sp <= stack.length
+    requires value_count <= value_ids.length
+    requires value_count <= values.length
+    requires node_count <= nodes.length
+    ensures result.next_value_count <= value_ids.length
+    ensures result.next_value_count <= values.length
+    ensures result.next_node_count <= nodes.length
+    terminates by fuel
+    reaches none
+{
+    let fail: BitTermExtractResult = BitTermExtractResult {
+        ok: false,
+        root_node: 0u64,
+        next_node_count: node_count,
+        next_value_count: value_count
+    };
+    let outcome: BitTermExtractResult = match sp == 0u64 {
+        true -> BitTermExtractResult {
+                ok: true,
+                root_node: last_root,
+                next_node_count: node_count,
+                next_value_count: value_count
+            },
+        false ->
+            match fuel == 0u64 {
+                true -> fail,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let frame: BitLowerFrame = stack[top_idx];
+                    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, frame.term_id);
+                    match !lookup.found {
+                        true -> fail,
+                        false ->
+                            match frame.stage {
+                                0u8 ->
+                                    match {
+                                        lookup.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                                            let width: u32 = int_type_width_128(arena, lookup.node.a);
+                                            let mag: u64 = (lookup.node.b as u64) | ((lookup.node.aux as u64) << 32u64);
+                                            let is_neg: bool8 = lookup.node.flags != 0u16;
+                                            let lo: u64 = match is_neg {
+                                                true -> |known_bits|::wrap_add_u64(|known_bits|::bit_not_u64(mag), 1u64),
+                                                false -> mag
+                                            };
+                                            let hi: u64 = match is_neg && mag != 0u64 {
+                                                true -> |known_bits|::MAX_U64,
+                                                false -> 0u64
+                                            };
+                                            match width == 0u32 || node_count >= nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    nodes[node_count] = |known_bits|::BitTermNode128 {
+                                                        kind: |known_bits|::TERM_CONST,
+                                                        width: width,
+                                                        const_lo: lo,
+                                                        const_hi: hi,
+                                                        value_slot: 0u64,
+                                                        left_node: 0u64,
+                                                        right_node: 0u64
+                                                    };
+                                                    bit_lower_step(
+                                                        arena,
+                                                        fuel - 1u64,
+                                                        stack,
+                                                        top_idx,
+                                                        node_count,
+                                                        value_ids,
+                                                        values,
+                                                        value_count,
+                                                        nodes,
+                                                        node_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        lookup.node.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> {
+                                            let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lookup.node.a);
+                                            let width: u32 = match cold.found {
+                                                true -> int_type_width_128(arena, cold.row.secondary_id),
+                                                false -> 0u32
+                                            };
+                                            let wide_id: u32 = match cold.found && cold.row.primary_id < 2147483646u64 {
+                                                true -> (cold.row.primary_id + 1u64) as u32,
+                                                false -> 0u32
+                                            };
+                                            let wide: |sa|::WideIntLookup = |sa|::symbolic_arena_get_wide_int(arena, wide_id);
+                                            match width == 0u32 || !wide.found || wide.row.limb_len > 2u32 || node_count >= nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    let limb0: |sa|::U64ValueLookup = match wide.row.limb_len >= 1u32 {
+                                                        true -> |sa|::symbolic_arena_wide_limb_at(arena, wide.row, 0u32),
+                                                        false -> |sa|::U64ValueLookup { found: true, value: 0u64 }
+                                                    };
+                                                    let limb1: |sa|::U64ValueLookup = match wide.row.limb_len >= 2u32 {
+                                                        true -> |sa|::symbolic_arena_wide_limb_at(arena, wide.row, 1u32),
+                                                        false -> |sa|::U64ValueLookup { found: true, value: 0u64 }
+                                                    };
+                                                    match limb0.found && limb1.found {
+                                                        false -> fail,
+                                                        true -> {
+                                                            let lo: u64 = match wide.row.is_negative {
+                                                                true -> |known_bits|::wrap_add_u64(|known_bits|::bit_not_u64(limb0.value), 1u64),
+                                                                false -> limb0.value
+                                                            };
+                                                            let carry: u64 = match wide.row.is_negative && limb0.value == 0u64 {
+                                                                true -> 1u64,
+                                                                false -> 0u64
+                                                            };
+                                                            let hi: u64 = match wide.row.is_negative {
+                                                                true -> |known_bits|::wrap_add_u64(|known_bits|::bit_not_u64(limb1.value), carry),
+                                                                false -> limb1.value
+                                                            };
+                                                            nodes[node_count] = |known_bits|::BitTermNode128 {
+                                                                kind: |known_bits|::TERM_CONST,
+                                                                width: width,
+                                                                const_lo: lo,
+                                                                const_hi: hi,
+                                                                value_slot: 0u64,
+                                                                left_node: 0u64,
+                                                                right_node: 0u64
+                                                            };
+                                                            bit_lower_step(
+                                                                arena,
+                                                                fuel - 1u64,
+                                                                stack,
+                                                                top_idx,
+                                                                node_count,
+                                                                value_ids,
+                                                                values,
+                                                                value_count,
+                                                                nodes,
+                                                                node_count + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        lookup.node.kind == |st|::SCALAR_KIND_VALUE -> {
+                                            let width: u32 = scalar_type_width_128(arena, lookup.node.b);
+                                            match width == 0u32 || node_count >= nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    let existing: u64 = find_u32_slot(@value_ids[..], 0u64, value_count, lookup.node.a);
+                                                    match existing < value_count {
+                                                        true -> {
+                                                            nodes[node_count] = |known_bits|::BitTermNode128 {
+                                                                kind: |known_bits|::TERM_VALUE,
+                                                                width: width,
+                                                                const_lo: 0u64,
+                                                                const_hi: 0u64,
+                                                                value_slot: existing,
+                                                                left_node: 0u64,
+                                                                right_node: 0u64
+                                                            };
+                                                            bit_lower_step(
+                                                                arena,
+                                                                fuel - 1u64,
+                                                                stack,
+                                                                top_idx,
+                                                                node_count,
+                                                                value_ids,
+                                                                values,
+                                                                value_count,
+                                                                nodes,
+                                                                node_count + 1u64
+                                                            )
+                                                        },
+                                                        false ->
+                                                            match value_count < value_ids.length && value_count < values.length {
+                                                                false -> fail,
+                                                                true -> {
+                                                                    value_ids[value_count] = lookup.node.a;
+                                                                    values[value_count] = |known_bits|::kb128_unknown(width);
+                                                                    nodes[node_count] = |known_bits|::BitTermNode128 {
+                                                                        kind: |known_bits|::TERM_VALUE,
+                                                                        width: width,
+                                                                        const_lo: 0u64,
+                                                                        const_hi: 0u64,
+                                                                        value_slot: value_count,
+                                                                        left_node: 0u64,
+                                                                        right_node: 0u64
+                                                                    };
+                                                                    bit_lower_step(
+                                                                        arena,
+                                                                        fuel - 1u64,
+                                                                        stack,
+                                                                        top_idx,
+                                                                        node_count,
+                                                                        value_ids,
+                                                                        values,
+                                                                        value_count + 1u64,
+                                                                        nodes,
+                                                                        node_count + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT ->
+                                            match sp < stack.length {
+                                                false -> fail,
+                                                true -> {
+                                                    stack[top_idx] = BitLowerFrame { term_id: frame.term_id, stage: 2u8, left_root: 0u64 };
+                                                    stack[sp] = BitLowerFrame { term_id: lookup.node.a, stage: 0u8, left_root: 0u64 };
+                                                    bit_lower_step(
+                                                        arena,
+                                                        fuel - 1u64,
+                                                        stack,
+                                                        sp + 1u64,
+                                                        last_root,
+                                                        value_ids,
+                                                        values,
+                                                        value_count,
+                                                        nodes,
+                                                        node_count
+                                                    )
+                                                }
+                                            },
+                                        _ -> {
+                                            let is_bin: bool8 = lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR
+                                                || lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR || lookup.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT
+                                                || lookup.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT;
+                                            match is_bin && sp < stack.length {
+                                                false -> fail,
+                                                true -> {
+                                                    stack[top_idx] = BitLowerFrame { term_id: frame.term_id, stage: 1u8, left_root: 0u64 };
+                                                    stack[sp] = BitLowerFrame { term_id: lookup.node.a, stage: 0u8, left_root: 0u64 };
+                                                    bit_lower_step(
+                                                        arena,
+                                                        fuel - 1u64,
+                                                        stack,
+                                                        sp + 1u64,
+                                                        last_root,
+                                                        value_ids,
+                                                        values,
+                                                        value_count,
+                                                        nodes,
+                                                        node_count
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                1u8 ->
+                                    match sp < stack.length {
+                                        false -> fail,
+                                        true -> {
+                                            stack[top_idx] = BitLowerFrame { term_id: frame.term_id, stage: 2u8, left_root: last_root };
+                                            stack[sp] = BitLowerFrame { term_id: lookup.node.b, stage: 0u8, left_root: 0u64 };
+                                            bit_lower_step(arena, fuel - 1u64, stack, sp + 1u64, last_root, value_ids, values, value_count, nodes, node_count)
+                                        }
+                                    },
+                                _ ->
+                                    match node_count >= nodes.length {
+                                        true -> fail,
+                                        false -> {
+                                            let built_kind: u8 = match {
+                                                lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT -> |known_bits|::TERM_NOT,
+                                                lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND -> |known_bits|::TERM_AND,
+                                                lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR -> |known_bits|::TERM_OR,
+                                                lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR -> |known_bits|::TERM_XOR,
+                                                lookup.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT -> |known_bits|::TERM_SHL,
+                                                lookup.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT -> {
+                                                    let pair: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(arena, lookup.node.aux);
+                                                    let vt: |sa|::IntTypeLookup = match pair.found {
+                                                        true -> |sa|::symbolic_arena_get_int_type(arena, pair.row.value_type_id),
+                                                        false ->
+                                                            |sa|::IntTypeLookup {
+                                                                found: false,
+                                                                row: |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
+                                                            }
+                                                    };
+                                                    match vt.row.sign != 0u8 {
+                                                        true -> |known_bits|::TERM_SHR_ARITH,
+                                                        false -> |known_bits|::TERM_SHR_LOGICAL
+                                                    }
+                                                },
+                                                _ -> BIT_TERM_KIND_INVALID
+                                            };
+                                            let width: u32 = match lookup.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || lookup.node.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT {
+                                                true -> {
+                                                    let pair: |sa|::IntTypePairLookup = |sa|::symbolic_arena_get_int_type_pair(arena, lookup.node.aux);
+                                                    match pair.found {
+                                                        true -> int_type_width_128(arena, pair.row.value_type_id),
+                                                        false -> 0u32
+                                                    }
+                                                },
+                                                false -> int_type_width_128(arena, lookup.node.aux)
+                                            };
+                                            match built_kind == BIT_TERM_KIND_INVALID || width == 0u32 {
+                                                true -> fail,
+                                                false -> {
+                                                    let l_node: u64 = match lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT {
+                                                        true -> last_root,
+                                                        false -> frame.left_root
+                                                    };
+                                                    let r_node: u64 = match lookup.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT {
+                                                        true -> 0u64,
+                                                        false -> last_root
+                                                    };
+                                                    nodes[node_count] = |known_bits|::BitTermNode128 {
+                                                        kind: built_kind,
+                                                        width: width,
+                                                        const_lo: 0u64,
+                                                        const_hi: 0u64,
+                                                        value_slot: 0u64,
+                                                        left_node: l_node,
+                                                        right_node: r_node
+                                                    };
+                                                    bit_lower_step(
+                                                        arena,
+                                                        fuel - 1u64,
+                                                        stack,
+                                                        top_idx,
+                                                        node_count,
+                                                        value_ids,
+                                                        values,
+                                                        value_count,
+                                                        nodes,
+                                                        node_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Lowers one `ScalarTermNode` tree iteratively into topological `BitTermNode128` rows
+// using a caller-owned `BitLowerFrame` worklist (strictly tail-recursive, zero fixed cap).
+public machine symbolic_lower_bit_term_128(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32,
+    worklist: @mutable [BitLowerFrame],
+    value_ids: @mutable [u32],
+    values: @mutable [|known_bits|::KnownBits128],
+    value_count: u64,
+    nodes: @mutable [|known_bits|::BitTermNode128],
+    node_count: u64
+) -> BitTermExtractResult
+    requires value_count <= value_ids.length
+    requires value_count <= values.length
+    requires node_count <= nodes.length
+    ensures result.next_value_count <= value_ids.length
+    ensures result.next_value_count <= values.length
+    ensures result.next_node_count <= nodes.length
+    reaches none
+{
+    let outcome: BitTermExtractResult = match worklist.length == 0u64 {
+        true -> BitTermExtractResult {
+                ok: false,
+                root_node: 0u64,
+                next_node_count: node_count,
+                next_value_count: value_count
+            },
+        false -> {
+            worklist[0u64] = BitLowerFrame { term_id: term_id, stage: 0u8, left_root: 0u64 };
+            let fuel: u64 = (nodes.length *| 4u64) +| 16u64;
+            bit_lower_step(arena, fuel, worklist, 1u64, 0u64, value_ids, values, value_count, nodes, node_count)
+        }
+    };
+    outcome
+}
+
+// Checks whether a `PROP_NODE_EQUAL` proposition in `SymbolicPropArena` is a boolean scalar-input equality.
+public machine symbolic_boolean_input_equality(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32,
+    scalar_input_ids: @[u32],
+    scalar_input_count: u64
+) -> |known_bits|::BooleanInputEqResult
+    requires scalar_input_count <= scalar_input_ids.length
+    reaches none
+{
+    let none: |known_bits|::BooleanInputEqResult = |known_bits|::BooleanInputEqResult { matched: false, value_id: 0u32, bool_value: false };
+    let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let outcome: |known_bits|::BooleanInputEqResult = match prop_lookup.found && prop_lookup.node.kind == |sa|::PROP_NODE_EQUAL {
+        false -> none,
+        true -> {
+            let l_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, prop_lookup.node.a);
+            let r_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, prop_lookup.node.b);
+            match l_lk.found && r_lk.found {
+                false -> none,
+                true -> {
+                    let l_ty: |sa|::ScalarTypeLookup = match l_lk.node.kind == |st|::SCALAR_KIND_VALUE {
+                        true -> |sa|::symbolic_arena_get_scalar_type(arena, l_lk.node.b),
+                        false ->
+                            |sa|::ScalarTypeLookup {
+                                found: false,
+                                row: |sa|::ScalarTypeRow {
+                                    kind: 255u8,
+                                    int_carrier: 0u8,
+                                    int_sign: 0u8,
+                                    float_format: 0u8,
+                                    int_bits: 0u16,
+                                    callable_contract_id: 0u64
+                                }
+                            }
+                    };
+                    let r_ty: |sa|::ScalarTypeLookup = match r_lk.node.kind == |st|::SCALAR_KIND_VALUE {
+                        true -> |sa|::symbolic_arena_get_scalar_type(arena, r_lk.node.b),
+                        false ->
+                            |sa|::ScalarTypeLookup {
+                                found: false,
+                                row: |sa|::ScalarTypeRow {
+                                    kind: 255u8,
+                                    int_carrier: 0u8,
+                                    int_sign: 0u8,
+                                    float_format: 0u8,
+                                    int_bits: 0u16,
+                                    callable_contract_id: 0u64
+                                }
+                            }
+                    };
+                    let l_is_in: bool8 = l_lk.node.kind == |st|::SCALAR_KIND_VALUE && l_ty.found && l_ty.row.kind == 0u8 && find_u32_slot(
+                        scalar_input_ids,
+                        0u64,
+                        scalar_input_count,
+                        l_lk.node.a
+                    ) < scalar_input_count;
+                    let r_is_in: bool8 = r_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_ty.found && r_ty.row.kind == 0u8 && find_u32_slot(
+                        scalar_input_ids,
+                        0u64,
+                        scalar_input_count,
+                        r_lk.node.a
+                    ) < scalar_input_count;
+                    |known_bits|::boolean_input_equality(
+                        l_is_in,
+                        l_lk.node.a,
+                        l_lk.node.kind == |st|::SCALAR_KIND_BOOLEAN,
+                        l_lk.node.flags != 0u16,
+                        r_is_in,
+                        r_lk.node.a,
+                        r_lk.node.kind == |st|::SCALAR_KIND_BOOLEAN,
+                        r_lk.node.flags != 0u16
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine bind_range_var(
+    var_ids: @mutable [u32],
+    var_count: u64,
+    value_id: u32
+) -> u64
+    requires var_count <= var_ids.length
+    ensures result <= var_ids.length
+    reaches none
+{
+    let existing: u64 = find_u32_slot(@var_ids[..], 0u64, var_count, value_id);
+    let outcome: u64 = match existing < var_count {
+        true -> existing,
+        false ->
+            match var_count < var_ids.length {
+                true -> {
+                    var_ids[var_count] = value_id;
+                    var_count
+                },
+                false -> var_ids.length
+            }
+    };
+    outcome
+}
+
+machine extract_range_constraints_step(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    index: u64,
+    prop_count: u64,
+    var_ids: @mutable [u32],
+    var_count: u64,
+    out_constraints: @mutable [|ranges|::RangeConstraint],
+    cons_count: u64
+) -> RangeExtractResult
+    requires index <= prop_count
+    requires prop_count <= prop_ids.length
+    requires var_count <= var_ids.length
+    requires cons_count <= out_constraints.length
+    ensures result.var_count <= var_ids.length
+    ensures result.constraint_count <= out_constraints.length
+    terminates by prop_count - index
+    reaches none
+{
+    let outcome: RangeExtractResult = match index < prop_count {
+        false -> RangeExtractResult { ok: true, var_count: var_count, constraint_count: cons_count },
+        true -> {
+            let p_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[index]);
+            match p_lk.found {
+                false -> RangeExtractResult {
+                        ok: false,
+                        var_count: var_count,
+                        constraint_count: cons_count
+                    },
+                true -> {
+                    let is_rel: bool8 = p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN || p_lk.node.kind == |sa|::PROP_NODE_EQUAL;
+                    match is_rel {
+                        false -> extract_range_constraints_step(arena, prop_ids, index + 1u64, prop_count, var_ids, var_count, out_constraints, cons_count),
+                        true -> {
+                            let l_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, p_lk.node.a);
+                            let r_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, p_lk.node.b);
+                            match l_lk.found && r_lk.found && cons_count < out_constraints.length {
+                                false -> RangeExtractResult {
+                                        ok: false,
+                                        var_count: var_count,
+                                        constraint_count: cons_count
+                                    },
+                                true ->
+                                    match l_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_lk.node.kind == |st|::SCALAR_KIND_INTEGER && r_lk.node.flags == 0u16 {
+                                        true -> {
+                                            let slot: u64 = bind_range_var(var_ids, var_count, l_lk.node.a);
+                                            match slot < var_ids.length {
+                                                false -> RangeExtractResult {
+                                                        ok: false,
+                                                        var_count: var_count,
+                                                        constraint_count: cons_count
+                                                    },
+                                                true -> {
+                                                    let next_vc: u64 = match slot == var_count {
+                                                        true -> var_count + 1u64,
+                                                        false -> var_count
+                                                    };
+                                                    let lit: u64 = (r_lk.node.b as u64) | ((r_lk.node.aux as u64) << 32u64);
+                                                    let ckind: u8 = match {
+                                                        p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> |ranges|::CONS_LE_LIT,
+                                                        p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN -> |ranges|::CONS_LT_LIT,
+                                                        _ -> |ranges|::CONS_EQ_LIT
+                                                    };
+                                                    out_constraints[cons_count] = |ranges|::RangeConstraint {
+                                                        kind: ckind,
+                                                        left_var: slot,
+                                                        right_var: 0u64,
+                                                        literal: lit
+                                                    };
+                                                    extract_range_constraints_step(
+                                                        arena,
+                                                        prop_ids,
+                                                        index + 1u64,
+                                                        prop_count,
+                                                        var_ids,
+                                                        next_vc,
+                                                        out_constraints,
+                                                        cons_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            match l_lk.node.kind == |st|::SCALAR_KIND_INTEGER && l_lk.node.flags == 0u16 && r_lk.node.kind == |st|::SCALAR_KIND_VALUE {
+                                                true -> {
+                                                    let slot: u64 = bind_range_var(var_ids, var_count, r_lk.node.a);
+                                                    match slot < var_ids.length {
+                                                        false -> RangeExtractResult {
+                                                                ok: false,
+                                                                var_count: var_count,
+                                                                constraint_count: cons_count
+                                                            },
+                                                        true -> {
+                                                            let next_vc: u64 = match slot == var_count {
+                                                                true -> var_count + 1u64,
+                                                                false -> var_count
+                                                            };
+                                                            let lit: u64 = (l_lk.node.b as u64) | ((l_lk.node.aux as u64) << 32u64);
+                                                            let ckind: u8 = match {
+                                                                p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> |ranges|::CONS_GE_LIT,
+                                                                p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN -> |ranges|::CONS_GT_LIT,
+                                                                _ -> |ranges|::CONS_EQ_LIT
+                                                            };
+                                                            out_constraints[cons_count] = |ranges|::RangeConstraint {
+                                                                kind: ckind,
+                                                                left_var: slot,
+                                                                right_var: 0u64,
+                                                                literal: lit
+                                                            };
+                                                            extract_range_constraints_step(
+                                                                arena,
+                                                                prop_ids,
+                                                                index + 1u64,
+                                                                prop_count,
+                                                                var_ids,
+                                                                next_vc,
+                                                                out_constraints,
+                                                                cons_count + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    match l_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_lk.node.kind == |st|::SCALAR_KIND_VALUE
+                                                            && p_lk.node.kind != |sa|::PROP_NODE_EQUAL {
+                                                        true -> {
+                                                            let l_slot: u64 = bind_range_var(var_ids, var_count, l_lk.node.a);
+                                                            match l_slot < var_ids.length {
+                                                                false -> RangeExtractResult {
+                                                                        ok: false,
+                                                                        var_count: var_count,
+                                                                        constraint_count: cons_count
+                                                                    },
+                                                                true -> {
+                                                                    let vc1: u64 = match l_slot == var_count {
+                                                                        true -> var_count + 1u64,
+                                                                        false -> var_count
+                                                                    };
+                                                                    let r_slot: u64 = bind_range_var(var_ids, vc1, r_lk.node.a);
+                                                                    match r_slot < var_ids.length {
+                                                                        false -> RangeExtractResult { ok: false, var_count: vc1, constraint_count: cons_count },
+                                                                        true -> {
+                                                                            let vc2: u64 = match r_slot == vc1 {
+                                                                                true -> vc1 + 1u64,
+                                                                                false -> vc1
+                                                                            };
+                                                                            let ckind: u8 = match p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN {
+                                                                                true -> |ranges|::CONS_VAR_LT,
+                                                                                false -> |ranges|::CONS_VAR_LE
+                                                                            };
+                                                                            out_constraints[cons_count] = |ranges|::RangeConstraint {
+                                                                                kind: ckind,
+                                                                                left_var: l_slot,
+                                                                                right_var: r_slot,
+                                                                                literal: 0u64
+                                                                            };
+                                                                            extract_range_constraints_step(
+                                                                                arena,
+                                                                                prop_ids,
+                                                                                index + 1u64,
+                                                                                prop_count,
+                                                                                var_ids,
+                                                                                vc2,
+                                                                                out_constraints,
+                                                                                cons_count + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            extract_range_constraints_step(
+                                                                arena,
+                                                                prop_ids,
+                                                                index + 1u64,
+                                                                prop_count,
+                                                                var_ids,
+                                                                var_count,
+                                                                out_constraints,
+                                                                cons_count
+                                                            )
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Extracts unsigned integer range constraints directly from `SymbolicPropArena` into `ranges::RangeConstraint`.
+public machine symbolic_extract_range_constraints(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    prop_count: u64,
+    var_ids: @mutable [u32],
+    out_constraints: @mutable [|ranges|::RangeConstraint]
+) -> RangeExtractResult
+    requires prop_count <= prop_ids.length
+    ensures result.var_count <= var_ids.length
+    ensures result.constraint_count <= out_constraints.length
+    reaches none
+{
+    extract_range_constraints_step(arena, prop_ids, 0u64, prop_count, var_ids, 0u64, out_constraints, 0u64)
+}
