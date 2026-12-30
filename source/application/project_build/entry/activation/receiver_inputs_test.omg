@@ -1115,3 +1115,96 @@ public machine test_unknown_or_incomplete_setting_subfields_fail_closed(
     let unknown_cpu: |publish|::CanonicalPublishResult = publish_program(buffers);
     check(invoke (buffers, unknown_cpu, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
 }
+
+public machine test_optimizations_nominal_identity_accepts_coordinates(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    mutable spans: [|views|::FieldSpan; 1];
+
+    // Positive: Stage 07 build-prelude and canonical nominal coordinates for Optimizations.
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let prelude_opt_start: u64 = |publish|::push_name_bytes(@mutable buffers.input, "named(name(nominal\\(toolchain-owner\\,path\\(Optimizations\\)\\)))");
+    buffers.input.structural_types[7].name_start = prelude_opt_start;
+    buffers.input.structural_types[7].name_len = 62u64;
+    let prelude_opt: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, prelude_opt, 1, @spans[..0], "") in |receiver|::Invocation::Completed);
+
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let qualified_prelude_start: u64 = |publish|::push_name_bytes(
+        @mutable buffers.input,
+        "named(name(nominal\\(toolchain-owner\\,path\\(build::Optimizations\\)\\)))"
+    );
+    buffers.input.structural_types[7].name_start = qualified_prelude_start;
+    buffers.input.structural_types[7].name_len = 69u64;
+    let qualified_prelude: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, qualified_prelude, 1, @spans[..0], "") in |receiver|::Invocation::Completed);
+
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let unescaped_nominal_start: u64 = |publish|::push_name_bytes(@mutable buffers.input, "nominal(package-owner(32:abc),path(probe.omg::Optimizations))");
+    buffers.input.structural_types[7].name_start = unescaped_nominal_start;
+    buffers.input.structural_types[7].name_len = 61u64;
+    let unescaped_nominal: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, unescaped_nominal, 1, @spans[..0], "") in |receiver|::Invocation::Completed);
+
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let named_root_start: u64 = |publish|::push_name_bytes(@mutable buffers.input, "named(name(root::Optimizations))");
+    buffers.input.structural_types[7].name_start = named_root_start;
+    buffers.input.structural_types[7].name_len = 32u64;
+    let named_root: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, named_root, 1, @spans[..0], "") in |receiver|::Invocation::Completed);
+}
+
+public machine test_optimizations_nominal_identity_rejects_invalid(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    mutable spans: [|views|::FieldSpan; 1];
+
+    // Negative: wrong type leaf, malformed coordinate envelope, or spoofed suffix must fail closed.
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let wrong_leaf_start: u64 = |publish|::push_name_bytes(@mutable buffers.input, "named(name(nominal\\(toolchain-owner\\,path\\(WrongOptimizations\\)\\)))");
+    buffers.input.structural_types[7].name_start = wrong_leaf_start;
+    buffers.input.structural_types[7].name_len = 67u64;
+    let wrong_leaf: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, wrong_leaf, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let malformed_close_start: u64 = |publish|::push_name_bytes(@mutable buffers.input, "named(name(nominal\\(toolchain-owner\\,path\\(Optimizations\\)))");
+    buffers.input.structural_types[7].name_start = malformed_close_start;
+    buffers.input.structural_types[7].name_len = 60u64;
+    let malformed_close: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, malformed_close, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let spoofed_named_start: u64 = |publish|::push_name_bytes(
+        @mutable buffers.input,
+        "named(name(nominal\\(toolchain-owner\\,path\\(Wrong\\)\\)))::Optimizations"
+    );
+    buffers.input.structural_types[7].name_start = spoofed_named_start;
+    buffers.input.structural_types[7].name_len = 69u64;
+    let spoofed_named: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, spoofed_named, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let spoofed_nominal_start: u64 = |publish|::push_name_bytes(@mutable buffers.input, "nominal(package-owner(32:abc),path(Wrong))::Optimizations");
+    buffers.input.structural_types[7].name_start = spoofed_nominal_start;
+    buffers.input.structural_types[7].name_len = 57u64;
+    let spoofed_nominal: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, spoofed_nominal, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let plain_wrong_start: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::OtherOptimizations");
+    buffers.input.structural_types[7].name_start = plain_wrong_start;
+    buffers.input.structural_types[7].name_len = 23u64;
+    let plain_wrong: |publish|::CanonicalPublishResult = publish_program(buffers);
+    check(invoke (buffers, plain_wrong, 1, @spans[..0], "") in |receiver|::Invocation::InvalidReceiver);
+}
