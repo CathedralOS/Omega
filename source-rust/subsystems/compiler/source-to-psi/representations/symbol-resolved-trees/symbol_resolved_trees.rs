@@ -10,6 +10,7 @@
 // live in `symbol-table`; AST nodes live in `syntax-trees`.
 #![forbid(unsafe_code)]
 
+pub mod const_eval;
 pub mod side_table;
 
 pub use side_table::*;

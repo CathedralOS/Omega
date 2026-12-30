@@ -1,4 +1,12 @@
 use super::*;
+use symbol_resolved_trees::const_eval::{
+    BinaryScalarOp, ConstFoldError, ConstScalar, ScalarCastTarget, UnsignedPolicyMode,
+    eval_binary_scalar, eval_cast_scalar, eval_unary_scalar,
+};
+
+pub(super) use symbol_resolved_trees::const_eval::{
+    evaluate_exact_rational_const, is_untyped_numeric_const_expr, unsigned_width_max,
+};
 
 pub(super) fn is_deferred_layout_query_const(
     prepared: &PreparedSideTable,
@@ -84,30 +92,6 @@ pub(super) fn is_builtin_atomic_method(name: &str) -> bool {
             | "try_exchange"
             | "try_exchange_once"
     )
-}
-
-pub(super) fn gcd_i128(mut left: i128, mut right: i128) -> i128 {
-    left = left.abs();
-    right = right.abs();
-    while right != 0 {
-        let remainder = left % right;
-        left = right;
-        right = remainder;
-    }
-    if left == 0 { 1 } else { left }
-}
-
-pub(super) fn reduce_rational(numerator: i128, denominator: i128) -> Option<(i128, i128)> {
-    if denominator == 0 {
-        return None;
-    }
-    let (num, den) = if denominator < 0 {
-        (numerator.checked_neg()?, denominator.checked_neg()?)
-    } else {
-        (numerator, denominator)
-    };
-    let divisor = gcd_i128(num, den);
-    Some((num / divisor, den / divisor))
 }
 
 // Anonymous decimal arithmetic has a single rounding boundary. A named
@@ -239,111 +223,6 @@ pub(super) fn integer_landing_refusal(
             ),
         )
     })
-}
-
-pub(super) fn evaluate_exact_rational_const(
-    syntax: &SyntaxTrees,
-    expression: ExpressionHandle,
-    fractional: &mut bool,
-    fractional_expression: &mut Option<ExpressionHandle>,
-) -> Option<(i128, i128)> {
-    match syntax.expressions.expression(expression) {
-        ExpressionNode::Integer(literal) => {
-            if literal.landing().is_some() {
-                return None;
-            }
-            let value = i128::from(literal.value_u64()?);
-            Some((value, 1))
-        }
-        ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
-            evaluate_exact_rational_const(syntax, block.tail, fractional, fractional_expression)
-        }
-        ExpressionNode::Binary(binary) if binary.policy == ArithmeticDomain::Exact => {
-            let (l_num, l_den) = evaluate_exact_rational_const(
-                syntax,
-                binary.left,
-                fractional,
-                fractional_expression,
-            )?;
-            let (r_num, r_den) = evaluate_exact_rational_const(
-                syntax,
-                binary.right,
-                fractional,
-                fractional_expression,
-            )?;
-            match binary.operator {
-                BinaryOperator::Add => {
-                    let num = l_num
-                        .checked_mul(r_den)?
-                        .checked_add(r_num.checked_mul(l_den)?)?;
-                    let denominator = l_den.checked_mul(r_den)?;
-                    reduce_rational(num, denominator)
-                }
-                BinaryOperator::Subtract => {
-                    let num = l_num
-                        .checked_mul(r_den)?
-                        .checked_sub(r_num.checked_mul(l_den)?)?;
-                    let denominator = l_den.checked_mul(r_den)?;
-                    reduce_rational(num, denominator)
-                }
-                BinaryOperator::Multiply => {
-                    let num = l_num.checked_mul(r_num)?;
-                    let denominator = l_den.checked_mul(r_den)?;
-                    reduce_rational(num, denominator)
-                }
-                BinaryOperator::Divide => {
-                    if r_num == 0 {
-                        return None;
-                    }
-                    let num = l_num.checked_mul(r_den)?;
-                    let denominator = l_den.checked_mul(r_num)?;
-                    let reduced = reduce_rational(num, denominator)?;
-                    if reduced.1 != 1 {
-                        *fractional = true;
-                        fractional_expression.get_or_insert(expression);
-                    }
-                    Some(reduced)
-                }
-                BinaryOperator::And
-                | BinaryOperator::BitwiseAnd
-                | BinaryOperator::BitwiseOr
-                | BinaryOperator::BitwiseXor
-                | BinaryOperator::Equal
-                | BinaryOperator::Greater
-                | BinaryOperator::GreaterOrEqual
-                | BinaryOperator::Less
-                | BinaryOperator::LessOrEqual
-                | BinaryOperator::Modulo
-                | BinaryOperator::NotEqual
-                | BinaryOperator::Or
-                | BinaryOperator::ShiftLeft
-                | BinaryOperator::ShiftRight => None,
-            }
-        }
-        ExpressionNode::Match(_)
-        | ExpressionNode::Block(_)
-        | ExpressionNode::SavedSubject(_)
-        | ExpressionNode::ArrayLiteral(_)
-        | ExpressionNode::Atomic(_)
-        | ExpressionNode::Binary(_)
-        | ExpressionNode::Boolean(_)
-        | ExpressionNode::Cast(_)
-        | ExpressionNode::Call(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Indexed(_)
-        | ExpressionNode::Membership(_)
-        | ExpressionNode::Member(_)
-        | ExpressionNode::Borrow(_)
-        | ExpressionNode::Name { .. }
-        | ExpressionNode::Range(_)
-        | ExpressionNode::RequirementBinding(_)
-        | ExpressionNode::StructLiteral(_)
-        | ExpressionNode::String(_)
-        | ExpressionNode::Unary(_)
-        | ExpressionNode::TypeExpression(_)
-        | ExpressionNode::ZeroValue(_) => None,
-    }
 }
 
 pub(super) fn is_callable_type(type_id: u32, typed: &TypedSideTable) -> bool {
@@ -561,83 +440,6 @@ pub(super) fn zero_value_const(
     }
 }
 
-#[inline]
-pub(super) fn unsigned_width_max(bit_width: Option<u32>) -> u64 {
-    match bit_width {
-        Some(width) if width > 0 && width < 64 => (1u64 << width) - 1,
-        _ => u64::MAX,
-    }
-}
-
-#[inline]
-pub(super) fn signed_width_bounds(bit_width: Option<u32>) -> (i64, i64) {
-    match bit_width {
-        Some(width) if width > 1 && width < 64 => {
-            let max = (1i64 << (width - 1)) - 1;
-            let min = -(1i64 << (width - 1));
-            (min, max)
-        }
-        _ => (i64::MIN, i64::MAX),
-    }
-}
-
-#[inline]
-pub(super) fn wrap_unsigned_to_width(value: u64, bit_width: Option<u32>) -> u64 {
-    value & unsigned_width_max(bit_width)
-}
-
-#[inline]
-pub(super) fn wrap_signed_to_width(value: i64, bit_width: Option<u32>) -> i64 {
-    match bit_width {
-        Some(width) if width > 0 && width < 64 => {
-            let shift = 64 - width;
-            (value << shift) >> shift
-        }
-        _ => value,
-    }
-}
-
-pub(super) fn is_untyped_numeric_const_expr(
-    syntax: &SyntaxTrees,
-    expression: ExpressionHandle,
-) -> bool {
-    if !expression.is_valid() {
-        return false;
-    }
-    match syntax.expressions.expression(expression) {
-        ExpressionNode::Integer(literal) => literal.landing().is_none(),
-        ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
-            is_untyped_numeric_const_expr(syntax, block.tail)
-        }
-        ExpressionNode::Unary(unary) => is_untyped_numeric_const_expr(syntax, unary.operand),
-        ExpressionNode::Binary(binary) => {
-            is_untyped_numeric_const_expr(syntax, binary.left)
-                && is_untyped_numeric_const_expr(syntax, binary.right)
-        }
-        ExpressionNode::Match(_)
-        | ExpressionNode::Block(_)
-        | ExpressionNode::SavedSubject(_)
-        | ExpressionNode::ArrayLiteral(_)
-        | ExpressionNode::Atomic(_)
-        | ExpressionNode::Boolean(_)
-        | ExpressionNode::Cast(_)
-        | ExpressionNode::Call(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Indexed(_)
-        | ExpressionNode::Membership(_)
-        | ExpressionNode::Member(_)
-        | ExpressionNode::Borrow(_)
-        | ExpressionNode::Name { .. }
-        | ExpressionNode::Range(_)
-        | ExpressionNode::RequirementBinding(_)
-        | ExpressionNode::StructLiteral(_)
-        | ExpressionNode::String(_)
-        | ExpressionNode::TypeExpression(_)
-        | ExpressionNode::ZeroValue(_) => false,
-    }
-}
-
 pub(super) trait ConstRefusalSink {
     fn record_refusal_entry(&mut self, refusal: PrepareRefusal);
     fn record_detailed_refusal_entry(&mut self, refusal: PrepareRefusal, detail: String);
@@ -665,6 +467,87 @@ impl ConstRefusalSink for NoopConstRefusalSink {
     fn record_detailed_refusal_entry(&mut self, _refusal: PrepareRefusal, _detail: String) {}
 }
 
+#[inline]
+fn prepared_to_const_scalar(value: PreparedConstValue) -> Option<ConstScalar> {
+    match value {
+        PreparedConstValue::Bool(flag) => Some(ConstScalar::Bool(flag)),
+        PreparedConstValue::Uint(unsigned_value) => Some(ConstScalar::Uint(unsigned_value)),
+        PreparedConstValue::Int(signed_value) => Some(ConstScalar::Int(signed_value)),
+        PreparedConstValue::FloatBits(bits) => Some(ConstScalar::FloatBits(bits)),
+        PreparedConstValue::NullaryCase { .. } | PreparedConstValue::EvaluatedRef { .. } => None,
+    }
+}
+
+#[inline]
+fn const_scalar_to_prepared(value: ConstScalar) -> PreparedConstValue {
+    match value {
+        ConstScalar::Bool(flag) => PreparedConstValue::Bool(flag),
+        ConstScalar::Uint(unsigned_value) => PreparedConstValue::Uint(unsigned_value),
+        ConstScalar::Int(signed_value) => PreparedConstValue::Int(signed_value),
+        ConstScalar::FloatBits(bits) => PreparedConstValue::FloatBits(bits),
+    }
+}
+
+#[inline]
+fn zero_source_span() -> source_text::SourceSpan {
+    source_text::SourceSpan {
+        source_id: source_text::SourceId(0),
+        span: source_text::Span { start: 0, end: 0 },
+    }
+}
+
+fn record_const_fold_error(
+    error: ConstFoldError,
+    site: ConstDiagnosticSite,
+    prepared: &mut impl ConstRefusalSink,
+) {
+    if !site.require_const {
+        return;
+    }
+    match error {
+        ConstFoldError::UnsignedOverflow {
+            exact: Some(exact),
+            maximum,
+            ..
+        } => record_unsigned_overflow(site, prepared, exact, maximum),
+        ConstFoldError::UnsignedOverflow { exact: None, .. }
+        | ConstFoldError::SignedOverflow(_)
+        | ConstFoldError::ShiftOverflow(_)
+        | ConstFoldError::CastOverflow(_) => record_const_refusal_if_required(
+            true,
+            PrepareRefusalKind::ConstOverflow,
+            site.span_start,
+            site.span_end,
+            site.owner_symbol_id,
+            prepared,
+        ),
+        ConstFoldError::ZeroDivisor(_) => record_const_refusal_if_required(
+            true,
+            PrepareRefusalKind::DivisionByZero,
+            site.span_start,
+            site.span_end,
+            site.owner_symbol_id,
+            prepared,
+        ),
+        ConstFoldError::FractionalUntypedDivision(_) => record_const_refusal_if_required(
+            true,
+            PrepareRefusalKind::NonConstExpression,
+            site.span_start,
+            site.span_end,
+            site.owner_symbol_id,
+            prepared,
+        ),
+    }
+}
+
+#[inline]
+pub(super) fn evaluate_unary_const(
+    operator: UnaryOperator,
+    operand: PreparedConstValue,
+) -> Option<PreparedConstValue> {
+    eval_unary_scalar(operator, prepared_to_const_scalar(operand)?).map(const_scalar_to_prepared)
+}
+
 pub(super) fn evaluate_binary_const(
     operation: BinaryConstOperation,
     left: PreparedConstValue,
@@ -672,491 +555,29 @@ pub(super) fn evaluate_binary_const(
     site: ConstDiagnosticSite,
     prepared: &mut impl ConstRefusalSink,
 ) -> Option<PreparedConstValue> {
-    let BinaryConstOperation {
-        operator,
-        policy,
-        negation,
-        bit_width,
-        untyped_division,
-    } = operation;
-    let ConstDiagnosticSite {
-        span_start,
-        span_end,
-        owner_symbol_id,
-        require_const,
-    } = site;
-    // 64-bit constant folding cannot accurately wrap, saturate, or shift wide (>64-bit) integers.
-    if bit_width.is_some_and(|width| width > 64) {
-        return None;
-    }
-    // Normalize mixed Uint/Int operands when one side fits cleanly in the other's domain.
-    let (left, right) = match (left, right) {
-        (PreparedConstValue::Uint(lhs), PreparedConstValue::Int(rhs)) => {
-            if let Ok(rhs_u64) = u64::try_from(rhs) {
-                (
-                    PreparedConstValue::Uint(lhs),
-                    PreparedConstValue::Uint(rhs_u64),
-                )
-            } else if let Ok(lhs_i64) = i64::try_from(lhs) {
-                (
-                    PreparedConstValue::Int(lhs_i64),
-                    PreparedConstValue::Int(rhs),
-                )
-            } else {
-                (left, right)
-            }
-        }
-        (PreparedConstValue::Int(lhs), PreparedConstValue::Uint(rhs)) => {
-            if let Ok(lhs_u64) = u64::try_from(lhs) {
-                (
-                    PreparedConstValue::Uint(lhs_u64),
-                    PreparedConstValue::Uint(rhs),
-                )
-            } else if let Ok(rhs_i64) = i64::try_from(rhs) {
-                (
-                    PreparedConstValue::Int(lhs),
-                    PreparedConstValue::Int(rhs_i64),
-                )
-            } else {
-                (left, right)
-            }
-        }
-        pair => pair,
-    };
-
-    let raw_result = match (left, right) {
-        (PreparedConstValue::Uint(lhs), PreparedConstValue::Uint(rhs)) => {
-            let max_val = unsigned_width_max(bit_width);
-            match operator {
-                BinaryOperator::Add => match policy {
-                    ArithmeticDomain::Exact => {
-                        match lhs.checked_add(rhs).filter(|&value| value <= max_val) {
-                            Some(result) => Some(PreparedConstValue::Uint(result)),
-                            None => {
-                                if require_const {
-                                    let exact = u128::from(lhs) + u128::from(rhs);
-                                    record_unsigned_overflow(site, prepared, exact, max_val);
-                                }
-                                None
-                            }
-                        }
-                    }
-                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Uint(
-                        wrap_unsigned_to_width(lhs.wrapping_add(rhs), bit_width),
-                    )),
-                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Uint(
-                        lhs.saturating_add(rhs).min(max_val),
-                    )),
-                    _ => None,
-                },
-                BinaryOperator::Subtract => match policy {
-                    ArithmeticDomain::Exact => match lhs.checked_sub(rhs) {
-                        Some(result) => Some(PreparedConstValue::Uint(result)),
-                        None => {
-                            if require_const {
-                                let exact = i128::from(lhs) - i128::from(rhs);
-                                record_unsigned_overflow(site, prepared, exact, max_val);
-                            }
-                            None
-                        }
-                    },
-                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Uint(
-                        wrap_unsigned_to_width(lhs.wrapping_sub(rhs), bit_width),
-                    )),
-                    ArithmeticDomain::Saturating => {
-                        Some(PreparedConstValue::Uint(lhs.saturating_sub(rhs)))
-                    }
-                    _ => None,
-                },
-                BinaryOperator::Multiply => match policy {
-                    ArithmeticDomain::Exact => {
-                        match lhs.checked_mul(rhs).filter(|&value| value <= max_val) {
-                            Some(result) => Some(PreparedConstValue::Uint(result)),
-                            None => {
-                                if require_const {
-                                    let exact = u128::from(lhs) * u128::from(rhs);
-                                    record_unsigned_overflow(site, prepared, exact, max_val);
-                                }
-                                None
-                            }
-                        }
-                    }
-                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Uint(
-                        wrap_unsigned_to_width(lhs.wrapping_mul(rhs), bit_width),
-                    )),
-                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Uint(
-                        lhs.saturating_mul(rhs).min(max_val),
-                    )),
-                    _ => None,
-                },
-                BinaryOperator::Divide => {
-                    if rhs == 0 {
-                        record_const_refusal_if_required(
-                            require_const,
-                            PrepareRefusalKind::DivisionByZero,
-                            span_start,
-                            span_end,
-                            owner_symbol_id,
-                            prepared,
-                        );
-                        None
-                    } else if untyped_division && lhs % rhs != 0 {
-                        record_const_refusal_if_required(
-                            require_const,
-                            PrepareRefusalKind::NonConstExpression,
-                            span_start,
-                            span_end,
-                            owner_symbol_id,
-                            prepared,
-                        );
-                        None
-                    } else {
-                        Some(PreparedConstValue::Uint(lhs / rhs))
-                    }
-                }
-                BinaryOperator::Modulo => match lhs.checked_rem(rhs) {
-                    Some(result) => Some(PreparedConstValue::Uint(result)),
-                    None => {
-                        record_const_refusal_if_required(
-                            require_const,
-                            PrepareRefusalKind::DivisionByZero,
-                            span_start,
-                            span_end,
-                            owner_symbol_id,
-                            prepared,
-                        );
-                        None
-                    }
-                },
-                BinaryOperator::BitwiseAnd => Some(PreparedConstValue::Uint(lhs & rhs)),
-                BinaryOperator::BitwiseOr => Some(PreparedConstValue::Uint(lhs | rhs)),
-                BinaryOperator::BitwiseXor => Some(PreparedConstValue::Uint(lhs ^ rhs)),
-                BinaryOperator::ShiftLeft => {
-                    let max_shift = bit_width.unwrap_or(64);
-                    match u32::try_from(rhs)
-                        .ok()
-                        .filter(|&shift| shift < max_shift)
-                        .and_then(|shift| lhs.checked_shl(shift))
-                    {
-                        Some(result) => Some(PreparedConstValue::Uint(wrap_unsigned_to_width(
-                            result, bit_width,
-                        ))),
-                        None => {
-                            record_const_refusal_if_required(
-                                require_const,
-                                PrepareRefusalKind::ConstOverflow,
-                                span_start,
-                                span_end,
-                                owner_symbol_id,
-                                prepared,
-                            );
-                            None
-                        }
-                    }
-                }
-                BinaryOperator::ShiftRight => {
-                    let max_shift = bit_width.unwrap_or(64);
-                    match u32::try_from(rhs)
-                        .ok()
-                        .filter(|&shift| shift < max_shift)
-                        .and_then(|shift| lhs.checked_shr(shift))
-                    {
-                        Some(result) => Some(PreparedConstValue::Uint(result)),
-                        None => {
-                            record_const_refusal_if_required(
-                                require_const,
-                                PrepareRefusalKind::ConstOverflow,
-                                span_start,
-                                span_end,
-                                owner_symbol_id,
-                                prepared,
-                            );
-                            None
-                        }
-                    }
-                }
-                BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
-                BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
-                BinaryOperator::Less => Some(PreparedConstValue::Bool(lhs < rhs)),
-                BinaryOperator::LessOrEqual => Some(PreparedConstValue::Bool(lhs <= rhs)),
-                BinaryOperator::Greater => Some(PreparedConstValue::Bool(lhs > rhs)),
-                BinaryOperator::GreaterOrEqual => Some(PreparedConstValue::Bool(lhs >= rhs)),
-                BinaryOperator::And | BinaryOperator::Or => None,
-            }
-        }
-        (PreparedConstValue::Int(lhs), PreparedConstValue::Int(rhs)) => {
-            let (minimum_value, max_val) = signed_width_bounds(bit_width);
-            match operator {
-                BinaryOperator::Add => match policy {
-                    ArithmeticDomain::Exact => match lhs
-                        .checked_add(rhs)
-                        .filter(|&value| value >= minimum_value && value <= max_val)
-                    {
-                        Some(result) => Some(PreparedConstValue::Int(result)),
-                        None => {
-                            record_const_refusal_if_required(
-                                require_const,
-                                PrepareRefusalKind::ConstOverflow,
-                                span_start,
-                                span_end,
-                                owner_symbol_id,
-                                prepared,
-                            );
-                            None
-                        }
-                    },
-                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Int(
-                        wrap_signed_to_width(lhs.wrapping_add(rhs), bit_width),
-                    )),
-                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Int(
-                        lhs.saturating_add(rhs).clamp(minimum_value, max_val),
-                    )),
-                    _ => None,
-                },
-                BinaryOperator::Subtract => match policy {
-                    ArithmeticDomain::Exact => match lhs
-                        .checked_sub(rhs)
-                        .filter(|&value| value >= minimum_value && value <= max_val)
-                    {
-                        Some(result) => Some(PreparedConstValue::Int(result)),
-                        None => {
-                            record_const_refusal_if_required(
-                                require_const,
-                                PrepareRefusalKind::ConstOverflow,
-                                span_start,
-                                span_end,
-                                owner_symbol_id,
-                                prepared,
-                            );
-                            None
-                        }
-                    },
-                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Int(
-                        wrap_signed_to_width(lhs.wrapping_sub(rhs), bit_width),
-                    )),
-                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Int(
-                        lhs.saturating_sub(rhs).clamp(minimum_value, max_val),
-                    )),
-                    _ => None,
-                },
-                BinaryOperator::Multiply => match policy {
-                    ArithmeticDomain::Exact => match lhs
-                        .checked_mul(rhs)
-                        .filter(|&value| value >= minimum_value && value <= max_val)
-                    {
-                        Some(result) => Some(PreparedConstValue::Int(result)),
-                        None => {
-                            record_const_refusal_if_required(
-                                require_const,
-                                PrepareRefusalKind::ConstOverflow,
-                                span_start,
-                                span_end,
-                                owner_symbol_id,
-                                prepared,
-                            );
-                            None
-                        }
-                    },
-                    ArithmeticDomain::Wrapping => Some(PreparedConstValue::Int(
-                        wrap_signed_to_width(lhs.wrapping_mul(rhs), bit_width),
-                    )),
-                    ArithmeticDomain::Saturating => Some(PreparedConstValue::Int(
-                        lhs.saturating_mul(rhs).clamp(minimum_value, max_val),
-                    )),
-                    _ => None,
-                },
-                BinaryOperator::Divide => {
-                    if rhs == 0 {
-                        record_const_refusal_if_required(
-                            require_const,
-                            PrepareRefusalKind::DivisionByZero,
-                            span_start,
-                            span_end,
-                            owner_symbol_id,
-                            prepared,
-                        );
-                        None
-                    } else if untyped_division && lhs.checked_rem(rhs) != Some(0) {
-                        record_const_refusal_if_required(
-                            require_const,
-                            PrepareRefusalKind::NonConstExpression,
-                            span_start,
-                            span_end,
-                            owner_symbol_id,
-                            prepared,
-                        );
-                        None
-                    } else {
-                        match lhs
-                            .checked_div(rhs)
-                            .filter(|&value| value >= minimum_value && value <= max_val)
-                        {
-                            Some(result) => Some(PreparedConstValue::Int(result)),
-                            None => {
-                                record_const_refusal_if_required(
-                                    require_const,
-                                    PrepareRefusalKind::ConstOverflow,
-                                    span_start,
-                                    span_end,
-                                    owner_symbol_id,
-                                    prepared,
-                                );
-                                None
-                            }
-                        }
-                    }
-                }
-                BinaryOperator::Modulo => {
-                    if rhs == 0 {
-                        record_const_refusal_if_required(
-                            require_const,
-                            PrepareRefusalKind::DivisionByZero,
-                            span_start,
-                            span_end,
-                            owner_symbol_id,
-                            prepared,
-                        );
-                        None
-                    } else {
-                        match lhs.checked_rem(rhs) {
-                            Some(result) => Some(PreparedConstValue::Int(result)),
-                            None => {
-                                record_const_refusal_if_required(
-                                    require_const,
-                                    PrepareRefusalKind::ConstOverflow,
-                                    span_start,
-                                    span_end,
-                                    owner_symbol_id,
-                                    prepared,
-                                );
-                                None
-                            }
-                        }
-                    }
-                }
-                BinaryOperator::BitwiseAnd => Some(PreparedConstValue::Int(lhs & rhs)),
-                BinaryOperator::BitwiseOr => Some(PreparedConstValue::Int(lhs | rhs)),
-                BinaryOperator::BitwiseXor => Some(PreparedConstValue::Int(lhs ^ rhs)),
-                BinaryOperator::ShiftLeft => {
-                    let max_shift = bit_width.unwrap_or(64);
-                    match u32::try_from(rhs)
-                        .ok()
-                        .filter(|&shift| shift < max_shift)
-                        .and_then(|shift| lhs.checked_shl(shift))
-                    {
-                        Some(result) => Some(PreparedConstValue::Int(wrap_signed_to_width(
-                            result, bit_width,
-                        ))),
-                        None => {
-                            record_const_refusal_if_required(
-                                require_const,
-                                PrepareRefusalKind::ConstOverflow,
-                                span_start,
-                                span_end,
-                                owner_symbol_id,
-                                prepared,
-                            );
-                            None
-                        }
-                    }
-                }
-                BinaryOperator::ShiftRight => {
-                    let max_shift = bit_width.unwrap_or(64);
-                    match u32::try_from(rhs)
-                        .ok()
-                        .filter(|&shift| shift < max_shift)
-                        .and_then(|shift| lhs.checked_shr(shift))
-                    {
-                        Some(result) => Some(PreparedConstValue::Int(result)),
-                        None => {
-                            record_const_refusal_if_required(
-                                require_const,
-                                PrepareRefusalKind::ConstOverflow,
-                                span_start,
-                                span_end,
-                                owner_symbol_id,
-                                prepared,
-                            );
-                            None
-                        }
-                    }
-                }
-                BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
-                BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
-                BinaryOperator::Less => Some(PreparedConstValue::Bool(lhs < rhs)),
-                BinaryOperator::LessOrEqual => Some(PreparedConstValue::Bool(lhs <= rhs)),
-                BinaryOperator::Greater => Some(PreparedConstValue::Bool(lhs > rhs)),
-                BinaryOperator::GreaterOrEqual => Some(PreparedConstValue::Bool(lhs >= rhs)),
-                BinaryOperator::And | BinaryOperator::Or => None,
-            }
-        }
-        (
-            PreparedConstValue::Uint(0) | PreparedConstValue::Int(0),
-            PreparedConstValue::FloatBits(rhs_bits),
-        ) if negation && operator == BinaryOperator::Subtract => {
-            Some(PreparedConstValue::FloatBits(rhs_bits ^ (1u64 << 63)))
-        }
-        (PreparedConstValue::FloatBits(lhs_bits), PreparedConstValue::FloatBits(rhs_bits)) => {
-            let lhs = f64::from_bits(lhs_bits);
-            let rhs = f64::from_bits(rhs_bits);
-            match operator {
-                BinaryOperator::Add => Some(PreparedConstValue::FloatBits((lhs + rhs).to_bits())),
-                BinaryOperator::Subtract if negation => {
-                    Some(PreparedConstValue::FloatBits(rhs_bits ^ (1u64 << 63)))
-                }
-                BinaryOperator::Subtract => {
-                    Some(PreparedConstValue::FloatBits((lhs - rhs).to_bits()))
-                }
-                BinaryOperator::Multiply => {
-                    Some(PreparedConstValue::FloatBits((lhs * rhs).to_bits()))
-                }
-                BinaryOperator::Divide => {
-                    Some(PreparedConstValue::FloatBits((lhs / rhs).to_bits()))
-                }
-                BinaryOperator::Modulo => {
-                    Some(PreparedConstValue::FloatBits((lhs % rhs).to_bits()))
-                }
-                BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
-                BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
-                BinaryOperator::Less => Some(PreparedConstValue::Bool(lhs < rhs)),
-                BinaryOperator::LessOrEqual => Some(PreparedConstValue::Bool(lhs <= rhs)),
-                BinaryOperator::Greater => Some(PreparedConstValue::Bool(lhs > rhs)),
-                BinaryOperator::GreaterOrEqual => Some(PreparedConstValue::Bool(lhs >= rhs)),
-                BinaryOperator::And
-                | BinaryOperator::BitwiseAnd
-                | BinaryOperator::BitwiseOr
-                | BinaryOperator::BitwiseXor
-                | BinaryOperator::Or
-                | BinaryOperator::ShiftLeft
-                | BinaryOperator::ShiftRight => None,
-            }
-        }
-        (PreparedConstValue::Bool(lhs), PreparedConstValue::Bool(rhs)) => match operator {
-            BinaryOperator::And => Some(PreparedConstValue::Bool(lhs && rhs)),
-            BinaryOperator::Or => Some(PreparedConstValue::Bool(lhs || rhs)),
-            BinaryOperator::Equal => Some(PreparedConstValue::Bool(lhs == rhs)),
-            BinaryOperator::NotEqual => Some(PreparedConstValue::Bool(lhs != rhs)),
-            BinaryOperator::Add
-            | BinaryOperator::BitwiseAnd
-            | BinaryOperator::BitwiseOr
-            | BinaryOperator::BitwiseXor
-            | BinaryOperator::Divide
-            | BinaryOperator::Greater
-            | BinaryOperator::GreaterOrEqual
-            | BinaryOperator::Less
-            | BinaryOperator::LessOrEqual
-            | BinaryOperator::Modulo
-            | BinaryOperator::Multiply
-            | BinaryOperator::ShiftLeft
-            | BinaryOperator::ShiftRight
-            | BinaryOperator::Subtract => None,
+    let left_scalar = prepared_to_const_scalar(left)?;
+    let right_scalar = prepared_to_const_scalar(right)?;
+    let span = zero_source_span();
+    match eval_binary_scalar(
+        BinaryScalarOp {
+            operator: operation.operator,
+            policy: operation.policy,
+            negation: operation.negation,
+            bit_width: operation.bit_width,
+            unsigned_maximum: unsigned_width_max(operation.bit_width),
+            untyped_division: operation.untyped_division,
+            policy_mode: UnsignedPolicyMode::FullPolicies,
+            expression_span: span,
+            right_span: span,
         },
-        _ => None,
-    };
-
-    match raw_result {
-        Some(PreparedConstValue::Bool(flag)) if negation => Some(PreparedConstValue::Bool(!flag)),
-        other => other,
+        left_scalar,
+        right_scalar,
+    ) {
+        Ok(result) => result.map(const_scalar_to_prepared),
+        Err(error) => {
+            record_const_fold_error(error, site, prepared);
+            None
+        }
     }
 }
 
@@ -1167,115 +588,40 @@ pub(super) fn evaluate_cast_const(
     site: ConstDiagnosticSite,
     prepared: &mut impl ConstRefusalSink,
 ) -> Option<PreparedConstValue> {
-    let ConstDiagnosticSite {
-        span_start,
-        span_end,
-        owner_symbol_id,
-        require_const,
-    } = site;
     let target_type = target_type?;
     let row = unwrap_carrier_type_row(target_type, typed)?;
+    let scalar_value = prepared_to_const_scalar(value)?;
     let bit_width = (row.kind == TypeKind::Int && row.data_second > 0).then_some(row.data_second);
-    match (row.kind, value) {
-        (TypeKind::Int, PreparedConstValue::Uint(unsigned_value)) => {
-            if row.data_first == 1 {
-                let (minimum_value, max_val) = signed_width_bounds(bit_width);
-                match i64::try_from(unsigned_value)
-                    .ok()
-                    .filter(|&value| value >= minimum_value && value <= max_val)
-                {
-                    Some(converted) => Some(PreparedConstValue::Int(converted)),
-                    None => {
-                        record_const_refusal_if_required(
-                            require_const,
-                            PrepareRefusalKind::ConstOverflow,
-                            span_start,
-                            span_end,
-                            owner_symbol_id,
-                            prepared,
-                        );
-                        None
-                    }
-                }
-            } else {
-                let max_val = unsigned_width_max(bit_width);
-                if unsigned_value <= max_val {
-                    Some(PreparedConstValue::Uint(unsigned_value))
-                } else {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
-                }
-            }
+    let target = match row.kind {
+        TypeKind::Int if row.data_first == 1 => ScalarCastTarget::SignedInt(bit_width),
+        TypeKind::Int => ScalarCastTarget::UnsignedInt(bit_width),
+        TypeKind::Float if row.data_first == 32 => ScalarCastTarget::Float32,
+        TypeKind::Float => ScalarCastTarget::Float64,
+        TypeKind::Bool => ScalarCastTarget::Bool,
+        TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::GenericParam
+        | TypeKind::Reference
+        | TypeKind::Slice
+        | TypeKind::Array
+        | TypeKind::Tuple
+        | TypeKind::GenericInstance
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::PolicyInteger
+        | TypeKind::ConstInteger => return None,
+    };
+    match eval_cast_scalar(scalar_value, target, zero_source_span()) {
+        Ok(result) => result.map(const_scalar_to_prepared),
+        Err(error) => {
+            record_const_fold_error(error, site, prepared);
+            None
         }
-        (TypeKind::Int, PreparedConstValue::Int(signed_value)) => {
-            if row.data_first == 0 {
-                let max_val = unsigned_width_max(bit_width);
-                match u64::try_from(signed_value)
-                    .ok()
-                    .filter(|&value| value <= max_val)
-                {
-                    Some(converted) => Some(PreparedConstValue::Uint(converted)),
-                    None => {
-                        record_const_refusal_if_required(
-                            require_const,
-                            PrepareRefusalKind::ConstOverflow,
-                            span_start,
-                            span_end,
-                            owner_symbol_id,
-                            prepared,
-                        );
-                        None
-                    }
-                }
-            } else {
-                let (minimum_value, max_val) = signed_width_bounds(bit_width);
-                if signed_value >= minimum_value && signed_value <= max_val {
-                    Some(PreparedConstValue::Int(signed_value))
-                } else {
-                    record_const_refusal_if_required(
-                        require_const,
-                        PrepareRefusalKind::ConstOverflow,
-                        span_start,
-                        span_end,
-                        owner_symbol_id,
-                        prepared,
-                    );
-                    None
-                }
-            }
-        }
-        (TypeKind::Int, PreparedConstValue::Bool(flag)) => {
-            let bit = u64::from(flag);
-            if row.data_first == 1 {
-                Some(PreparedConstValue::Int(bit as i64))
-            } else {
-                Some(PreparedConstValue::Uint(bit))
-            }
-        }
-        (TypeKind::Float, PreparedConstValue::Uint(unsigned_value)) => Some(
-            PreparedConstValue::FloatBits((unsigned_value as f64).to_bits()),
-        ),
-        (TypeKind::Float, PreparedConstValue::Int(signed_value)) => Some(
-            PreparedConstValue::FloatBits((signed_value as f64).to_bits()),
-        ),
-        (TypeKind::Float, PreparedConstValue::FloatBits(bits)) => {
-            let value = f64::from_bits(bits);
-            let narrowed = if row.data_first == 32 {
-                f64::from(value as f32)
-            } else {
-                value
-            };
-            Some(PreparedConstValue::FloatBits(narrowed.to_bits()))
-        }
-        (TypeKind::Bool, PreparedConstValue::Bool(flag)) => Some(PreparedConstValue::Bool(flag)),
-        _ => None,
     }
 }
 
@@ -1286,13 +632,18 @@ fn record_unsigned_overflow(
     exact: impl std::fmt::Display,
     maximum: u64,
 ) {
-    prepared.record_detailed_refusal_entry(PrepareRefusal {
-        kind: PrepareRefusalKind::ConstOverflow,
-        span_start: site.span_start,
-        span_end: site.span_end,
-        related_symbol_id: site.owner_symbol_id,
-        specialization: None,
-    }, format!("constant checking: constant invocation prerequisite: scalar range condition 1: bounds [{exact}, {exact}] lie outside [0, {maximum}] (ConstOverflow)"));
+    prepared.record_detailed_refusal_entry(
+        PrepareRefusal {
+            kind: PrepareRefusalKind::ConstOverflow,
+            span_start: site.span_start,
+            span_end: site.span_end,
+            related_symbol_id: site.owner_symbol_id,
+            specialization: None,
+        },
+        format!(
+            "constant checking: constant invocation prerequisite: scalar range condition 1: bounds [{exact}, {exact}] lie outside [0, {maximum}] (ConstOverflow)"
+        ),
+    );
 }
 
 pub(super) fn record_const_refusal_if_required(
