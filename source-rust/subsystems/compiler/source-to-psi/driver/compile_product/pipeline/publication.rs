@@ -153,23 +153,18 @@ impl DependencyAdmissionInputs<'_> {
             || self.summary.closure().canonical_identity(),
             || {
                 use worker_budget::prelude::*;
-                let (shared_direct_cache, shared_analyses) = worker_budget::join(
-                    || psi_provider_selections::SharedDirectModuleCache::new(module),
-                    || {
-                        reusable
-                            .and_then(|bundle| {
-                                terminal_semantics::module_analyses::ModuleAnalyses::from_reusable(
-                                    module,
-                                    bundle,
-                                    &[],
-                                )
-                                .ok()
-                            })
-                            .or_else(|| {
-                                terminal_semantics::synchronous_calls::call_analyses(module).ok()
-                            })
-                    },
-                );
+                let shared_direct_cache =
+                    psi_provider_selections::SharedDirectModuleCache::new(module);
+                let shared_analyses = reusable
+                    .and_then(|bundle| {
+                        terminal_semantics::module_analyses::ModuleAnalyses::from_reusable(
+                            module,
+                            bundle,
+                            &[],
+                        )
+                        .ok()
+                    })
+                    .or_else(|| terminal_semantics::synchronous_calls::call_analyses(module).ok());
                 let run_target = |target: &str| {
                     let numeric_support = self
                         .targets

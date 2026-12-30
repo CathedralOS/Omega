@@ -289,63 +289,55 @@ struct DirectModuleMeta<'module> {
     atom_service_slots: [Option<usize>; 4],
 }
 
-/// Immutable, pre-scanned, target-independent CSR summary of direct machine
-/// calls, boundary calls, simple `CallMachine` sites, native-borrow
-/// authorities, and local service bitsets for one `TerminalModule`.
-///
-/// Built once in parallel across `worker_budget` and shared read-only across
-/// all concurrent target admissions without locks or redundant body scans.
+/// Target admissions share both successful and unsupported scans. Each
+/// worker reuses its own scratch while initializing a requested row.
 pub struct SharedDirectModuleCache<'module> {
     meta: DirectModuleMeta<'module>,
-    rows: Box<[ScannedRow]>,
+    rows: Box<[std::sync::OnceLock<ScannedRow>]>,
 }
 
 impl<'module> SharedDirectModuleCache<'module> {
     pub fn new(module: &'module TerminalModule) -> Option<Self> {
-        let meta = DirectModuleMeta::new(module)?;
-        let machine_count = module.machines.len();
-        let service_count = module.interfaces.services.len();
-        let workers = worker_budget::current_workers().max(1);
-        let rows: Vec<ScannedRow> = if machine_count < 64 || workers <= 1 {
-            let mut scratch = DirectScanScratch::new(service_count);
-            (0..machine_count)
-                .map(
-                    |machine_pos| match meta.scan_machine(module, machine_pos, &mut scratch) {
-                        Some(row) => ScannedRow::Ready(row),
-                        None => ScannedRow::Unsupported,
-                    },
-                )
-                .collect()
-        } else {
-            use worker_budget::prelude::*;
-            let chunk_size = machine_count.div_ceil(workers * 16).max(8);
-            let chunk_count = machine_count.div_ceil(chunk_size);
-            let scanned_chunks: Vec<Vec<ScannedRow>> = (0..chunk_count)
-                .into_par_iter()
-                .map(|chunk_index| {
-                    let start = chunk_index * chunk_size;
-                    let end = (start + chunk_size).min(machine_count);
-                    let mut scratch = DirectScanScratch::new(service_count);
-                    let mut local = Vec::with_capacity(end - start);
-                    for machine_pos in start..end {
-                        local.push(match meta.scan_machine(module, machine_pos, &mut scratch) {
-                            Some(row) => ScannedRow::Ready(row),
-                            None => ScannedRow::Unsupported,
-                        });
-                    }
-                    local
-                })
-                .collect();
-            let mut flat = Vec::with_capacity(machine_count);
-            for chunk in scanned_chunks {
-                flat.extend(chunk);
-            }
-            flat
-        };
         Some(Self {
-            meta,
-            rows: rows.into_boxed_slice(),
+            meta: DirectModuleMeta::new(module)?,
+            rows: std::iter::repeat_with(std::sync::OnceLock::new)
+                .take(module.machines.len())
+                .collect(),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scanned_positions(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(|(position, row)| row.get().map(|_| position))
+            .collect()
+    }
+
+    fn ensure_machine(&self, module: &'module TerminalModule, machine_pos: usize) -> Option<()> {
+        thread_local! {
+            static SCRATCH: std::cell::RefCell<DirectScanScratch> =
+                std::cell::RefCell::new(DirectScanScratch::new(0));
+        }
+        let row = self.rows[machine_pos].get_or_init(|| {
+            SCRATCH.with_borrow_mut(|scratch| {
+                scratch
+                    .service_marks
+                    .resize(module.interfaces.services.len(), 0);
+                self.meta.scan_row(module, machine_pos, scratch)
+            })
+        });
+        row.ready().map(|_| ())
+    }
+}
+
+impl ScannedRow {
+    fn ready(&self) -> Option<&MachineDirectRow> {
+        match self {
+            Self::Ready(row) => Some(row),
+            Self::Pending | Self::Unsupported => None,
+        }
     }
 }
 
@@ -389,13 +381,9 @@ impl<'module> DirectCacheAccess<'_, 'module> {
 
     #[inline]
     pub(crate) fn row_if_ready(&self, machine_pos: usize) -> Option<&MachineDirectRow> {
-        let rows = match self {
-            Self::Lazy(cache) => &cache.rows,
-            Self::Shared(cache) => &cache.rows,
-        };
-        match &rows[machine_pos] {
-            ScannedRow::Ready(row) => Some(row),
-            ScannedRow::Pending | ScannedRow::Unsupported => None,
+        match self {
+            Self::Lazy(cache) => cache.rows[machine_pos].ready(),
+            Self::Shared(cache) => cache.rows[machine_pos].get()?.ready(),
         }
     }
 
@@ -407,10 +395,7 @@ impl<'module> DirectCacheAccess<'_, 'module> {
     ) -> Option<()> {
         match self {
             Self::Lazy(cache) => cache.ensure_machine(module, machine_pos),
-            Self::Shared(cache) => match cache.rows[machine_pos] {
-                ScannedRow::Ready(_) => Some(()),
-                ScannedRow::Pending | ScannedRow::Unsupported => None,
-            },
+            Self::Shared(cache) => cache.ensure_machine(module, machine_pos),
         }
     }
 }
@@ -524,6 +509,18 @@ impl<'module> DirectModuleMeta<'module> {
                     scratch.service_stack.push(parent);
                 }
             }
+        }
+    }
+
+    fn scan_row(
+        &self,
+        module: &'module TerminalModule,
+        machine_pos: usize,
+        scratch: &mut DirectScanScratch,
+    ) -> ScannedRow {
+        match self.scan_machine(module, machine_pos, scratch) {
+            Some(row) => ScannedRow::Ready(row),
+            None => ScannedRow::Unsupported,
         }
     }
 
@@ -899,20 +896,10 @@ impl<'module> DirectModuleCache<'module> {
         module: &'module TerminalModule,
         machine_pos: usize,
     ) -> Option<()> {
-        match self.rows[machine_pos] {
-            ScannedRow::Ready(_) => return Some(()),
-            ScannedRow::Unsupported => return None,
-            ScannedRow::Pending => {}
+        if matches!(self.rows[machine_pos], ScannedRow::Pending) {
+            self.rows[machine_pos] = self.meta.scan_row(module, machine_pos, &mut self.scratch);
         }
-        let Some(row) = self
-            .meta
-            .scan_machine(module, machine_pos, &mut self.scratch)
-        else {
-            self.rows[machine_pos] = ScannedRow::Unsupported;
-            return None;
-        };
-        self.rows[machine_pos] = ScannedRow::Ready(row);
-        Some(())
+        self.rows[machine_pos].ready().map(|_| ())
     }
 }
 

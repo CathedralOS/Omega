@@ -95,13 +95,6 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
             identity,
             reusable_analyses.take(),
         );
-    let cache = (module.machines.len() >= 128 && worker_budget::current_workers() > 1)
-        .then(|| psi_provider_selections::SharedDirectModuleCache::new(module))
-        .flatten();
-    let provider_reach = match &cache {
-        Some(scan) => provider_reach.with_shared_scan(scan),
-        None => provider_reach,
-    };
     let mut req_by_owner: Vec<_> = lowered_requirements
         .iter()
         .map(|row| (row.requirement.owner, row.boundary))
