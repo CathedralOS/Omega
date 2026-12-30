@@ -99,10 +99,8 @@ fn kind_index(kind: DescriptorSlotKind) -> usize {
     }
 }
 
-// @Note: Retained hook for dynamic-call re-adaptation (`readapt_dynamic`);
-// currently no Terminal Psi operation triggers dynamic selector re-adaptation.
-fn body_calls_dynamically(_body: &TerminalMachine) -> bool {
-    false
+fn body_calls_dynamically(body: &TerminalMachine) -> bool {
+    body.callable_invocations().next().is_some()
 }
 
 /// The effects read by a descriptor row. Frame inference and invalidation
@@ -494,7 +492,7 @@ struct CallerSlot {
     next_pending: u32, // 1-based next slot in the worklist stack, or 0 at tail.
     affected: bool,
     reached: bool,
-    has_callees: bool,
+    dynamic_target: bool,
 }
 
 impl CallerSlot {
@@ -3120,16 +3118,232 @@ impl<'m> ModuleAnalyses<'m> {
         .map(DescriptorRows::Owned)
     }
 
-    /// Returns the sorted set of machines that can have newly exposed
-    /// reference-end candidates after editing `local_only` (non-invoking local
-    /// cleanup rosters) and `summary_changed` (machines whose callee summary
-    /// may have changed). Includes every machine in `local_only`, every machine
-    /// in `summary_changed`, and every transitive caller of `summary_changed`
-    /// recorded in the warm borrowed-storage row family.
-    ///
-    /// Returns `None` when the module contains dynamic calls, any required row
-    /// failed or is cold, or an identity is missing, so callers fall back
-    /// conservatively to scanning the full module.
+    // CallMachine joins all catalog realizations, including descriptors
+    // passed through parameters or packages without a local SelectMachine.
+    fn mark_dynamic_targets(&self, slots: &mut [CallerSlot]) -> Option<()> {
+        use terminal_psi::{OperationKind, TerminalActivationOrigin, Terminator};
+        let catalog = &self.module.execution.callables;
+        let mut mark = |machine| {
+            slots[self.machine_slots.slot(machine)?].dynamic_target = true;
+            Some(())
+        };
+        for descriptor in &catalog.descriptors {
+            catalog.contract(descriptor.contract)?;
+            mark(descriptor.machine)?;
+        }
+        let interfaces = &self.module.interfaces;
+        for callback in interfaces.callback_applications.iter().chain(
+            interfaces
+                .installed_interrupt_registrations
+                .iter()
+                .flat_map(|registration| &registration.callbacks),
+        ) {
+            let mut bodies = self
+                .module
+                .machines
+                .iter()
+                .filter(|body| body.declaration.as_ref() == Some(&callback.body));
+            mark(bodies.next()?.id)?;
+            if bodies.next().is_some() {
+                return None;
+            }
+        }
+        for demand in &self.module.execution.task_activation_demands {
+            match demand.origin {
+                TerminalActivationOrigin::Caller(entry) => mark(entry.entry_machine)?,
+                TerminalActivationOrigin::TaskRuntime(_) => {
+                    let mut bodies = self.module.machines.iter().filter(|body| {
+                        body.declaration.as_ref().is_some_and(|declaration| {
+                            declaration.callable == demand.machine_callable_identity
+                                && declaration.state.identity() == demand.entry
+                        })
+                    });
+                    mark(bodies.next()?.id)?;
+                    for body in bodies {
+                        mark(body.id)?;
+                    }
+                }
+            }
+        }
+        for machine in &self.module.machines {
+            if let Some(application) = machine.closed_reach_application.as_ref() {
+                use terminal_psi::ClosedReachParameter;
+                for parameter in application.parameters() {
+                    match parameter {
+                        ClosedReachParameter::Machine(binding) => {
+                            if let Some(callee) = binding.callee {
+                                mark(callee)?;
+                            }
+                        }
+                        ClosedReachParameter::Type { .. }
+                        | ClosedReachParameter::Const { .. }
+                        | ClosedReachParameter::Proposition { .. } => {}
+                    }
+                }
+                // Generic callback binders name a schema. The concrete IDs
+                // live on its individual call applications.
+                for call in &application.calls {
+                    if let Some(selected) = &call.application {
+                        mark(selected.callee)?;
+                    }
+                }
+            }
+            for block in &machine.blocks {
+                // Terminal calls and cleanup rosters invoke static callees.
+                // Returns and transfers can forward an existing value only.
+                match &block.terminator {
+                    Terminator::EliminateEmpty { .. }
+                    | Terminator::InvokeNoNormal { .. }
+                    | Terminator::ExternalCompletion { .. }
+                    | Terminator::Jump { .. }
+                    | Terminator::Conditional { .. }
+                    | Terminator::StructuralCase { .. }
+                    | Terminator::Return { .. }
+                    | Terminator::ReturnUnit { .. }
+                    | Terminator::ReturnStructural { .. }
+                    | Terminator::Crash { .. }
+                    | Terminator::PrivilegeExit { .. } => {}
+                }
+                for operation in &block.operations {
+                    match &operation.kind {
+                        OperationKind::MachineAddress { machine } => mark(*machine)?,
+                        OperationKind::SelectMachine { descriptor } => {
+                            catalog.descriptor(*descriptor)?;
+                        }
+                        OperationKind::CallMachine { contract, .. } => {
+                            catalog.contract(*contract)?;
+                        }
+                        // Numeric constants and layout proofs cannot create a
+                        // callable identity. Direct calls are static edges.
+                        OperationKind::CpuSupports { .. }
+                        | OperationKind::ActivateTaskRegister { .. }
+                        | OperationKind::PackedIntegerUnary { .. }
+                        | OperationKind::PackedIntegerBinary { .. }
+                        | OperationKind::PackedIntegerTernary { .. }
+                        | OperationKind::PackedFloatUnary { .. }
+                        | OperationKind::PackedFloatBinary { .. }
+                        | OperationKind::PackedFloatTernary { .. }
+                        | OperationKind::ReadTaskRegister { .. }
+                        | OperationKind::ReloadSegmentDescriptors { .. }
+                        | OperationKind::ReadSegmentSelector { .. }
+                        | OperationKind::ReadScalarApplication { .. }
+                        | OperationKind::EstablishNativeCodeLayout { .. }
+                        | OperationKind::BorrowAt { .. }
+                        | OperationKind::UpgradeMutability { .. }
+                        | OperationKind::StorageAddress { .. }
+                        | OperationKind::StorageAlignment { .. }
+                        | OperationKind::FixedArrayLength { .. }
+                        | OperationKind::GlobalDescriptorTable { .. }
+                        | OperationKind::FxState { .. }
+                        | OperationKind::EstablishAccessReference { .. }
+                        | OperationKind::EstablishReference { .. }
+                        | OperationKind::ReleaseReference { .. }
+                        | OperationKind::EstablishScalarArray { .. }
+                        | OperationKind::EstablishActivationClaim { .. }
+                        | OperationKind::ReleaseActivationClaim { .. }
+                        | OperationKind::SplitActivationClaim { .. }
+                        | OperationKind::MergeActivationClaim { .. }
+                        | OperationKind::EstablishStructuralArray { .. }
+                        | OperationKind::EstablishZeroedStructural { .. }
+                        | OperationKind::EstablishStructuralLocal { .. }
+                        | OperationKind::EstablishPrimitiveLocal { .. }
+                        | OperationKind::PrimitiveScalarRead { .. }
+                        | OperationKind::StructuralByteSequenceFieldLength { .. }
+                        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                        | OperationKind::WriteOnlyPrimitiveStore { .. }
+                        | OperationKind::ByteSequenceStore { .. }
+                        | OperationKind::StructuralByteSequenceFieldStore { .. }
+                        | OperationKind::StructuralByteViewFieldStore { .. }
+                        | OperationKind::StructuralByteSequenceFieldRead { .. }
+                        | OperationKind::StructuralScalarFieldStore { .. }
+                        | OperationKind::MoveStructuralField { .. }
+                        | OperationKind::StoreStructuralField { .. }
+                        | OperationKind::EstablishScalarCase { .. }
+                        | OperationKind::EstablishStructuralCase { .. }
+                        | OperationKind::StructuralCaseMembership { .. }
+                        | OperationKind::MoveStructuralValue { .. }
+                        | OperationKind::DecomposeStructuralValue { .. }
+                        | OperationKind::TransformContent { .. }
+                        | OperationKind::StructuralLeafCopy { .. }
+                        | OperationKind::StructuralCaseLeafCopy { .. }
+                        | OperationKind::EstablishByteSequenceConcatenation { .. }
+                        | OperationKind::EstablishByteSequenceLiteral { .. }
+                        | OperationKind::ByteSequenceLength { .. }
+                        | OperationKind::ByteSequenceRead { .. }
+                        | OperationKind::ByteSequenceWrite { .. }
+                        | OperationKind::ByteSequenceSubslice { .. }
+                        | OperationKind::ByteSequencePredicate { .. }
+                        | OperationKind::ByteSequenceEqual { .. }
+                        | OperationKind::EstablishElementView { .. }
+                        | OperationKind::EstablishMutableElementView { .. }
+                        | OperationKind::ElementViewLength { .. }
+                        | OperationKind::ElementViewRead { .. }
+                        | OperationKind::ElementViewSubslice { .. }
+                        | OperationKind::ElementViewFixedArray { .. }
+                        | OperationKind::ElementViewWrite { .. }
+                        | OperationKind::EstablishTrivialAffineLocal { .. }
+                        | OperationKind::EstablishRecord { .. }
+                        | OperationKind::Call { .. }
+                        | OperationKind::CallUnit { .. }
+                        | OperationKind::CallStructuralScalar { .. }
+                        | OperationKind::CallStructural { .. }
+                        | OperationKind::CallStructuralWithScalarArguments { .. }
+                        | OperationKind::BoundaryCall { .. }
+                        | OperationKind::PortWrite { .. }
+                        | OperationKind::RegisterAccess { .. }
+                        | OperationKind::IntegerConstant { .. }
+                        | OperationKind::BooleanConstant { .. }
+                        | OperationKind::IeeeFloatConstant { .. }
+                        | OperationKind::FloatResultPolicy { .. }
+                        | OperationKind::IeeeFloatCompare { .. }
+                        | OperationKind::ScalarRepresentationView { .. }
+                        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                        | OperationKind::BooleanStructuralField { .. }
+                        | OperationKind::ScalarStructuralField { .. }
+                        | OperationKind::BooleanNot { .. }
+                        | OperationKind::BooleanEqual { .. }
+                        | OperationKind::IntegerEqual { .. }
+                        | OperationKind::IntegerLessThan { .. }
+                        | OperationKind::IntegerLessOrEqual { .. }
+                        | OperationKind::IntegerBitwiseNot { .. }
+                        | OperationKind::IntegerBitOp { .. }
+                        | OperationKind::IntegerWiden { .. }
+                        | OperationKind::IntegerExactCast { .. }
+                        | OperationKind::IntegerBitwiseAnd { .. }
+                        | OperationKind::IntegerBitwiseOr { .. }
+                        | OperationKind::IntegerBitwiseXor { .. }
+                        | OperationKind::WrappingIntegerShiftLeft { .. }
+                        | OperationKind::WrappingIntegerShiftRight { .. }
+                        | OperationKind::ExactIntegerShiftLeft { .. }
+                        | OperationKind::ExactIntegerShiftRight { .. }
+                        | OperationKind::ExactIntegerAdd { .. }
+                        | OperationKind::ExactIntegerSubtract { .. }
+                        | OperationKind::ExactIntegerMultiply { .. }
+                        | OperationKind::ExactIntegerDivide { .. }
+                        | OperationKind::ExactIntegerRemainder { .. }
+                        | OperationKind::WrappingIntegerDivide { .. }
+                        | OperationKind::WrappingIntegerRemainder { .. }
+                        | OperationKind::SaturatingIntegerDivide { .. }
+                        | OperationKind::SaturatingIntegerRemainder { .. }
+                        | OperationKind::WrappingIntegerAdd { .. }
+                        | OperationKind::SaturatingIntegerAdd { .. }
+                        | OperationKind::WrappingIntegerSubtract { .. }
+                        | OperationKind::SaturatingIntegerSubtract { .. }
+                        | OperationKind::WrappingIntegerMultiply { .. }
+                        | OperationKind::SaturatingIntegerMultiply { .. }
+                        | OperationKind::TrappingInteger { .. }
+                        | OperationKind::AtomicAccess { .. }
+                        | OperationKind::AtomicFence { .. } => {}
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// Include local edits and all transitive callers of changed summaries.
+    /// Missing identities, unresolvable callables or incomplete edges require
+    /// a full scan.
     pub fn reference_end_affected_machines(
         &self,
         local_only: &[MachineId],
@@ -3143,9 +3357,7 @@ impl<'m> ModuleAnalyses<'m> {
             affected.dedup();
             return Some(affected);
         }
-        if !self.dynamic_slots().is_empty() {
-            return None;
-        }
+        let dynamic_slots = self.dynamic_slots();
         let slot_count = self.machine_slots.len();
         u32::try_from(slot_count).ok()?;
         let mut slots = vec![CallerSlot::default(); slot_count];
@@ -3158,64 +3370,72 @@ impl<'m> ModuleAnalyses<'m> {
             slots[slot].enqueue(slot, &mut pending);
         }
 
-        // Snapshot which rows participate while validating the warm family.
-        // Another walk may populate a skipped cell after this pass.
+        if !dynamic_slots.is_empty() {
+            self.mark_dynamic_targets(&mut slots)?;
+        }
         let family = self.family(DescriptorSlotKind::BorrowedStorage);
-        let mut link_count = 0usize;
-        for (slot, machine) in self.module.machines.iter().enumerate() {
-            let callees: &[MachineId] = if let Some(existing) = family.callees_by_slot[slot].get() {
-                existing.as_ref().ok()?.as_ref()
-            } else if let Some(existing) = family.by_slot[slot].get() {
-                existing.as_ref().ok()?.callees.as_ref()
-            } else if slots[slot].affected {
-                self.shared_row(DescriptorSlotKind::BorrowedStorage, family, slot)
+        let mut links = Vec::with_capacity(slot_count);
+        for (caller_slot, machine) in self.module.machines.iter().enumerate() {
+            let affected = slots[caller_slot].affected;
+            let mut link = |callee: usize| {
+                let target = slots.get_mut(callee)?;
+                links.push(CallerLink {
+                    caller_slot: caller_slot as u32,
+                    previous: target.first_caller,
+                });
+                target.first_caller = u32::try_from(links.len()).ok()?;
+                Some(())
+            };
+            let callees = if let Some(row) = family.by_slot[caller_slot].get() {
+                &row.as_ref().ok()?.callees
+            } else if let Some(edges) = family.callees_by_slot[caller_slot].get() {
+                edges.as_ref().ok()?
+            } else if let Some(tile) = self.tiles().get(caller_slot) {
+                if tile.unresolved_call {
+                    return None;
+                }
+                // Boundary operations may resolve to a provider or worker
+                // absent from the static machine-call slice.
+                if !tile.has_boundary() {
+                    for &callee in self.tiles().callees(caller_slot) {
+                        link(callee as usize)?;
+                    }
+                    continue;
+                }
+                &self
+                    .shared_row(DescriptorSlotKind::BorrowedStorage, family, caller_slot)
                     .as_ref()
                     .ok()?
                     .callees
+            } else if affected {
+                &self
+                    .shared_row(DescriptorSlotKind::BorrowedStorage, family, caller_slot)
                     .as_ref()
+                    .ok()?
+                    .callees
             } else if !machine.blocks.is_empty()
-                && machine_has_borrowed_storage(self.types(), machine)
+                && (machine_has_borrowed_storage(self.types(), machine)
+                    || machine.module_invocations().next().is_some())
             {
                 return None;
             } else {
                 continue;
             };
-            slots[slot].has_callees = !callees.is_empty();
-            link_count = link_count.checked_add(callees.len())?;
-        }
-
-        // Shared rows already contain distinct callees. Each call pair needs
-        // exactly one link, even when many machines call the same target.
-        u32::try_from(link_count).ok()?;
-        let mut links = Vec::with_capacity(link_count);
-        for caller_slot in 0..slot_count {
-            if !slots[caller_slot].has_callees {
-                continue;
-            }
-            let callees: &[MachineId] =
-                if let Some(existing) = family.callees_by_slot[caller_slot].get() {
-                    existing.as_ref().ok()?.as_ref()
-                } else {
-                    family.by_slot[caller_slot]
-                        .get()?
-                        .as_ref()
-                        .ok()?
-                        .callees
-                        .as_ref()
-                };
-            for &callee in callees {
-                let target = &mut slots[self.machine_slots.slot(callee)?];
-                links.push(CallerLink {
-                    caller_slot: caller_slot as u32,
-                    previous: target.first_caller,
-                });
-                target.first_caller = links.len() as u32;
+            for &callee in callees.iter() {
+                link(self.machine_slots.slot(callee)?)?;
             }
         }
 
+        let mut dynamic_enqueued = false;
         while let Some(callee) = pending.checked_sub(1) {
             let target = slots[callee as usize];
             pending = target.next_pending;
+            if target.dynamic_target && !dynamic_enqueued {
+                dynamic_enqueued = true;
+                for &slot in dynamic_slots {
+                    slots[slot].enqueue(slot, &mut pending);
+                }
+            }
             let mut caller = target.first_caller;
             while let Some(index) = caller.checked_sub(1) {
                 let link = &links[index as usize];
@@ -4000,6 +4220,101 @@ mod immutable_reuse_tests {
             tests::machine(2, Vec::new()),
         ];
         module
+    }
+
+    #[test]
+    fn cold_tiles_follow_static_callers_without_adapting_rows() {
+        let module = two_machine_module();
+        let analyses = ModuleAnalyses::new_for_storage(&module, false).unwrap();
+        assert_eq!(
+            analyses.reference_end_affected_machines(&[], &[machine_id(2)]),
+            Some(vec![machine_id(1), machine_id(2)])
+        );
+        let family = analyses.family(DescriptorSlotKind::BorrowedStorage);
+        assert!(family.by_slot.iter().all(|row| row.get().is_none()));
+    }
+
+    #[test]
+    fn dynamic_callers_join_only_when_a_transitive_caller_is_a_descriptor_target() {
+        use semantic_vocabulary::{CallableContractId, ContractId, MachineDescriptorId};
+        use terminal_psi::{
+            BoundaryMachineResult, MachineContract, TerminalCallableContract,
+            TerminalCallableEnvelope, TerminalCallableTermination, TerminalIdentityIndex,
+            TerminalMachineDescriptor, TerminalMachineDescriptorOrigin, TerminalMachineResult,
+        };
+        let mut module = two_machine_module();
+        let contract = CallableContractId::new(1).unwrap();
+        module
+            .execution
+            .callables
+            .contracts
+            .push(TerminalCallableContract {
+                id: contract,
+                identity: TerminalIdentityIndex(1),
+                requirement: None,
+                scalar_parameters: Vec::new(),
+                parameter_order: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: BoundaryMachineResult::Unit,
+                proof_result: TerminalMachineResult::Unit,
+                entry_claim_paths: Vec::new(),
+                result_claim_paths: Vec::new(),
+                result_reference_regions: Vec::new(),
+                proof: MachineContract::empty(ContractId::new(1).unwrap()),
+                evidence_contract: Vec::new(),
+                envelope: TerminalCallableEnvelope {
+                    service_reach: Vec::new(),
+                    invocations: Vec::new(),
+                    suspends: false,
+                    blocks: false,
+                    termination: TerminalCallableTermination::NotGuaranteed,
+                },
+            });
+        let dynamic = terminal_psi::Operation::unsuspended(
+            semantic_vocabulary::OperationId::new(1).unwrap(),
+            terminal_psi::OperationResult::Unit,
+            terminal_psi::OperationKind::CallMachine {
+                callee: semantic_vocabulary::ValueId::new(1).unwrap(),
+                contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+                arguments: Default::default(),
+                erased_arguments: Default::default(),
+                erased_proof_arguments: Default::default(),
+                structural_arguments: Default::default(),
+                claim_transfers: Default::default(),
+                requirement_obligations: Default::default(),
+                crash_continuations: Default::default(),
+            },
+        );
+
+        module.machines.push(tests::machine(3, vec![dynamic]));
+        module
+            .machines
+            .push(tests::machine(4, vec![unit_call(1, 3)]));
+        module.machines.push(tests::machine(5, Vec::new()));
+        module
+            .execution
+            .callables
+            .descriptors
+            .push(TerminalMachineDescriptor {
+                id: MachineDescriptorId::new(1).unwrap(),
+                contract,
+                machine: machine_id(5),
+                origin: TerminalMachineDescriptorOrigin {
+                    application: TerminalIdentityIndex(2),
+                    conformance: None,
+                    requirement: None,
+                },
+                refinement_obligations: Vec::new(),
+                refinement_evidence: Vec::new(),
+            });
+        let affected = |module: &TerminalModule| {
+            ModuleAnalyses::new_for_storage(module, false)
+                .unwrap()
+                .reference_end_affected_machines(&[], &[machine_id(2)])
+        };
+        assert_eq!(affected(&module), Some(vec![machine_id(1), machine_id(2)]));
+        module.execution.callables.descriptors[0].machine = machine_id(1);
+        assert_eq!(affected(&module), Some((1..=4).map(machine_id).collect()));
     }
 
     fn with_callee_summary(module: &TerminalModule) -> ReusableModuleAnalyses {

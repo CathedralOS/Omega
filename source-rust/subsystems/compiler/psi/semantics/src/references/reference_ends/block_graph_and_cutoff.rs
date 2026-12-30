@@ -53,6 +53,9 @@ pub(super) fn sort_dedup_if_needed<T: Ord>(items: &mut Vec<T>) {
 pub struct CandidateWave<'a> {
     analyses: &'a crate::ModuleAnalyses<'a>,
     graph: DescriptorRows<'a>,
+    // Dynamic rows are specific to this closure and cannot use the
+    // module family's summary table. Share only within this exact graph.
+    owned_summaries: Option<crate::descriptors::dataflow::ModuleSummaries<'a>>,
     requested: Option<Box<[MachineId]>>,
     active: Box<[usize]>,
     has_caller: Box<[bool]>,
@@ -157,9 +160,21 @@ impl<'a> CandidateWave<'a> {
                 has_caller[slot] = true;
             }
         });
+        let owned_summaries = match &graph {
+            DescriptorRows::Owned(rows) if active.len() > 1 => {
+                Some(crate::descriptors::dataflow::ModuleSummaries::over(
+                    &module.types.structural_types,
+                    analyses.nominal_calls,
+                    rows.iter().map(|row| row.id),
+                    Vec::new(),
+                ))
+            }
+            DescriptorRows::Owned(_) | DescriptorRows::Shared { .. } => None,
+        };
         Ok(Self {
             analyses,
             graph,
+            owned_summaries,
             requested,
             active: active.into_boxed_slice(),
             has_caller: has_caller.into_boxed_slice(),
@@ -167,11 +182,13 @@ impl<'a> CandidateWave<'a> {
     }
 
     fn worker(&self) -> Worker<'_> {
-        (
-            self.analyses
-                .analysis(DescriptorSlotKind::BorrowedStorage, &self.graph),
-            MachineCandidatesScratch::default(),
-        )
+        let mut analysis = self
+            .analyses
+            .analysis(DescriptorSlotKind::BorrowedStorage, &self.graph);
+        if let Some(summaries) = &self.owned_summaries {
+            assert!(analysis.share_summaries(summaries, self.analyses.nominal_calls));
+        }
+        (analysis, MachineCandidatesScratch::default())
     }
 
     fn compute(
@@ -199,6 +216,35 @@ impl<'a> CandidateWave<'a> {
         machine_candidates(self.analyses, machine, prepared, &flow, analysis, scratch)
     }
 
+    // The tile scheduler orders SCCs callee-first, but its size-bounded
+    // batches can span several dependency levels. Separate those levels so
+    // publish_summary completes before callers start. Within a cycle only
+    // already ordered members can contribute a barrier.
+    fn dependency_waves(&self) -> Vec<Vec<usize>> {
+        let tiles = self.analyses.tiles();
+        let module = self.analyses.module();
+        let mut levels = vec![0usize; module.machines.len()];
+        let mut waves = Vec::<Vec<usize>>::new();
+        for slot in tiles
+            .bottom_up_slot_waves_from_tiles(module, &self.active, 256.min(self.active.len() - 1))
+            .into_iter()
+            .flatten()
+        {
+            let level = tiles
+                .callees(slot)
+                .iter()
+                .map(|&callee| levels[callee as usize])
+                .max()
+                .unwrap_or(0);
+            if level == waves.len() {
+                waves.push(Vec::new());
+            }
+            waves[level].push(slot);
+            levels[slot] = level + 1;
+        }
+        waves
+    }
+
     /// Consume each candidate set beside its prepared history. The callback
     /// cannot retain the history across machines or across a module edit.
     pub fn map_nonempty<Output: Send>(
@@ -219,7 +265,24 @@ impl<'a> CandidateWave<'a> {
             worker.0.release_storage_snapshots();
             Ok(output)
         };
-        let results = if parallel {
+        if parallel && self.active.len() > 1 && self.analyses.tiles().get(0).is_some() {
+            let mut ordered = Vec::with_capacity(self.active.len());
+            for wave in self.dependency_waves() {
+                ordered.extend(crate::ordered_work::map_in_order(
+                    wave,
+                    || self.worker(),
+                    |worker, slot| (slot, run(worker, slot)),
+                ));
+            }
+            // Active slots are sorted and unique. Restore that order before
+            // selecting the first error or dropping empty candidate sets.
+            ordered.sort_unstable_by_key(|&(slot, _)| slot);
+            return ordered
+                .into_iter()
+                .filter_map(|(_, result)| result.transpose())
+                .collect();
+        }
+        let results: Vec<_> = if parallel {
             crate::ordered_work::map_in_order(self.active.to_vec(), || self.worker(), run)
         } else {
             let mut worker = self.worker();

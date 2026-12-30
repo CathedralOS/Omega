@@ -625,6 +625,66 @@ fn cyclic_descriptor_ancestry_reports_real_edge_and_operation_coordinates() {
 }
 
 #[test]
+fn candidate_waves_publish_a_shared_callee_and_preserve_slot_order() {
+    let mut module = cyclic_ancestry_module(false, false);
+    let callee = MachineId::new(33).unwrap();
+    let leaf = module.machines[0].clone();
+    for identity in 2..=33 {
+        let mut machine = leaf.clone();
+        machine.id = MachineId::new(identity).unwrap();
+        module.machines.push(machine);
+    }
+    for machine in &mut module.machines[..32] {
+        machine.blocks[5].operations = vec![Operation::unsuspended(
+            OperationId::new(4).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee,
+                arguments: vec![ValueId::new(1).unwrap(), ValueId::new(2).unwrap()].into(),
+                structural_arguments: vec![StructuralArgument {
+                    place: PlaceId::new(3).unwrap(),
+                    path: Default::default(),
+                    access: StructuralAccess::Owned,
+                }]
+                .into(),
+                erased_arguments: Default::default(),
+                erased_proof_arguments: Default::default(),
+                claim_transfers: Default::default(),
+                requirement_obligations: Default::default(),
+                crash_continuations: Default::default(),
+            },
+        )]
+        .into();
+    }
+    let run = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let analyses = crate::ModuleAnalyses::new_for_storage(&module, false).unwrap();
+                let wave = CandidateWave::new(
+                    &analyses,
+                    module.machines.iter().map(|body| body.id).collect(),
+                )
+                .ok()
+                .unwrap();
+                let results = wave
+                    .map_nonempty(workers > 1, |slot, candidates, _| {
+                        if workers > 1 && slot != 32 {
+                            assert!(analyses.holds_summary(callee));
+                        }
+                        (slot, format!("{candidates:?}"))
+                    })
+                    .ok()
+                    .unwrap();
+                assert!(analyses.holds_summary(callee));
+                assert!(!results.is_empty());
+                results
+            })
+    };
+    assert_eq!(run(1), run(16));
+}
+
+#[test]
 fn reference_end_workers_preserve_candidates_and_first_cyclic_ancestry() {
     let mut module = cyclic_ancestry_module(false, false);
     for identity in 2..=32 {
