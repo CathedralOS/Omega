@@ -334,6 +334,7 @@ const TOK_MINUS: u8 = 29u8;
 const TOK_PLUS: u8 = 30u8;
 const TOK_STAR: u8 = 31u8;
 const TOK_AMP: u8 = 32u8;
+const TOK_NE: u8 = 33u8;
 
 const LOCAL_KIND_IGNORED: u8 = 0u8;
 const LOCAL_KIND_TEST_GROUP: u8 = 1u8;
@@ -1342,6 +1343,7 @@ machine lex_file_into_pool(
             current_byte == 58u8 && next_byte == 58u8 -> push_token(pool, TOK_COLON2, byte_index, 2u64, byte_index + 2u64),
             current_byte == 46u8 && next_byte == 46u8 -> push_token(pool, TOK_DOT2, byte_index, 2u64, byte_index + 2u64),
             current_byte == 45u8 && next_byte == 62u8 -> push_token(pool, TOK_ARROW, byte_index, 2u64, byte_index + 2u64),
+            current_byte == 33u8 && next_byte == 61u8 -> push_token(pool, TOK_NE, byte_index, 2u64, byte_index + 2u64),
             current_byte == 123u8 -> push_token(pool, TOK_LBRACE, byte_index, 1u64, byte_index + 1u64),
             current_byte == 125u8 -> push_token(pool, TOK_RBRACE, byte_index, 1u64, byte_index + 1u64),
             current_byte == 40u8 -> push_token(pool, TOK_LPAREN, byte_index, 1u64, byte_index + 1u64),
@@ -4555,6 +4557,191 @@ machine eval_let_statement(
     }
 }
 
+// Pass 1 publishes no tests. A local predicate can read the argument slice
+// without receiving the BuildPlan. Its result is immaterial only if BOTH
+// arms consist entirely of test registration and metadata. The ordinary
+// ignored-expression path also admits dependencies, so do not use it here.
+machine eval_test_match(
+    source_arena: @[u8],
+    source: @[u8],
+    pool: @FilePool,
+    loaded_file: LoadedFile,
+    builder_param: @[u8],
+    cursor: u64,
+    token_end: u64
+) -> StatementAction
+    requires cursor <= token_end && token_end <= U32_LIMIT_U64
+    reaches none
+{
+    let subject: ManifestToken = token_at(pool, cursor, token_end);
+    let helper: IndexLookup = find_machine_by_name(source_arena, pool, loaded_file, token_spelling(source, subject));
+    let machines: @[ParsedMachine] = |dynamic_buffer|::as_slice::<ParsedMachine>(@pool.machines);
+    let is_predicate: bool8 = subject.kind == TOK_IDENT && helper.found && helper.index < machines.length && machines[helper.index].has_return_type
+        && machines[helper.index].param_count == 3u32 && token_at(pool, cursor + 1u64, token_end).kind == TOK_LPAREN && token_is_ident_word(
+        source,
+        token_at(pool, cursor + 2u64, token_end),
+        builder_param
+    ) && token_at(pool, cursor + 3u64, token_end).kind == TOK_DOT && token_is_ident_word(source, token_at(pool, cursor + 4u64, token_end), "arguments")
+        && token_at(pool, cursor + 5u64, token_end).kind == TOK_COMMA && token_at(pool, cursor + 6u64, token_end).kind == TOK_STRING && token_at(
+        pool,
+        cursor + 7u64,
+        token_end
+    ).kind == TOK_COMMA && token_at(pool, cursor + 8u64, token_end).kind == TOK_INT && token_at(pool, cursor + 9u64, token_end).kind == TOK_RPAREN;
+    let opening: u64 = match {
+        is_predicate -> cursor + 10u64,
+        token_is_ident_word(source, subject, "true") || token_is_ident_word(source, subject, "false") -> cursor + 1u64,
+        _ -> token_end
+    };
+    let first: ManifestToken = token_at(pool, opening + 1u64, token_end);
+    let first_true: bool8 = token_is_ident_word(source, first, "true");
+    let outcome: StatementAction = match {
+        opening + 2u64 > token_end || token_at(pool, opening, token_end).kind != TOK_LBRACE || (!first_true && !token_is_ident_word(source, first, "false")) ->
+            StatementAction::Failed { status: MANIFEST_ERR_UNSUPPORTED },
+        _ -> {
+            let comma: u64 = test_arm_end(source, pool, loaded_file, builder_param, opening + 2u64, token_end);
+            let second: ManifestToken = token_at(pool, comma + 1u64, token_end);
+            let opposite: bool8 = match first_true {
+                true -> token_is_ident_word(source, second, "false"),
+                false -> token_is_ident_word(source, second, "true")
+            };
+            match comma == 0u64 || comma + 2u64 > token_end || token_at(pool, comma, token_end).kind != TOK_COMMA || !opposite {
+                true -> StatementAction::Failed { status: MANIFEST_ERR_UNSUPPORTED },
+                false -> {
+                    let close: u64 = test_arm_end(source, pool, loaded_file, builder_param, comma + 2u64, token_end);
+                    match close != 0u64 && token_at(pool, close, token_end).kind == TOK_RBRACE && token_at(pool, close + 1u64, token_end).kind == TOK_SEMI {
+                        true -> StatementAction::Advance { next_cursor: close + 2u64 },
+                        false -> StatementAction::Failed { status: MANIFEST_ERR_UNSUPPORTED }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// These recognizers return the first unconsumed token, or zero on failure.
+machine test_arm_end(
+    source: @[u8],
+    pool: @FilePool,
+    loaded_file: LoadedFile,
+    builder_param: @[u8],
+    cursor: u64,
+    token_end: u64
+) -> u64
+    requires cursor <= token_end && token_end <= U32_LIMIT_U64
+    ensures result <= token_end
+    reaches none
+{
+    let arrow: ManifestToken = token_at(pool, cursor, token_end);
+    let body: ManifestToken = token_at(pool, cursor + 1u64, token_end);
+    transition {
+        cursor + 2u64 > token_end || arrow.kind != TOK_ARROW -> 0u64,
+        body.kind == TOK_LBRACE -> test_block_end(source, pool, loaded_file, builder_param, cursor + 2u64, token_end),
+        _ -> test_registration_end(source, pool, loaded_file, builder_param, cursor + 1u64, token_end)
+    }
+
+    machine test_block_end(
+        source: @[u8],
+        pool: @FilePool,
+        loaded_file: LoadedFile,
+        builder_param: @[u8],
+        cursor: u64,
+        token_end: u64
+    ) -> u64
+        requires cursor <= token_end && token_end <= U32_LIMIT_U64
+        ensures result <= token_end
+        terminates by token_end - cursor
+        reaches none
+    {
+        let head: ManifestToken = token_at(pool, cursor, token_end);
+        let outcome: u64 = match cursor < token_end && head.kind == TOK_RBRACE {
+            true -> cursor + 1u64,
+            false -> {
+                let method: ManifestToken = token_at(pool, cursor + 2u64, token_end);
+                let metadata: bool8 = token_is_ident_word(source, head, "TestGroup") && token_at(pool, cursor + 1u64, token_end).kind == TOK_COLON2
+                    && (token_is_ident_word(source, method, "tag") || token_is_ident_word(source, method, "engine")) && token_at(pool, cursor + 3u64, token_end).kind == TOK_LPAREN;
+                let semi: u64 = match cursor + 4u64 <= token_end && metadata {
+                    true -> test_arguments_end(source, pool, loaded_file, cursor + 4u64, token_end, TOK_RPAREN),
+                    false -> test_registration_end(source, pool, loaded_file, builder_param, cursor, token_end)
+                };
+                match semi > cursor && semi < token_end && token_at(pool, semi, token_end).kind == TOK_SEMI {
+                    true -> test_block_end(source, pool, loaded_file, builder_param, semi + 1u64, token_end),
+                    false -> 0u64
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine test_registration_end(
+    source: @[u8],
+    pool: @FilePool,
+    loaded_file: LoadedFile,
+    builder_param: @[u8],
+    cursor: u64,
+    token_end: u64
+) -> u64
+    requires cursor <= token_end && token_end <= U32_LIMIT_U64
+    ensures result <= token_end
+    reaches none
+{
+    let head: ManifestToken = token_at(pool, cursor, token_end);
+    let receiver: u64 = match {
+        token_is_ident_word(source, head, "_") && token_at(pool, cursor + 1u64, token_end).kind == TOK_EQ -> cursor + 2u64,
+        token_is_ident_word(source, head, "let") && token_at(pool, cursor + 1u64, token_end).kind == TOK_IDENT && token_at(pool, cursor + 2u64, token_end).kind == TOK_COLON && token_is_ident_word(source, token_at(pool, cursor + 3u64, token_end), "TestGroup") && token_at(pool, cursor + 4u64, token_end).kind == TOK_EQ ->
+            cursor + 5u64,
+        _ -> cursor
+    };
+    let group: bool8 = token_is_ident_word(source, token_at(pool, receiver, token_end), builder_param) && token_at(pool, receiver + 1u64, token_end).kind == TOK_DOT
+        && token_is_ident_word(source, token_at(pool, receiver + 2u64, token_end), "tests") && token_at(pool, receiver + 3u64, token_end).kind == TOK_DOT
+        && token_is_ident_word(source, token_at(pool, receiver + 4u64, token_end), "group") && token_at(pool, receiver + 5u64, token_end).kind == TOK_COLON2
+        && token_at(pool, receiver + 6u64, token_end).kind == TOK_LT;
+    let outcome: u64 = match receiver + 7u64 <= token_end && group {
+        false -> 0u64,
+        true -> {
+            let call: u64 = test_arguments_end(source, pool, loaded_file, receiver + 7u64, token_end, TOK_GT);
+            match call != 0u64 && call + 2u64 <= token_end && token_at(pool, call, token_end).kind == TOK_LPAREN && token_at(pool, call + 1u64, token_end).kind == TOK_RPAREN {
+                true -> call + 2u64,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+// Only inert paths and tag strings. In particular, reject nested calls,
+// assignments and blocks even when the outer call is test-only.
+machine test_arguments_end(
+    source: @[u8],
+    pool: @FilePool,
+    loaded_file: LoadedFile,
+    cursor: u64,
+    token_end: u64,
+    closing_kind: u8
+) -> u64
+    requires cursor <= token_end && token_end <= U32_LIMIT_U64
+    ensures result <= token_end
+    terminates by token_end - cursor
+    reaches none
+{
+    let path: QualifiedHead = parse_qualified_ident(source, pool, loaded_file, cursor, token_end);
+    let delimiter: u64 = match {
+        closing_kind == TOK_RPAREN && token_at(pool, cursor, token_end).kind == TOK_STRING -> cursor + 1u64,
+        path.status != MANIFEST_OK -> token_end,
+        token_at(pool, path.next_cursor, token_end).kind == TOK_COLON2 && token_at(pool, path.next_cursor + 1u64, token_end).kind == TOK_IDENT ->
+            path.next_cursor + 2u64,
+        _ -> path.next_cursor
+    };
+    let separator: ManifestToken = token_at(pool, delimiter, token_end);
+    transition {
+        delimiter < cursor || delimiter >= token_end -> 0u64,
+        separator.kind == closing_kind -> delimiter + 1u64,
+        separator.kind == TOK_COMMA -> test_arguments_end(source, pool, loaded_file, delimiter + 1u64, token_end, closing_kind),
+        _ -> 0u64
+    }
+}
+
 machine eval_one_statement(
     source_arena: @[u8],
     files: @[ManifestFile],
@@ -4582,8 +4769,9 @@ machine eval_one_statement(
     let outcome: StatementAction = match {
         // 1. `let name [: Type] = init;`
         token_is_ident_word(source, head, "let") -> eval_let_statement(source, loaded_file, builder_param, cursor + 1u64, token_end, pool),
-        // 2. Reject control flow and mutable locals explicitly.
-        token_is_ident_word(source, head, "mutable") || token_is_ident_word(source, head, "match") || token_is_ident_word(source, head, "transition") || token_is_ident_word(source, head, "if") ->
+        // 2. Only test-only boolean matches can be discarded.
+        token_is_ident_word(source, head, "match") -> eval_test_match(source_arena, source, @$pool, loaded_file, builder_param, cursor + 1u64, token_end),
+        token_is_ident_word(source, head, "mutable") || token_is_ident_word(source, head, "transition") || token_is_ident_word(source, head, "if") ->
             StatementAction::Failed { status: MANIFEST_ERR_UNSUPPORTED },
         // 3. `_ = <ignored_build_expr>;`
         token_is_ident_word(source, head, "_") && token_at(@$pool, cursor + 1u64, token_end).kind == TOK_EQ -> {
