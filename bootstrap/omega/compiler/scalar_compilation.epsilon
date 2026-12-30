@@ -452,6 +452,7 @@ data OmegaScalarCompiler {
     // Every realizable value in this profile has strictly positive storage.
     data_layouts: [OmegaDataLayoutStatus; 16384];
     data_fields_retained: [i32; 16384];
+    checked_data_lifetime_end: i32;
     data_sizes: [i32; 16384];
     data_copy: [i32; 16384];
     // Slots 0..131072 name record fields; the upper half names case payload fields.

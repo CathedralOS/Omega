@@ -667,7 +667,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine reset_data(index: i32) {
         transition index < self.parser.data_count + self.application_count {
             true -> clear_data(index)
-            _ -> data_names(0)
+            _ -> begin_data_names()
         }
     }
     machine clear_data(index: i32) {
@@ -675,6 +675,10 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.data_fields_retained[index] = 0;
         self.mono_data_of_slot[index] = 0;
         transition true { true -> reset_data(index + 1) }
+    }
+    machine begin_data_names() {
+        self.checked_data_lifetime_end = 0;
+        transition true { true -> data_names(0) }
     }
     machine data_names(index: i32) {
         self.audit_phase = 2;
@@ -687,8 +691,18 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine data_demanded(index: i32) {
         transition self.demand.types[index] {
             1 -> data_name(index, self.declaration_name(OmegaDeclarationKind::Data, index))
+            _ -> skip_data(index)
+        }
+    }
+    machine skip_data(index: i32) {
+        transition self.checked_data_lifetime_end == index {
+            true -> advance_lifetimes(index)
             _ -> data_names(index + 1)
         }
+    }
+    machine advance_lifetimes(index: i32) {
+        self.checked_data_lifetime_end = index + 1;
+        transition true { true -> data_names(index + 1) }
     }
     machine data_lifetimes() {
         self.audit_phase = 0;
@@ -790,9 +804,28 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine data_name(index: i32, name: OmegaRelativeSpan) {
         transition self.select_construction_unit(source, self.construction.types[index].unit) {
-            1 -> loaded_data_name(index, name)
+            1 -> field_lifetimes(index, name)
             _ -> audit_fail()
         }
+    }
+    // Resolution and alias carriers are complete. Check field lifetimes while
+    // their file is resident. Stop advancing the prefix at the first failure
+    // so the diagnostic still follows all name checks, even in an audit.
+    machine field_lifetimes(index: i32, name: OmegaRelativeSpan) {
+        transition (self.construction.active == 1) && (self.checked_data_lifetime_end == index) {
+            true -> check_fields(index, name)
+            _ -> loaded_data_name(index, name)
+        }
+    }
+    machine check_fields(index: i32, name: OmegaRelativeSpan) {
+        transition self.check_field_lifetimes(source, self.parser.data_items[index], 0) {
+            1 -> checked_fields(index, name)
+            _ -> loaded_data_name(index, name)
+        }
+    }
+    machine checked_fields(index: i32, name: OmegaRelativeSpan) {
+        self.checked_data_lifetime_end = index + 1;
+        transition true { true -> loaded_data_name(index, name) }
     }
     machine loaded_data_name(index: i32, name: OmegaRelativeSpan) {
         transition (self.scalar_name(source, name.start, name.end) == 0) &&

@@ -86,6 +86,7 @@ data OmegaConstructionSyntax {
     count: i32;
     cache_slots: [i32; 128];
     cache_state: [i32; 16384];
+    pending_bodies: [i32; 16384];
     cache_head: i32;
     cache_count: i32;
 }
@@ -1034,7 +1035,7 @@ machine OmegaScalarCompiler::retain_unit_syntax(@mutable self, slot: i32, entry:
     machine insert() {
         transition self.construction.syntax.cache_count < 128 {
             true -> append(self.construction.syntax.cache_count)
-            _ -> sweep(self.construction.syntax.cache_head)
+            _ -> sweep(self.construction.syntax.cache_head, self.construction.syntax.cache_count)
         }
     }
     machine append(pos: i32) {
@@ -1043,19 +1044,30 @@ machine OmegaScalarCompiler::retain_unit_syntax(@mutable self, slot: i32, entry:
         self.construction.syntax.cache_count = pos + 1;
         self.construction.syntax.entries[slot] = entry;
     }
-    machine sweep(head: i32) {
+    // Leave files with queued machine bodies alone on the first revolution.
+    // If every file has pending work, ordinary CLOCK must still make progress.
+    machine sweep(head: i32, remaining: i32) {
         let victim: i32 = self.construction.syntax.cache_slots[head];
+        transition (remaining > 0) && (self.construction.syntax.pending_bodies[victim] > 0) {
+            true -> next_slot(head, remaining)
+            false -> candidate(head, victim, remaining)
+        }
+    }
+    machine candidate(head: i32, victim: i32, remaining: i32) {
         let state: i32 = self.construction.syntax.cache_state[victim];
         transition state > 1 {
-            true -> cool(head, victim, state)
+            true -> cool(head, victim, state, remaining)
             _ -> evict(head, victim)
         }
     }
-    machine cool(head: i32, victim: i32, state: i32) {
+    machine cool(head: i32, victim: i32, state: i32, remaining: i32) {
         self.construction.syntax.cache_state[victim] = state - 1;
+        transition true { true -> next_slot(head, remaining) }
+    }
+    machine next_slot(head: i32, remaining: i32) {
         transition head + 1 < 128 {
-            true -> sweep(head + 1)
-            _ -> sweep(0)
+            true -> sweep(head + 1, remaining - 1)
+            _ -> sweep(0, remaining - 1)
         }
     }
     machine evict(head: i32, victim: i32) {
@@ -1102,6 +1114,7 @@ machine OmegaScalarCompiler::release_unit_syntax(@mutable self) {
     machine clear(slot: i32) {
         self.construction.syntax.entries[slot] = OmegaRetainedFile::Vacant;
         self.construction.syntax.cache_state[slot] = 0;
+        self.construction.syntax.pending_bodies[slot] = 0;
         self.construction.syntax.count = slot;
         transition true { true -> release(slot) }
     }
