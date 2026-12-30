@@ -67,6 +67,16 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
 ) -> bool {
+    fuse_shifted_blocks(function, environment, keys, gpr64_class, None)
+}
+
+pub(crate) fn fuse_shifted_blocks(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    positions: Option<&[usize]>,
+) -> bool {
     let architecture = environment.physical().model().architecture;
     let is_aarch64 = architecture == target::Architecture::Aarch64;
     let max_add_shift: u8 = match architecture {
@@ -97,10 +107,11 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         | SelectedInstructionKind::ExtractBitsU64 { width: 32, .. }
                 ))
     };
-    if !function
-        .blocks
-        .iter()
-        .any(|block| block.instructions.len() >= 2 && block.instructions.iter().any(candidate))
+    if positions.is_none()
+        && !function
+            .blocks
+            .iter()
+            .any(|block| block.instructions.len() >= 2 && block.instructions.iter().any(candidate))
     {
         return false;
     }
@@ -148,9 +159,10 @@ pub(crate) fn fuse_shifted_alu_and_adds(
         })
         .map(|row| FlagUsers::new(&function.blocks, &row.implicit_defs));
 
-    for block in &mut function.blocks {
+    for index in super::super::block_positions(positions, function.blocks.len()) {
+        let block = &mut function.blocks[index];
         let len = block.instructions.len();
-        if len < 2 || !block.instructions.iter().any(candidate) {
+        if len < 2 || positions.is_none() && !block.instructions.iter().any(candidate) {
             continue;
         }
         deleted.clear();

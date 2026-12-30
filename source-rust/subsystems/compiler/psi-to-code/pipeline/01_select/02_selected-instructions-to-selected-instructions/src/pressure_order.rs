@@ -108,11 +108,22 @@ fn apply(functions: &mut [SelectedFunction], mode: Mode, budget: OptimizationWor
     apply_with_capacity(functions, mode, budget, |_| None).len()
 }
 
+#[cfg(test)]
 pub(crate) fn apply_with_capacity(
     functions: &mut [SelectedFunction],
     mode: Mode,
     budget: OptimizationWorkBudget,
     capacity: impl Fn(&SelectedFunction) -> Option<Capacity>,
+) -> Vec<semantic_vocabulary::MachineId> {
+    apply_observing_changes(functions, mode, budget, capacity, |_, _| {})
+}
+
+pub(crate) fn apply_observing_changes(
+    functions: &mut [SelectedFunction],
+    mode: Mode,
+    budget: OptimizationWorkBudget,
+    capacity: impl Fn(&SelectedFunction) -> Option<Capacity>,
+    mut before_commit: impl FnMut(&SelectedFunction, &SelectedFunction),
 ) -> Vec<semantic_vocabulary::MachineId> {
     if mode.reassociate && worker_budget::event_report_enabled() {
         discovery::report(functions);
@@ -183,6 +194,7 @@ pub(crate) fn apply_with_capacity(
         record("accepted");
         renumber_function(&mut candidate);
         changed.push(original.machine);
+        before_commit(original, &candidate);
         *original = candidate;
         remaining -= 1;
     }
@@ -210,6 +222,7 @@ pub(crate) fn apply_with_capacity(
                     format_args!("reduce xor_feedback"),
                 );
                 changed.push(original.machine);
+                before_commit(original, &candidate);
                 functions[index] = candidate;
                 remaining -= 1;
             }

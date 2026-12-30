@@ -502,6 +502,7 @@ pub(super) enum PromotionMode<'a> {
 pub(super) struct PromoteScratch {
     #[cfg(test)]
     pub(super) repeat_cleanup: bool,
+    scalar_blocks: ScalarBlocks,
     slots: slot_analysis::SlotScratch,
     baseline: BaselineScratch,
     remap: ScratchRows<SelectedInstructionId, (bool, SelectedInstructionId)>,
@@ -535,27 +536,91 @@ const OP_MULTIPLY: u32 = 1 << 1;
 const OP_SELECT: u32 = 1 << 2;
 const OP_COMPARE_OR_BOOL: u32 = 1 << 3;
 const OP_ADDR_OR_MEM: u32 = 1 << 4;
-const OP_LOCAL_SLOT_STORE: u32 = 1 << 5;
+const OP_STORE64: u32 = 1 << 5;
 const OP_COND_BRANCH: u32 = 1 << 6;
 const OP_WIDE_LOAD: u32 = 1 << 7;
 const OP_FOREIGN_CALL: u32 = 1 << 8;
-const OP_CONST_IMM: u32 = 1 << 9;
+const OP_CSE_PAIR: u32 = 1 << 9;
 const OP_SPLIT_STORE: u32 = 1 << 10;
 const OP_ADDR_CSE: u32 = 1 << 11;
 const OP_WIDTH_EXT_OR_MASK: u32 = 1 << 12;
 const OP_BITWISE_OR: u32 = 1 << 13;
 const OP_BYTE_STORE: u32 = 1 << 14;
+const OP_SCALAR_IMM_CANDIDATE: u32 = 1 << 15;
 const OP_CPU_PROBE: u32 = 1 << 16;
 const OP_AEGRAPH_PURE: u32 = 1 << 17;
 const OP_AEGRAPH_BITWISE_ROOT: u32 = 1 << 18;
 
-fn scan_function_op_mask(function: &SelectedFunction) -> u32 {
-    let mut mask = 0;
-    for block in &function.blocks {
-        mask |= branch_mask(block);
-        for (index, instruction) in block.instructions.iter().enumerate() {
-            mask = observe_operation(mask, index, instruction);
+const OP_COMPARE_IMM: u32 = 1 << 20;
+const OP_TABLE_LOOKUP: u32 = 1 << 21;
+const OP_ROUNDED_PRODUCT: u32 = 1 << 22;
+const OP_MOVEMASK: u32 = 1 << 23;
+const OP_PAIRABLE: u32 = 1 << 24;
+const OP_FRAME_VECTOR: u32 = 1 << 25;
+
+// Build the ordered block lists together during definition discovery. Keep
+// global width propagation, fresh ID allocation, use counts and branch
+// contraction in dependency order. A later block can use an earlier result.
+#[derive(Default)]
+struct ScalarBlocks {
+    widths: ScratchArena<usize>,
+    products: ScratchArena<usize>,
+    shifts: ScratchArena<usize>,
+    selects: ScratchArena<usize>,
+    addresses: ScratchArena<usize>,
+    branch_range: bool,
+}
+
+impl ScalarBlocks {
+    fn clear(&mut self) {
+        self.widths.reset();
+        self.products.reset();
+        self.shifts.reset();
+        self.selects.reset();
+        self.addresses.reset();
+        self.branch_range = false;
+    }
+
+    fn record(&mut self, index: usize, mask: u32) {
+        if mask & (OP_WIDTH_EXT_OR_MASK | OP_BITWISE_OR) != 0 {
+            self.widths.retained().push(index);
         }
+        if mask & OP_MULTIPLY != 0 {
+            self.products.retained().push(index);
+        }
+        if mask & OP_SHIFT_IMM != 0 {
+            self.shifts.retained().push(index);
+        }
+        if mask & OP_COMPARE_IMM != 0 {
+            self.branch_range |= mask & OP_COND_BRANCH != 0;
+            if mask & OP_SELECT != 0 {
+                self.selects.retained().push(index);
+            }
+        }
+        if mask & OP_CSE_PAIR != 0 {
+            self.addresses.retained().push(index);
+        }
+    }
+}
+
+fn scan_function_op_mask(function: &SelectedFunction) -> u32 {
+    scan_operations(function, None)
+}
+
+fn scan_operations(function: &SelectedFunction, mut work: Option<&mut ScalarBlocks>) -> u32 {
+    if let Some(work) = work.as_deref_mut() {
+        work.clear();
+    }
+    let mut mask = 0;
+    for (position, block) in function.blocks.iter().enumerate() {
+        let mut local = branch_mask(block);
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            local = observe_operation(local, index, instruction);
+        }
+        if let Some(work) = work.as_deref_mut() {
+            work.record(position, local);
+        }
+        mask |= local;
     }
     mask
 }
@@ -567,7 +632,11 @@ fn collect_rewrite_facts(
     scratch: &mut slot_analysis::MultiDefScratch,
     multi: &mut VregSet,
     mut branches: Option<&mut cleanup::BooleanBranchFacts>,
+    work: &mut ScalarBlocks,
 ) -> (u32, FunctionOptFlags) {
+    work.clear();
+    let mut position = 0;
+    let mut local = 0;
     let mut mask = 0;
     let mut flags = FunctionOptFlags::default();
     let multi_block = function.blocks.len() > 1;
@@ -583,13 +652,17 @@ fn collect_rewrite_facts(
                 facts.observe(block, index, instruction);
             }
             if index == block.instructions.len() {
-                mask |= branch_mask(block);
+                local |= branch_mask(block);
+                work.record(position, local);
+                position += 1;
+                mask |= local;
+                local = 0;
                 flags.observe_block(block, multi_block);
                 if instruction.kind.vector_metadata().is_some() {
                     flags.0 |= FunctionOptFlags::HAS_PACKED;
                 }
             } else {
-                mask = observe_operation(mask, index, instruction);
+                local = observe_operation(local, index, instruction);
                 if instruction.kind.vector_metadata().is_some() {
                     flags.0 |= FunctionOptFlags::HAS_PACKED;
                 }
@@ -615,6 +688,93 @@ fn branch_mask(block: &SelectedBlock) -> u32 {
 }
 
 fn observe_operation(mut mask: u32, inst_idx: usize, inst: &SelectedInstruction) -> u32 {
+    // Include scalar value numbering, displacement folds, masked counts and
+    // commuted comparisons as well as the immediate arithmetic consumers.
+    use SelectedInstructionKind as Kind;
+    if mask & OP_SCALAR_IMM_CANDIDATE == 0
+        && matches!(
+            inst.kind,
+            Kind::AddressOffset { .. }
+                | Kind::BitwiseAndI64
+                | Kind::BitwiseAndI64Immediate { .. }
+                | Kind::BitwiseAndI64Mask { .. }
+                | Kind::BitwiseOrI64
+                | Kind::BitwiseOrI64Immediate { .. }
+                | Kind::BitwiseXorI64
+                | Kind::BitwiseXorI64Immediate { .. }
+                | Kind::ByteViewAddress
+                | Kind::CompareI64
+                | Kind::ExactAddI64Immediate { .. }
+                | Kind::ExactMultiplyI64 { .. }
+                | Kind::ExactShiftLeftI64 { .. }
+                | Kind::ExactShiftRightI64 { .. }
+                | Kind::ExactShiftRightU64 { .. }
+                | Kind::ExactSubtractI64Immediate { .. }
+                | Kind::ExtractBitsU64 { .. }
+                | Kind::Load16 { .. }
+                | Kind::Load32 { .. }
+                | Kind::Load64 { .. }
+                | Kind::Load8 { .. }
+                | Kind::MaterializeI64 { .. }
+                | Kind::RotateRightI32Immediate { .. }
+                | Kind::RotateRightI64Immediate { .. }
+                | Kind::ShiftLeftI64Immediate { .. }
+                | Kind::ShiftRightI64Immediate { .. }
+                | Kind::ShiftRightU64Immediate { .. }
+                | Kind::Store { .. }
+                | Kind::WrappingAddI64
+                | Kind::WrappingAddI64Immediate { .. }
+                | Kind::WrappingMultiplyI64
+                | Kind::WrappingShiftLeftI64
+                | Kind::WrappingShiftRightI64
+                | Kind::WrappingShiftRightU64
+                | Kind::WrappingSubtractI64
+                | Kind::ZeroExtendU16
+                | Kind::ZeroExtendU32
+                | Kind::ZeroExtendU8
+        )
+    {
+        mask |= OP_SCALAR_IMM_CANDIDATE;
+    }
+    if inst.kind == Kind::PackedTblU8x16Reg {
+        mask |= OP_TABLE_LOOKUP;
+    } else if matches!(
+        inst.kind,
+        Kind::PackedMulHighRoundScaleI16x8Reg | Kind::PackedMulHighRoundScaleI16x16Reg
+    ) {
+        mask |= OP_ROUNDED_PRODUCT;
+    } else if inst.kind == Kind::PackedMovemaskU8x16Reg {
+        mask |= OP_MOVEMASK;
+    } else if matches!(
+        inst.kind,
+        Kind::Load64 { .. }
+            | Kind::Store { byte_size: 8, .. }
+            | Kind::PackedLoad128 { .. }
+            | Kind::PackedStore128 { .. }
+            | Kind::PackedStore128Streaming { .. }
+    ) {
+        mask |= OP_PAIRABLE;
+    } else if matches!(
+        inst.kind,
+        Kind::PackedLoad128Frame { .. } | Kind::PackedStore128Frame { .. }
+    ) {
+        mask |= OP_FRAME_VECTOR;
+    } else if matches!(inst.kind, Kind::Store64 { .. }) {
+        mask |= OP_STORE64;
+    }
+    if matches!(inst.kind, Kind::CompareI64Immediate { .. }) {
+        mask |= OP_COMPARE_IMM;
+    }
+    if matches!(
+        inst.kind,
+        Kind::MaterializeI64 { .. } | Kind::AddressOffset { .. }
+    ) || matches!(inst.kind, Kind::ImageAddress { reference } if reference.is_byte_literal())
+    {
+        if mask & OP_ADDR_CSE != 0 {
+            mask |= OP_CSE_PAIR;
+        }
+        mask |= OP_ADDR_CSE;
+    }
     if (mask & OP_AEGRAPH_PURE) == 0
         && crate::aegraph::admission::might_be_pure_aegraph_kind(inst.kind)
     {
@@ -638,8 +798,6 @@ fn observe_operation(mut mask: u32, inst_idx: usize, inst: &SelectedInstruction)
         SelectedInstructionKind::NormalizedForeignCall { .. }
     ) {
         mask |= OP_FOREIGN_CALL;
-    } else if matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. }) {
-        mask |= OP_CONST_IMM | OP_ADDR_CSE;
     } else if matches!(
         inst.kind,
         SelectedInstructionKind::SignExtendI8
@@ -682,11 +840,7 @@ fn observe_operation(mut mask: u32, inst_idx: usize, inst: &SelectedInstruction)
             | SelectedInstructionKind::ExtractBitsU64 { width: 32, .. }
     ) {
         mask |= OP_SHIFT_IMM;
-    } else if matches!(
-        inst.kind,
-        SelectedInstructionKind::WrappingMultiplyI64
-            | SelectedInstructionKind::ExactMultiplyI64 { .. }
-    ) {
+    } else if strength_reduce::is_strength_reduce_candidate_kind(&inst.kind) {
         mask |= OP_MULTIPLY;
     } else if matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. }) {
         mask |= OP_SELECT;
@@ -718,7 +872,7 @@ fn observe_operation(mut mask: u32, inst_idx: usize, inst: &SelectedInstruction)
             | SelectedInstructionKind::PackedStore128Frame { .. }
             | SelectedInstructionKind::Store { byte_size: 4, .. }
     ) {
-        mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_SPLIT_STORE;
+        mask |= OP_ADDR_OR_MEM | OP_SPLIT_STORE;
     } else if matches!(
         inst.kind,
         SelectedInstructionKind::Store { byte_size: 1, .. }
@@ -728,7 +882,7 @@ fn observe_operation(mut mask: u32, inst_idx: usize, inst: &SelectedInstruction)
                 scale: 1,
             }
     ) {
-        mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE | OP_BYTE_STORE;
+        mask |= OP_ADDR_OR_MEM | OP_BYTE_STORE;
     } else if matches!(
         inst.kind,
         SelectedInstructionKind::Store8Frame { .. }
@@ -743,7 +897,7 @@ fn observe_operation(mut mask: u32, inst_idx: usize, inst: &SelectedInstruction)
             | SelectedInstructionKind::ZeroBytes
             | SelectedInstructionKind::CopyBytes
     ) {
-        mask |= OP_ADDR_OR_MEM | OP_LOCAL_SLOT_STORE;
+        mask |= OP_ADDR_OR_MEM;
     } else if matches!(
         inst.kind,
         SelectedInstructionKind::Load32 { .. }
@@ -760,11 +914,10 @@ fn observe_operation(mut mask: u32, inst_idx: usize, inst: &SelectedInstruction)
             | SelectedInstructionKind::PackedLoad512Frame { .. }
     ) {
         mask |= OP_ADDR_OR_MEM | OP_WIDE_LOAD;
-    } else if matches!(inst.kind, SelectedInstructionKind::AddressOffset { .. }) {
-        mask |= OP_ADDR_OR_MEM | OP_ADDR_CSE;
     } else if matches!(
         inst.kind,
-        SelectedInstructionKind::FrameAddress { .. }
+        SelectedInstructionKind::AddressOffset { .. }
+            | SelectedInstructionKind::FrameAddress { .. }
             | SelectedInstructionKind::Load8 { .. }
             | SelectedInstructionKind::Load16 { .. }
             | SelectedInstructionKind::Load8Frame { .. }
@@ -857,7 +1010,6 @@ pub(super) fn promote_function(
     search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
     emit_rows: Option<&crate::aegraph::EmitRows<'_>>,
     scratch: &mut PromoteScratch,
-    slab: &mut selected_instructions::SelSlab,
 ) -> Result<(bool, bool), StructuralRewriteError> {
     if function.blocks.is_empty() {
         return Ok((false, true));
@@ -911,6 +1063,7 @@ pub(super) fn promote_function(
         multi_def_scratch,
         multi_def_set,
         Some(&mut branches),
+        &mut scratch.scalar_blocks,
     );
     let multi_block = flags.contains(FunctionOptFlags::HAS_MULTI_BLOCK);
     let possible_loop = flags.contains(FunctionOptFlags::HAS_BACKEDGE);
@@ -936,7 +1089,6 @@ pub(super) fn promote_function(
         if changed {
             compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         }
-        slab.clear_retain_capacity();
         let cfg_is_acyclic = !possible_loop
             || !cfg_has_cycle_with_scratch(
                 function,
@@ -960,27 +1112,30 @@ pub(super) fn promote_function(
                 crate::aegraph::EntryRanges::snapshot_parameters(function),
             )
         });
-    let mut mutated = false;
     let multi_def_vregs = multi_def_set;
     slot_sizes.clear();
     for slot in &function.local_storage_slots {
         slot_sizes.insert(slot.id, slot.byte_size as usize);
     }
-    let initial_slots = if function.local_storage_slots.is_empty() {
+    // Only local Store64 can seed the scalar walk's slot facts. Otherwise
+    // analyze once after the early folds, even if those folds change IR.
+    let need_initial_slots =
+        repeat_cleanup || op_mask & OP_STORE64 != 0 && op_mask & OP_SCALAR_IMM_CANDIDATE != 0;
+    let initial_slots = if !need_initial_slots || function.local_storage_slots.is_empty() {
         scratch.slots.empty()
     } else {
         scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
     };
     let multiple = |register| multi_def_vregs.contains(&register);
     let non_escaping = |slot| initial_slots.non_escaping_slots.contains(&slot);
-    mutated |= super::promote_selected_slab(
-        slab,
-        function,
-        environment,
-        multiple,
-        non_escaping,
-        scalar_imm_scratch,
-    );
+    let mut mutated = (repeat_cleanup || op_mask & OP_SCALAR_IMM_CANDIDATE != 0)
+        && super::scalar_immediates::promote_rows(
+            function,
+            environment,
+            multiple,
+            non_escaping,
+            scalar_imm_scratch,
+        );
     if (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
         && cleanup::fold_boolean_branches_with_scratch(
             function,
@@ -1081,11 +1236,12 @@ pub(super) fn promote_function(
         }
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let pre_slot_analysis = if mutated && !function.local_storage_slots.is_empty() {
-        scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
-    } else {
-        initial_slots
-    };
+    let pre_slot_analysis =
+        if (!need_initial_slots || mutated) && !function.local_storage_slots.is_empty() {
+            scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+        } else {
+            initial_slots
+        };
     folded_ext_load_ids.clear();
     // Straight-line scalar bodies have no loop, edge or slot consumers
     // requiring early deletion. Keep producer IDs stable until extraction.
@@ -1289,7 +1445,7 @@ pub(super) fn promote_function(
     if multi_def_dirty && mid_passes_possible {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let split_tbl = if has_packed_op {
+    let split_tbl = if has_packed_op && (repeat_cleanup || op_mask & OP_TABLE_LOOKUP != 0) {
         let (next_inst_id, next_vreg_id) = ensure_next_ids(&mut next_ids, function);
         cleanup::split_x86_tbl_u8x16(
             function,
@@ -1304,6 +1460,7 @@ pub(super) fn promote_function(
         false
     };
     let elided_mul = has_packed_op
+        && (repeat_cleanup || op_mask & OP_ROUNDED_PRODUCT != 0)
         && cleanup::elide_x86_mul_high_round_scale_clamp(
             function,
             environment,
@@ -1357,6 +1514,7 @@ pub(super) fn promote_function(
             &folded_ext_load_ids.membership(),
         );
     let movemask_fused = has_packed_op
+        && (repeat_cleanup || op_mask & OP_MOVEMASK != 0)
         && fuse_movemask_bitwise_ops(
             function,
             environment,
@@ -1571,8 +1729,13 @@ pub(super) fn promote_function(
                 || threaded_inner
                 || function.blocks.len() != blocks_before_merge;
             if inner_mutated {
-                (op_mask, _) =
-                    collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
+                (op_mask, _) = collect_rewrite_facts(
+                    function,
+                    multi_def_scratch,
+                    multi_def_vregs,
+                    None,
+                    &mut scratch.scalar_blocks,
+                );
             } else if mutated {
                 op_mask = scan_function_op_mask(function);
             }
@@ -1871,8 +2034,13 @@ pub(super) fn promote_function(
 
     if !cfg_is_acyclic {
         if !multi_def_fresh {
-            (op_mask, _) =
-                collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
+            (op_mask, _) = collect_rewrite_facts(
+                function,
+                multi_def_scratch,
+                multi_def_vregs,
+                None,
+                &mut scratch.scalar_blocks,
+            );
             multi_def_fresh = true;
         }
         if initial_has_probe {
@@ -1942,7 +2110,13 @@ pub(super) fn promote_function(
     // dead address producers.
     let mut op_mask_fresh = false;
     if !multi_def_fresh {
-        (op_mask, _) = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
+        (op_mask, _) = collect_rewrite_facts(
+            function,
+            multi_def_scratch,
+            multi_def_vregs,
+            None,
+            &mut scratch.scalar_blocks,
+        );
         op_mask_fresh = true;
     }
     let folded_address = (op_mask & OP_ADDR_OR_MEM) != 0
@@ -1996,6 +2170,11 @@ pub(super) fn promote_function(
                 == Some(range)
         }));
     }
+    // Address splitting can introduce a new CSE candidate. Refresh both
+    // graph admission and the scalar lists together, at most once here.
+    if (!op_mask_fresh && mutated) || folded_address || folded_mem_alu {
+        op_mask = scan_operations(function, Some(&mut scratch.scalar_blocks));
+    }
     let (should_run_aegraph, has_pure_aeg) = {
         #[cfg(not(feature = "dag-bytes"))]
         {
@@ -2006,13 +2185,6 @@ pub(super) fn promote_function(
             {
                 (false, false)
             } else {
-                // `folded_address` and `folded_mem_alu` only rewrite memory ops
-                // and never introduce pure aegraph nodes or bitwise roots. Only
-                // refresh `op_mask` when earlier scalar/branch folds mutated the
-                // body without running `collect_rewrite_facts` above.
-                if !op_mask_fresh && mutated {
-                    op_mask = scan_function_op_mask(function);
-                }
                 let pure = (op_mask & OP_AEGRAPH_PURE) != 0;
                 let bitwise_root = is_x86_64 && (op_mask & OP_AEGRAPH_BITWISE_ROOT) != 0;
                 (pure || bitwise_root, pure)
@@ -2020,7 +2192,6 @@ pub(super) fn promote_function(
         }
         #[cfg(feature = "dag-bytes")]
         {
-            let _ = op_mask_fresh;
             (true, false)
         }
     };
@@ -2054,45 +2225,70 @@ pub(super) fn promote_function(
         false
     };
     if aeg_changed {
-        (op_mask, _) = collect_rewrite_facts(function, multi_def_scratch, multi_def_vregs, None);
+        (op_mask, _) = collect_rewrite_facts(
+            function,
+            multi_def_scratch,
+            multi_def_vregs,
+            None,
+            &mut scratch.scalar_blocks,
+        );
     }
-    let has_width_fold_candidate =
-        (op_mask & OP_WIDTH_EXT_OR_MASK) != 0 || (fold_rotates && (op_mask & OP_BITWISE_OR) != 0);
-    let elided_ext_pre = has_width_fold_candidate
-        && cleanup_passes::fold_known_widths(
+    let work = &scratch.scalar_blocks;
+    // Test the same kernels over the complete body without block filters.
+    let elided_ext_pre = (repeat_cleanup || !work.widths.as_slice().is_empty())
+        && cleanup_passes::fold_width_blocks(
             function,
             environment,
             keys,
-            |v| multi_def_vregs.contains(&v),
+            |register| multi_def_vregs.contains(&register),
             proved_value_ranges,
             fold_rotates,
+            (!repeat_cleanup).then_some(work.widths.as_slice()),
         );
-    if elided_ext_pre {
-        // Width folds introduce copies, extensions, masks and shifts without
-        // turning single-def vregs into multi-def vregs.
-        op_mask |= OP_SHIFT_IMM | OP_WIDTH_EXT_OR_MASK | OP_ADDR_CSE;
-    }
-    let mul_reduced = (op_mask & OP_MULTIPLY) != 0
-        && strength_reduce::reduce_products_with_ranges(
+    let mul_reduced = (repeat_cleanup || !work.products.as_slice().is_empty())
+        && strength_reduce::reduce_product_blocks(
             function,
             environment,
             keys,
             gpr64_class,
             selected_value_ranges.as_deref(),
+            (!repeat_cleanup).then_some(work.products.as_slice()),
         );
-    let shift_fused = ((op_mask & OP_SHIFT_IMM) != 0 || mul_reduced)
-        && strength_reduce::fuse_shifted_alu_and_adds(function, environment, keys, gpr64_class);
-    let range_folded = (op_mask & OP_COMPARE_OR_BOOL) != 0
-        && strength_reduce::fold_range_checks(function, environment, keys, gpr64_class);
+    let shift_fused = (repeat_cleanup || mul_reduced || !work.shifts.as_slice().is_empty())
+        && strength_reduce::fuse_shifted_blocks(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            (!repeat_cleanup && !mul_reduced).then_some(work.shifts.as_slice()),
+        );
+    // Magic division may introduce a comparison. Branch contraction removes
+    // blocks, invalidating all subsequent positional filters.
+    let branch_changed = (repeat_cleanup || work.branch_range || mul_reduced)
+        && strength_reduce::fold_branch_range_checks(function, environment, keys, gpr64_class);
+    let refresh = repeat_cleanup || branch_changed || mul_reduced;
+    let select_changed = (refresh || !work.selects.as_slice().is_empty())
+        && strength_reduce::fold_select_blocks(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            (!refresh).then_some(work.selects.as_slice()),
+        );
+    let range_folded = branch_changed | select_changed;
     let strength_reduced = aeg_changed | mul_reduced | shift_fused | range_folded;
+    if elided_ext_pre {
+        op_mask |= OP_SHIFT_IMM | OP_WIDTH_EXT_OR_MASK | OP_ADDR_CSE;
+    }
     if mul_reduced || shift_fused || range_folded {
         op_mask |= OP_ADDR_CSE | OP_WIDTH_EXT_OR_MASK | OP_SELECT;
     }
-    let cse_address = (op_mask & OP_ADDR_CSE) != 0
-        && address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
+    let cse_address = (refresh || !work.addresses.as_slice().is_empty())
+        && address_cse::cse_address_blocks(
             function,
             publication,
             address_cse_scratch,
+            (!refresh).then_some(work.addresses.as_slice()),
         );
     let mut post_fold =
         folded_address | folded_mem_alu | elided_ext_pre | strength_reduced | cse_address;
@@ -2110,7 +2306,10 @@ pub(super) fn promote_function(
         );
     }
     let mut paired_any = false;
-    if is_aarch64 && has_packed_op {
+    if is_aarch64
+        && has_packed_op
+        && (repeat_cleanup || op_mask & OP_FRAME_VECTOR != 0 || post_fold)
+    {
         for (old_id, entry) in
             cleanup::pair_aarch64_packed_128_frame_transfers(function, environment, keys)
         {
@@ -2137,18 +2336,28 @@ pub(super) fn promote_function(
     if post_fold || defer_cleanup || deferred_pre_compact {
         let empty_non_escaping = FlatSet::new();
         let empty_edge_reads = FlatMap::new();
-        let deleted = dce_scratch.run(
-            function,
-            cleanup::DceInputs {
-                slot_sizes,
-                non_escaping_slots: &empty_non_escaping,
-                structural_edge_read_slots: &empty_edge_reads,
-                allow_store_forwarding: true,
-                run_dse: false,
-            },
-            &multi_def_vregs.membership(),
-            &folded_ext_load_ids.membership(),
-        );
+        // A rotate can defer renumbering even when its cleanup deleted
+        // nothing. With no intervening rewrites that DCE is still current.
+        let clean_rotate = pre_ror
+            && !pre_dce_changed
+            && !has_packed_op
+            && !mid_rewrote
+            && !post_fold
+            && !multi_block
+            && function.local_storage_slots.is_empty();
+        let deleted = (repeat_cleanup || !clean_rotate)
+            && dce_scratch.run(
+                function,
+                cleanup::DceInputs {
+                    slot_sizes,
+                    non_escaping_slots: &empty_non_escaping,
+                    structural_edge_read_slots: &empty_edge_reads,
+                    allow_store_forwarding: true,
+                    run_dse: false,
+                },
+                &multi_def_vregs.membership(),
+                &folded_ext_load_ids.membership(),
+            );
         if !post_fold && !deleted && !deferred_pre_compact {
             return Ok((mutated, cfg_is_acyclic));
         }
@@ -2163,7 +2372,17 @@ pub(super) fn promote_function(
             |_| false,
             reconcile_scratch,
         );
-        compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+        // When no conversion can run between pruning and renumbering,
+        // compact once so renumbering can reuse the order from pruning.
+        let may_convert = repeat_cleanup
+            || (folded_address
+                && conditional
+                && function.blocks.len() >= 3
+                && op_mask & OP_COND_BRANCH != 0)
+            || (can_convert && strength_reduced && op_mask & OP_SELECT != 0);
+        if may_convert {
+            compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+        }
         let mut post_addr_if_converted = false;
         if folded_address
             && conditional
@@ -2282,7 +2501,12 @@ pub(super) fn promote_function(
             );
             compaction_scratch.prune(function, selected_value_ranges.as_mut().map(Arc::make_mut));
         }
-        compaction_scratch.renumber(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+        if may_convert {
+            compaction_scratch
+                .renumber(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+        } else {
+            compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));
+        }
         if is_aarch64 || keys.branch_if_zero.is_some() {
             op_mask = scan_function_op_mask(function);
         }
@@ -2292,7 +2516,9 @@ pub(super) fn promote_function(
     if (is_aarch64
         && (op_mask & OP_BYTE_STORE) != 0
         && byte_store_fusion::fuse_with_scratch(function, environment, keys, &mut scratch.baseline))
-        | (is_aarch64 && pair_memory::pair_aarch64_loads_and_stores(function, environment, keys))
+        | (is_aarch64
+            && (repeat_cleanup || op_mask & (OP_PAIRABLE | OP_BYTE_STORE) != 0)
+            && pair_memory::pair_aarch64_loads_and_stores(function, environment, keys))
     {
         mutated = true;
         compaction_scratch.compact(function, selected_value_ranges.as_mut().map(Arc::make_mut));

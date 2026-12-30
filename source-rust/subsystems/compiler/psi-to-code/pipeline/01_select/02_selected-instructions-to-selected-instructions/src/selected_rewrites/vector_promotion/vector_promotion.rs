@@ -197,13 +197,11 @@ pub(crate) fn promote_and_simplify_functions(
         (
             contracts.map(|program| MachineContexts::new(program, environment)),
             block_promotion::PromoteScratch::default(),
-            selected_instructions::SelSlab::default(),
         )
     };
-    let run = |(machines, promote_scratch, slab): &mut (
+    let run = |(machines, promote_scratch): &mut (
         Option<MachineContexts<'_>>,
         block_promotion::PromoteScratch,
-        selected_instructions::SelSlab,
     ),
                (index, function): (usize, &mut SelectedFunction)| {
         let mut facts = PromotionFacts {
@@ -242,7 +240,6 @@ pub(crate) fn promote_and_simplify_functions(
             None
         };
 
-        slab.fill(function);
         let (_, cfg_is_acyclic) = promote_function(
             function,
             environment,
@@ -254,7 +251,6 @@ pub(crate) fn promote_and_simplify_functions(
             search_policy,
             aegraph_emit_rows.as_ref(),
             promote_scratch,
-            slab,
         )?;
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
@@ -572,6 +568,12 @@ use cleanup::{
     integer_value_to_u64, is_pure_provenance, make_operands, reconcile_memory_accesses_with,
 };
 pub(crate) use flat_collections::ScratchArena;
+
+// Standalone callers without a promotion inventory inspect the whole body.
+fn block_positions(positions: Option<&[usize]>, count: usize) -> impl Iterator<Item = usize> {
+    (0..positions.map_or(count, <[usize]>::len))
+        .map(move |index| positions.map_or(index, |list| list[index]))
+}
 use flat_collections::{
     FlatMap, FlatSet, InstMap, InstSet, ScratchRows, SlotMap, VregMap, VregSet,
 };
@@ -1107,7 +1109,6 @@ pub(crate) fn promote_and_simplify_one_function(
     aegraph_emit_rows: Option<&crate::aegraph::EmitRows<'_>>,
     machines: &mut MachineContexts<'_>,
     scratch: &mut PackedPromotionWorkerScratch,
-    slab: &mut selected_instructions::SelSlab,
 ) -> Result<StreamedPromotionOutcome, StructuralRewriteError> {
     use selected_instruction_analyses::auto_vectorize::LoopIsa;
     let mut outcome = StreamedPromotionOutcome {
@@ -1118,13 +1119,11 @@ pub(crate) fn promote_and_simplify_one_function(
     let mut isa = LoopIsa::Unavailable;
     let admitted = {
         let Some(machine) = machines.for_function(function, entry_features) else {
-            slab.clear_retain_capacity();
             outcome.late_x86_rewrites = has_feature_probe(function);
             return Ok(outcome);
         };
         outcome.external_win64 = machine.is_external_win64();
         if is_checked_assembly_function(Some(contracts), function.machine) {
-            slab.clear_retain_capacity();
             outcome.late_x86_rewrites = has_feature_probe(function);
             return Ok(outcome);
         }
@@ -1158,7 +1157,6 @@ pub(crate) fn promote_and_simplify_one_function(
         search_policy,
         aegraph_emit_rows,
         &mut scratch.promote,
-        slab,
     )?;
     outcome.may_have_mutated |= promoted_mutated;
     if isa != LoopIsa::Unavailable && !cfg_is_acyclic {

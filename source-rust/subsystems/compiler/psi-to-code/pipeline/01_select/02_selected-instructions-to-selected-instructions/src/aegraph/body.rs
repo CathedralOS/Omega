@@ -97,6 +97,8 @@ fn trim_vec_to_l2<T>(buffer: &mut Vec<T>) {
 pub(crate) struct AeGraphBodyScratch {
     #[cfg(all(test, not(feature = "dag-bytes")))]
     pub(super) force_regions: bool,
+    #[cfg(not(feature = "dag-bytes"))]
+    eligible_blocks: selected_instructions::scratch::StampSet,
     region_scratch: Option<RegionScratch>,
     live_implicit: LiveImplicitUnits,
     def_count: Vec<u32>,
@@ -260,7 +262,8 @@ impl IndependentRoots {
 /// Dead roots are actionable even without algebraic simplification. Require
 /// a witnessed later use for every independent result before skipping it.
 #[cfg(not(feature = "dag-bytes"))]
-pub(super) fn has_actionable_aegraph_region(
+fn collect_actionable_blocks(
+    eligible: &mut selected_instructions::scratch::StampSet,
     function: &SelectedFunction,
     architecture: Architecture,
     machine: &selected_instruction_analyses::FunctionMachineContext,
@@ -273,7 +276,9 @@ pub(super) fn has_actionable_aegraph_region(
     let has_settlements = !function.boundary_settlements.is_empty();
     let check_lookback = model.search.lookback;
 
-    for block in &function.blocks {
+    eligible.clear();
+    let mut any = false;
+    for (index, block) in function.blocks.iter().enumerate() {
         if has_settlements
             && function
                 .boundary_settlements
@@ -282,87 +287,117 @@ pub(super) fn has_actionable_aegraph_region(
         {
             continue;
         }
-        let available_features = available(machine, block.id);
-        if architecture == Architecture::X86_64 {
-            let features = available_features.x86_features();
-            if bitwise::has_any_eligible_feature(features)
-                && block
-                    .instructions
-                    .iter()
-                    .skip(1)
-                    .any(|row| bitwise::eligible_root(row.kind, features))
-            {
-                return true;
-            }
+        if block.instructions.is_empty() {
+            continue;
         }
-
-        let mut roots = IndependentRoots::default();
-        let mut prev_lookback_def: Option<VirtualRegisterId> = None;
-        for (inst_index, inst) in block.instructions.iter().enumerate() {
-            if is_syntactically_pure_aegraph_inst(inst, available_features, emit_rows) {
-                if !roots.record(function, inst, architecture, has_ranges) {
-                    return true;
-                }
-                if check_lookback
-                    && let Some(producer_vreg) = prev_lookback_def
-                    && inst.vreg_uses().any(|input| input == producer_vreg)
+        let actionable = || {
+            let available_features = available(machine, block.id);
+            if architecture == Architecture::X86_64 {
+                let features = available_features.x86_features();
+                if bitwise::has_any_eligible_feature(features)
+                    && block
+                        .instructions
+                        .iter()
+                        .skip(1)
+                        .any(|row| bitwise::eligible_root(row.kind, features))
                 {
                     return true;
                 }
-                let Some(destination) = inst.operands.last() else {
-                    return true;
-                };
-                let dest = destination.virtual_register;
-                let used_in_body =
-                    block.instructions[inst_index + 1..]
-                        .iter()
-                        .take(16)
-                        .any(|later| {
-                            later
-                                .operands
-                                .iter()
-                                .any(|op| op.access.reads() && op.virtual_register == dest)
-                        });
-                let used_in_term = !used_in_body
-                    && (terminator_instruction(&block.terminator)
-                        .operands
-                        .iter()
-                        .any(|op| op.access.reads() && op.virtual_register == dest)
-                        || terminator_successors(&block.terminator)
-                            .into_iter()
-                            .any(|succ| {
-                                let mut found = false;
-                                successor_registers(succ, |role, reg| {
-                                    if reg == dest
-                                        && matches!(
-                                            role,
-                                            EdgeRegister::Argument
-                                                | EdgeRegister::Case
-                                                | EdgeRegister::Structural
-                                        )
-                                    {
-                                        found = true;
-                                    }
-                                });
-                                found
-                            }));
-                if !used_in_body && !used_in_term {
-                    return true;
-                }
-                prev_lookback_def = if check_lookback && is_lookback_tail_producer_kind(inst) {
-                    inst.operands.last().map(|op| op.virtual_register)
+            }
+
+            let mut roots = IndependentRoots::default();
+            let mut prev_lookback_def: Option<VirtualRegisterId> = None;
+            for (inst_index, inst) in block.instructions.iter().enumerate() {
+                if is_syntactically_pure_aegraph_inst(inst, available_features, emit_rows) {
+                    if !roots.record(function, inst, architecture, has_ranges) {
+                        return true;
+                    }
+                    if check_lookback
+                        && let Some(producer_vreg) = prev_lookback_def
+                        && inst.vreg_uses().any(|input| input == producer_vreg)
+                    {
+                        return true;
+                    }
+                    let Some(destination) = inst.operands.last() else {
+                        return true;
+                    };
+                    let dest = destination.virtual_register;
+                    let used_in_body =
+                        block.instructions[inst_index + 1..]
+                            .iter()
+                            .take(16)
+                            .any(|later| {
+                                later
+                                    .operands
+                                    .iter()
+                                    .any(|op| op.access.reads() && op.virtual_register == dest)
+                            });
+                    let used_in_term = !used_in_body
+                        && (terminator_instruction(&block.terminator)
+                            .operands
+                            .iter()
+                            .any(|op| op.access.reads() && op.virtual_register == dest)
+                            || terminator_successors(&block.terminator)
+                                .into_iter()
+                                .any(|succ| {
+                                    let mut found = false;
+                                    successor_registers(succ, |role, reg| {
+                                        if reg == dest
+                                            && matches!(
+                                                role,
+                                                EdgeRegister::Argument
+                                                    | EdgeRegister::Case
+                                                    | EdgeRegister::Structural
+                                            )
+                                        {
+                                            found = true;
+                                        }
+                                    });
+                                    found
+                                }));
+                    if !used_in_body && !used_in_term {
+                        return true;
+                    }
+                    prev_lookback_def = if check_lookback && is_lookback_tail_producer_kind(inst) {
+                        inst.operands.last().map(|op| op.virtual_register)
+                    } else {
+                        None
+                    };
                 } else {
-                    None
-                };
-            } else {
-                roots = IndependentRoots::default();
-                if check_lookback && !is_lookback_separator_inst(inst) {
-                    prev_lookback_def = None;
+                    roots = IndependentRoots::default();
+                    if check_lookback && !is_lookback_separator_inst(inst) {
+                        prev_lookback_def = None;
+                    }
                 }
             }
+            false
+        };
+        if actionable() {
+            eligible.insert(index as u32);
+            any = true;
         }
     }
-    false
+    any
+}
+
+#[cfg(all(test, not(feature = "dag-bytes")))]
+pub(super) fn has_actionable_aegraph_region(
+    function: &SelectedFunction,
+    architecture: Architecture,
+    machine: &selected_instruction_analyses::FunctionMachineContext,
+    model: &TargetCostModel,
+    emit_rows: &EmitRows<'_>,
+    has_ranges: bool,
+) -> bool {
+    collect_actionable_blocks(
+        &mut selected_instructions::scratch::StampSet::new(),
+        function,
+        architecture,
+        machine,
+        model,
+        emit_rows,
+        has_ranges,
+    )
 }
 
 #[cfg(test)]
@@ -414,14 +449,15 @@ impl AeGraphBodyScratch {
         };
 
         #[cfg(not(feature = "dag-bytes"))]
-        {
+        let filter_blocks = {
             let _ = known_has_candidate;
             #[cfg(test)]
             let force_regions = body_scratch.force_regions;
             #[cfg(not(test))]
             let force_regions = false;
             if !force_regions
-                && !has_actionable_aegraph_region(
+                && !collect_actionable_blocks(
+                    &mut body_scratch.eligible_blocks,
                     function,
                     architecture,
                     machine,
@@ -432,7 +468,8 @@ impl AeGraphBodyScratch {
             {
                 return false;
             }
-        }
+            !force_regions
+        };
         #[cfg(feature = "dag-bytes")]
         let _ = known_has_candidate;
 
@@ -742,6 +779,12 @@ impl AeGraphBodyScratch {
         let mut any_changed = false;
 
         for block_index in 0..function.blocks.len() {
+            // A single dead root or a range-sensitive operation can still
+            // rewrite. Reuse the proof from admission, not a length cutoff.
+            #[cfg(not(feature = "dag-bytes"))]
+            if filter_blocks && !body_scratch.eligible_blocks.contains(block_index as u32) {
+                continue;
+            }
             if has_settlements
                 && function
                     .boundary_settlements

@@ -21,8 +21,6 @@ fn compare_cleanup(fixture: &TestFixture, input: &SelectedFunction) -> SelectedF
     let packed = PackedRegKeys::from_keys(keys, environment).unwrap();
     let run = |repeat_cleanup| {
         let mut function = input.clone();
-        let mut slab = selected_instructions::SelSlab::default();
-        slab.fill(&function);
         let mut scratch = block_promotion::PromoteScratch::default();
         scratch.repeat_cleanup = repeat_cleanup;
         let outcome = promote_function(
@@ -36,7 +34,6 @@ fn compare_cleanup(fixture: &TestFixture, input: &SelectedFunction) -> SelectedF
             None,
             None,
             &mut scratch,
-            &mut slab,
         )
         .unwrap();
         (function, outcome)
@@ -4765,6 +4762,7 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
         } else {
             assert!(keys.multiply_i64_immediate.is_none());
         }
+        compare_cleanup(&fixture, &mul48);
         let mul48_changed = fixture.strength_reduce(&mut mul48);
         let mul_kinds = block_kinds(&mul48, 0);
         if target == NativeTarget::macos_arm64() {
@@ -5013,6 +5011,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
 
         // Positive branch range fold: `0x61 <= x < 0x7b` collapses into `sub #0x61; cmp #0x1a; b.hs`.
         let mut branch_ok = build_branch_range(0x61, 0x7b, false);
+        compare_cleanup(&fixture, &branch_ok);
         assert!(
             fixture.range_check_fold(&mut branch_ok),
             "{target:?}: two-block range guard must fold"
@@ -5769,6 +5768,7 @@ fn fuse_shifted_alu_and_adds_across_targets() {
             false,
             false,
         );
+        compare_cleanup(&fixture, &add3);
         assert!(fixture.shifted_alu_fusion(&mut add3));
         assert_eq!(add3.blocks[0].instructions.len(), 1);
         assert_eq!(
@@ -7541,6 +7541,86 @@ fn fuse_packed_reg_ops_fuses_aarch64_mls_4s_only_for_single_use_subtrahend_produ
             .iter()
             .all(|instruction| instruction.kind != Kind::PackedMulSubI32x4Reg)
     );
+}
+
+#[test]
+fn isolated_live_and_dead_literals_match_full_regions() {
+    for fixture in [TestFixture::linux_x64(), TestFixture::linux_arm64()] {
+        let mut function = fixture.function(
+            fixture.u64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, entry_origin(1, 2)),
+                (2, scratch_origin(2, 0)),
+                (3, scratch_origin(4, 0)),
+            ]),
+            vec![
+                block_from_raw_ids(
+                    0,
+                    1,
+                    vec![fixture.full_compare_i64(0, 0, 1)],
+                    fixture.branch_i64_less_than(
+                        1,
+                        successor_from_raw_ids(1, 2, 1),
+                        successor_from_raw_ids(2, 3, 2),
+                    ),
+                ),
+                block_from_raw_ids(
+                    1,
+                    2,
+                    vec![fixture.full_materialize_u64(2, 42, 2)],
+                    fixture.full_return_scalar(3, 2, 3),
+                ),
+                block_from_raw_ids(
+                    2,
+                    3,
+                    vec![fixture.full_materialize_u64(4, 17, 3)],
+                    fixture.full_return_scalar(5, 0, 4),
+                ),
+            ],
+        );
+        let literal = function.blocks[1].clone();
+        // The test entry point also forces all regions and compares the IR.
+        assert!(crate::aegraph::optimize_function_aegraph(
+            &mut function,
+            &fixture.environment,
+            &fixture.keys,
+            fixture.gpr_class,
+            None,
+        ));
+        assert_eq!(function.blocks[1], literal);
+        assert!(function.blocks[2].instructions.is_empty());
+    }
+}
+
+#[test]
+fn scalar_worklists_match_full_walks_on_both_targets() {
+    for fixture in [TestFixture::linux_x64(), TestFixture::linux_arm64()] {
+        let copy = fixture.single_block(
+            fixture.u64_registers(&[(0, entry_origin(0, 1)), (1, result_origin(0, 2))]),
+            vec![fixture.full_copy_i64(0, 0, 1)],
+            fixture.full_return_scalar(1, 1, 1),
+        );
+        compare_cleanup(&fixture, &copy);
+        let mixed = fixture.single_block(
+            fixture.u64_registers(&[
+                (0, entry_origin(0, 1)),
+                (1, scratch_origin(0, 1)),
+                (2, scratch_origin(1, 1)),
+                (3, scratch_origin(2, 1)),
+                (4, scratch_origin(3, 2)),
+                (5, result_origin(4, 2)),
+            ]),
+            vec![
+                fixture.full_extend_word(0, Kind::ZeroExtendU32, 0, 1),
+                fixture.full_address_offset(1, 16, 0, 2),
+                fixture.full_address_offset(2, 16, 0, 3),
+                fixture.full_add_i64(3, 2, 3, 4),
+                fixture.full_add_i64(4, 1, 4, 5),
+            ],
+            fixture.full_return_scalar(5, 5, 1),
+        );
+        compare_cleanup(&fixture, &mixed);
+    }
 }
 
 #[test]

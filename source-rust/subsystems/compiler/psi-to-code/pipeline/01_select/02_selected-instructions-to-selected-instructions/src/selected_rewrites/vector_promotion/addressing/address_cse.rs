@@ -92,10 +92,13 @@ impl ProtectedSets {
 
     #[inline]
     fn is_multi_def(&self, virtual_register: VirtualRegisterId) -> bool {
-        self.def_states
+        // Unknown definitions must never be treated as unique.
+        let state = self
+            .def_states
             .get(virtual_register.0 as usize)
             .copied()
-            .is_none_or(|state| (state & DEF_STATE_COUNT_MASK) > 1)
+            .unwrap_or(DEF_STATE_COUNT_MASK);
+        (state & DEF_STATE_COUNT_MASK) > 1
     }
 
     #[inline]
@@ -586,8 +589,17 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
     publication: Option<&target_vocabulary::NativePublicationFacts>,
     scratch: &mut AddressCseScratch,
 ) -> bool {
+    cse_address_blocks(function, publication, scratch, None)
+}
+
+pub(super) fn cse_address_blocks(
+    function: &mut SelectedFunction,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
+    scratch: &mut AddressCseScratch,
+    positions: Option<&[usize]>,
+) -> bool {
     // Zero-allocation fast path: skip setup when no block has >= 2 pure CSE candidates.
-    let has_candidate_block = function.blocks.iter().any(|block| {
+    let has_candidate_block = positions.is_some() || function.blocks.iter().any(|block| {
         if block.instructions.len() < 2 {
             return false;
         }
@@ -787,7 +799,8 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
     let repl_map = &mut scratch.repl_map;
     let deleted = &mut scratch.deleted;
 
-    for (b_idx, block) in function.blocks.iter_mut().enumerate() {
+    for b_idx in super::block_positions(positions, function.blocks.len()) {
+        let block = &mut function.blocks[b_idx];
         let instruction_count = block.instructions.len();
         if instruction_count < 2 || (has_settlements && settled_blocks.contains(block.id.0)) {
             continue;
