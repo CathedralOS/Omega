@@ -1586,45 +1586,46 @@ fn verify_x86_64_function(
 
     // 4. Verify HomeMap agreement against decoded machine instructions in O(homes * log(spans)).
     if !is_checked_assembly {
-        let span_reg_effects = |span_index: usize| -> (u16, u16, u32, u32) {
+        let checked_abi = |raw: u64| {
+            MachineId::new(raw)
+                .and_then(|machine| psi_index.machine(machine))
+                .map(|machine| x86_register_abi(abi, machine))
+                .ok_or(NativePccError::UnknownMachineInPsi { machine_id: raw })
+        };
+        let span_reg_effects = |span_index: usize| -> Result<_, NativePccError> {
             let target_span = op_spans[span_index];
             let direct_abi_from_op = psi_summary
                 .operation(target_span.psi_op_id)
                 .and_then(|operation| operation.direct_callee)
-                .and_then(|callee| psi_index.machine(callee))
-                .map(|machine| x86_register_abi(abi, machine));
-            let resolve_rel_call_abi = |record: &DecodedX86Record| -> WitnessAbi {
-                if let Some(resolved) = direct_abi_from_op {
-                    return resolved;
-                }
-                if target_span.psi_op_id == 0
-                    && let Some(rel) = record.insn.rel_branch_target
-                {
-                    let target = i64::from(function.section_offset)
-                        + i64::from(record.offset)
-                        + i64::from(record.insn.len)
-                        + i64::from(rel);
-                    if let Ok(target_off) = u32::try_from(target) {
-                        for idx in 0..view.function_count() {
-                            if let Ok(callee_fn) = view.function(idx)
-                                && callee_fn.section_offset == target_off
-                            {
-                                if let Some(callee_id) = MachineId::new(callee_fn.machine_id)
-                                    && let Some(machine) = psi_index.machine(callee_id)
-                                {
-                                    return x86_register_abi(abi, machine);
+                .map(|callee| checked_abi(callee.get()))
+                .transpose()?;
+            let resolve_rel_call_abi =
+                |record: &DecodedX86Record| -> Result<WitnessAbi, NativePccError> {
+                    if let Some(resolved) = direct_abi_from_op {
+                        return Ok(resolved);
+                    }
+                    if target_span.psi_op_id == 0
+                        && let Some(rel) = record.insn.rel_branch_target
+                    {
+                        let target = i64::from(function.section_offset)
+                            + i64::from(record.offset)
+                            + i64::from(record.insn.len)
+                            + i64::from(rel);
+                        if let Ok(target_off) = u32::try_from(target) {
+                            for idx in 0..view.function_count() {
+                                let callee = view.function(idx)?;
+                                if callee.section_offset == target_off {
+                                    return checked_abi(callee.machine_id);
                                 }
-                                break;
                             }
                         }
                     }
-                }
-                abi
-            };
+                    Ok(abi)
+                };
             let Ok(first_record) =
                 decoded_insns.binary_search_by_key(&target_span.code_offset, |entry| entry.offset)
             else {
-                return (0, 0, 0, 0);
+                return Ok((0, 0, 0, 0));
             };
             let mut read_gpr = 0u16;
             let mut written_gpr = 0u16;
@@ -1641,7 +1642,7 @@ fn verify_x86_64_function(
                 match record.insn.kind {
                     X86InsnKind::CallRel | X86InsnKind::CallIndirect => {
                         let call_abi = if record.insn.kind == X86InsnKind::CallRel {
-                            resolve_rel_call_abi(record)
+                            resolve_rel_call_abi(record)?
                         } else {
                             abi
                         };
@@ -1660,7 +1661,7 @@ fn verify_x86_64_function(
                         if (target_span.flags & OP_SPAN_FLAG_TAIL_CALL) != 0 =>
                     {
                         let tail_abi = if record.insn.kind == X86InsnKind::JumpRel {
-                            resolve_rel_call_abi(record)
+                            resolve_rel_call_abi(record)?
                         } else {
                             abi
                         };
@@ -1686,7 +1687,7 @@ fn verify_x86_64_function(
                     | X86InsnKind::Atomic => {}
                 }
             }
-            (read_gpr, written_gpr, read_vec, written_vec)
+            Ok((read_gpr, written_gpr, read_vec, written_vec))
         };
 
         for home in homes.iter() {
@@ -1715,7 +1716,7 @@ fn verify_x86_64_function(
                     });
                 };
                 let defining_span = op_spans[span_index];
-                let (_, written_gpr, _, written_vec) = span_reg_effects(span_index);
+                let (_, written_gpr, _, written_vec) = span_reg_effects(span_index)?;
                 if (written_gpr & required_gpr) != required_gpr
                     || (written_vec & required_vec) != required_vec
                 {
@@ -1738,7 +1739,7 @@ fn verify_x86_64_function(
                     });
                 };
                 let start_span = op_spans[span_index];
-                let (read_gpr, written_gpr, read_vec, written_vec) = span_reg_effects(span_index);
+                let (read_gpr, written_gpr, read_vec, written_vec) = span_reg_effects(span_index)?;
                 let accessed_gpr = read_gpr | written_gpr;
                 let accessed_vec = read_vec | written_vec;
                 if (accessed_gpr & required_gpr) != required_gpr
@@ -1768,7 +1769,7 @@ fn verify_x86_64_function(
                 };
                 let end_span = op_spans[end_span_index];
                 let (read_gpr, written_gpr, read_vec, written_vec) =
-                    span_reg_effects(end_span_index);
+                    span_reg_effects(end_span_index)?;
                 let accessed_gpr = read_gpr | written_gpr;
                 let accessed_vec = read_vec | written_vec;
                 if (accessed_gpr & required_gpr) != required_gpr

@@ -196,43 +196,39 @@ pub fn admit_prepared_native_realization_with_analyses<
         if executed_boundaries.len() > 1 && !executed_boundaries.is_sorted() {
             executed_boundaries.sort_unstable();
         }
+        let module = input.context().module();
+        let mut targets: Vec<_> = module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .filter_map(|boundary| {
+                let requirement = module
+                    .identities
+                    .text(boundary.identity)
+                    .unwrap_or_default();
+                let target = request
+                    .providers
+                    .selected_provider_plans
+                    .selected_requirement_target(requirement)?;
+                Some((
+                    target,
+                    executed_boundaries.binary_search(&boundary.id).is_ok(),
+                ))
+            })
+            .collect();
+        targets.sort_unstable();
         request
             .providers
             .settlements
             .iter()
             .copied()
             .filter(|settlement| {
-                let mut matching = input
-                    .context()
-                    .module()
-                    .interfaces
-                    .boundary_machines
-                    .iter()
-                    .filter(|boundary| {
-                        request
-                            .providers
-                            .selected_provider_plans
-                            .selected_row_matches_requirement(
-                                input
-                                    .context()
-                                    .module()
-                                    .identities
-                                    .text(boundary.identity)
-                                    .unwrap_or_default(),
-                                settlement.provider_execution.requirement_identity(),
-                                settlement
-                                    .provider_execution
-                                    .provider_plan_report_identity(),
-                            )
-                    })
-                    .peekable();
-                // Keep a settlement when no module boundary matches its
-                // requirement (so provider admission can still diagnose a
-                // dangling settlement) or when at least one matching boundary
-                // is actually executed in the lowered plan.
-                matching.peek().is_none()
-                    || matching
-                        .any(|boundary| executed_boundaries.binary_search(&boundary.id).is_ok())
+                let execution = &settlement.provider_execution;
+                retain_settlement(
+                    &targets,
+                    execution.requirement_identity(),
+                    execution.provider_plan_report_identity(),
+                )
             })
             .collect::<Vec<_>>()
     };
@@ -423,4 +419,45 @@ pub fn admit_prepared_native_realization_with_analyses<
 
 pub fn artifact_lowering_error(error: ArtifactLoweringError) -> Vec<Diagnostic> {
     realization_error("native artifact lowering", error)
+}
+
+// A requirement can match both an unrestricted and a plan-specific row.
+// Keep unmatched settlements for the provider admission diagnostic.
+fn retain_settlement(
+    targets: &[((&str, Option<u64>), bool)],
+    requirement: &str,
+    plan: u64,
+) -> bool {
+    let mut matched = false;
+    for identity in [None, Some(plan)] {
+        let key = (requirement, identity);
+        let end = targets.partition_point(|(target, _)| *target <= key);
+        if let Some(&(target, executed)) = targets[..end].last()
+            && target == key
+        {
+            // Sorting the execution bit last puts any executed duplicate last.
+            if executed {
+                return true;
+            }
+            matched = true;
+        }
+    }
+    !matched
+}
+
+#[test]
+fn dangling_settlements_reach_admission_and_only_unexecuted_matches_are_filtered() {
+    let targets = [
+        (("a", None), false),
+        (("a", Some(2)), true),
+        (("b", Some(3)), false),
+        (("b", Some(3)), true),
+        (("c", Some(4)), false),
+    ];
+    assert!(retain_settlement(&targets, "unknown", 1));
+    assert!(retain_settlement(&targets, "c", 3));
+    assert!(!retain_settlement(&targets, "c", 4));
+    assert!(retain_settlement(&targets, "b", 3));
+    assert!(retain_settlement(&targets, "a", 2));
+    assert!(!retain_settlement(&targets, "a", 3));
 }
