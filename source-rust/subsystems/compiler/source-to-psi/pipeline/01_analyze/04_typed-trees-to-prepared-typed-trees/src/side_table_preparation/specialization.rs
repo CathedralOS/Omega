@@ -2700,12 +2700,7 @@ fn close_call_site(
         };
         if let Some(callee_machine) = callee_machine
             && let Some((refusal_kind, detail)) = validate_call_static_binder_contracts(
-                ResolvedTraits {
-                    syntax,
-                    dense_index,
-                    resolved,
-                    declarations: index,
-                },
+                indexed,
                 prepared,
                 caller_type_params,
                 active_spec_args,
