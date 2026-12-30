@@ -6761,6 +6761,261 @@ public machine test_record_function_binds_owned_context(
     require_ok(bufs.vm.entry_result in |storage|::EntryResult::Absent && bufs.vm.frame_depth == 0);
 }
 
+public machine test_policy_value_single_owned_arg_and_twins(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    mutable input_storage: |pub_test_storage|::TestPublishInputStorage;
+    mutable scratch_storage: |pub_test_storage|::TestPublishScratchStorage;
+    mutable input: |publish|::CanonicalPublishInput = |pub_test_storage|::bind_test_input(@mutable input_storage);
+    mutable metadata_rows: |pub_test_storage|::TestMetadata = |pub_test_storage|::test_metadata();
+    mutable scratch: |publish|::CanonicalPublishScratch = |pub_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage);
+    mutable artifact: [u8; 65536];
+    mutable identities: [|prefix|::IdentitySlot; 256];
+    mutable declarations: [u8; 16384];
+
+    // Positive twin: 1 owned structural param (`declares_requires = true` like `BoundarySignature`)
+    // returning structural result via `prepare_policy_value` + staged root + `run_policy_value`.
+    let pub_one: |publish|::CanonicalPublishResult = publish_single_param_policy(@mutable input, @mutable scratch, @mutable artifact[..], 1u64, false, false);
+    require_ok(pub_one.ok && pub_one.written > 0u64 && pub_one.written <= artifact.length);
+    let prep_one: |engine|::RecordPreparation = |engine|::prepare_policy_value(
+        @artifact[..pub_one.written],
+        pub_one.fingerprint,
+        1u64,
+        "linux_x86_64",
+        10000u64,
+        @mutable identities[..],
+        @mutable declarations[..],
+        @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
+        @mutable bufs.vm
+    );
+    require_ok(prep_one in |engine|::RecordPreparation::Ready);
+    require_ok(bufs.vm.prepared_record.record_type == 1u64 && bufs.vm.prepared_record.context_type == 0u64 && bufs.vm.frame_depth == 0u64);
+    let staged_root: u64 = |storage|::fresh_root_id(@mutable bufs.vm);
+    require_ok(staged_root == 1u64);
+    let value_path: |storage|::PathKey = path_field(10u64);
+    require_ok(|storage|::append_initial_scalar(@mutable bufs.vm, staged_root, value_path, |scalar_values|::u64_val(88u64)));
+    let run_one: |engine|::RunEvent = |engine|::run_policy_value(@artifact[..pub_one.written], staged_root, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
+    require_ok(run_one in |engine|::RunEvent::CompleteNonUnit);
+    let returned: |storage|::PlaceBinding = assert_structural_entry_binding(bufs.vm.entry_result);
+    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, returned.root_id, value_path);
+    require_ok(cell.found && cell.val.lo == 88u64);
+
+    // Negative twin 1: double run after retirement fails closed with `NoTargetEntry`.
+    require_ok(|engine|::run_policy_value(@artifact[..pub_one.written], staged_root, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) in |engine|::RunEvent::NoTargetEntry);
+
+    // Negative twin 2: wrong/zero root fails closed with `NoTargetEntry` and retires entry.
+    let prep_zero: |engine|::RecordPreparation = |engine|::prepare_policy_value(
+        @artifact[..pub_one.written],
+        pub_one.fingerprint,
+        1u64,
+        "linux_x86_64",
+        10000u64,
+        @mutable identities[..],
+        @mutable declarations[..],
+        @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
+        @mutable bufs.vm
+    );
+    require_ok(prep_zero in |engine|::RecordPreparation::Ready);
+    require_ok(|engine|::run_policy_value(@artifact[..pub_one.written], 0u64, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) in |engine|::RunEvent::NoTargetEntry);
+    require_ok(bufs.vm.prepared_record.machine_id == 0u64);
+
+    // Negative twin 3: 2-param entry rejected with `InvalidInput` (calling policies take exactly 1 owned param).
+    let pub_two: |publish|::CanonicalPublishResult = publish_single_param_policy(@mutable input, @mutable scratch, @mutable artifact[..], 2u64, false, false);
+    require_ok(pub_two.ok && pub_two.written > 0u64 && pub_two.written <= artifact.length);
+    let prep_two: |engine|::RecordPreparation = |engine|::prepare_policy_value(
+        @artifact[..pub_two.written],
+        pub_two.fingerprint,
+        1u64,
+        "linux_x86_64",
+        10000u64,
+        @mutable identities[..],
+        @mutable declarations[..],
+        @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
+        @mutable bufs.vm
+    );
+    require_ok(prep_two in |engine|::RecordPreparation::InvalidInput);
+
+    // Negative twin 4: linear-claim argument rejected with `InvalidInput`.
+    let pub_lin: |publish|::CanonicalPublishResult = publish_single_param_policy(@mutable input, @mutable scratch, @mutable artifact[..], 1u64, true, false);
+    require_ok(pub_lin.ok && pub_lin.written > 0u64 && pub_lin.written <= artifact.length);
+    let prep_lin: |engine|::RecordPreparation = |engine|::prepare_policy_value(
+        @artifact[..pub_lin.written],
+        pub_lin.fingerprint,
+        1u64,
+        "linux_x86_64",
+        10000u64,
+        @mutable identities[..],
+        @mutable declarations[..],
+        @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
+        @mutable bufs.vm
+    );
+    require_ok(prep_lin in |engine|::RecordPreparation::InvalidInput);
+
+    // Negative twin 5: missing selected provider for target fails closed with `SynchronizationRefused`.
+    let pub_miss: |publish|::CanonicalPublishResult = publish_single_param_policy(@mutable input, @mutable scratch, @mutable artifact[..], 1u64, false, true);
+    require_ok(pub_miss.ok && pub_miss.written > 0u64 && pub_miss.written <= artifact.length);
+    let prep_miss: |engine|::RecordPreparation = |engine|::prepare_policy_value(
+        @artifact[..pub_miss.written],
+        pub_miss.fingerprint,
+        1u64,
+        "linux_x86_64",
+        10000u64,
+        @mutable identities[..],
+        @mutable declarations[..],
+        @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
+        @mutable bufs.vm
+    );
+    let miss_refused: bool8 = match prep_miss {
+        |engine|::RecordPreparation::Stopped { event } -> event in |engine|::RunEvent::SynchronizationRefused,
+        _ -> false
+    };
+    require_ok(miss_refused);
+    |pub_test_storage|::release_metadata(move metadata_rows);
+
+    machine publish_single_param_policy(
+        pub_in: @mutable |publish|::CanonicalPublishInput,
+        pub_scratch: @mutable |publish|::CanonicalPublishScratch,
+        out_artifact: @mutable [u8],
+        param_count: u64,
+        linear_claim: bool8,
+        add_unbound_boundary: bool8
+    ) -> |publish|::CanonicalPublishResult
+        crashes? Trap
+    {
+        require_ok(pub_in.structural_fields.length > 0u64 && pub_in.structural_types.length > 0u64 && pub_in.blocks.rows.length > 0u64 && pub_in.services.length > 0u64
+            && pub_in.boundary_machines.length > 0u64 && pub_in.machine_service_ids.length > 0u64 && pub_in.struct_ops.length > 0u64 && pub_in.ops.length > 0u64
+            && pub_in.machines.length > 0u64 && param_count <= 2u64);
+        |publish|::reset_publish_input(pub_in);
+        pub_in.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+        let rec_name: u64 = |publish|::push_name_bytes(pub_in, "pkg::Sig");
+        let field_name: u64 = |publish|::push_name_bytes(pub_in, "value");
+        let fn_name: u64 = |publish|::push_name_bytes(pub_in, "pkg::plan");
+        pub_in.structural_fields[0] = |publish|::PublishedStructuralField {
+            id: 1u64,
+            name_start: field_name,
+            name_len: 5u64,
+            relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+            field_type: |field_wire|::FieldType::Scalar {
+                value: |publish|::publication_type(|scalar|::unsigned_type(64u16))
+            },
+            ..
+        };
+        pub_in.structural_field_count = 1u64;
+        pub_in.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+            id: 1u64,
+            name_start: rec_name,
+            name_len: 8u64,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            owns_linear_claim: linear_claim,
+            shape_tag: |structural_type_wire|::TAG_RECORD_PACKED,
+            field_count: 1u64,
+            ..
+        };
+        pub_in.structural_type_count = 1u64;
+        mutable req_truth: [u8; 9] = [1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8];
+        require_ok(|publish|::push_structural_requirements(pub_in, 1u64, @req_truth[..]));
+        require_ok(|publish|::push_parameter_order(pub_in, true));
+        require_ok(|publish|::push_parameter_place(pub_in, 0u64, 1u64, |tags|::ACCESS_OWNED, false) == 1u64);
+        match param_count == 2u64 {
+            true -> {
+                require_ok(|publish|::push_parameter_order(pub_in, true));
+                require_ok(|publish|::push_parameter_place(pub_in, 1u64, 1u64, |tags|::ACCESS_OWNED, false) == 2u64);
+            },
+            false -> {}
+        };
+        let res_place: u64 = |publish|::push_result_place(pub_in);
+        require_ok(res_place != 0u64);
+        pub_in.blocks.rows[0] = |scalar|::ScalarBlock {
+            id: 1u64,
+            exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+            ..
+        };
+        pub_in.blocks.count = 1u64;
+        require_ok(|publish|::push_structural_return(pub_in, 0u64, 1u64, 1u64));
+        let reach_count: u64 = match add_unbound_boundary {
+            true -> {
+                let svc_name: u64 = |publish|::push_name_bytes(pub_in, "pkg::ValuePlan");
+                let bnd_name: u64 = |publish|::push_name_bytes(pub_in, "pkg::ValuePlan::plan");
+                pub_in.services[0] = |publish|::PublishedServiceSpec { id: 1u64, name_start: svc_name, name_len: 14u64, .. };
+                pub_in.service_count = 1u64;
+                pub_in.boundary_machines[0] = |publish|::PublishedBoundaryMachineSpec {
+                    id: 10u64,
+                    name_start: bnd_name,
+                    name_len: 20u64,
+                    owner_start: svc_name,
+                    owner_len: 14u64,
+                    role: 0u8,
+                    kind: 1u8,
+                    completion: 0u8,
+                    has_owning_service: true,
+                    owning_service: 1u64,
+                    unconditional_termination: true,
+                    ..
+                };
+                pub_in.boundary_machine_count = 1u64;
+                pub_in.machine_service_ids[0] = 1u64;
+                pub_in.machine_service_id_count = 1u64;
+                pub_in.struct_ops[0] = |publish|::PublishedStructOp {
+                    op_tag: 35u8,
+                    result_kind: |tags|::CALL_RESULT_UNIT,
+                    id_a: 10u64,
+                    ..
+                };
+                pub_in.struct_op_count = 1u64;
+                pub_in.ops[0] = |scalar|::ScalarOperation {
+                    id: 1u64,
+                    kind: |publish|::OP_STRUCTURAL_DISPATCH,
+                    constant: 0u64,
+                    result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+                    ..
+                };
+                pub_in.op_count = 1u64;
+                pub_in.blocks.rows[0].op_count = 1u64;
+                1u64
+            },
+            false -> 0u64
+        };
+        let places: u64 = pub_in.structural_place_count;
+        require_ok(places <= 4294967295u64);
+        mutable key: [u8; 32];
+        key[0] = 31u8;
+        pub_in.machines[0] = |publish|::PublishedMachineSpec {
+            package_key: key,
+            promises: |publish|::ScalarPromises { termination: true, .. },
+            id: 1u64,
+            name_start: fn_name,
+            name_len: 9u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+            result_kind: |callable|::MACHINE_RESULT_STRUCTURAL,
+            result_multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            result_place_id: res_place,
+            result_structural_type: 1u64,
+            block_ext_count: 1u32,
+            service_reach_count: reach_count,
+            param_order_count: param_count as u32,
+            structural_place_count: places as u32,
+            structural_param_count: param_count as u32,
+            ..
+        };
+        pub_in.machine_count = 1u64;
+        |publish|::publish_canonical_psiart_v4(pub_in, pub_scratch, out_artifact)
+    }
+}
+
 public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
     bufs: @mutable EngineTestBufs
 )

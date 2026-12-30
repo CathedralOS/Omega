@@ -1560,7 +1560,7 @@ machine lower_pages<'children, 'pkgs>(
                         additional_bindings,
                         @mutable scratch.parsed,
                         @frontend_workspace.resolved,
-                        @frontend_workspace.typed,
+                        @mutable frontend_workspace.typed,
                         @mutable frontend_workspace.prepared
                     );
                     let child_plan_status: u8 = match policy_plan_status == |calling_policies|::POLICY_CHECK_OK {

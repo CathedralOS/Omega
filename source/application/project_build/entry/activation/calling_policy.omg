@@ -3,26 +3,31 @@
 // accepted `BoundaryEntryPlan` against `BoundarySignature` and target profile.
 // Mirrors Rust `calling_policy_plans/{execution,signatures}` 1:1.
 
+use activation/record_fields.omg as record;
 use activation/returned_product.omg as product;
 use {backend_target}/target_profile.omg as targets;
-use {compiler_foundation}/native_bindings.omg as native;
 use {build_package_review}/calling_policy_plan.omg as plan_check;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as psi_publish;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/memory/storage.omg;
-use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
-use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stypes;
 use {system}/calling/calling.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {wire}/codec_bytes.omg as codec;
 use {wire}/record_views.omg as views;
 
@@ -38,6 +43,7 @@ public data CallingPolicyEvaluation [copy] {
     case InvalidPlan(validation: |plan_check|::BoundaryPlanValidation);
     case MissingProvider;
     case Stopped(event: |engine|::RunEvent);
+    case PublishFailed(code: u8);
     case DecodeFailed;
 }
 
@@ -1680,9 +1686,812 @@ public machine decode_boundary_plan_result(
     outcome
 }
 
-// Execute a published calling-policy evaluation artifact on the Psi interpreter,
-// installing target providers and validating the returned `BoundaryPlanResult`.
-public machine execute_published_policy(
+// Staging bindings for `system::calling::BoundarySignature` into the Psi VM.
+data BoolFieldBinding [copy] {
+    identity: u64;
+    carrier: |places|::ScalarTypeWire;
+}
+
+data SumCaseLookup [copy] {
+    case_id: u64;
+    selection: |catalog|::CaseLookup;
+}
+
+data ValueClassBinding [copy] {
+    integer_case: u64;
+    float_case: u64;
+    reference_case: u64;
+    fixed_array_case: u64;
+    fixed_array_element: u64;
+    fixed_array_length: u64;
+    record_case: u64;
+    record_first_field: u64;
+    record_field_count: u64;
+}
+
+data ValueShapeBinding [copy] {
+    class_field: u64;
+    class_binding: ValueClassBinding;
+    byte_size: u64;
+    alignment: u64;
+}
+
+data ValueFieldBinding [copy] {
+    shape: u64;
+    byte_offset: u64;
+}
+
+data NativeParamOriginBinding [copy] {
+    semantic_formal_case: u64;
+    semantic_formal_ordinal: u64;
+    private_callback_case: u64;
+    private_callback_binder: u64;
+    private_callback_requirement: u64;
+}
+
+data NativeParamShapeBinding [copy] {
+    semantic_case: u64;
+    semantic_root: u64;
+    fn_ptr_case: u64;
+    fn_ptr_byte_size: u64;
+    fn_ptr_alignment: u64;
+}
+
+data NativeParamBinding [copy] {
+    identity: u64;
+    native_ordinal: u64;
+    origin_field: u64;
+    origin: NativeParamOriginBinding;
+    shape_field: u64;
+    shape: NativeParamShapeBinding;
+}
+
+data CallbackBinderBinding [copy] {
+    binder: u64;
+    requirement: u64;
+}
+
+data NativePlaceBinding [copy] {
+    parameter_case: u64;
+    parameter_id: u64;
+    field_case: u64;
+    field_parameter: u64;
+    field_layout: u64;
+    field_path_array: u64;
+    field_path_count: u64;
+}
+
+data CallbackDemandBinding [copy] {
+    destination_field: u64;
+    destination: NativePlaceBinding;
+    requirement: u64;
+}
+
+data BoundarySignatureBinding [copy] {
+    shapes: |record|::Array;
+    shape_binding: ValueShapeBinding;
+    shape_count: u64;
+    fields: |record|::Array;
+    field_binding: ValueFieldBinding;
+    field_count: u64;
+    parameters: u64;
+    parameter_count: u64;
+    native_parameters: |record|::Array;
+    native_param_binding: NativeParamBinding;
+    native_parameter_count: u64;
+    callback_binders: |record|::Array;
+    callback_binder_binding: CallbackBinderBinding;
+    callback_binder_count: u64;
+    callback_demands: |record|::Array;
+    callback_demand_binding: CallbackDemandBinding;
+    callback_demand_count: u64;
+    has_result: BoolFieldBinding;
+    result_field: u64;
+}
+
+machine record_with_fields(
+    records: @[|catalog|::StructuralRow],
+    owner: u64,
+    expected_fields: u64
+) -> bool8 {
+    let index: u64 = |catalog|::structural_type_position(records, owner);
+    transition {
+        index >= records.length -> false,
+        records[index].field_count != expected_fields || records[index].header.owns_linear_claim -> false,
+        _ -> records[index].header.shape.shape_tag == |stypes|::TAG_RECORD_PACKED || records[index].header.shape.shape_tag == |stypes|::TAG_RECORD_AUTHORED
+    }
+}
+
+machine boolean_field_binding(
+    field: |catalog|::NamedField
+) -> BoolFieldBinding {
+    let outcome: BoolFieldBinding = match field {
+        |catalog|::NamedField::Found { value } ->
+            match value.field_type {
+                |fields|::FieldType::Scalar { value as carrier } ->
+                    match value.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && |places|::boolean_width(carrier) != 0u16 {
+                        true -> BoolFieldBinding { identity: value.header.identity as u64, carrier: carrier },
+                        false -> BoolFieldBinding { .. }
+                    },
+                _ -> BoolFieldBinding { .. }
+            },
+        _ -> BoolFieldBinding { .. }
+    };
+    outcome
+}
+
+// Look up a sum variant by its final component label (admits sum declarations
+// carrying `requires` clauses, such as `NativePlace`).
+machine find_sum_case_by_name(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    owner: u64,
+    expected_case_count: u64,
+    case_name: @[u8],
+    expected_field_count: u64
+) -> SumCaseLookup {
+    let missing: SumCaseLookup = SumCaseLookup { case_id: 0u64, selection: |catalog|::CaseLookup::Absent };
+    let index: u64 = |catalog|::structural_type_position(records, owner);
+    let outcome: SumCaseLookup = match index >= records.length {
+        true -> missing,
+        false -> {
+            let row: |catalog|::StructuralRow = records[index];
+            let shape_tag: u8 = row.header.shape.shape_tag;
+            match (shape_tag != |stypes|::TAG_SUM && shape_tag != |stypes|::TAG_SUM_WITH_REQUIRES) || row.header.owns_linear_claim {
+                true -> missing,
+                false -> {
+                    let lists: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
+                    let end: u64 = row.payload_end;
+                    match lists.case_count != expected_case_count || lists.cases_start == 0u64 || end > semantic.length {
+                        true -> missing,
+                        false -> {
+                            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: lists.cases_start };
+                            scan_cases(semantic, identities, @semantic[..end], @mutable reader, expected_case_count, case_name, expected_field_count, missing)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan_cases(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        remaining: u64,
+        case_name: @[u8],
+        expected_field_count: u64,
+        found: SumCaseLookup
+    ) -> SumCaseLookup
+        terminates by remaining
+    {
+        let missing: SumCaseLookup = SumCaseLookup { case_id: 0u64, selection: |catalog|::CaseLookup::Absent };
+        let outcome: SumCaseLookup = match {
+            remaining == 0u64 && reader.offset == bytes.length -> found,
+            remaining == 0u64 -> missing,
+            _ -> {
+                let item: |catalog|::CaseDeclaration = |catalog|::read_case(reader, bytes);
+                match item.selection {
+                    |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+                        let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                        match {
+                            label.length == 0u64 -> missing,
+                            !|views|::view_bytes_equal(semantic, label, case_name) ->
+                                scan_cases(semantic, identities, bytes, reader, remaining - 1u64, case_name, expected_field_count, found),
+                            found.case_id != 0u64 || field_count != expected_field_count -> missing,
+                            _ ->
+                                scan_cases(
+                                    semantic,
+                                    identities,
+                                    bytes,
+                                    reader,
+                                    remaining - 1u64,
+                                    case_name,
+                                    expected_field_count,
+                                    SumCaseLookup { case_id: item.case_id, selection: item.selection }
+                                )
+                        }
+                    },
+                    _ -> missing
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine bind_value_shape(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    owner: u64
+) -> ValueShapeBinding {
+    let outcome: ValueShapeBinding = match !record_with_fields(records, owner, 3u64) {
+        true -> ValueShapeBinding { .. },
+        false -> {
+            let class_mem: |record|::Member = |record|::structural(|catalog|::find_field(semantic, identities, records, owner, "class"));
+            let int_case: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, class_mem.type_id, 5u64, "Integer", 0u64);
+            let flt_case: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, class_mem.type_id, 5u64, "Float", 0u64);
+            let ref_case: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, class_mem.type_id, 5u64, "Reference", 0u64);
+            let arr_case: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, class_mem.type_id, 5u64, "FixedArray", 2u64);
+            let rec_case: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, class_mem.type_id, 5u64, "Record", 2u64);
+            ValueShapeBinding {
+                class_field: class_mem.identity,
+                class_binding: ValueClassBinding {
+                    integer_case: int_case.case_id,
+                    float_case: flt_case.case_id,
+                    reference_case: ref_case.case_id,
+                    fixed_array_case: arr_case.case_id,
+                    fixed_array_element: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, arr_case.selection, "element")),
+                    fixed_array_length: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, arr_case.selection, "length")),
+                    record_case: rec_case.case_id,
+                    record_first_field: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, rec_case.selection, "first_field")),
+                    record_field_count: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, rec_case.selection, "field_count"))
+                },
+                byte_size: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "byte_size")),
+                alignment: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "alignment"))
+            }
+        }
+    };
+    outcome
+}
+
+machine bind_value_field(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    owner: u64
+) -> ValueFieldBinding {
+    let outcome: ValueFieldBinding = match !record_with_fields(records, owner, 2u64) {
+        true -> ValueFieldBinding { .. },
+        false ->
+            ValueFieldBinding {
+                shape: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "shape")),
+                byte_offset: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "byte_offset"))
+            }
+    };
+    outcome
+}
+
+machine bind_native_param(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    owner: u64
+) -> NativeParamBinding {
+    let outcome: NativeParamBinding = match !record_with_fields(records, owner, 4u64) {
+        true -> NativeParamBinding { .. },
+        false -> {
+            let origin_mem: |record|::Member = |record|::structural(|catalog|::find_field(semantic, identities, records, owner, "origin"));
+            let shape_mem: |record|::Member = |record|::structural(|catalog|::find_field(semantic, identities, records, owner, "shape"));
+            let sem_orig: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, origin_mem.type_id, 2u64, "SemanticFormal", 1u64);
+            let cb_orig: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, origin_mem.type_id, 2u64, "PrivateCallback", 2u64);
+            let sem_shape: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, shape_mem.type_id, 2u64, "Semantic", 1u64);
+            let ptr_shape: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, shape_mem.type_id, 2u64, "TargetFunctionPointer", 2u64);
+            NativeParamBinding {
+                identity: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "identity")),
+                native_ordinal: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "native_ordinal")),
+                origin_field: origin_mem.identity,
+                origin: NativeParamOriginBinding {
+                    semantic_formal_case: sem_orig.case_id,
+                    semantic_formal_ordinal: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, sem_orig.selection, "formal_ordinal")),
+                    private_callback_case: cb_orig.case_id,
+                    private_callback_binder: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, cb_orig.selection, "binder")),
+                    private_callback_requirement: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, cb_orig.selection, "requirement"))
+                },
+                shape_field: shape_mem.identity,
+                shape: NativeParamShapeBinding {
+                    semantic_case: sem_shape.case_id,
+                    semantic_root: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, sem_shape.selection, "root")),
+                    fn_ptr_case: ptr_shape.case_id,
+                    fn_ptr_byte_size: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, ptr_shape.selection, "byte_size")),
+                    fn_ptr_alignment: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, ptr_shape.selection, "alignment"))
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine bind_callback_binder(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    owner: u64
+) -> CallbackBinderBinding {
+    let outcome: CallbackBinderBinding = match !record_with_fields(records, owner, 2u64) {
+        true -> CallbackBinderBinding { .. },
+        false ->
+            CallbackBinderBinding {
+                binder: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "binder")),
+                requirement: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "requirement"))
+            }
+    };
+    outcome
+}
+
+machine bind_callback_demand(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    owner: u64
+) -> CallbackDemandBinding {
+    let outcome: CallbackDemandBinding = match !record_with_fields(records, owner, 2u64) {
+        true -> CallbackDemandBinding { .. },
+        false -> {
+            let dest_mem: |record|::Member = |record|::structural(|catalog|::find_field(semantic, identities, records, owner, "destination"));
+            let param_case: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, dest_mem.type_id, 2u64, "Parameter", 1u64);
+            let field_case: SumCaseLookup = find_sum_case_by_name(semantic, identities, records, dest_mem.type_id, 2u64, "Field", 4u64);
+            let path_arr: u64 = |record|::unsigned_array(
+                64u16,
+                semantic,
+                records,
+                |record|::array_member(interpreter, |catalog|::find_case_field(semantic, identities, field_case.selection, "field_path"), 16u64)
+            );
+            CallbackDemandBinding {
+                destination_field: dest_mem.identity,
+                destination: NativePlaceBinding {
+                    parameter_case: param_case.case_id,
+                    parameter_id: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, param_case.selection, "parameter")),
+                    field_case: field_case.case_id,
+                    field_parameter: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, field_case.selection, "parameter")),
+                    field_layout: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, field_case.selection, "layout")),
+                    field_path_array: path_arr,
+                    field_path_count: |record|::unsigned(64u16, |catalog|::find_case_field(semantic, identities, field_case.selection, "field_path_count"))
+                },
+                requirement: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "requirement"))
+            }
+        }
+    };
+    outcome
+}
+
+machine bind_boundary_signature(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    owner: u64
+) -> BoundarySignatureBinding {
+    let outcome: BoundarySignatureBinding = match !record_with_fields(records, owner, 14u64) {
+        true -> BoundarySignatureBinding { .. },
+        false -> {
+            let shapes_arr: |record|::Array = |record|::array_member(interpreter, |catalog|::find_field(semantic, identities, records, owner, "shapes"), 256u64);
+            let fields_arr: |record|::Array = |record|::array_member(interpreter, |catalog|::find_field(semantic, identities, records, owner, "fields"), 256u64);
+            let params_arr: u64 = |record|::unsigned_array(
+                64u16,
+                semantic,
+                records,
+                |record|::array_member(interpreter, |catalog|::find_field(semantic, identities, records, owner, "parameters"), 32u64)
+            );
+            let native_arr: |record|::Array = |record|::array_member(
+                interpreter,
+                |catalog|::find_field(semantic, identities, records, owner, "native_parameters"),
+                32u64
+            );
+            let binders_arr: |record|::Array = |record|::array_member(
+                interpreter,
+                |catalog|::find_field(semantic, identities, records, owner, "callback_binders"),
+                64u64
+            );
+            let demands_arr: |record|::Array = |record|::array_member(
+                interpreter,
+                |catalog|::find_field(semantic, identities, records, owner, "callback_demands"),
+                64u64
+            );
+            BoundarySignatureBinding {
+                shapes: shapes_arr,
+                shape_binding: bind_value_shape(semantic, identities, records, shapes_arr.element),
+                shape_count: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "shape_count")),
+                fields: fields_arr,
+                field_binding: bind_value_field(semantic, identities, records, fields_arr.element),
+                field_count: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "field_count")),
+                parameters: params_arr,
+                parameter_count: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "parameter_count")),
+                native_parameters: native_arr,
+                native_param_binding: bind_native_param(semantic, identities, records, native_arr.element),
+                native_parameter_count: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "native_parameter_count")),
+                callback_binders: binders_arr,
+                callback_binder_binding: bind_callback_binder(semantic, identities, records, binders_arr.element),
+                callback_binder_count: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "callback_binder_count")),
+                callback_demands: demands_arr,
+                callback_demand_binding: bind_callback_demand(semantic, identities, records, interpreter, demands_arr.element),
+                callback_demand_count: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "callback_demand_count")),
+                has_result: boolean_field_binding(|catalog|::find_field(semantic, identities, records, owner, "has_result")),
+                result_field: |record|::unsigned(64u16, |catalog|::find_field(semantic, identities, records, owner, "result"))
+            }
+        }
+    };
+    outcome
+}
+
+machine boundary_signature_binding_complete(
+    binding: @BoundarySignatureBinding
+) -> bool8 {
+    let sh: ValueShapeBinding = binding.shape_binding;
+    let sc: ValueClassBinding = sh.class_binding;
+    let vf: ValueFieldBinding = binding.field_binding;
+    let np: NativeParamBinding = binding.native_param_binding;
+    let cb: CallbackBinderBinding = binding.callback_binder_binding;
+    let cd: CallbackDemandBinding = binding.callback_demand_binding;
+    let dp: NativePlaceBinding = cd.destination;
+    binding.shapes.identity != 0u64 && binding.shape_count != 0u64 && binding.fields.identity != 0u64 && binding.field_count != 0u64 && binding.parameters != 0u64
+        && binding.parameter_count != 0u64 && binding.native_parameters.identity != 0u64 && binding.native_parameter_count != 0u64 && binding.callback_binders.identity != 0u64
+        && binding.callback_binder_count != 0u64 && binding.callback_demands.identity != 0u64 && binding.callback_demand_count != 0u64 && binding.has_result.identity != 0u64
+        && binding.result_field != 0u64 && sh.class_field != 0u64 && sh.byte_size != 0u64 && sh.alignment != 0u64 && sc.integer_case != 0u64 && sc.float_case != 0u64
+        && sc.reference_case != 0u64 && sc.fixed_array_case != 0u64 && sc.fixed_array_element != 0u64 && sc.fixed_array_length != 0u64 && sc.record_case != 0u64
+        && sc.record_first_field != 0u64 && sc.record_field_count != 0u64 && vf.shape != 0u64 && vf.byte_offset != 0u64 && np.identity != 0u64
+        && np.native_ordinal != 0u64 && np.origin_field != 0u64 && np.origin.semantic_formal_case != 0u64 && np.origin.semantic_formal_ordinal != 0u64
+        && np.origin.private_callback_case != 0u64 && np.origin.private_callback_binder != 0u64 && np.origin.private_callback_requirement != 0u64
+        && np.shape_field != 0u64 && np.shape.semantic_case != 0u64 && np.shape.semantic_root != 0u64 && np.shape.fn_ptr_case != 0u64 && np.shape.fn_ptr_byte_size != 0u64
+        && np.shape.fn_ptr_alignment != 0u64 && cb.binder != 0u64 && cb.requirement != 0u64 && cd.destination_field != 0u64 && cd.requirement != 0u64
+        && dp.parameter_case != 0u64 && dp.parameter_id != 0u64 && dp.field_case != 0u64 && dp.field_parameter != 0u64 && dp.field_layout != 0u64
+        && dp.field_path_array != 0u64 && dp.field_path_count != 0u64
+}
+
+machine stage_u64_field(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    parent: |storage|::PathKey,
+    field_id: u64,
+    val: u64
+) -> bool8 {
+    |storage|::append_initial_scalar(vm, root, |record|::member(parent, field_id), |values|::u64_val(val))
+}
+
+machine stage_case_u64_field(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    parent: |storage|::PathKey,
+    field_id: u64,
+    val: u64
+) -> bool8 {
+    |storage|::append_initial_scalar(vm, root, |storage|::path_append(parent, |storage|::SEG_KIND_CASE_FIELD, field_id), |values|::u64_val(val))
+}
+
+machine stage_u64_array(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    array_path: |storage|::PathKey,
+    items: @[u64],
+    index: u64
+) -> bool8
+    requires index <= items.length
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
+        true -> true,
+        false ->
+            match |storage|::append_initial_scalar(
+                    vm,
+                    root,
+                    |storage|::path_append(array_path, |storage|::SEG_KIND_INDEX, index),
+                    |values|::u64_val(items[index])
+                ) {
+                false -> false,
+                true -> stage_u64_array(vm, root, array_path, items, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine stage_value_shapes(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    array_path: |storage|::PathKey,
+    binding: ValueShapeBinding,
+    shapes: @[|calling|::ValueShape],
+    index: u64
+) -> bool8
+    requires index <= shapes.length
+    terminates by shapes.length - index
+{
+    let outcome: bool8 = match index == shapes.length {
+        true -> true,
+        false -> {
+            let item_path: |storage|::PathKey = |storage|::path_append(array_path, |storage|::SEG_KIND_INDEX, index);
+            let class_path: |storage|::PathKey = |record|::member(item_path, binding.class_field);
+            let shape: |calling|::ValueShape = shapes[index];
+            let cls: ValueClassBinding = binding.class_binding;
+            let class_ok: bool8 = match shape.class {
+                |calling|::ValueClass::Integer -> |storage|::append_initial_case(vm, root, class_path, cls.integer_case),
+                |calling|::ValueClass::Float -> |storage|::append_initial_case(vm, root, class_path, cls.float_case),
+                |calling|::ValueClass::Reference -> |storage|::append_initial_case(vm, root, class_path, cls.reference_case),
+                |calling|::ValueClass::FixedArray { element, length } ->
+                    |storage|::append_initial_case(vm, root, class_path, cls.fixed_array_case) && stage_case_u64_field(
+                        vm,
+                        root,
+                        class_path,
+                        cls.fixed_array_element,
+                        element
+                    ) && stage_case_u64_field(vm, root, class_path, cls.fixed_array_length, length),
+                |calling|::ValueClass::Record { first_field, field_count } ->
+                    |storage|::append_initial_case(vm, root, class_path, cls.record_case) && stage_case_u64_field(
+                        vm,
+                        root,
+                        class_path,
+                        cls.record_first_field,
+                        first_field
+                    ) && stage_case_u64_field(vm, root, class_path, cls.record_field_count, field_count)
+            };
+            match class_ok && stage_u64_field(vm, root, item_path, binding.byte_size, shape.byte_size) && stage_u64_field(
+                    vm,
+                    root,
+                    item_path,
+                    binding.alignment,
+                    shape.alignment
+                ) {
+                false -> false,
+                true -> stage_value_shapes(vm, root, array_path, binding, shapes, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine stage_value_fields(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    array_path: |storage|::PathKey,
+    binding: ValueFieldBinding,
+    items: @[|calling|::ValueField],
+    index: u64
+) -> bool8
+    requires index <= items.length
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
+        true -> true,
+        false -> {
+            let item_path: |storage|::PathKey = |storage|::path_append(array_path, |storage|::SEG_KIND_INDEX, index);
+            let row: |calling|::ValueField = items[index];
+            match stage_u64_field(vm, root, item_path, binding.shape, row.shape) && stage_u64_field(vm, root, item_path, binding.byte_offset, row.byte_offset) {
+                false -> false,
+                true -> stage_value_fields(vm, root, array_path, binding, items, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine stage_native_params(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    array_path: |storage|::PathKey,
+    binding: NativeParamBinding,
+    items: @[|calling|::NativeParameterIdentity],
+    index: u64
+) -> bool8
+    requires index <= items.length
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
+        true -> true,
+        false -> {
+            let item_path: |storage|::PathKey = |storage|::path_append(array_path, |storage|::SEG_KIND_INDEX, index);
+            let row: |calling|::NativeParameterIdentity = items[index];
+            let orig_path: |storage|::PathKey = |record|::member(item_path, binding.origin_field);
+            let orig_ok: bool8 = match row.origin {
+                |calling|::NativeParameterOrigin::SemanticFormal { formal_ordinal } ->
+                    |storage|::append_initial_case(vm, root, orig_path, binding.origin.semantic_formal_case) && stage_case_u64_field(
+                        vm,
+                        root,
+                        orig_path,
+                        binding.origin.semantic_formal_ordinal,
+                        formal_ordinal
+                    ),
+                |calling|::NativeParameterOrigin::PrivateCallback { binder, requirement } ->
+                    |storage|::append_initial_case(vm, root, orig_path, binding.origin.private_callback_case) && stage_case_u64_field(
+                        vm,
+                        root,
+                        orig_path,
+                        binding.origin.private_callback_binder,
+                        binder
+                    ) && stage_case_u64_field(vm, root, orig_path, binding.origin.private_callback_requirement, requirement)
+            };
+            let shape_path: |storage|::PathKey = |record|::member(item_path, binding.shape_field);
+            let shape_ok: bool8 = match row.shape {
+                |calling|::NativeParameterShape::Semantic { root as shape_root } ->
+                    |storage|::append_initial_case(vm, root, shape_path, binding.shape.semantic_case) && stage_case_u64_field(
+                        vm,
+                        root,
+                        shape_path,
+                        binding.shape.semantic_root,
+                        shape_root
+                    ),
+                |calling|::NativeParameterShape::TargetFunctionPointer { byte_size, alignment } ->
+                    |storage|::append_initial_case(vm, root, shape_path, binding.shape.fn_ptr_case) && stage_case_u64_field(
+                        vm,
+                        root,
+                        shape_path,
+                        binding.shape.fn_ptr_byte_size,
+                        byte_size
+                    ) && stage_case_u64_field(vm, root, shape_path, binding.shape.fn_ptr_alignment, alignment)
+            };
+            match stage_u64_field(vm, root, item_path, binding.identity, row.identity) && stage_u64_field(
+                    vm,
+                    root,
+                    item_path,
+                    binding.native_ordinal,
+                    row.native_ordinal
+                ) && orig_ok && shape_ok {
+                false -> false,
+                true -> stage_native_params(vm, root, array_path, binding, items, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine stage_callback_binders(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    array_path: |storage|::PathKey,
+    binding: CallbackBinderBinding,
+    items: @[|calling|::CallbackBinderIdentity],
+    index: u64
+) -> bool8
+    requires index <= items.length
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
+        true -> true,
+        false -> {
+            let item_path: |storage|::PathKey = |storage|::path_append(array_path, |storage|::SEG_KIND_INDEX, index);
+            let row: |calling|::CallbackBinderIdentity = items[index];
+            match stage_u64_field(vm, root, item_path, binding.binder, row.binder) && stage_u64_field(vm, root, item_path, binding.requirement, row.requirement) {
+                false -> false,
+                true -> stage_callback_binders(vm, root, array_path, binding, items, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine stage_callback_demands(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    array_path: |storage|::PathKey,
+    binding: CallbackDemandBinding,
+    items: @[|calling|::NativeCallbackDemandIdentity],
+    index: u64
+) -> bool8
+    requires index <= items.length
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
+        true -> true,
+        false -> {
+            let item_path: |storage|::PathKey = |storage|::path_append(array_path, |storage|::SEG_KIND_INDEX, index);
+            let row: |calling|::NativeCallbackDemandIdentity = items[index];
+            let dest_path: |storage|::PathKey = |record|::member(item_path, binding.destination_field);
+            let dp: NativePlaceBinding = binding.destination;
+            let dest_ok: bool8 = match row.destination {
+                |calling|::NativePlace::Parameter { parameter } ->
+                    |storage|::append_initial_case(vm, root, dest_path, dp.parameter_case) && stage_case_u64_field(
+                        vm,
+                        root,
+                        dest_path,
+                        dp.parameter_id,
+                        parameter
+                    ),
+                |calling|::NativePlace::Field { parameter, layout, field_path, field_path_count } -> {
+                    let case_base: |storage|::PathKey = |storage|::path_append(dest_path, |storage|::SEG_KIND_CASE, dp.field_case);
+                    let arr_path: |storage|::PathKey = |record|::member(case_base, dp.field_path_array);
+                    |storage|::append_initial_case(vm, root, dest_path, dp.field_case) && stage_case_u64_field(
+                        vm,
+                        root,
+                        dest_path,
+                        dp.field_parameter,
+                        parameter
+                    ) && stage_case_u64_field(vm, root, dest_path, dp.field_layout, layout) && stage_u64_array(vm, root, arr_path, @field_path[..], 0u64)
+                        && stage_case_u64_field(vm, root, dest_path, dp.field_path_count, field_path_count)
+                }
+            };
+            match dest_ok && stage_u64_field(vm, root, item_path, binding.requirement, row.requirement) {
+                false -> false,
+                true -> stage_callback_demands(vm, root, array_path, binding, items, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Stage an established `BoundarySignature` value into a fresh root in `vm`.
+// Returns `0` on refusal after atomically rolling back all append-only writes.
+public machine stage_boundary_signature(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @mutable |storage|::InterpreterState,
+    owner: u64,
+    signature: @|calling|::BoundarySignature
+) -> u64 {
+    let binding: BoundarySignatureBinding = bind_boundary_signature(semantic, identities, records, vm, owner);
+    let outcome: u64 = match vm.frame_depth != 0u64 || !boundary_signature_binding_complete(@binding) {
+        true -> 0u64,
+        false -> {
+            let prev_root: u64 = vm.next_root_id;
+            let prev_cells: u64 = vm.cell_count;
+            let prev_cases: u64 = vm.case_count;
+            let root: u64 = |storage|::fresh_root_id(vm);
+            let home: |storage|::PathKey = |storage|::empty_path();
+            let populated: bool8 = root != 0u64 && stage_u64_field(vm, root, home, binding.shape_count, signature.shape_count) && stage_u64_field(
+                vm,
+                root,
+                home,
+                binding.field_count,
+                signature.field_count
+            ) && stage_u64_field(vm, root, home, binding.parameter_count, signature.parameter_count) && stage_u64_field(
+                vm,
+                root,
+                home,
+                binding.native_parameter_count,
+                signature.native_parameter_count
+            ) && stage_u64_field(vm, root, home, binding.callback_binder_count, signature.callback_binder_count) && stage_u64_field(
+                vm,
+                root,
+                home,
+                binding.callback_demand_count,
+                signature.callback_demand_count
+            ) && |storage|::append_initial_scalar(
+                vm,
+                root,
+                |record|::member(home, binding.has_result.identity),
+                |values|::bool_val_from_type(binding.has_result.carrier, signature.has_result)
+            ) && stage_u64_field(vm, root, home, binding.result_field, signature.result) && stage_u64_array(
+                vm,
+                root,
+                |record|::member(home, binding.parameters),
+                @signature.parameters[..],
+                0u64
+            ) && stage_value_shapes(vm, root, |record|::member(home, binding.shapes.identity), binding.shape_binding, @signature.shapes[..], 0u64)
+                && stage_value_fields(vm, root, |record|::member(home, binding.fields.identity), binding.field_binding, @signature.fields[..], 0u64)
+                && stage_native_params(
+                vm,
+                root,
+                |record|::member(home, binding.native_parameters.identity),
+                binding.native_param_binding,
+                @signature.native_parameters[..],
+                0u64
+            ) && stage_callback_binders(
+                vm,
+                root,
+                |record|::member(home, binding.callback_binders.identity),
+                binding.callback_binder_binding,
+                @signature.callback_binders[..],
+                0u64
+            ) && stage_callback_demands(
+                vm,
+                root,
+                |record|::member(home, binding.callback_demands.identity),
+                binding.callback_demand_binding,
+                @signature.callback_demands[..],
+                0u64
+            );
+            match populated {
+                true -> root,
+                false -> {
+                    vm.next_root_id = prev_root;
+                    vm.cell_count = prev_cells;
+                    vm.case_count = prev_cases;
+                    0u64
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Execute a published calling-policy artifact (`CallingPolicy::plan(BoundarySignature) -> BoundaryPlanResult`)
+// on the Psi interpreter, installing target providers, staging `signature` as
+// the owned argument, decoding `BoundaryPlanResult`, and validating any
+// accepted `BoundaryEntryPlan`.
+public machine execute_policy_with_signature(
     artifact: @[u8],
     fingerprint: [u8; 32],
     entry_machine_id: u64,
@@ -1701,14 +2510,7 @@ public machine execute_published_policy(
 {
     let target_arch: u8 = target_profile_to_calling_arch(target_profile);
     let target_name: @[u8] = |targets|::profile_target_name(target_profile);
-    let empty_spans: [|views|::FieldSpan; 0] = [];
-    let no_native: [|native|::Published; 0] = [];
-    let event: |engine|::RunEvent = |engine|::execute_compilation(
-        false,
-        @empty_spans[..],
-        "",
-        "",
-        @no_native[..],
+    let prepared: |engine|::RecordPreparation = |engine|::prepare_policy_value(
         artifact,
         fingerprint,
         entry_machine_id,
@@ -1720,55 +2522,305 @@ public machine execute_published_policy(
         catalog_bufs,
         vm
     );
-    let outcome: CallingPolicyEvaluation = match event {
-        |engine|::RunEvent::SynchronizationRefused -> CallingPolicyEvaluation::MissingProvider,
-        |engine|::RunEvent::CompleteNonUnit ->
-            match |engine|::read_catalog_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, tables, catalog_bufs) {
-                |inspection|::ModuleInspection::Module { summary } -> {
-                    let names: u64 = summary.identity_count;
-                    let machines: u64 = summary.counts.machine_count;
-                    let types: u64 = summary.counts.structural_type_count;
-                    let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(catalog_bufs);
-                    let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
-                    let selected: |storage|::IndexLookupResult = match machines <= m_rows.length {
-                        true -> |storage|::find_machine_index(@m_rows[..machines], entry_machine_id),
-                        false -> |storage|::IndexLookupResult { found: false, index: 0u64 }
-                    };
-                    match names > identities.length || types > st_rows.length || !selected.found || selected.index >= m_rows.length {
-                        true -> CallingPolicyEvaluation::DecodeFailed,
+    let outcome: CallingPolicyEvaluation = match prepared {
+        |engine|::RecordPreparation::InvalidInput -> CallingPolicyEvaluation::DecodeFailed,
+        |engine|::RecordPreparation::Stopped { event } ->
+            match event {
+                |engine|::RunEvent::SynchronizationRefused -> CallingPolicyEvaluation::MissingProvider,
+                _ -> CallingPolicyEvaluation::Stopped { event: event }
+            },
+        |engine|::RecordPreparation::Ready { summary } -> {
+            let names: u64 = summary.identity_count;
+            let machines: u64 = summary.counts.machine_count;
+            let types: u64 = summary.counts.structural_type_count;
+            let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(catalog_bufs);
+            let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
+            let selected: |storage|::IndexLookupResult = match machines <= m_rows.length {
+                true -> |storage|::find_machine_index(@m_rows[..machines], entry_machine_id),
+                false -> |storage|::IndexLookupResult { found: false, index: 0u64 }
+            };
+            match names > identities.length || types > st_rows.length || !selected.found || selected.index >= m_rows.length {
+                true -> CallingPolicyEvaluation::DecodeFailed,
+                false -> {
+                    let sig_root: u64 = stage_boundary_signature(
+                        |module_catalog|::semantic(tables),
+                        @identities[..names],
+                        @st_rows[..types],
+                        vm,
+                        vm.prepared_record.record_type,
+                        signature
+                    );
+                    match sig_root == 0u64 {
+                        true -> {
+                            _ = |engine|::run_policy_value(artifact, 0u64, tables, catalog_bufs, vm);
+                            CallingPolicyEvaluation::DecodeFailed
+                        },
                         false -> {
-                            let decoded: DecodedPolicyResult = decode_boundary_plan_result(
-                                |module_catalog|::semantic(tables),
-                                @identities[..names],
-                                @st_rows[..types],
-                                @m_rows[selected.index].contract,
-                                vm,
-                                out_plan,
-                                out_reason
-                            );
-                            match decoded {
-                                DecodedPolicyResult::Invalid -> CallingPolicyEvaluation::DecodeFailed,
-                                DecodedPolicyResult::Rejected { reason_length } -> CallingPolicyEvaluation::Rejected { reason_length: reason_length },
-                                DecodedPolicyResult::Accepted -> {
-                                    let validation: |plan_check|::BoundaryPlanValidation = |plan_check|::validate_boundary_entry_plan(
-                                        signature,
-                                        @$out_plan,
-                                        target_arch
+                            let event: |engine|::RunEvent = |engine|::run_policy_value(artifact, sig_root, tables, catalog_bufs, vm);
+                            match event {
+                                |engine|::RunEvent::SynchronizationRefused -> CallingPolicyEvaluation::MissingProvider,
+                                |engine|::RunEvent::CompleteNonUnit -> {
+                                    let decoded: DecodedPolicyResult = decode_boundary_plan_result(
+                                        |module_catalog|::semantic(tables),
+                                        @identities[..names],
+                                        @st_rows[..types],
+                                        @m_rows[selected.index].contract,
+                                        vm,
+                                        out_plan,
+                                        out_reason
                                     );
-                                    match validation.status == |plan_check|::PLAN_OK {
-                                        true -> CallingPolicyEvaluation::Valid,
-                                        false -> CallingPolicyEvaluation::InvalidPlan { validation: validation }
+                                    match decoded {
+                                        DecodedPolicyResult::Invalid -> CallingPolicyEvaluation::DecodeFailed,
+                                        DecodedPolicyResult::Rejected { reason_length } -> CallingPolicyEvaluation::Rejected { reason_length: reason_length },
+                                        DecodedPolicyResult::Accepted -> {
+                                            let validation: |plan_check|::BoundaryPlanValidation = |plan_check|::validate_boundary_entry_plan(
+                                                signature,
+                                                @$out_plan,
+                                                target_arch
+                                            );
+                                            match validation.status == |plan_check|::PLAN_OK {
+                                                true -> CallingPolicyEvaluation::Valid,
+                                                false -> CallingPolicyEvaluation::InvalidPlan { validation: validation }
+                                            }
+                                        }
                                     }
-                                }
+                                },
+                                _ -> CallingPolicyEvaluation::Stopped { event: event }
                             }
                         }
                     }
-                },
-                _ -> CallingPolicyEvaluation::DecodeFailed
-            },
-        _ -> CallingPolicyEvaluation::Stopped { event: event }
+                }
+            }
+        }
     };
     outcome
+}
+
+// Publish a checked calling-policy entry (`policy_machine_id`) with target
+// provider selections intact and evaluate it live on `signature` via the Psi
+// interpreter. All working arenas are heap-allocated via `OsPageMemory`, grown
+// dynamically on buffer shortage (zero fixed-capacity limits), and released
+// before returning.
+public machine evaluate_checked_calling_policy(
+    program: @|ir|::LoweredProgram,
+    verdict: @|verdict|::CheckedProgramVerdict,
+    target_profile: u8,
+    policy_machine_id: u32,
+    policy_symbol: u32,
+    signature: @|calling|::BoundarySignature,
+    out_plan: @mutable |calling|::BoundaryEntryPlan,
+    out_reason: @mutable [u8]
+) -> CallingPolicyEvaluation
+    reaches |vmem|::OsPageMemory
+    terminates?
+{
+    let outcome: CallingPolicyEvaluation = match |psi_publish|::create_arena() {
+        |psi_publish|::CreateArenaOutcome::Failed -> CallingPolicyEvaluation::PublishFailed { code: |psi_publish|::CANONICAL_PUB_CAPACITY },
+        |psi_publish|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+            mutable pub_arena: |psi_publish|::CanonicalPublishArena = move owned_arena;
+            match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+                |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                    |psi_publish|::release_arena(move pub_arena);
+                    CallingPolicyEvaluation::PublishFailed { code: |psi_publish|::CANONICAL_PUB_CAPACITY }
+                },
+                |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_art } -> {
+                    mutable artifact_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_art;
+                    let pub_res: |psi_publish|::CanonicalPsiCustodyPublishResult = publish_growing(
+                        program,
+                        verdict,
+                        target_profile,
+                        policy_machine_id,
+                        policy_symbol,
+                        @mutable pub_arena,
+                        @mutable artifact_buf,
+                        0u64
+                    );
+                    |psi_publish|::release_arena(move pub_arena);
+                    let eval_res: CallingPolicyEvaluation = match !pub_res.result.ok {
+                        true -> CallingPolicyEvaluation::PublishFailed { code: pub_res.result.error_code },
+                        false -> {
+                            let art_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@artifact_buf);
+                            match pub_res.result.written == 0u64 || pub_res.result.written > art_slice.length {
+                                true -> CallingPolicyEvaluation::DecodeFailed,
+                                false ->
+                                    run_with_vm(
+                                        @art_slice[..pub_res.result.written],
+                                        pub_res.fingerprint,
+                                        pub_res.result.entry_machine_id,
+                                        target_profile,
+                                        program.types.publication.symbol_count as u64,
+                                        signature,
+                                        out_plan,
+                                        out_reason
+                                    )
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<u8>(move artifact_buf);
+                    eval_res
+                }
+            }
+        }
+    };
+    outcome
+
+    machine publish_growing(
+        program: @|ir|::LoweredProgram,
+        verdict: @|verdict|::CheckedProgramVerdict,
+        target_profile: u8,
+        policy_machine_id: u32,
+        policy_symbol: u32,
+        pub_arena: @mutable |psi_publish|::CanonicalPublishArena,
+        artifact_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        attempt: u64
+    ) -> |psi_publish|::CanonicalPsiCustodyPublishResult
+        requires attempt <= 16u64
+        terminates by 16u64 - attempt
+        reaches |vmem|::OsPageMemory
+    {
+        let frozen: |psi_publish|::OptionalPublishArena = |psi_publish|::OptionalPublishArena::Absent;
+        let out_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(artifact_buf);
+        let pub_res: |psi_publish|::CanonicalPsiCustodyPublishResult = |psi_publish|::publish_calling_policy_callable(
+            program,
+            verdict,
+            target_profile,
+            policy_machine_id,
+            policy_symbol,
+            @frozen,
+            pub_arena,
+            out_slice
+        );
+        |psi_publish|::release_optional_arena(move frozen);
+        let next_cap: u64 = artifact_buf.length *| 2u64;
+        let outcome: |psi_publish|::CanonicalPsiCustodyPublishResult = match !pub_res.result.ok && pub_res.result.error_code == |psi_publish|::CANONICAL_PUB_BUFFER_TOO_SMALL
+                && attempt < 16u64 && next_cap > artifact_buf.length {
+            false -> pub_res,
+            true ->
+                match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(artifact_buf, next_cap) {
+                    false -> pub_res,
+                    true -> publish_growing(program, verdict, target_profile, policy_machine_id, policy_symbol, pub_arena, artifact_buf, attempt + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine run_with_vm(
+        artifact: @[u8],
+        fingerprint: [u8; 32],
+        entry_machine_id: u64,
+        target_profile: u8,
+        symbol_count: u64,
+        signature: @|calling|::BoundarySignature,
+        out_plan: @mutable |calling|::BoundaryEntryPlan,
+        out_reason: @mutable [u8]
+    ) -> CallingPolicyEvaluation
+        reaches |vmem|::OsPageMemory
+        terminates?
+    {
+        let outcome: CallingPolicyEvaluation = match |storage|::create_interpreter_state() {
+            |storage|::CreateStateOutcome::Failed -> CallingPolicyEvaluation::PublishFailed { code: |psi_publish|::CANONICAL_PUB_CAPACITY },
+            |storage|::CreateStateOutcome::Ok { vm as owned_vm } -> {
+                mutable vm: |storage|::InterpreterState = move owned_vm;
+                match |storage|::create_catalog_buffers() {
+                    |storage|::CatalogBuffersOutcome::Failed -> {
+                        |storage|::release_interpreter_state(move vm);
+                        CallingPolicyEvaluation::PublishFailed { code: |psi_publish|::CANONICAL_PUB_CAPACITY }
+                    },
+                    |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
+                        mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+                        let res: CallingPolicyEvaluation = run_with_tables(
+                            artifact,
+                            fingerprint,
+                            entry_machine_id,
+                            target_profile,
+                            symbol_count,
+                            signature,
+                            @mutable catalog_bufs,
+                            @mutable vm,
+                            out_plan,
+                            out_reason
+                        );
+                        |storage|::release_catalog_buffers(move catalog_bufs);
+                        |storage|::release_interpreter_state(move vm);
+                        res
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_with_tables(
+        artifact: @[u8],
+        fingerprint: [u8; 32],
+        entry_machine_id: u64,
+        target_profile: u8,
+        symbol_count: u64,
+        signature: @|calling|::BoundarySignature,
+        catalog_bufs: @mutable |storage|::CatalogBuffers,
+        vm: @mutable |storage|::InterpreterState,
+        out_plan: @mutable |calling|::BoundaryEntryPlan,
+        out_reason: @mutable [u8]
+    ) -> CallingPolicyEvaluation
+        reaches |vmem|::OsPageMemory
+        terminates?
+    {
+        let outcome: CallingPolicyEvaluation = match |vm_pages|::allocate_zeroed::<|module_catalog|::ModuleCatalogTables>(1u64) {
+            |vm_pages|::ZeroedAllocation::<|module_catalog|::ModuleCatalogTables>::Failed ->
+                CallingPolicyEvaluation::PublishFailed { code: |psi_publish|::CANONICAL_PUB_CAPACITY },
+            |vm_pages|::ZeroedAllocation::<|module_catalog|::ModuleCatalogTables>::Ready { storage as owned_tables } -> {
+                mutable tables_buf: |vm_pages|::PageBuffer<|module_catalog|::ModuleCatalogTables> = move owned_tables;
+                _ = |vm_pages|::advise_no_huge_pages::<|module_catalog|::ModuleCatalogTables>(@tables_buf);
+                let decl_cap: u64 = (artifact.length *| 2u64) +| 65536u64;
+                let id_est: u64 = (symbol_count *| 4u64) +| 1024u64;
+                let id_cap: u64 = match id_est > |prefix|::DEFAULT_IDENTITY_SLOTS {
+                    true -> id_est,
+                    false -> |prefix|::DEFAULT_IDENTITY_SLOTS
+                };
+                let inner: CallingPolicyEvaluation = match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(id_cap) {
+                    |dynamic_buffer|::CreateOutcome::<|prefix|::IdentitySlot>::Failed ->
+                        CallingPolicyEvaluation::PublishFailed { code: |psi_publish|::CANONICAL_PUB_CAPACITY },
+                    |dynamic_buffer|::CreateOutcome::<|prefix|::IdentitySlot>::Ok { buffer as owned_ids } -> {
+                        mutable id_buf: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move owned_ids;
+                        let exec_res: CallingPolicyEvaluation = match |dynamic_buffer|::allocate_zeroed::<u8>(decl_cap) {
+                            |dynamic_buffer|::CreateOutcome::<u8>::Failed ->
+                                CallingPolicyEvaluation::PublishFailed { code: |psi_publish|::CANONICAL_PUB_CAPACITY },
+                            |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_decl } -> {
+                                mutable decl_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_decl;
+                                let tables_slice: @mutable [|module_catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|module_catalog|::ModuleCatalogTables>(@mutable tables_buf);
+                                let ran: CallingPolicyEvaluation = match tables_slice.length == 0u64 {
+                                    true -> CallingPolicyEvaluation::PublishFailed { code: |psi_publish|::CANONICAL_PUB_CAPACITY },
+                                    false ->
+                                        execute_policy_with_signature(
+                                            artifact,
+                                            fingerprint,
+                                            entry_machine_id,
+                                            target_profile,
+                                            signature,
+                                            10000000u64,
+                                            |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable id_buf),
+                                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable decl_buf),
+                                            @mutable tables_slice[0u64],
+                                            catalog_bufs,
+                                            vm,
+                                            out_plan,
+                                            out_reason
+                                        )
+                                };
+                                |dynamic_buffer|::release::<u8>(move decl_buf);
+                                ran
+                            }
+                        };
+                        |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move id_buf);
+                        exec_res
+                    }
+                };
+                |vm_pages|::release_plain::<|module_catalog|::ModuleCatalogTables>(move tables_buf);
+                inner
+            }
+        };
+        outcome
+    }
 }
 
 // Re-export pure calling-policy plan validation and hierarchy/closure helpers
@@ -1808,6 +2860,11 @@ public machine validate_boundary_entry_plan(
     |plan_check|::validate_boundary_entry_plan(signature, plan, target_arch)
 }
 
+public machine make_rejected_validation(
+) -> BoundaryPlanValidation {
+    |plan_check|::plan_error(|plan_check|::PLAN_ERR_REJECTED, 0u64, false)
+}
+
 public machine format_boundary_plan_diagnostic(
     validation: BoundaryPlanValidation,
     rejection_reason: @[u8],
@@ -1839,6 +2896,18 @@ public machine make_trait_parent(
     parent_trait: u32
 ) -> TraitParentLink {
     |plan_check|::TraitParentLink { child_trait: child_trait, parent_trait: parent_trait }
+}
+
+public machine trait_parent_child(
+    row: TraitParentLink
+) -> u32 {
+    row.child_trait
+}
+
+public machine trait_parent_parent(
+    row: TraitParentLink
+) -> u32 {
+    row.parent_trait
 }
 
 public machine make_policy_attachment(
@@ -1887,6 +2956,18 @@ public machine make_policy_provider_binding(
         requirement_member: requirement_member,
         provider_machine: provider_machine
     }
+}
+
+public machine policy_provider_requirement(
+    row: PolicyProviderBinding
+) -> u32 {
+    row.requirement_member
+}
+
+public machine policy_provider_machine(
+    row: PolicyProviderBinding
+) -> u32 {
+    row.provider_machine
 }
 
 public machine closure_complete(
