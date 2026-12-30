@@ -371,10 +371,11 @@ public machine expr_kind(
     slot: u64
 ) -> u8 {
     let kinds: @[u8] = |dynamic_buffer|::as_slice::<u8>(@table.dispatch.kinds);
+    let nodes: @[ExpressionNode] = expr_nodes_slice(table);
     let outcome: u8 = match {
         slot >= table.nodes.length -> EXPR_MISSING,
         slot < table.dispatch.covered && slot < kinds.length -> kinds[slot],
-        _ -> node_kind(expr_nodes_slice(table)[slot])
+        _ -> node_kind(nodes[slot])
     };
     outcome
 }
@@ -384,10 +385,11 @@ public machine expr_payload(
     slot: u64
 ) -> u32 {
     let payloads: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.dispatch.payloads);
+    let nodes: @[ExpressionNode] = expr_nodes_slice(table);
     let outcome: u32 = match {
         slot >= table.nodes.length -> 4294967295u32,
         slot < table.dispatch.covered && slot < payloads.length -> payloads[slot],
-        _ -> node_payload(expr_nodes_slice(table)[slot], slot as u32)
+        _ -> node_payload(nodes[slot], slot as u32)
     };
     outcome
 }
@@ -839,7 +841,8 @@ public machine note_mark_call_node(
         ExpressionNode::Call { slot as call_slot } ->
             match (call_slot as u64) < table.call_expressions.length {
                 true -> {
-                    match is_mark_call(@expr_call_expressions_slice(table)[call_slot as u64]) {
+                    let calls: @[TableCallExpression] = expr_call_expressions_slice(table);
+                    match is_mark_call(@calls[call_slot as u64]) {
                         true -> note_mark_call_slot(table, slot),
                         false -> {}
                     }
@@ -1104,9 +1107,10 @@ public machine store_name_extra(
     members: |relocation|::PageHandleSpan,
     application: StaticSymbolApplication
 ) -> u32 {
+    let path_members: @[|identifiers|::Identifier] = expr_path_members_slice(table);
     let direct: bool8 = members.count == 1u32 && !has_application(application) && application.member.arena_index == 0u32 && members.start.arena_index > 0u32
         && ((members.start.arena_index - 1u32) as u64) < (table.path_count as u64) && ((members.start.arena_index - 1u32) as u64) < table.path_members.length
-        && same_identifier(@name, @expr_path_members_slice(table)[(members.start.arena_index - 1u32) as u64]);
+        && same_identifier(@name, @path_members[(members.start.arena_index - 1u32) as u64]);
     let outcome: u32 = match direct {
         true -> 0u32,
         false -> {
@@ -1952,10 +1956,17 @@ public machine has_static_name(
     generation: u32
 ) -> bool8 {
     let index: u64 = selection.arena_index as u64;
-    selection.generation == generation && index > 0 && index <= (table.static_count as u64) && index <= table.static_arguments.length && expr_static_arguments_get(
-        table,
-        index - 1
-    ) in StaticMachineArgument::Name
+    let named: bool8 = match selection.generation == generation && index > 0 && index <= (table.static_count as u64) && index <= table.static_arguments.length {
+        false -> false,
+        true -> {
+            let argument: StaticMachineArgument = expr_static_arguments_get(table, index - 1);
+            match argument {
+                StaticMachineArgument::Name { .. } -> true,
+                _ -> false
+            }
+        }
+    };
+    named
 }
 
 public machine insert_static_argument(

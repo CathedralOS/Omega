@@ -409,9 +409,17 @@ machine prepare_roots(
         true -> {
             let declarations: bool8 = declares(phase);
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
+            let is_machine: bool8 = match root {
+                |parser|::Root::Machine { .. } -> true,
+                _ -> false
+            };
+            let is_data: bool8 = match root {
+                |parser|::Root::Data { .. } -> true,
+                _ -> false
+            };
             match root {
-                _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
-                _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
+                _ if phase in Pass::Machines && !is_machine -> {},
+                _ if phase in Pass::Records && !is_data -> {},
                 |parser|::Root::Machine { declaration } -> {
                     let sym: u32 = lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MACHINE, prepared);
                     match {
@@ -751,6 +759,16 @@ machine prepare_roots(
     }
 }
 
+machine body_pending(
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    slot: u64
+) -> bool8
+    requires slot < prepared.bodies.length
+{
+    let demand: |prepared_syntax_side_table|::BodyDemand = |prepared_syntax_side_table|::bodies_get(prepared, slot);
+    demand in |prepared_syntax_side_table|::BodyDemand::Pending
+}
+
 machine take_body(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     symbol: u32,
@@ -760,8 +778,7 @@ machine take_body(
     let symbol_id: u64 = symbol as u64;
     let outcome: bool8 = match {
         !|prepared_syntax_side_table|::needs_call(resolved, symbol) -> phase in Pass::Bodies || phase in Pass::Machines,
-        symbol_id == 0 || symbol_id > prepared.bodies.length || !(|prepared_syntax_side_table|::bodies_get(prepared, symbol_id - 1) in |prepared_syntax_side_table|::BodyDemand::Pending) ->
-            false,
+        symbol_id == 0 || symbol_id > prepared.bodies.length || !body_pending(prepared, symbol_id - 1) -> false,
         prepared.pending_bodies == 0 || prepared.prepared_bodies >= prepared.bodies.length -> {
             |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
             false
@@ -1042,9 +1059,9 @@ machine covers_memberships(
         let index: u64 = handle.arena_index as u64;
         let outcome: u32 = match {
             handle.generation == roots.tables.text.sources[0].generation && index > 0 && index <= roots.tables.expressions.count && index <= roots.tables.expressions.nodes.length && index <= resolved.expr_syms.length ->
-                match |exprs|::expr_nodes_get(@roots.tables.expressions, index - 1) in |exprs|::ExpressionNode::Name {
-                    true -> |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1),
-                    false -> 0
+                match |exprs|::expr_nodes_get(@roots.tables.expressions, index - 1) {
+                    |exprs|::ExpressionNode::Name { .. } -> |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1),
+                    _ -> 0
                 },
             _ -> 0
         };
@@ -1491,7 +1508,7 @@ machine visit(
     let outcome: ModuleResult = match {
         roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
             ModuleResult::InvalidPage { source_id: source_id },
-        !skipped && roots.count != |resolve|::symbols(resolved, binding.root_syms).length -> ModuleResult::InvalidPage { source_id: source_id },
+        !skipped && roots.count != |resolve|::root_symbol_count(resolved, binding.root_syms) -> ModuleResult::InvalidPage { source_id: source_id },
         !skipped && types.expr_count < count -> ModuleResult::InvalidPage { source_id: source_id },
         fresh && !reserve_page(output, index, PreparedRange { source_id: source_id, generation: binding.generation, module_scope: binding.module_scope, len: count,.. }) ->
             ModuleResult::Capacity,
@@ -2069,7 +2086,7 @@ public machine prepare_with_scratch(
             |resolved_syntax_side_table|::body_deferred(resolved, symbol) -> false,
             !|prepared_syntax_side_table|::needs_call(resolved, symbol) -> phase in Pass::Bodies || phase in Pass::Machines,
             symbol_id == 0u64 || symbol_id > prepared.bodies.length -> true,
-            _ -> |prepared_syntax_side_table|::bodies_get(prepared, symbol_id - 1u64) in |prepared_syntax_side_table|::BodyDemand::Pending
+            _ -> body_pending(prepared, symbol_id - 1u64)
         };
         outcome
     }
@@ -2269,7 +2286,7 @@ public machine prepare_with_scratch(
                         match {
                             !counts.valid || (!(phase in Pass::Declarations) && !matches_additional(output, prior, start, counts.expressions)) || !previous.present || bindings[prior].source_id != source_id || source_id <= previous.source_id || bindings[prior].generation <= previous.generation || !|typing|::matches_additional(pages, prior, start, counts.expressions) || bindings[prior].generation == 0 || counts.generation != bindings[prior].generation || bindings[prior].headers_only || !types.valid || types.headers_only || bindings[prior].member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != bindings[prior].generation || types.module_scope != bindings[prior].module_scope ->
                                 ModuleResult::InvalidPage { source_id: source_id },
-                            !unselected && (counts.roots != |resolve|::symbols(resolved, bindings[prior].root_syms).length || types.expr_count < counts.expressions) ->
+                            !unselected && (counts.roots != |resolve|::root_symbol_count(resolved, bindings[prior].root_syms) || types.expr_count < counts.expressions) ->
                                 ModuleResult::InvalidPage { source_id: source_id },
                             !reserve_page(output, index, PreparedRange { source_id: source_id, generation: bindings[prior].generation, module_scope: bindings[prior].module_scope, len: counts.expressions,.. }) ->
                                 ModuleResult::Capacity,
@@ -2440,7 +2457,11 @@ machine scan_const_strings(
     let outcome: ModuleResult = match index >= roots.count {
         true -> ModuleResult::Complete,
         false -> {
-            let check_passed: bool8 = match |parser|::root_items_get(roots, index) in |parser|::Root::Constant {
+            let constant: bool8 = match |parser|::root_items_get(roots, index) {
+                |parser|::Root::Constant { .. } -> true,
+                _ -> false
+            };
+            let check_passed: bool8 = match constant {
                 true -> {
                     let symbol_id: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_CONSTANT);
                     materialize_one_string_const(roots, decoded, decoded_len, symbol_id, prepared)

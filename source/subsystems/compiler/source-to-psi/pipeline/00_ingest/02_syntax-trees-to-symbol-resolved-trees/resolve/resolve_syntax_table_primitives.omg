@@ -833,12 +833,13 @@ public machine intern_type_binder(
             let start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, slot) as u64;
             let end: u64 = start + (|resolved_syntax_side_table|::name_lengths_get(@resolved.names, slot) as u64);
             let span: |relocation|::SyntaxSpan = identifier.source_span.span;
+            let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
             match {
-                start >= end || end > resolved.names.bytes.length -> {
+                start >= end || end > name_bytes.length -> {
                     record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
                     0
                 },
-                |builtin|::atom_is_builtin_type_spelling(@|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[start..end]) -> {
+                |builtin|::atom_is_builtin_type_spelling(@name_bytes[start..end]) -> {
                     record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start as u64, span.end as u64, 0, 0);
                     0
                 },
@@ -977,11 +978,11 @@ machine redeclare_core_type(
             SYMBOL_NONE
         },
         true -> {
-            let core_name: @[u8] = match candidate == 0 {
-                true -> "Never",
-                false -> "Unit"
+            let matches_core_name: bool8 = match candidate == 0 {
+                true -> |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "Never"),
+                false -> |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, "Unit")
             };
-            match |resolved_syntax_side_table|::name_equals(@resolved.names, name_id, core_name) {
+            match matches_core_name {
                 true -> {
                     |resolved_syntax_side_table|::rebind_symbol_kind_and_decl(resolved, (existing as u64) -| 1, kind, is_public, decl_index);
                     existing
@@ -1349,7 +1350,8 @@ public machine request_body(
             },
             false -> {}
         };
-        match |resolved_syntax_side_table|::machine_bodies_get(resolved, slot) in |resolved_syntax_side_table|::MachineBody::Deferred {
+        let body: |resolved_syntax_side_table|::MachineBody = |resolved_syntax_side_table|::machine_bodies_get(resolved, slot);
+        match body in |resolved_syntax_side_table|::MachineBody::Deferred {
             true -> {
                 |resolved_syntax_side_table|::mark_cold(resolved, |resolved_syntax_side_table|::COLD_MACHINE_BODIES, slot);
                 |resolved_syntax_side_table|::machine_bodies_set(resolved, slot, |resolved_syntax_side_table|::MachineBody::Requested);

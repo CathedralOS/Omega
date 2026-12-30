@@ -59,7 +59,8 @@ machine product_path(
                                 owned_len: table.path_text.owned_len,
                                 owned_bytes: table.path_text.owned_bytes
                             };
-                            let fragment: @[|identifiers|::Identifier] = @|exprs|::expr_path_members_slice(table)[base..end];
+                            let path_members: @[|identifiers|::Identifier] = |exprs|::expr_path_members_slice(table);
+                            let fragment: @[|identifiers|::Identifier] = @path_members[base..end];
                             let path: |identifiers|::Identifier = match fragment.length >= 1 {
                                 true -> |identifiers|::pooled_path(source, @mutable arena, fragment),
                                 false -> |identifiers|::ident_missing()
@@ -197,12 +198,14 @@ public machine retain_product(
                                     owned_len: table.path_text.owned_len,
                                     owned_bytes: table.path_text.owned_bytes
                                 };
+                                let static_arguments: @[|exprs|::StaticMachineArgument] = |exprs|::expr_static_arguments_slice(table);
+                                let path_members: @[|identifiers|::Identifier] = |exprs|::expr_path_members_slice(table);
                                 let name: |identifiers|::Identifier = |exprs|::pooled_selected_name(
                                     source,
                                     @mutable arena,
                                     item,
-                                    @|exprs|::expr_path_members_slice(table)[..used],
-                                    @|exprs|::expr_static_arguments_slice(table)[..index]
+                                    @path_members[..used],
+                                    @static_arguments[..index]
                                 );
                                 |types|::ProductOperand {
                                     name: intern_path(source, @arena, name, names),

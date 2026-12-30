@@ -175,13 +175,8 @@ machine segment(
                         false -> {
                             mutable complete: |declarations|::DomainDefinition = declaration;
                             complete.index_arguments = arguments;
-                            complete.name = exposed_name(
-                                source,
-                                declaration,
-                                @|values|::expr_path_members_slice(@tables.expressions)[..0],
-                                member,
-                                @mutable tables.type_references
-                            );
+                            let path_members: @[|identifiers|::Identifier] = |values|::expr_path_members_slice(@tables.expressions);
+                            complete.name = exposed_name(source, declaration, @path_members[..0], member, @mutable tables.type_references);
                             match complete.name.kind == |identifiers|::IDENT_KIND_MISSING {
                                 true -> Result::Incomplete,
                                 false -> classification(source, stream, tail, generation, complete, clauses, tables, stack)
@@ -323,13 +318,8 @@ machine finish_refinement(
             // The membership includes a named carrier. The exposed name
             // already handles the carrier separately from the ancestors.
             mutable complete: |declarations|::DomainDefinition = declaration;
-            complete.name = exposed_name(
-                source,
-                declaration,
-                @|values|::expr_path_members_slice(@tables.expressions)[end - ancestor_count..end],
-                member,
-                @mutable tables.type_references
-            );
+            let path_members: @[|identifiers|::Identifier] = |values|::expr_path_members_slice(@tables.expressions);
+            complete.name = exposed_name(source, declaration, @path_members[end - ancestor_count..end], member, @mutable tables.type_references);
             match complete.name.kind == |identifiers|::IDENT_KIND_MISSING {
                 true -> Result::Incomplete,
                 false -> {
@@ -480,13 +470,15 @@ machine exposed_name(
         generic && ancestors.length == 0 -> member,
         base >= table.generated_names.owned_bytes.length || node_count > table.nodes.length || name_count > table.names.length -> |identifiers|::ident_missing(),
         _ -> {
+            let names: @[|identifiers|::Identifier] = |dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@table.names);
+            let nodes: @[|types|::TypeReferenceNode] = |dynamic_buffer|::as_slice::<|types|::TypeReferenceNode>(@table.nodes);
             let prefix: u64 = match {
                 generic -> 0u64,
                 carrier.kind == |identifiers|::IDENT_KIND_MISSING ->
                     type_reference_target_label(
                         source,
-                        @|dynamic_buffer|::as_slice::<|types|::TypeReferenceNode>(@table.nodes)[..node_count],
-                        @|dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@table.names)[..name_count],
+                        @nodes[..node_count],
+                        @names[..name_count],
                         declaration.target_type,
                         0,
                         @mutable table.generated_names.owned_bytes[base..]

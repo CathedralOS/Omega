@@ -41,7 +41,8 @@ public machine mark_calls(
             match count <= rows_view.length {
                 false -> false,
                 true -> {
-                    visit(source, @tables.expressions, @|flow|::stmt_statements_slice(@tables.statements)[start..end], @mutable rows_view[..count], 0);
+                    let statements: @[|flow|::StatementNode] = |flow|::stmt_statements_slice(@tables.statements);
+                    visit(source, @tables.expressions, @statements[start..end], @mutable rows_view[..count], 0);
                     true
                 }
             }
@@ -205,8 +206,9 @@ public machine close_machine(
     let count: u64 = item.generics.type_parameters.count as u64;
     let used: u64 = pending.count;
     let rows_view: @mutable [|uses|::Occurrence] = |dynamic_buffer|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
+    let parameters: @[|declarations|::TypeParameter] = |declarations|::gen_types_slice(@tables.generics);
     match first > 0 && count > 0 && first - 1 + count <= tables.generics.types.length && used > 0 && used <= rows_view.length {
-        true -> bind(source, @|declarations|::gen_types_slice(@tables.generics)[first - 1..first - 1 + count], item.span.span, @mutable rows_view[..used], 0),
+        true -> bind(source, @parameters[first - 1..first - 1 + count], item.span.span, @mutable rows_view[..used], 0),
         false -> {}
     };
 

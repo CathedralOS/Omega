@@ -275,7 +275,8 @@ machine fixed_integer(
             let end: u64 = start + (|symbols|::name_lengths_get(names, name_id - 1) as u64);
             match start < end && end <= names.bytes.length {
                 true -> {
-                    let parsed: |integers|::OptFixedInteger = |integers|::fixed_int_from_decimal_spelling(@|symbols|::name_bytes_slice(names)[start..end]);
+                    let name_bytes: @[u8] = |symbols|::name_bytes_slice(names);
+                    let parsed: |integers|::OptFixedInteger = |integers|::fixed_int_from_decimal_spelling(@name_bytes[start..end]);
                     parsed.some
                 },
                 false -> false
@@ -293,6 +294,16 @@ machine literal_fits_unsigned_width(
     let within: bool8 = width == 64 || (width > 0 && width < 64 && literal.magnitude < (1u64 << (width as u64)));
     !literal.negative && !literal.is_large && (!literal.has_landing || (literal.landing.domain == |numeric|::ARITH_EXACT && landed.kind == |numbers|::LANDED_FIXED
         && landed.carrier.sign == |integers|::SIGN_UNSIGNED && landed.carrier.width == (width as u64))) && within
+}
+
+machine unsigned_constant_index(
+    value: |types|::IndexValue
+) -> bool8 {
+    transition value {
+        |types|::IndexValue::Literal { .. } -> true,
+        |types|::IndexValue::NarrowUnsigned { .. } -> true,
+        _ -> false
+    }
 }
 
 machine symbolic_const_expression(
@@ -343,7 +354,8 @@ machine symbolic_const_expression(
             remaining == 0 -> false,
             _ -> {
                 let top_index: u64 = work_stack.length - 1u64;
-                let current: |spans|::PageHandle = |dynamic_buffer|::as_slice::<|spans|::PageHandle>(work_stack)[top_index];
+                let handles: @[|spans|::PageHandle] = |dynamic_buffer|::as_slice::<|spans|::PageHandle>(work_stack);
+                let current: |spans|::PageHandle = handles[top_index];
                 work_stack.length = top_index;
                 let node_id: u64 = current.arena_index as u64;
                 match current.generation != generation || node_id == 0 || node_id > tables.expressions.count || node_id > tables.expressions.nodes.length {
@@ -362,7 +374,7 @@ machine symbolic_const_expression(
                                 match {
                                     symbol_id > 0 && has_kind(resolved, symbol, |symbols|::KIND_GENERIC_PARAM) && symbol_id <= resolved.parameter_role.length && symbol_id <= typed.sym_types.length && |symbols|::parameter_role_get(resolved, symbol_id - 1u64) == |symbols|::PARAMETER_VALUE && |types|::sym_types_get(typed, symbol_id - 1u64) == ty ->
                                         walk_symbolic(tables, resolved, typed, generation, ty, width, work_stack, true, remaining - 1u64),
-                                    symbol_id > 0 && has_kind(resolved, symbol, |symbols|::KIND_CONSTANT) && symbol_id <= typed.sym_types.length && symbol_id <= typed.index_values.length && |types|::sym_types_get(typed, symbol_id - 1u64) == ty && (|types|::index_values_get(typed, symbol_id - 1u64) in |types|::IndexValue::Literal || |types|::index_values_get(typed, symbol_id - 1u64) in |types|::IndexValue::NarrowUnsigned) ->
+                                    symbol_id > 0 && has_kind(resolved, symbol, |symbols|::KIND_CONSTANT) && symbol_id <= typed.sym_types.length && symbol_id <= typed.index_values.length && |types|::sym_types_get(typed, symbol_id - 1u64) == ty && unsigned_constant_index(|types|::index_values_get(typed, symbol_id - 1u64)) ->
                                         walk_symbolic(tables, resolved, typed, generation, ty, width, work_stack, saw_generic_param, remaining - 1u64),
                                     _ -> false
                                 }

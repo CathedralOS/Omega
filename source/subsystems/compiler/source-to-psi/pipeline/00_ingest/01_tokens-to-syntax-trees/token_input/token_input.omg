@@ -246,38 +246,42 @@ public machine cursor_source_span_until(
 ) -> SourceSpan
     crashes? Trap
 {
-    let outcome: SourceSpan = match stream.finished && start_cursor.source_id == rest_cursor.source_id && start_cursor.pos <= rest_cursor.pos
-            && rest_cursor.pos <= start_cursor.end && start_cursor.end <= stream.token_len && stream.token_len <= |compact|::COMPACT_MAX_TOKENS {
+    let kinds: @[u8] = |compact|::stream_kinds(stream);
+    let starts: @[u32] = |compact|::stream_starts(stream);
+    transition stream.finished && start_cursor.source_id == rest_cursor.source_id && start_cursor.pos <= rest_cursor.pos && rest_cursor.pos <= start_cursor.end
+            && start_cursor.end <= stream.token_len && stream.token_len <= |compact|::COMPACT_MAX_TOKENS && start_cursor.end <= kinds.length && start_cursor.end < starts.length {
         false -> {
             crash Trap;
         },
-        true -> {
-            let kinds: @[u8] = |compact|::stream_kinds(stream);
-            let starts: @[u32] = |compact|::stream_starts(stream);
-            match start_cursor.end <= kinds.length && start_cursor.end < starts.length {
-                false -> {
-                    crash Trap;
-                },
-                true -> {
-                    let first_token: u64 = skip_trivia_slice_tok(kinds, (start_cursor.pos as u64), (rest_cursor.pos as u64));
-                    match first_token < rest_cursor.pos {
-                        false -> {
-                            crash Trap;
-                        },
-                        true -> {
-                            let semantic_end: u64 = trim_trailing_trivia_slice(kinds, first_token, (rest_cursor.pos as u64));
-                            SourceSpan {
-                                source_id: start_cursor.source_id,
-                                start: starts[first_token],
-                                end: starts[semantic_end]
-                            }
-                        }
-                    }
+        true -> consumed_span(kinds, starts, start_cursor.source_id, start_cursor.pos as u64, rest_cursor.pos as u64)
+    }
+
+    machine consumed_span(
+        kinds: @[u8],
+        starts: @[u32],
+        source_id: u32,
+        start: u64,
+        end: u64
+    ) -> SourceSpan
+        requires start <= end && end <= kinds.length && end < starts.length
+        crashes? Trap
+    {
+        let first_token: u64 = skip_trivia_slice_tok(kinds, start, end);
+        let semantic_end: u64 = match first_token < end {
+            true -> trim_trailing_trivia_slice(kinds, first_token, end),
+            false -> first_token
+        };
+        transition first_token < end {
+            false -> {
+                crash Trap;
+            },
+            true -> SourceSpan {
+                    source_id: source_id,
+                    start: starts[first_token],
+                    end: starts[semantic_end]
                 }
-            }
         }
-    };
-    outcome
+    }
 
     machine skip_trivia_slice_tok(
         kinds: @[u8],

@@ -117,12 +117,19 @@ machine wholly_anonymous(
             let anonymous: bool8 = match node {
                 |values|::ExpressionNode::Integer { slot } ->
                     (slot as u64) < tables.expressions.integer_expressions.length && !|values|::expr_integer_expressions_get(@tables.expressions, slot as u64).value.has_landing,
-                |values|::ExpressionNode::Float { slot } ->
-                    (slot as u64) < tables.expressions.float_spellings.length && (|floats|::landing(
-                        |values|::expr_float_spellings_get(@tables.expressions, slot as u64),
-                        @tables.text,
-                        source
-                    ) in |floats|::FloatLanding::Anonymous),
+                |values|::ExpressionNode::Float { slot } -> {
+                    match (slot as u64) < tables.expressions.float_spellings.length {
+                        false -> false,
+                        true -> {
+                            let spelling: |floats|::FloatSpelling = |values|::expr_float_spellings_get(@tables.expressions, slot as u64);
+                            let landing: |floats|::FloatLanding = |floats|::landing(@spelling, @tables.text, source);
+                            match landing {
+                                |floats|::FloatLanding::Anonymous -> true,
+                                _ -> false
+                            }
+                        }
+                    }
+                },
                 |values|::ExpressionNode::Unary { .. } -> true,
                 |values|::ExpressionNode::Binary { .. } -> true,
                 _ -> false

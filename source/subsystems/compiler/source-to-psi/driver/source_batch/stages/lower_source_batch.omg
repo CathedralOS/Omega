@@ -1459,11 +1459,20 @@ machine deferred_body_was_demanded(
     is_boundary: bool8
 ) -> bool8 {
     let symbol_id: u64 = symbol as u64;
-    let still_requested: bool8 = symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::machine_bodies_get(
-        resolved,
-        symbol_id - 1
-    ) in |resolved_syntax_side_table|::MachineBody::Requested;
-    let prepared_demanded: bool8 = symbol_id > 0 && symbol_id <= prepared.bodies.length && !(|prepared_syntax_side_table|::bodies_get(prepared, symbol_id - 1) in |prepared_syntax_side_table|::BodyDemand::Unselected);
+    let still_requested: bool8 = match symbol_id > 0 && symbol_id <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT {
+        false -> false,
+        true -> {
+            let body: |resolved_syntax_side_table|::MachineBody = |resolved_syntax_side_table|::machine_bodies_get(resolved, symbol_id - 1);
+            body in |resolved_syntax_side_table|::MachineBody::Requested
+        }
+    };
+    let prepared_demanded: bool8 = match symbol_id > 0 && symbol_id <= prepared.bodies.length {
+        false -> false,
+        true -> {
+            let demand: |prepared_syntax_side_table|::BodyDemand = |prepared_syntax_side_table|::bodies_get(prepared, symbol_id - 1);
+            !(demand in |prepared_syntax_side_table|::BodyDemand::Unselected)
+        }
+    };
     still_requested || prepared_demanded || (!is_boundary && !|prepared_syntax_side_table|::needs_call(resolved, symbol))
 }
 
@@ -2180,7 +2189,7 @@ machine visit(
         binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != generation || types.module_scope != scope || facts.source_id != source_id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: source_id },
         resolved.has_file_selection && scope == |resolved_syntax_side_table|::SYMBOL_NONE -> ModuleResult::Complete,
-        parsed.roots.count != |resolve|::symbols(resolved, binding.root_syms).length || types.expr_count < count ->
+        parsed.roots.count != |resolve|::root_symbol_count(resolved, binding.root_syms) || types.expr_count < count ->
             ModuleResult::InvalidPage { source_id: source_id },
         _ -> {
             |typing|::load_binding(binding, resolved);
@@ -2933,7 +2942,7 @@ machine run_pass(
                         match {
                             !counts.valid || source_id != bindings[index].source_id || !previous.present || source_id <= previous.source_id || generation <= previous.generation || start > end || end > bytes.length || byte_length != end - start || !|typing|::matches_additional(pages, index, offset, count) || !|prepare|::matches_additional(facts, index, offset, count) || !page.valid || page.expr_count != count || generation == 0 || counts.generation != generation || (counts.text_len as u64) != byte_length || bindings[index].headers_only || !types.valid || types.headers_only || bindings[index].member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != generation || types.module_scope != scope || page.source_id != source_id || page.generation != generation || page.module_scope != scope ->
                                 ModuleResult::InvalidPage { source_id: source_id },
-                            !unselected && (counts.roots != |resolve|::symbols(resolved, bindings[index].root_syms).length || types.expr_count < count) ->
+                            !unselected && (counts.roots != |resolve|::root_symbol_count(resolved, bindings[index].root_syms) || types.expr_count < count) ->
                                 ModuleResult::InvalidPage { source_id: source_id },
                             offset > 18446744073709551615u64 - count -> ModuleResult::Capacity,
                             _ ->
@@ -3035,7 +3044,7 @@ machine lower_records(
     let scope: u32 = binding.module_scope;
     let generation: u32 = binding.generation;
     let outcome: ModuleResult = match {
-        source_id == 0 || generation == 0 || scope <= |resolved_syntax_side_table|::ROOT_SYMBOL || roots.count == 0 || roots.count != |resolve|::symbols(resolved, binding.root_syms).length || roots.count > roots.items.length || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation ->
+        source_id == 0 || generation == 0 || scope <= |resolved_syntax_side_table|::ROOT_SYMBOL || roots.count == 0 || roots.count != |resolve|::root_symbol_count(resolved, binding.root_syms) || roots.count > roots.items.length || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation ->
             ModuleResult::InvalidPage { source_id: source_id },
         binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != generation || types.module_scope != scope || facts.source_id != source_id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: source_id },

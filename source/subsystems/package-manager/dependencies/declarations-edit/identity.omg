@@ -1565,11 +1565,13 @@ machine phase3_packages_loop(
     index: u64,
     total_count: u64,
     keys: @mutable [[u8; 32]],
+    digests: @mutable [|blake3|::Digest32],
+    previous_package_key: [u8; 32],
     anonymous: bool8
 ) -> Phase3Outcome
     requires cursor <= limit
     requires limit <= request.length
-    requires index <= total_count && total_count <= keys.length
+    requires index <= total_count
     terminates by total_count - index
 {
     let outcome: Phase3Outcome = match index == total_count {
@@ -1584,16 +1586,21 @@ machine phase3_packages_loop(
                 }
             },
         false -> {
-            let previous_package_key: [u8; 32] = match index == 0 {
-                true -> zero_digest32(),
-                false -> keys[index - 1]
-            };
             let row: PackageRow = read_package_row(hasher, request, cursor, limit, anonymous, index > 0, previous_package_key);
             match row.ok {
                 false -> fail_phase3(row.malformed_offset, total_count),
                 true -> {
-                    keys[index] = row.key;
-                    phase3_packages_loop(hasher, request, row.next_offset, limit, index + 1, total_count, keys, !row.is_named)
+                    match {
+                        index < keys.length -> {
+                            keys[index] = row.key;
+                            phase3_packages_loop(hasher, request, row.next_offset, limit, index + 1, total_count, keys, digests, row.key, !row.is_named)
+                        },
+                        index < digests.length -> {
+                            digests[index].bytes = row.key;
+                            phase3_packages_loop(hasher, request, row.next_offset, limit, index + 1, total_count, keys, digests, row.key, !row.is_named)
+                        },
+                        _ -> fail_phase3(cursor, total_count)
+                    }
                 }
             }
         }
@@ -1615,13 +1622,55 @@ public machine validate_compiler_request_package_identities_phase3(
     requires subject_start <= subject_end
     requires subject_end <= request.length
 {
+    mutable digests: [|blake3|::Digest32; 0];
+    validate_package_rows(hasher, request, subject_start, subject_end, keys, @mutable digests[..])
+}
+
+// The growable request table stores the portable hash record directly.
+public machine validate_compiler_request_package_digests_phase3(
+    hasher: @mutable |blake3|::Hasher,
+    request: @[u8],
+    subject_start: u64,
+    subject_end: u64,
+    digests: @mutable [|blake3|::Digest32]
+) -> Phase3Outcome
+    requires subject_start <= subject_end
+    requires subject_end <= request.length
+{
+    mutable keys: [[u8; 32]; 0];
+    validate_package_rows(hasher, request, subject_start, subject_end, @mutable keys[..], digests)
+}
+
+machine validate_package_rows(
+    hasher: @mutable |blake3|::Hasher,
+    request: @[u8],
+    subject_start: u64,
+    subject_end: u64,
+    keys: @mutable [[u8; 32]],
+    digests: @mutable [|blake3|::Digest32]
+) -> Phase3Outcome
+    requires subject_start <= subject_end
+    requires subject_end <= request.length
+{
     let count_result: DecodeU32Result = read_compiler_request_u32(request, subject_start, subject_end);
     let outcome: Phase3Outcome = match !count_result.ok {
         true -> fail_phase3(count_result.error_offset, 0u64),
         false ->
-            match count_result.value == 0u64 || count_result.value > keys.length {
+            match count_result.value == 0u64 || (count_result.value > keys.length && count_result.value > digests.length) {
                 true -> fail_phase3(subject_start, 0u64),
-                false -> phase3_packages_loop(hasher, request, count_result.next_offset, subject_end, 0u64, count_result.value, keys, false)
+                false ->
+                    phase3_packages_loop(
+                        hasher,
+                        request,
+                        count_result.next_offset,
+                        subject_end,
+                        0u64,
+                        count_result.value,
+                        keys,
+                        digests,
+                        zero_digest32(),
+                        false
+                    )
             }
     };
     outcome

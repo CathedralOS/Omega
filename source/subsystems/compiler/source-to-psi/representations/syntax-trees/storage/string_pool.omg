@@ -1133,19 +1133,22 @@ public machine spelling(
 ) -> @[u8] {
     let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool.bytes);
     let entries: @[Occurrence] = |dynamic_buffer|::as_slice::<Occurrence>(@pool.entries);
-    let outcome: @[u8] = match (pool.epoch == DIRECT_FULL_SOURCE_EPOCH) {
-        true ->
-            match start < end && end <= pool.used && end <= bytes.length {
-                true -> @bytes[start..end],
-                false -> @bytes[..0]
-            },
-        false ->
-            match pool.count <= CAPACITY && pool.count <= entries.length {
-                true -> read(bytes, occurrence_at(@entries[..pool.count], start), start, end),
-                false -> @bytes[..0]
-            }
-    };
-    outcome
+    transition {
+        pool.epoch == DIRECT_FULL_SOURCE_EPOCH && start < end && end <= pool.used && end <= bytes.length -> @bytes[start..end],
+        pool.epoch == DIRECT_FULL_SOURCE_EPOCH -> @bytes[..0],
+        pool.count <= CAPACITY && pool.count <= entries.length -> read_occurrence(bytes, @entries[..pool.count], start, end),
+        _ -> @bytes[..0]
+    }
+}
+
+machine read_occurrence(
+    bytes: @[u8],
+    entries: @[Occurrence],
+    start: u64,
+    end: u64
+) -> @[u8] {
+    let item: Occurrence = occurrence_at(entries, start);
+    read(bytes, item, start, end)
 }
 
 // Digits and suffixes may occupy just part of a numeric token.
@@ -1158,16 +1161,19 @@ public machine read(
     let first: u64 = item.start as u64;
     let base: u64 = item.offset as u64;
     let size: u64 = item.length as u64;
-    let outcome: @[u8] = match start < end && first <= start && end <= first + size && base <= bytes.length && size <= bytes.length - base {
+    transition start < end && first <= start && end <= first + size && base <= bytes.length && size <= bytes.length - base {
         false -> @bytes[..0],
-        true -> {
-            let left: u64 = base + (start - first);
-            let right: u64 = base + (end - first);
-            match left <= right && right <= bytes.length {
-                true -> @bytes[left..right],
-                false -> @bytes[..0]
-            }
+        true -> read_range(bytes, base + (start - first), base + (end - first))
+    }
+
+    machine read_range(
+        bytes: @[u8],
+        left: u64,
+        right: u64
+    ) -> @[u8] {
+        transition left <= right && right <= bytes.length {
+            true -> @bytes[left..right],
+            false -> @bytes[..0]
         }
-    };
-    outcome
+    }
 }

@@ -198,11 +198,12 @@ machine field(
             let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, (binding.pos as u64));
             let binds: bool8 = !rename || !|keywords|::lexeme_equals(|text|::spelling(source, name), "_");
             let end: u64 = table.match_field_count as u64;
+            let fields: @[|values|::TableMatchField] = |values|::expr_match_fields_slice(table);
             match {
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Refused { issue: Issue::FieldTest, site: rest },
                 rename && !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, binding)) -> Result::ExpectedIdentifier { site: binding },
                 first > end || end > table.match_fields.length -> Result::Incomplete,
-                binds && first < end && |pattern|::has_duplicate_binding(source, @|values|::expr_match_fields_slice(table)[first..end], name) ->
+                binds && first < end && |pattern|::has_duplicate_binding(source, @fields[first..end], name) ->
                     Result::Refused { issue: Issue::Duplicate { name: name }, site: cursor },
                 _ -> {
                     let action: |values|::MatchFieldAction = match {

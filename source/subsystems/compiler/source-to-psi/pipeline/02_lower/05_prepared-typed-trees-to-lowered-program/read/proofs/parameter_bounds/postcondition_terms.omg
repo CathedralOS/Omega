@@ -245,7 +245,8 @@ machine build_terms(
         count == 0 -> previous,
         remaining == 0 -> 0,
         _ -> {
-            let task: Pending = |dynamic_buffer|::as_slice::<Pending>(pending)[count - 1];
+            let tasks: @[Pending] = |dynamic_buffer|::as_slice::<Pending>(pending);
+            let task: Pending = tasks[count - 1];
             |dynamic_buffer|::truncate::<Pending>(pending, count - 1);
             let plan: Plan = match task {
                 Pending::Read { index, truth, role } ->

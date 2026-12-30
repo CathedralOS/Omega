@@ -2309,7 +2309,12 @@ public machine test_deep_nested_struct_literal_carried_lifetimes_linear_walk_twi
     // Positive twin 1: walking the 10-level nested struct literal with `on_outer_reference = false`
     // completes linearly well inside `tables.expressions.count * 2 = 22` steps (no `out.failed` capacity exhaustion)
     // AND still captures the nested `'a` (ordinal 0) carried lifetime from the leaf field `left`.
-    mutable inner_out: |finish|::LifetimeScratch<u32> = |finish|::lifetime_list::<u32>();
+    mutable inner_out: |finish|::LifetimeScratch<u32> = match |finish|::lifetime_list::<u32>() {
+        |finish|::LifetimeScratchOutcome::Ready { value } -> move value,
+        |finish|::LifetimeScratchOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     |finish|::collect_expression_carried_lifetimes(
         @tables.spellings,
         @tables,
@@ -2327,7 +2332,12 @@ public machine test_deep_nested_struct_literal_carried_lifetimes_linear_walk_twi
 
     // Positive twin 2 (fail-closed scope boundary): walking with `on_outer_reference = true`
     // does not descend through the struct literal value itself (`0` ordinals, no failure).
-    mutable outer_out: |finish|::LifetimeScratch<u32> = |finish|::lifetime_list::<u32>();
+    mutable outer_out: |finish|::LifetimeScratch<u32> = match |finish|::lifetime_list::<u32>() {
+        |finish|::LifetimeScratchOutcome::Ready { value } -> move value,
+        |finish|::LifetimeScratchOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     |finish|::collect_expression_carried_lifetimes(
         @tables.spellings,
         @tables,

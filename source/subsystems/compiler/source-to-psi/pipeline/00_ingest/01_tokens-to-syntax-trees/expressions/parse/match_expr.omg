@@ -444,7 +444,8 @@ public machine named_pattern(
             match depth < |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
                 false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 true -> {
-                    mutable decomp: |values|::TableDestructurePattern = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth];
+                    let decompositions: @[|values|::TableDestructurePattern] = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions);
+                    mutable decomp: |values|::TableDestructurePattern = decompositions[depth];
                     mutable next: |arms|::Frame = frame;
                     let field_result: |named_fields|::Result = |named_fields|::parse(
                         source,
@@ -522,7 +523,8 @@ machine finish_named_pattern(
             match depth >= |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
                 true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 false -> {
-                    let decomp: |values|::TableDestructurePattern = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth];
+                    let decompositions: @[|values|::TableDestructurePattern] = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions);
+                    let decomp: |values|::TableDestructurePattern = decompositions[depth];
                     match {
                         next.duplicate.end > next.duplicate.start ->
                             |parser_state|::refuse(|parser_state|::ExpressionError::DuplicateArmBinding { name: next.duplicate }, site),
@@ -554,15 +556,14 @@ public machine resume_proof_selectors(
 ) -> |parser_state|::Step
     reaches |virtual_memory|::OsPageMemory
 {
-    let is_match: bool8 = match depth < |dynamic_buffer|::len::<|parser_state|::Frame>(@stack.frames) {
-        false -> false,
-        true -> |dynamic_buffer|::as_slice::<|parser_state|::Frame>(@stack.frames)[depth] in |parser_state|::Frame::Match
-    };
+    let is_match: bool8 = |parser_state|::is_match_frame(stack, depth);
     let outcome: |parser_state|::Step = match is_match && depth < |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) && depth < |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
         false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
         true -> {
-            mutable frame: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth];
-            mutable decomp: |values|::TableDestructurePattern = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth];
+            let match_frames: @[|arms|::Frame] = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames);
+            mutable frame: |arms|::Frame = match_frames[depth];
+            let decompositions: @[|values|::TableDestructurePattern] = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions);
+            mutable decomp: |values|::TableDestructurePattern = decompositions[depth];
             let result: |parser_state|::ExpressionResult = |selectors|::parse(
                 source,
                 stream,

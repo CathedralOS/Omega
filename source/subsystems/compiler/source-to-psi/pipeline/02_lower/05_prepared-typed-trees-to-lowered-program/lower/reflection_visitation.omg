@@ -45,12 +45,12 @@ public machine reflection_visitation_kind(
             match entry.found && entry.vocab.tag == |vocabulary|::CV_REFLECTION {
                 false -> REFL_KIND_NONE,
                 true ->
-                    match entry.vocab.sub {
-                        |vocabulary|::REFL_INSPECT_RECORD_FIELDS -> REFL_KIND_INSPECT_RECORD,
-                        |vocabulary|::REFL_VISIT_RUNTIME_FIELDS -> REFL_KIND_VISIT_RUNTIME,
-                        |vocabulary|::REFL_VISIT_RUNTIME_FIELDS_MUT -> REFL_KIND_VISIT_RUNTIME_MUT,
-                        |vocabulary|::REFL_VISIT_ACTIVE_FIELDS -> REFL_KIND_VISIT_ACTIVE,
-                        |vocabulary|::REFL_VISIT_ACTIVE_FIELDS_MUT -> REFL_KIND_VISIT_ACTIVE_MUT,
+                    match {
+                        entry.vocab.sub == |vocabulary|::REFL_INSPECT_RECORD_FIELDS -> REFL_KIND_INSPECT_RECORD,
+                        entry.vocab.sub == |vocabulary|::REFL_VISIT_RUNTIME_FIELDS -> REFL_KIND_VISIT_RUNTIME,
+                        entry.vocab.sub == |vocabulary|::REFL_VISIT_RUNTIME_FIELDS_MUT -> REFL_KIND_VISIT_RUNTIME_MUT,
+                        entry.vocab.sub == |vocabulary|::REFL_VISIT_ACTIVE_FIELDS -> REFL_KIND_VISIT_ACTIVE,
+                        entry.vocab.sub == |vocabulary|::REFL_VISIT_ACTIVE_FIELDS_MUT -> REFL_KIND_VISIT_ACTIVE_MUT,
                         _ -> REFL_KIND_NONE
                     }
             }
@@ -784,9 +784,9 @@ machine format_push_composite_task(
             }
         },
         kind == |typed_syntax_side_table|::TY_KIND_REFERENCE -> {
-            let prefix_ok: bool8 = match data_b {
-                |typed_syntax_side_table|::REF_ACCESS_MUTABLE -> buf_push_bytes(buf, "@mutable "),
-                |typed_syntax_side_table|::REF_ACCESS_WRITE_ONLY -> buf_push_bytes(buf, "@write "),
+            let prefix_ok: bool8 = match {
+                data_b == |typed_syntax_side_table|::REF_ACCESS_MUTABLE -> buf_push_bytes(buf, "@mutable "),
+                data_b == |typed_syntax_side_table|::REF_ACCESS_WRITE_ONLY -> buf_push_bytes(buf, "@write "),
                 _ -> buf_push_bytes(buf, "@")
             };
             match prefix_ok && next_top + 1u64 <= stack.length {
@@ -856,12 +856,13 @@ machine format_type_into(
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        transition code {
-            FMT_LIT_GT -> buf_push_bytes(buf, ">"),
-            FMT_LIT_RBRACKET -> buf_push_bytes(buf, "]"),
-            FMT_LIT_SEMI -> buf_push_bytes(buf, "; "),
+        let written: bool8 = match {
+            code == FMT_LIT_GT -> buf_push_bytes(buf, ">"),
+            code == FMT_LIT_RBRACKET -> buf_push_bytes(buf, "]"),
+            code == FMT_LIT_SEMI -> buf_push_bytes(buf, "; "),
             _ -> false
-        }
+        };
+        written
     }
 
     machine step(

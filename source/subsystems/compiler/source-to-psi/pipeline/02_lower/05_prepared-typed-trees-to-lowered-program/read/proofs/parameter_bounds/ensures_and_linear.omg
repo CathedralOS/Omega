@@ -22,6 +22,62 @@ use read/proofs/parameter_bounds/boolean_and_domains.omg as pb_bool;
 use read/proofs/parameter_bounds/float_and_intervals.omg;
 use read/proofs/parameter_bounds.omg as pb_root;
 
+const I128_MAX: i128 = 170141183460469231731687303715884105727i128;
+const I128_MIN: i128 = -170141183460469231731687303715884105728i128;
+
+// A negative margin means the result crossed that endpoint. Compute the
+// margin only for operand signs that can overflow. Each intermediate then
+// fits in i128, even when subtracting I128_MIN.
+machine from_upper_margin(
+    margin: i128
+) -> i128
+    reaches none
+{
+    transition margin < 0i128 {
+        true -> I128_MAX,
+        false -> I128_MAX - margin
+    }
+}
+
+machine from_lower_margin(
+    margin: i128
+) -> i128
+    reaches none
+{
+    transition margin < 0i128 {
+        true -> I128_MIN,
+        false -> I128_MIN + margin
+    }
+}
+
+machine sat_add_i128(
+    left: i128,
+    right: i128
+) -> i128
+    reaches none
+{
+    let sum: i128 = match {
+        right > 0i128 && left > 0i128 -> from_upper_margin((I128_MAX - right) - left),
+        right < 0i128 && left < 0i128 -> from_lower_margin(left - (I128_MIN - right)),
+        _ -> left + right
+    };
+    sum
+}
+
+machine sat_sub_i128(
+    left: i128,
+    right: i128
+) -> i128
+    reaches none
+{
+    let difference: i128 = match {
+        right < 0i128 && left >= 0i128 -> from_upper_margin((I128_MAX + right) - left),
+        right > 0i128 && left < 0i128 -> from_lower_margin(left - (I128_MIN + right)),
+        _ -> left - right
+    };
+    difference
+}
+
 // Only built-in comparisons with fully identified operands may discharge
 // a residual. Preserve operation order and policy even for wrapping words.
 public machine binary_pair(
@@ -991,14 +1047,14 @@ public machine require_shift_bounds(
                             |lowered_program|::EntryRange::Unrestricted -> {},
                             |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
                                 let low: i128 = match {
-                                    add -> minimum -| fixed.value,
-                                    right.valid -> minimum +| fixed.value,
-                                    _ -> fixed.value -| maximum
+                                    add -> sat_sub_i128(minimum, fixed.value),
+                                    right.valid -> sat_add_i128(minimum, fixed.value),
+                                    _ -> sat_sub_i128(fixed.value, maximum)
                                 };
                                 let high: i128 = match {
-                                    add -> maximum -| fixed.value,
-                                    right.valid -> maximum +| fixed.value,
-                                    _ -> fixed.value -| minimum
+                                    add -> sat_sub_i128(maximum, fixed.value),
+                                    right.valid -> sat_add_i128(maximum, fixed.value),
+                                    _ -> sat_sub_i128(fixed.value, minimum)
                                 };
                                 match low > minimum || high < maximum {
                                     true -> |lowered_program|::require_formation(program, local - 1, low, high),
@@ -1496,8 +1552,8 @@ public machine compound(
                 false -> 0
             };
             match {
-                both_u64 && count >= 0 -> retain_shifted_upper(program, target, value, upper, count +| step),
-                both_u64 && left_operand_constant >= 0 -> retain_shifted_upper(program, target, lower, upper, left_operand_constant +| step),
+                both_u64 && count >= 0 -> retain_shifted_upper(program, target, value, upper, sat_add_i128(count, step)),
+                both_u64 && left_operand_constant >= 0 -> retain_shifted_upper(program, target, lower, upper, sat_add_i128(left_operand_constant, step)),
                 strict_cmp -> false,
                 max_const -> retain_guard(program, target, carrier, |lowered_program|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
                 const_upper ->
@@ -4388,14 +4444,14 @@ public machine retain_linear_relation(
             true -> 1,
             false -> 0
         };
-        let delta: i128 = right_offset -| left_offset -| step;
+        let delta: i128 = sat_sub_i128(sat_sub_i128(right_offset, left_offset), step);
         let reversed: bool8 = delta < 0;
         let distance: i128 = match reversed {
-            true -> 0i128 -| delta,
+            true -> sat_sub_i128(0i128, delta),
             false -> delta
         };
         let outcome: bool8 = match {
-            distance > 18446744073709551615i128 -> false,
+            distance < 0i128 || distance > 18446744073709551615i128 -> false,
             reversed && !equal -> carrier == |typed_syntax_side_table|::TYPE_U64 && retain_shifted_upper(program, target, left.var_a, right.var_a, distance),
             _ -> {
                 let relation: |lowered_program|::ScalarGuard = |lowered_program|::ScalarGuard::LinearRelation {

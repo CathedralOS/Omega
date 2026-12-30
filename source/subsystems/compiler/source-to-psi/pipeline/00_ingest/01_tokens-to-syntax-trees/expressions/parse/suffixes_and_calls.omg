@@ -88,10 +88,21 @@ machine outer_chain(
     terminates by depth
 {
     let frames: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
+    let arithmetic: bool8 = match depth > stack.base && depth <= frames.length {
+        false -> false,
+        true -> {
+            let frame: |st|::Frame = frames[depth - 1];
+            match frame {
+                |st|::Frame::Binary { .. } -> true,
+                |st|::Frame::Prefix -> true,
+                |st|::Frame::SimplePrefix { .. } -> true,
+                _ -> false
+            }
+        }
+    };
     transition {
         depth == stack.base -> true,
-        depth > stack.base && depth <= frames.length && ((frames[depth - 1] in |st|::Frame::Binary) || (frames[depth - 1] in |st|::Frame::Prefix) || (frames[depth - 1] in |st|::Frame::SimplePrefix)) ->
-            outer_chain(stack, depth - 1),
+        depth > stack.base && arithmetic -> outer_chain(stack, depth - 1),
         _ -> false
     }
 }
@@ -205,8 +216,10 @@ public machine chain_operand(
                             match depth <= |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dynamic_buffer|::len::<|named_fields|::TestField>(@stack.field_value_frames) {
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 true -> {
-                                    let state: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
-                                    let field: |named_fields|::TestField = |dynamic_buffer|::as_slice::<|named_fields|::TestField>(@stack.field_value_frames)[depth - 1];
+                                    let match_frames: @[|arms|::Frame] = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames);
+                                    let state: |arms|::Frame = match_frames[depth - 1];
+                                    let field_frames: @[|named_fields|::TestField] = |dynamic_buffer|::as_slice::<|named_fields|::TestField>(@stack.field_value_frames);
+                                    let field: |named_fields|::TestField = field_frames[depth - 1];
                                     match {
                                         |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (field.site.pos as u64))), "case") ->
                                             |st|::refuse(|st|::ExpressionError::RetiredCaseSelector, field.site),
@@ -372,10 +385,16 @@ public machine chain_operand(
         },
         _ -> {
             let index: u64 = right.arena_index as u64;
-            let extra_member: bool8 = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (|values|::expr_nodes_get(
-                table,
-                index - 1
-            ) in |values|::ExpressionNode::Member);
+            let extra_member: bool8 = match |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length {
+                false -> false,
+                true -> {
+                    let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
+                    match node {
+                        |values|::ExpressionNode::Member { .. } -> true,
+                        _ -> false
+                    }
+                }
+            };
             // At the outer level the contract parser owns the next word or body.
             let end_clause: bool8 = |prim|::before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW);

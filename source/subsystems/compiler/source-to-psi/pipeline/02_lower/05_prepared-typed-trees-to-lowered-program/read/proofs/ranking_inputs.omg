@@ -619,19 +619,18 @@ machine standalone_view(
         generation == 0 || path.start.generation != generation || path.count != 2 || first == 0 || first >= tables.expressions.path_members.length || first >= tables.expressions.path_count as u64 ->
             0,
         _ -> {
-            let head: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first - 1);
+            let members: @[|identifiers|::Identifier] = |exprs|::expr_path_members_slice(@tables.expressions);
+            let path_start: u64 = first - 1;
+            let path_end: u64 = first + 1;
+            let head: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, path_start);
             let leaf: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first);
-            match head.source_gen == generation && leaf.source_gen == generation {
+            match head.source_gen == generation && leaf.source_gen == generation && path_start <= path_end && path_end <= members.length {
                 false -> 0,
                 true -> {
                     mutable scratch: |identifiers|::IdentifierTextArena;
                     scratch.owned_len = tables.expressions.path_text.owned_len;
                     scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
-                    let joined: |identifiers|::Identifier = |identifiers|::pooled_path(
-                        source,
-                        @mutable scratch,
-                        @|exprs|::expr_path_members_slice(@tables.expressions)[first - 1..first + 1]
-                    );
+                    let joined: |identifiers|::Identifier = |identifiers|::pooled_path(source, @mutable scratch, @members[path_start..path_end]);
                     let span: |relocation|::SyntaxSpan = joined.source_span.span;
                     let start: u64 = joined.owned_start as u64;
                     let length: u64 = joined.owned_len as u64;

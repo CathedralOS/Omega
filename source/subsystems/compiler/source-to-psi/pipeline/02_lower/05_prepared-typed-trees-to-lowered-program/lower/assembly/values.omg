@@ -120,33 +120,52 @@ public machine source(
     let row: |plan|::Row = |plan|::read(@program.types.assembly, handle);
     let value: u32 = match {
         expected != |types|::TYPE_U32 && expected != |types|::TYPE_U64 -> |ir|::VALUE_NONE,
-        row in |plan|::Row::Integer ->
-            match (row.carrier == expected || row.carrier == |types|::TYPE_UNTYPED_INT) && (expected == |types|::TYPE_U64 || row.value <= 4294967295u64) {
-                true -> |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, expected, 0, 0, row.value),
-                false -> |ir|::VALUE_NONE
-            },
-        carrier(program, typed, block, row) != expected -> |ir|::VALUE_NONE,
         _ ->
             match row {
-                |plan|::Row::Register { view } if (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT -> load(program, block, frame.locals[view as u64]),
-                |plan|::Row::Parameter { local } -> load(program, block, local_id(block, local)),
-                |plan|::Row::Dereference { local } -> {
-                    let base: u32 = load(program, block, local_id(block, local));
-                    |ir|::append_inst(program, block.id, |ir|::OP_DEREF, expected, base, 0, 0)
-                },
-                |plan|::Row::Field { local, position } if position > 0 -> {
-                    let base: u32 = load(program, block, local_id(block, local));
-                    |ir|::append_inst(program, block.id, |ir|::OP_FIELD_READ, expected, base, position - 1, 0)
-                },
-                |plan|::Row::Element { local, index } -> {
-                    let base: u32 = load(program, block, local_id(block, local));
-                    let subscript: u32 = |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, index);
-                    |ir|::append_inst(program, block.id, |ir|::OP_INDEX_READ, expected, base, subscript, 0)
-                },
-                _ -> |ir|::VALUE_NONE
+                |plan|::Row::Integer { carrier as literal_type, value as literal } ->
+                    match (literal_type == expected || literal_type == |types|::TYPE_UNTYPED_INT) && (expected == |types|::TYPE_U64 || literal <= 4294967295u64) {
+                        true -> |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, expected, 0, 0, literal),
+                        false -> |ir|::VALUE_NONE
+                    },
+                _ -> read_place(program, typed, block, frame, row, expected)
             }
     };
     value
+
+    machine read_place(
+        program: @mutable |ir|::LoweredProgram,
+        typed: @|typing|::TypedSyntaxSideTable,
+        block: Block,
+        frame: @|hardware|::AsmRegisterState,
+        row: |plan|::Row,
+        expected: u32
+    ) -> u32
+        reaches |memory|::OsPageMemory
+    {
+        let value: u32 = match carrier(program, typed, block, row) == expected {
+            false -> |ir|::VALUE_NONE,
+            true ->
+                match row {
+                    |plan|::Row::Register { view } if (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT -> load(program, block, frame.locals[view as u64]),
+                    |plan|::Row::Parameter { local } -> load(program, block, local_id(block, local)),
+                    |plan|::Row::Dereference { local } -> {
+                        let base: u32 = load(program, block, local_id(block, local));
+                        |ir|::append_inst(program, block.id, |ir|::OP_DEREF, expected, base, 0, 0)
+                    },
+                    |plan|::Row::Field { local, position } if position > 0 -> {
+                        let base: u32 = load(program, block, local_id(block, local));
+                        |ir|::append_inst(program, block.id, |ir|::OP_FIELD_READ, expected, base, position - 1, 0)
+                    },
+                    |plan|::Row::Element { local, index } -> {
+                        let base: u32 = load(program, block, local_id(block, local));
+                        let subscript: u32 = |ir|::append_inst(program, block.id, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, index);
+                        |ir|::append_inst(program, block.id, |ir|::OP_INDEX_READ, expected, base, subscript, 0)
+                    },
+                    _ -> |ir|::VALUE_NONE
+                }
+        };
+        value
+    }
 }
 
 public machine store(

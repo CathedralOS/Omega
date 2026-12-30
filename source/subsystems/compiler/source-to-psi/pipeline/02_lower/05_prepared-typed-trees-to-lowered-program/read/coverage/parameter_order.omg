@@ -737,7 +737,8 @@ machine fact_covers(
                         match depth == 0 {
                             true -> covered,
                             false -> {
-                                let branch: PendingBranch = |dynamic_buffer|::as_slice::<PendingBranch>(pending)[depth - 1];
+                                let branches: @[PendingBranch] = |dynamic_buffer|::as_slice::<PendingBranch>(pending);
+                                let branch: PendingBranch = branches[depth - 1];
                                 |dynamic_buffer|::truncate::<PendingBranch>(pending, depth - 1);
                                 let next: ProofStep = match branch.disjunction == covered {
                                     true -> ProofStep::Check { slot: branch.left },
@@ -940,7 +941,8 @@ machine case_equation_covered(
             depth == 0u64 -> false,
             fuel == 0u64 -> true,
             _ -> {
-                let current_type: u32 = |dynamic_buffer|::as_slice::<u32>(pending)[depth - 1u64];
+                let pending_types: @[u32] = |dynamic_buffer|::as_slice::<u32>(pending);
+                let current_type: u32 = pending_types[depth - 1u64];
                 |dynamic_buffer|::truncate::<u32>(pending, depth - 1u64);
                 let kind: u8 = |types|::type_kind(@typed.pool, current_type);
                 match {
@@ -1018,7 +1020,8 @@ machine case_equation_covered(
             depth == 0u64 -> false,
             fuel == 0u64 -> false,
             _ -> {
-                let slot: u64 = |dynamic_buffer|::as_slice::<u64>(pending)[depth - 1u64];
+                let pending_slots: @[u64] = |dynamic_buffer|::as_slice::<u64>(pending);
+                let slot: u64 = pending_slots[depth - 1u64];
                 |dynamic_buffer|::truncate::<u64>(pending, depth - 1u64);
                 let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
                 match {

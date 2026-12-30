@@ -3,6 +3,7 @@
 // authored `InterpretedBuild` compilation directly to Alpha tapes (executed on
 // an in-test Alpha VM) and hosted native executables (ELF, PE, Mach-O).
 
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use alpha.omg as facade;
 use {standalone_request}/standalone_request.omg as request;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -411,7 +412,7 @@ data FacadeFixture [linear] {
     product_edges: |dynamic_buffer|::DynamicBuffer<|facade|::ProductEdge>;
     build_edges: |dynamic_buffer|::DynamicBuffer<|facade|::ProductEdge>;
     owners: |dynamic_buffer|::DynamicBuffer<|facade|::ManifestOwner>;
-    keys: |dynamic_buffer|::DynamicBuffer<[u8; 32]>;
+    keys: |dynamic_buffer|::DynamicBuffer<|blake3|::Digest32>;
     order: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
@@ -489,7 +490,7 @@ machine fixture_open(
                 crash Trap;
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as owners } ->
-                match |dynamic_buffer|::allocate::<[u8; 32]>(0u64) {
+                match |dynamic_buffer|::allocate::<|blake3|::Digest32>(0u64) {
                     |dynamic_buffer|::CreateOutcome::Failed -> {
                         |dynamic_buffer|::release::<|facade|::ManifestOwner>(move owners);
                         |dynamic_buffer|::release::<|facade|::ProductEdge>(move build_edges);
@@ -501,7 +502,7 @@ machine fixture_open(
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as keys } ->
                         match |dynamic_buffer|::allocate::<u32>(0u64) {
                             |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<[u8; 32]>(move keys);
+                                |dynamic_buffer|::release::<|blake3|::Digest32>(move keys);
                                 |dynamic_buffer|::release::<|facade|::ManifestOwner>(move owners);
                                 |dynamic_buffer|::release::<|facade|::ProductEdge>(move build_edges);
                                 |dynamic_buffer|::release::<|facade|::ProductEdge>(move product_edges);
@@ -541,7 +542,7 @@ machine fixture_close(
         order
     } = move fixture;
     |dynamic_buffer|::release::<u32>(move order);
-    |dynamic_buffer|::release::<[u8; 32]>(move keys);
+    |dynamic_buffer|::release::<|blake3|::Digest32>(move keys);
     |dynamic_buffer|::release::<|facade|::ManifestOwner>(move owners);
     |dynamic_buffer|::release::<|facade|::ProductEdge>(move build_edges);
     |dynamic_buffer|::release::<|facade|::ProductEdge>(move product_edges);
@@ -622,9 +623,9 @@ machine fixture_add_package(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable key: [u8; 32];
-    key[0u64] = seed_byte;
-    require_ok(|dynamic_buffer|::push_in_place::<[u8; 32]>(@mutable fixture.keys, key));
+    mutable key: |blake3|::Digest32;
+    key.bytes[0u64] = seed_byte;
+    require_ok(|dynamic_buffer|::push_in_place::<|blake3|::Digest32>(@mutable fixture.keys, key));
     require_ok(|dynamic_buffer|::push_in_place::<|facade|::ManifestOwner>(
         @mutable fixture.owners,
         |facade|::manifest_owner(package_index, has_build_file, build_file_index)
@@ -686,7 +687,7 @@ public machine test_default_multi_file_alpha_and_hosted_native()
     let alpha_out: |facade|::Outcome = |facade|::compile_default_target(
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
         main_idx,
         |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE,
@@ -709,7 +710,7 @@ public machine test_default_multi_file_alpha_and_hosted_native()
     let win_out: |facade|::Outcome = |facade|::compile_default_target(
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
         main_idx,
         |request|::PRODUCT_NATIVE_ARTIFACT,
@@ -728,7 +729,7 @@ public machine test_default_multi_file_alpha_and_hosted_native()
     let linux_out: |facade|::Outcome = |facade|::compile_default_target(
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
         main_idx,
         |request|::PRODUCT_NATIVE_ARTIFACT,
@@ -747,7 +748,7 @@ public machine test_default_multi_file_alpha_and_hosted_native()
     let macos_out: |facade|::Outcome = |facade|::compile_default_target(
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
         main_idx,
         |request|::PRODUCT_NATIVE_ARTIFACT,
@@ -822,7 +823,7 @@ public machine test_authored_interpreted_build_alpha_and_hosted()
     let alpha_res: |facade|::Outcome = |facade|::compile_authored_target(
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.build_edges),
         |dynamic_buffer|::as_slice::<|facade|::ManifestOwner>(@fixture.owners),
@@ -848,7 +849,7 @@ public machine test_authored_interpreted_build_alpha_and_hosted()
     let linux_res: |facade|::Outcome = |facade|::compile_authored_target(
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.build_edges),
         |dynamic_buffer|::as_slice::<|facade|::ManifestOwner>(@fixture.owners),
@@ -870,7 +871,7 @@ public machine test_authored_interpreted_build_alpha_and_hosted()
     let win_res: |facade|::Outcome = |facade|::compile_authored_target(
         |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@fixture.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.build_edges),
         |dynamic_buffer|::as_slice::<|facade|::ManifestOwner>(@fixture.owners),
@@ -918,7 +919,7 @@ public machine test_negative_twins_missing_entry_syntax_and_mismatch()
     let missing_out: |facade|::Outcome = |facade|::compile_authored_target(
         |dynamic_buffer|::as_slice::<u8>(@missing_fx.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@missing_fx.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@missing_fx.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@missing_fx.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@missing_fx.product_edges),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@missing_fx.build_edges),
         |dynamic_buffer|::as_slice::<|facade|::ManifestOwner>(@missing_fx.owners),
@@ -939,7 +940,7 @@ public machine test_negative_twins_missing_entry_syntax_and_mismatch()
     let syntax_out: |facade|::Outcome = |facade|::compile_default_target(
         |dynamic_buffer|::as_slice::<u8>(@bad_src.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@bad_src.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@bad_src.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@bad_src.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@bad_src.product_edges),
         bad_main,
         |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE,
@@ -953,7 +954,7 @@ public machine test_negative_twins_missing_entry_syntax_and_mismatch()
     let mismatch_alpha_linux: |facade|::Outcome = |facade|::compile_default_target(
         |dynamic_buffer|::as_slice::<u8>(@bad_src.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@bad_src.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@bad_src.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@bad_src.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@bad_src.product_edges),
         bad_main,
         |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE,
@@ -966,7 +967,7 @@ public machine test_negative_twins_missing_entry_syntax_and_mismatch()
     let mismatch_native_alpha: |facade|::Outcome = |facade|::compile_default_target(
         |dynamic_buffer|::as_slice::<u8>(@bad_src.arena),
         |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@bad_src.files),
-        |dynamic_buffer|::as_slice::<[u8; 32]>(@bad_src.keys),
+        |dynamic_buffer|::as_slice::<|blake3|::Digest32>(@bad_src.keys),
         |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@bad_src.product_edges),
         bad_main,
         |request|::PRODUCT_NATIVE_ARTIFACT,

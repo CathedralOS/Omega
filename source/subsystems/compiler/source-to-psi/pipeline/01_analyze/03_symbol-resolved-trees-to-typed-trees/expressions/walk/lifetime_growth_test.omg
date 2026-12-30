@@ -8,8 +8,18 @@ public machine test_lifetime_list_and_walk_spill()
     satisfies LifetimeGrowthTests::run
     crashes? Trap
 {
-    mutable ordinals: |finish|::LifetimeScratch<u32> = |finish|::lifetime_list::<u32>();
-    mutable stack: |finish|::LifetimeStack<u32> = |finish|::lifetime_stack::<u32>();
+    mutable ordinals: |finish|::LifetimeScratch<u32> = match |finish|::lifetime_list::<u32>() {
+        |finish|::LifetimeScratchOutcome::Ready { value } -> move value,
+        |finish|::LifetimeScratchOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable stack: |finish|::LifetimeStack<u32> = match |finish|::lifetime_stack::<u32>() {
+        |finish|::LifetimeStackOutcome::Ready { value } -> move value,
+        |finish|::LifetimeStackOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     fill(@mutable ordinals, @mutable stack, 0u64);
     |finish|::push_unique_ordinal(@mutable ordinals, 64u32);
     let values: @[u32] = |finish|::ordinal_values(@ordinals);

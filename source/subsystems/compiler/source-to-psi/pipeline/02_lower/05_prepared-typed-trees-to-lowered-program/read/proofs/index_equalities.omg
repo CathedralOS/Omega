@@ -210,12 +210,13 @@ machine contract(
     terminates by span.count -| position
 {
     let first: u64 = span.start.arena_index as u64;
+    let clauses: @[|machines|::OperationalClause] = methods.clauses;
     let slot: u64 = (first -| 1) + (position as u64);
     let result: Contract = match {
         position == span.count -> Contract { unconditional: true, facts: facts },
-        position > span.count || span.start.generation != generation || first == 0 || slot >= methods.clauses.length -> Contract { .. },
+        position > span.count || span.start.generation != generation || first == 0 || slot >= clauses.length -> Contract { .. },
         _ -> {
-            let clause: |machines|::OperationalClause = methods.clauses[slot];
+            let clause: |machines|::OperationalClause = clauses[slot];
             match clause.kind {
                 |machines|::ClauseKind::Ensures -> contract(methods, span, generation, position + 1, clause.facts),
                 |machines|::ClauseKind::ReachesNone -> contract(methods, span, generation, position + 1, facts),
@@ -245,16 +246,23 @@ machine binary_operation(
     carrier: u32,
     generation: u32
 ) -> bool8 {
+    let parameters: @[|machines|::StateParameterNode] = methods.parameters;
     let first: u64 = signature.parameters.start.arena_index as u64;
-    signature.parameters.count == 2 && signature.parameters.start.generation == generation && first > 0 && first < methods.parameters.length && signature.generics.type_parameters.count == 0
-        && type_of(typed, signature.return_type, generation) == carrier && type_of(typed, methods.parameters[first - 1].type_reference, generation) == carrier
-        && type_of(typed, methods.parameters[first].type_reference, generation) == carrier && contract(
-        methods,
-        signature.clauses,
-        generation,
-        0,
-        |handles|::PageHandleSpan { .. }
-    ).unconditional
+    let previous: u64 = first -| 1u64;
+    let compatible: bool8 = match signature.parameters.count == 2 && signature.parameters.start.generation == generation && first > 0 && previous < parameters.length
+            && first < parameters.length && signature.generics.type_parameters.count == 0 {
+        false -> false,
+        true -> {
+            let left: |machines|::StateParameterNode = parameters[previous];
+            let right: |machines|::StateParameterNode = parameters[first];
+            type_of(typed, signature.return_type, generation) == carrier && type_of(typed, left.type_reference, generation) == carrier && type_of(
+                typed,
+                right.type_reference,
+                generation
+            ) == carrier && contract(methods, signature.clauses, generation, 0, |handles|::PageHandleSpan { .. }).unconditional
+        }
+    };
+    compatible
 }
 
 machine operators(
@@ -268,13 +276,15 @@ machine operators(
 ) -> Supplier
     terminates by remaining
 {
+    let signatures: @[|machines|::Machine] = methods.signatures;
+    let members: @[|machines|::ConformanceMember] = methods.members;
     let absent: Supplier = Supplier { .. };
     let result: Supplier = match {
         remaining == 0 -> current,
-        remaining > methods.signatures.length || remaining > 4294967295u64 -> absent,
+        remaining > signatures.length || remaining > 4294967295u64 -> absent,
         _ -> {
             let position: u64 = remaining - 1;
-            let signature: |machines|::Machine = methods.signatures[position];
+            let signature: |machines|::Machine = signatures[position];
             let requirement: u32 = match signature.spelling.found {
                 true -> |symbols|::find_child_by_decl_and_kind(resolved, current.required, position as u32, |symbols|::KIND_STATE),
                 false -> 0
@@ -283,10 +293,10 @@ machine operators(
             let slot: u64 = declaration(resolved, implementation);
             match {
                 requirement == 0 -> operators(resolved, typed, prepared_page, methods, current, generation, position),
-                !binary_operation(typed, methods, signature, current.carrier, generation) || slot >= methods.members.length || |symbols|::body_deferred(resolved, implementation) || !|prepared|::body_prepared(resolved, prepared_page, implementation) ->
+                !binary_operation(typed, methods, signature, current.carrier, generation) || slot >= members.length || |symbols|::body_deferred(resolved, implementation) || !|prepared|::body_prepared(resolved, prepared_page, implementation) ->
                     absent,
                 _ -> {
-                    let declaration_row: |machines|::ConformanceMember = methods.members[slot];
+                    let declaration_row: |machines|::ConformanceMember = members[slot];
                     match declaration_row {
                         |machines|::ConformanceMember::Machine { declaration as body,.. } if !body.bodyless && binary_operation(typed, methods, body, current.carrier, generation) -> {
                             mutable next: Supplier = current;
@@ -338,11 +348,12 @@ machine actual(
                     let binder: u32 = |symbols|::expr_syms_get(resolved, index - 1);
                     let slot: u64 = declaration(resolved, binder);
                     match kind(resolved, binder) == |symbols|::KIND_GENERIC_PARAM && parent(resolved, binder) == supplier.caller && symbol_type(typed, binder) == supplier.carrier
-                            && slot < tables.generics.types.length && slot < (tables.generics.type_count as u64) && (|declarations|::gen_types_get(
-                            @tables.generics,
-                            slot
-                        ).kind in |declarations|::TypeParameterKind::Const) {
-                        true -> Term::Parameter { symbol: binder },
+                            && slot < tables.generics.types.length && slot < (tables.generics.type_count as u64) {
+                        true ->
+                            match |declarations|::gen_types_get(@tables.generics, slot).kind {
+                                |declarations|::TypeParameterKind::Const { .. } -> Term::Parameter { symbol: binder },
+                                _ -> Term::Unknown
+                            },
                         false -> Term::Unknown
                     }
                 },
@@ -452,7 +463,8 @@ machine compare(
         length == 0 -> true,
         remaining == 0 -> false,
         _ -> {
-            let pair: Pair = |dynamic_buffer|::as_slice::<Pair>(pending)[length - 1];
+            let pairs: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(pending);
+            let pair: Pair = pairs[length - 1];
             |dynamic_buffer|::truncate::<Pair>(pending, length - 1);
             let first: Term = match pair.from_law {
                 true -> pattern(tables, resolved, typed, supplier, law, pair.pattern),
@@ -563,13 +575,14 @@ machine proves_equation(
         law == 0 || signature.generics.type_parameters.count != 0 || signature.parameters.count == 0 -> false,
         !requirements.unconditional -> false,
         _ -> {
+            let predicates: @[|machines|::ProofFact] = methods.facts;
             let facts: |handles|::PageHandleSpan = requirements.facts;
             let first: u64 = facts.start.arena_index as u64;
             let slot: u64 = first -| 1;
-            match facts.start.generation == generation && facts.count == 1 && first != 0 && slot < methods.facts.length {
+            match facts.start.generation == generation && facts.count == 1 && first != 0 && slot < predicates.length {
                 false -> false,
                 true -> {
-                    let declaration_row: |machines|::ProofFact = methods.facts[slot];
+                    let declaration_row: |machines|::ProofFact = predicates[slot];
                     match declaration_row {
                         |machines|::ProofFact::Expression { value } if value.generation == generation && value.arena_index != 0 && (value.arena_index as u64) <= tables.expressions.nodes.length && (value.arena_index as u64) <= typed.call_targets.length -> {
                             let index: u64 = value.arena_index as u64;
@@ -621,25 +634,27 @@ machine find_law(
 ) -> bool8
     terminates by remaining
 {
+    let signatures: @[|machines|::Machine] = methods.signatures;
+    let members: @[|machines|::ConformanceMember] = methods.members;
     let result: bool8 = match {
-        remaining == 0 || remaining > methods.signatures.length || remaining > 4294967295u64 -> false,
+        remaining == 0 || remaining > signatures.length || remaining > 4294967295u64 -> false,
         _ -> {
             let slot: u64 = remaining - 1;
-            let signature: |machines|::Machine = methods.signatures[slot];
+            let signature: |machines|::Machine = signatures[slot];
             let law: u32 = match signature.clauses.count != 0 && !signature.spelling.found {
                 true -> |symbols|::find_child_by_decl_and_kind(resolved, supplier.required, slot as u32, |symbols|::KIND_STATE),
                 false -> 0
             };
             let selected: u32 = member(resolved, supplier.provider, law);
             let index: u64 = declaration(resolved, selected);
-            let valid: bool8 = match selected != 0 && index < methods.members.length && !|symbols|::body_deferred(resolved, selected) && |prepared|::body_prepared(
+            let valid: bool8 = match selected != 0 && index < members.length && !|symbols|::body_deferred(resolved, selected) && |prepared|::body_prepared(
                     resolved,
                     prepared_page,
                     selected
                 ) && proves_equation(tables, resolved, typed, supplier, law, signature, methods, terms, bindings, pending) {
                 false -> false,
                 true -> {
-                    let declaration_row: |machines|::ConformanceMember = methods.members[index];
+                    let declaration_row: |machines|::ConformanceMember = members[index];
                     match declaration_row {
                         |machines|::ConformanceMember::Machine { declaration as body,.. } if !body.bodyless && body.parameters.count == signature.parameters.count ->
                             proves_equation(tables, resolved, typed, supplier, selected, body, methods, terms, bindings, pending),
@@ -707,10 +722,11 @@ machine compare_indices(
             ),
         false -> false
     };
+    let signatures: @[|machines|::Machine] = methods.signatures;
     transition {
         !ready -> false,
         identical -> true,
-        _ -> find_law(tables, resolved, typed, prepared_page, supplier, methods, terms, bindings, pending, methods.signatures.length)
+        _ -> find_law(tables, resolved, typed, prepared_page, supplier, methods, terms, bindings, pending, signatures.length)
     }
 }
 
@@ -774,15 +790,8 @@ machine prove_with_page(
                         carrier: carrier,
                         ..
                     };
-                    let supplier: Supplier = operators(
-                        resolved,
-                        typed,
-                        prepared_page,
-                        methods,
-                        selected,
-                        tables.text.sources[0].generation,
-                        methods.signatures.length
-                    );
+                    let signatures: @[|machines|::Machine] = methods.signatures;
+                    let supplier: Supplier = operators(resolved, typed, prepared_page, methods, selected, tables.text.sources[0].generation, signatures.length);
                     match supplier.provider != 0 {
                         false -> false,
                         true ->

@@ -176,11 +176,20 @@ machine safe_subslice(
     start: u64,
     end: u64
 ) -> @[u8] {
-    let outcome: @[u8] = match start <= end && end <= bytes.length {
+    transition start <= end && end <= bytes.length {
         true -> @bytes[start..end],
         false -> @bytes[0u64..0u64]
-    };
-    outcome
+    }
+}
+
+machine without_module_prefix(
+    bytes: @[u8],
+    prefix: ModulePrefix
+) -> @[u8] {
+    transition prefix.has_prefix {
+        true -> safe_subslice(bytes, prefix.rest_start, prefix.rest_end),
+        false -> bytes
+    }
 }
 
 machine find_double_colon(
@@ -257,29 +266,25 @@ machine identifier_bytes(
     tables: @|trees|::SyntaxTreeTables,
     identifier: |identifiers|::Identifier
 ) -> @[u8] {
-    let outcome: @[u8] = match {
-        identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED -> {
-            let start: u64 = identifier.source_span.span.start as u64;
-            let end: u64 = identifier.source_span.span.end as u64;
-            |spelling_pool|::spelling(@tables.spellings, start, end)
-        },
-        identifier.kind == |identifiers|::IDENT_KIND_OWNED -> {
-            let owned: @[u8] = @tables.expressions.path_text.owned_bytes[..];
-            let start: u64 = identifier.owned_start as u64;
-            let len: u64 = identifier.owned_len as u64;
-            let end: u64 = start +| len;
-            match start <= end && end <= owned.length {
-                false -> |spelling_pool|::spelling(@tables.spellings, 0u64, 0u64),
-                true ->
-                    match end <= tables.expressions.path_text.owned_len {
-                        true -> @owned[start..end],
-                        false -> |spelling_pool|::spelling(@tables.spellings, 0u64, 0u64)
-                    }
-            }
-        },
+    transition {
+        identifier.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED ->
+            |spelling_pool|::spelling(@tables.spellings, identifier.source_span.span.start as u64, identifier.source_span.span.end as u64),
+        identifier.kind == |identifiers|::IDENT_KIND_OWNED -> owned_identifier_bytes(tables, identifier),
         _ -> |spelling_pool|::spelling(@tables.spellings, 0u64, 0u64)
-    };
-    outcome
+    }
+
+    machine owned_identifier_bytes(
+        tables: @|trees|::SyntaxTreeTables,
+        identifier: |identifiers|::Identifier
+    ) -> @[u8] {
+        let owned: @[u8] = @tables.expressions.path_text.owned_bytes[..];
+        let start: u64 = identifier.owned_start as u64;
+        let end: u64 = start +| (identifier.owned_len as u64);
+        transition start <= end && end <= owned.length && end <= tables.expressions.path_text.owned_len {
+            true -> @owned[start..end],
+            false -> |spelling_pool|::spelling(@tables.spellings, 0u64, 0u64)
+        }
+    }
 }
 
 machine identifier_equals(
@@ -942,10 +947,7 @@ machine resolve_ensures_membership_domain(
                     let limit: u64 = resolved.domain_count;
                     match {
                         count == 1u64 -> {
-                            let tail: @[u8] = match prefix.has_prefix {
-                                true -> safe_subslice(first_bytes, prefix.rest_start, prefix.rest_end),
-                                false -> first_bytes
-                            };
+                            let tail: @[u8] = without_module_prefix(first_bytes, prefix);
                             let sep: u64 = find_double_colon(tail, 0u64);
                             match {
                                 sep == tail.length ->
@@ -980,10 +982,7 @@ machine resolve_ensures_membership_domain(
                         count == 2u64 -> {
                             let second_ident: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, start_idx + 1u64);
                             let second_bytes: @[u8] = identifier_bytes(tables, second_ident);
-                            let owner_slice: @[u8] = match prefix.has_prefix {
-                                true -> safe_subslice(first_bytes, prefix.rest_start, prefix.rest_end),
-                                false -> first_bytes
-                            };
+                            let owner_slice: @[u8] = without_module_prefix(first_bytes, prefix);
                             let has_owner: bool8 = owner_slice.length > 0u64;
                             scan_resolved_domains_for_membership(
                                 resolved,

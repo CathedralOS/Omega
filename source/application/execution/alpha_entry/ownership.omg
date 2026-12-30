@@ -1,5 +1,6 @@
 // Keep the anonymous root's complete snapshot while the request decoder
 // walks it. Catalog filtering and later demand loading cannot change ownership.
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {compiler_alpha}/alpha.omg as compiler;
 use {compiler_build_inputs_anonymous_owner}/anonymous_owner.omg as owner;
@@ -283,7 +284,7 @@ machine seal_anonymous_root(
     snapshot_end: u64,
     snapshot_rows: @[|tree|::TreeEntryRef],
     sources: @|entry|::BuildSources,
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     root: u64
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
@@ -303,7 +304,7 @@ machine seal_anonymous_root(
                     match {
                         product.first > product.end || product.end > product_edges.length -> 0u8,
                         build.first > build.end || build.end > build_edges.length -> 0u8,
-                        !seal_rows(bytes, snapshot_start, snapshot_end, snapshot_rows, @owners[..root], @product_edges[product.first..product.end], @build_edges[build.first..build.end], @mutable keys[root]) ->
+                        !seal_rows(bytes, snapshot_start, snapshot_end, snapshot_rows, @owners[..root], @product_edges[product.first..product.end], @build_edges[build.first..build.end], @mutable keys[root].bytes) ->
                             0u8,
                         _ -> 2u8
                     }
@@ -320,7 +321,7 @@ public machine bind_rows(
     snapshot_end: u64,
     snapshot_rows: @[|tree|::TreeEntryRef],
     sources: @mutable |entry|::BuildSources,
-    keys: @mutable [[u8; 32]],
+    keys: @mutable [|blake3|::Digest32],
     root: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -328,7 +329,7 @@ public machine bind_rows(
     let sealed: u8 = seal_anonymous_root(bytes, snapshot_start, snapshot_end, snapshot_rows, sources, keys, root);
     let outcome: bool8 = match sealed {
         1u8 -> true,
-        2u8 -> root < keys.length && |entry|::set_owner_key(sources, root, keys[root]),
+        2u8 -> root < keys.length && |entry|::set_owner_key(sources, root, keys[root].bytes),
         _ -> false
     };
     outcome

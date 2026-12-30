@@ -15,7 +15,7 @@ const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 
 // A selected slice rule never implies a whole-function cleanup pass.
 // Scalar cleanup also owns baseline copy, address and extension cleanup.
-data RewriteRules [copy] {
+public data RewriteRules [copy] {
     scalar: bool8;
     copies: bool8;
     extensions: bool8;
@@ -71,7 +71,7 @@ public data VregTrack [copy] {
     is_dirty: bool8;
 }
 
-data ConstantTrackTable {
+public data ConstantTrackTable {
     rules: RewriteRules;
     initialized: bool8;
     init_limit: u64;

@@ -405,7 +405,8 @@ public machine resolve_ranking_view(
         owner == 0 || owner > resolved.symbol_count || (owner as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT || generation == 0 || path.start.generation != generation || first == 0 || end <= first || end - 1 >(tables.expressions.path_count as u64) || end - 1 > tables.expressions.path_members.length ->
             |resolved_syntax_side_table|::record_refusal(resolved, |resolved_syntax_side_table|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
         _ -> {
-            let members: @[|identifiers|::Identifier] = @|exprs|::expr_path_members_slice(@tables.expressions)[first - 1..end - 1];
+            let path_members: @[|identifiers|::Identifier] = |exprs|::expr_path_members_slice(@tables.expressions);
+            let members: @[|identifiers|::Identifier] = @path_members[first - 1..end - 1];
             let name: u32 = declaration_path_name(source, tables, members, resolved);
             match name > 0 && (name as u64) <= |resolved_syntax_side_table|::MAX_U32_AS_U64 {
                 true -> {
@@ -436,7 +437,10 @@ machine select_view(
     let start: u64 = |resolved_syntax_side_table|::name_starts_get(@resolved.names, slot) as u64;
     let stop: u64 = start + (|resolved_syntax_side_table|::name_lengths_get(@resolved.names, slot) as u64);
     let outcome: |resolved_syntax_side_table|::RankingViewSelection = match start < stop && stop <= resolved.names.bytes.length {
-        true -> lookup_view(resolved, owner, source_id, name, @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[start..stop]),
+        true -> {
+            let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
+            lookup_view(resolved, owner, source_id, name, @name_bytes[start..stop])
+        },
         false -> |resolved_syntax_side_table|::RankingViewSelection::Unresolved
     };
     outcome
@@ -733,7 +737,8 @@ machine scoped_path_name_id(
 ) -> u32
     requires start_slot <= tables.type_references.names.length && count <= tables.type_references.names.length - start_slot && count > 0u64
 {
-    let members: @[|identifiers|::Identifier] = @|types|::tref_names_slice(@tables.type_references)[start_slot..(start_slot + count)];
+    let type_names: @[|identifiers|::Identifier] = |types|::tref_names_slice(@tables.type_references);
+    let members: @[|identifiers|::Identifier] = @type_names[start_slot..(start_slot + count)];
     let outcome: u32 = match valid_path_segments(source, @tables.type_references.generated_names, members, 0u64, resolved) {
         false -> |resolved_syntax_side_table|::SYMBOL_NONE,
         true -> {
@@ -1122,8 +1127,10 @@ public machine select_membership(
             |resolved_syntax_side_table|::SYMBOL_NONE
         },
         _ -> {
-            let head: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, path_index - 1);
-            let member: |identifiers|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, last - 1);
+            let path_members: @[|identifiers|::Identifier] = |exprs|::expr_path_members_slice(@tables.expressions);
+            let members: @[|identifiers|::Identifier] = @path_members[path_index - 1..last];
+            let head: |identifiers|::Identifier = members[0];
+            let member: |identifiers|::Identifier = members[members.length - 1];
             let left: |relocation|::SyntaxSpan = head.source_span.span;
             let right: |relocation|::SyntaxSpan = member.source_span.span;
             let file_qualified: bool8 = head.kind == |identifiers|::IDENT_KIND_OWNED || (head.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED
@@ -1132,7 +1139,6 @@ public machine select_membership(
                 // File-qualified prefixes are owned when they contain trivia and
                 // source-backed starting with '|' when contiguous.
                 file_qualified -> {
-                    let members: @[|identifiers|::Identifier] = @|exprs|::expr_path_members_slice(@tables.expressions)[path_index - 1..last];
                     let qualified_name: u32 = declaration_path_name(source, tables, members, resolved);
                     let found: u32 = resolve_named_path(
                         resolved,
@@ -1189,7 +1195,7 @@ public machine select_membership(
                     let variant: u32 = membership_variant(resolved, raw_owner, leaf, resolved.symbol_count as u64);
                     let domains: DomainMembership = membership_domain_lookup(
                         source,
-                        @|exprs|::expr_path_members_slice(@tables.expressions)[path_index - 1..last],
+                        members,
                         resolved,
                         leaf,
                         carrier,
@@ -1302,7 +1308,8 @@ machine domain_name_reaches(
                             match start <= end && end <= resolved.names.bytes.length {
                                 false -> false,
                                 true -> {
-                                    let spelling: @[u8] = @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[start..end];
+                                    let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
+                                    let spelling: @[u8] = @name_bytes[start..end];
                                     refinement_path_matches(source, members, spelling, members.length, spelling.length)
                                 }
                             }
@@ -2976,7 +2983,8 @@ public machine resolve_named_path(
             let end: u64 = start + length;
             match start <= end && end <= resolved.names.bytes.length {
                 true -> {
-                    let spelling: @[u8] = @|resolved_syntax_side_table|::name_bytes_slice(@resolved.names)[start..end];
+                    let name_bytes: @[u8] = |resolved_syntax_side_table|::name_bytes_slice(@resolved.names);
+                    let spelling: @[u8] = @name_bytes[start..end];
                     qualified(resolved, scope, source_id, spelling, role, |resolved_syntax_side_table|::FileAlias { .. }, 0, 0)
                 },
                 false -> |resolved_syntax_side_table|::SYMBOL_NONE

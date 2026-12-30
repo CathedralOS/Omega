@@ -511,23 +511,10 @@ public machine complete_in_excluding(
         true -> limit,
         false -> budget
     };
+    let variant_owners: @[u32] = |types|::variant_owner_slice(typed);
     let outcome: u8 = match symbol_count <= typed.variant_owner.length && count <= terms.length {
         true ->
-            search_in(
-                owners_map,
-                order,
-                assignment,
-                terms,
-                axes,
-                count,
-                resolved,
-                @|types|::variant_owner_slice(typed)[..symbol_count],
-                exclusions,
-                0,
-                false,
-                @mutable work,
-                budget
-            ),
+            search_in(owners_map, order, assignment, terms, axes, count, resolved, @variant_owners[..symbol_count], exclusions, 0, false, @mutable work, budget),
         false -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE
     };
     outcome

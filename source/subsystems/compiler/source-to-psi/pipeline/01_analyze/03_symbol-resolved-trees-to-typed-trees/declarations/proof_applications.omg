@@ -204,7 +204,8 @@ machine proof_application(
         match cursor < stack.len && cursor < typed.expression_work.length && |typed_syntax_side_table|::is_ok(typed) {
             false -> {},
             true -> {
-                let item: |work|::ExprWorkItem = |dynamic_buffer|::as_slice::<|work|::ExprWorkItem>(@typed.expression_work)[cursor];
+                let work_items: @[|work|::ExprWorkItem] = |dynamic_buffer|::as_slice::<|work|::ExprWorkItem>(@typed.expression_work);
+                let item: |work|::ExprWorkItem = work_items[cursor];
                 match item.kind == |work|::WORK_CHECK_RETURN && |typed_syntax_side_table|::type_kind(@typed.pool, item.expected_type) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_SORT {
                     false -> {},
                     true -> {
@@ -1488,7 +1489,8 @@ machine call_proposition_symbol(
         call.receiver.arena_index != 0u32 || callee_index == 0u64 || call.callee.generation != handle.generation -> |resolved_syntax_side_table|::SYMBOL_NONE,
         callee_slot >= resolved.expr_syms.length || callee_slot >= tables.expressions.nodes.length || callee_slot >= tables.expressions.count ->
             |resolved_syntax_side_table|::SYMBOL_NONE,
-        !(|exprs|::expr_nodes_get(@tables.expressions, callee_slot) in |exprs|::ExpressionNode::Name) -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        !(match |exprs|::expr_nodes_get(@tables.expressions, callee_slot) { |exprs|::ExpressionNode::Name { .. } -> true, _ -> false }) ->
+            |resolved_syntax_side_table|::SYMBOL_NONE,
         _ -> |resolved_syntax_side_table|::expr_syms_get(resolved, callee_slot)
     };
     outcome

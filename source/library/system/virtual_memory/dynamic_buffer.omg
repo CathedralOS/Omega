@@ -1071,24 +1071,11 @@ public machine release<T [copy]>(
 
 // ---------------------------------------------------------------------------
 // In-place linear helpers for `@mutable DynamicBuffer<T>` struct fields.
-// Allocates and fills the replacement backing buffer *before* swapping via a
-// pure `reaches none` exchange, then releases the old buffer after `$slot` is
-// restored—so `$slot` is never vacant across a service call.
+// Allocate and fill the replacement first. Restore the slot before calling
+// the page service to release the old run.
 // ---------------------------------------------------------------------------
 
-machine swap_buffer<T [copy]>(
-    slot: @mutable DynamicBuffer<T>,
-    replacement: DynamicBuffer<T>
-) -> DynamicBuffer<T>
-    reaches none
-    ensures slot.run.count == replacement.run.count
-{
-    let old_buffer: DynamicBuffer<T> = move $slot;
-    $slot = move replacement;
-    move old_buffer
-}
-
-machine grow_in_place<T [copy]>(
+public machine ensure_capacity_in_place<T [copy]>(
     slot: @mutable DynamicBuffer<T>,
     required_capacity: u64
 ) -> bool8
@@ -1119,16 +1106,6 @@ machine allocate_in_place<T [copy]>(
         |pages|::ZeroedAllocation::Failed -> false,
         |pages|::ZeroedAllocation::Ready { storage as fresh_run } -> install_fresh_run_in_place::<T>(slot, move fresh_run, required_capacity)
     }
-}
-
-public machine ensure_capacity_in_place<T [copy]>(
-    slot: @mutable DynamicBuffer<T>,
-    required_capacity: u64
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-    ensures !result || slot.run.count >= required_capacity
-{
-    grow_in_place::<T>(slot, required_capacity)
 }
 
 public machine ensure_capacity_bytes_in_place(
@@ -1591,23 +1568,7 @@ machine install_fresh_run_in_place<T [copy]>(
 {
     let live_count: u64 = slot.length;
     mutable next_buffer: DynamicBuffer<T> = DynamicBuffer::<T> { run: move fresh_run, length: 0u64, high_water: 0u64 };
-    transition live_count <= next_buffer.run.count {
-        false -> discard_copy::<T>(move next_buffer),
-        true -> copy_fresh_run::<T>(slot, move next_buffer, live_count, required_capacity)
-    }
-}
-
-machine copy_fresh_run<T [copy]>(
-    slot: @mutable DynamicBuffer<T>,
-    fresh: DynamicBuffer<T>,
-    live_count: u64,
-    required_capacity: u64
-) -> bool8
-    requires live_count == slot.length, live_count <= fresh.run.count
-    reaches |virtual_memory|::OsPageMemory
-    ensures !result || slot.run.count >= required_capacity
-{
-    mutable next_buffer: DynamicBuffer<T> = move fresh;
+    // copy_range checks both extents before writing. install_copy retires a short run.
     let source_slice: @[T] = |pages|::as_slice::<T>(@slot.run);
     let copied: bool8 = copy_slice_into_buffer::<T>(source_slice, @mutable next_buffer, live_count);
     install_copy::<T>(slot, move next_buffer, live_count, required_capacity, copied)
@@ -1687,7 +1648,8 @@ machine replace_buffer<T [copy]>(
         length: live_count,
         high_water: live_count
     };
-    let old_buffer: DynamicBuffer<T> = swap_buffer::<T>(slot, move replacement);
+    let old_buffer: DynamicBuffer<T> = move $slot;
+    $slot = move replacement;
     release::<T>(move old_buffer);
     true
 }

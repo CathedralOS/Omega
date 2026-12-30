@@ -4,6 +4,7 @@
 // Owns its public carrier records so callers in `source/application/**` never
 // depend on internal `source-to-psi` or Stage 06/07 types directly.
 
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -95,7 +96,7 @@ public machine workspace_compile_handle_release(
 public machine compile_workspace_with_proof_ledgers(
     bytes: @[u8],
     files: @[WorkspaceSourceEntry],
-    keys: @[[u8; 32]],
+    keys: @[|blake3|::Digest32],
     edges: @[WorkspaceProductEdge],
     entry_index: u64,
     compiler_identity: @[u8; 32],
@@ -138,7 +139,7 @@ public machine compile_workspace_with_proof_ledgers(
         prev_ok: bool8,
         bytes: @[u8],
         mf_files_slice: @[|multi_file|::MultiFileEntry],
-        keys: @[[u8; 32]],
+        keys: @[|blake3|::Digest32],
         edges: @[WorkspaceProductEdge],
         entry_index: u64,
         compiler_identity: @[u8; 32],
@@ -186,7 +187,7 @@ public machine compile_workspace_with_proof_ledgers(
         prev_ok: bool8,
         bytes: @[u8],
         mf_files_slice: @[|multi_file|::MultiFileEntry],
-        keys: @[[u8; 32]],
+        keys: @[|blake3|::Digest32],
         mf_edges_slice: @[|multi_file|::MultiFileProductEdge],
         entry_index: u64,
         compiler_identity: @[u8; 32],
@@ -234,7 +235,7 @@ public machine compile_workspace_with_proof_ledgers(
         prev_ok: bool8,
         bytes: @[u8],
         mf_files_slice: @[|multi_file|::MultiFileEntry],
-        keys: @[[u8; 32]],
+        keys: @[|blake3|::Digest32],
         mf_edges_slice: @[|multi_file|::MultiFileProductEdge],
         entry_index: u64,
         compiler_identity: @[u8; 32],
@@ -282,7 +283,7 @@ public machine compile_workspace_with_proof_ledgers(
         mapped_ok: bool8,
         bytes: @[u8],
         mf_files_slice: @[|multi_file|::MultiFileEntry],
-        keys: @[[u8; 32]],
+        keys: @[|blake3|::Digest32],
         mf_edges_slice: @[|multi_file|::MultiFileProductEdge],
         entry_index: u64,
         compiler_identity: @[u8; 32],
