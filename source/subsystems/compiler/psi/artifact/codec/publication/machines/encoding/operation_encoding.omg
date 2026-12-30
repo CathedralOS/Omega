@@ -662,6 +662,8 @@ machine encode_struct_op_arith_and_bits(
             ),
         sop.op_tag == |structural_operation_encode|::OP_INTEGER_BIT_OP ->
             |structural_operation_encode|::encode_integer_bit_op(writer, output_bytes, sop.sub_tag, sop.id_a),
+        sop.op_tag == |structural_operation_encode|::OP_READ_SCALAR_APPLICATION ->
+            |structural_operation_encode|::encode_read_scalar_application(writer, output_bytes, sop.id_a),
         _ -> |decl_err|::CODEC_ERR_INVALID_TAG
     };
     outcome

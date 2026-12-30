@@ -106,6 +106,7 @@ public data InputScalarState [copy] {
     callable_contract_count: u64;
     callable_contract_param_count: u64;
     callable_descriptor_count: u64;
+    scalar_application_count: u64;
 }
 
 public data ScratchScalarState [copy] {
@@ -1600,6 +1601,7 @@ public data InputCallableGroup [linear] {
     callable_descriptors: |dyn|::DynamicBuffer<|canon|::PublishedMachineDescriptor>;
     machine_require_bytes: |dyn|::DynamicBuffer<u8>;
     machine_require_spans: |dyn|::DynamicBuffer<|at|::ByteSpan>;
+    scalar_applications: |dyn|::DynamicBuffer<|canon|::PublishedScalarApplication>;
 }
 
 public data InputCallableGroupOutcome {
@@ -1644,14 +1646,26 @@ machine create_callable(
                                             InputCallableGroupOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as v_req_spans } ->
-                                            InputCallableGroupOutcome::Ok {
-                                                group: InputCallableGroup {
-                                                    callable_contracts: move v_contracts,
-                                                    callable_contract_params: move v_params,
-                                                    callable_descriptors: move v_descs,
-                                                    machine_require_bytes: move v_req_bytes,
-                                                    machine_require_spans: move v_req_spans
-                                                }
+                                            match |dyn|::allocate_zeroed::<|canon|::PublishedScalarApplication>(0u64) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<|at|::ByteSpan>(move v_req_spans);
+                                                    |dyn|::release::<u8>(move v_req_bytes);
+                                                    |dyn|::release::<|canon|::PublishedMachineDescriptor>(move v_descs);
+                                                    |dyn|::release::<|at|::ScalarValue>(move v_params);
+                                                    |dyn|::release::<|canon|::PublishedCallableContract>(move v_contracts);
+                                                    InputCallableGroupOutcome::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as v_scalar_apps } ->
+                                                    InputCallableGroupOutcome::Ok {
+                                                        group: InputCallableGroup {
+                                                            callable_contracts: move v_contracts,
+                                                            callable_contract_params: move v_params,
+                                                            callable_descriptors: move v_descs,
+                                                            machine_require_bytes: move v_req_bytes,
+                                                            machine_require_spans: move v_req_spans,
+                                                            scalar_applications: move v_scalar_apps
+                                                        }
+                                                    }
                                             }
                                     }
                             }
@@ -1671,8 +1685,10 @@ machine release_callable(
         callable_contract_params,
         callable_descriptors,
         machine_require_bytes,
-        machine_require_spans
+        machine_require_spans,
+        scalar_applications
     } = move group;
+    |dyn|::release::<|canon|::PublishedScalarApplication>(move scalar_applications);
     |dyn|::release::<|at|::ByteSpan>(move machine_require_spans);
     |dyn|::release::<u8>(move machine_require_bytes);
     |dyn|::release::<|canon|::PublishedMachineDescriptor>(move callable_descriptors);
@@ -3697,6 +3713,7 @@ public data ScratchArena [linear] {
     callable: ScratchCallableGroup;
     boundary_sources: |pages|::PageBuffer<|at|::BoundarySource>;
     column_stream: |pages|::PageBuffer<|at|::ColumnStream>;
+    column_stream_checkpoint: |pages|::PageBuffer<|at|::ColumnStream>;
     metadata: EntryScratchGroup;
     prov_bfs: RootTraversalGroup;
     state: ScratchScalarState;
@@ -3891,25 +3908,47 @@ public machine create_scratcharena(
                                                                                                                             ScratchArenaOutcome::Failed
                                                                                                                         },
                                                                                                                         ScratchCallableGroupOutcome::Ok { group as v_callable } ->
-                                                                                                                            ScratchArenaOutcome::Ok {
-                                                                                                                                arena: ScratchArena {
-                                                                                                                                    cols: move v_cols,
-                                                                                                                                    calls: move v_calls,
-                                                                                                                                    keys: move v_keys,
-                                                                                                                                    ids: move v_ids,
-                                                                                                                                    map_a: move v_map_a,
-                                                                                                                                    map_b: move v_map_b,
-                                                                                                                                    map_c: move v_map_c,
-                                                                                                                                    stats: move v_stats,
-                                                                                                                                    bytes: move v_bytes,
-                                                                                                                                    tmp: move v_tmp,
-                                                                                                                                    boundary_sources: move v_boundary_sources,
-                                                                                                                                    column_stream: move v_column_stream,
-                                                                                                                                    metadata: move v_metadata,
-                                                                                                                                    prov_bfs: move v_prov_bfs,
-                                                                                                                                    callable: move v_callable,
-                                                                                                                                    ..
-                                                                                                                                }
+                                                                                                                            match |pages|::allocate_empty_zeroed::<|at|::ColumnStream>() {
+                                                                                                                                |pages|::ZeroedAllocation::Failed -> {
+                                                                                                                                    release_sc_callable(move v_callable);
+                                                                                                                                    release_prov_bfs(move v_prov_bfs);
+                                                                                                                                    release_metadata(move v_metadata);
+                                                                                                                                    |pages|::release_plain::<|at|::ColumnStream>(move v_column_stream);
+                                                                                                                                    |pages|::release_plain::<|at|::BoundarySource>(move v_boundary_sources);
+                                                                                                                                    release_tmp(move v_tmp);
+                                                                                                                                    release_bytes(move v_bytes);
+                                                                                                                                    release_stats(move v_stats);
+                                                                                                                                    release_map_c(move v_map_c);
+                                                                                                                                    release_map_b(move v_map_b);
+                                                                                                                                    release_map_a(move v_map_a);
+                                                                                                                                    release_ids(move v_ids);
+                                                                                                                                    release_keys(move v_keys);
+                                                                                                                                    release_calls(move v_calls);
+                                                                                                                                    release_cols(move v_cols);
+                                                                                                                                    ScratchArenaOutcome::Failed
+                                                                                                                                },
+                                                                                                                                |pages|::ZeroedAllocation::Ready { storage as v_column_stream_checkpoint } ->
+                                                                                                                                    ScratchArenaOutcome::Ok {
+                                                                                                                                        arena: ScratchArena {
+                                                                                                                                            cols: move v_cols,
+                                                                                                                                            calls: move v_calls,
+                                                                                                                                            keys: move v_keys,
+                                                                                                                                            ids: move v_ids,
+                                                                                                                                            map_a: move v_map_a,
+                                                                                                                                            map_b: move v_map_b,
+                                                                                                                                            map_c: move v_map_c,
+                                                                                                                                            stats: move v_stats,
+                                                                                                                                            bytes: move v_bytes,
+                                                                                                                                            tmp: move v_tmp,
+                                                                                                                                            boundary_sources: move v_boundary_sources,
+                                                                                                                                            column_stream: move v_column_stream,
+                                                                                                                                            column_stream_checkpoint: move v_column_stream_checkpoint,
+                                                                                                                                            metadata: move v_metadata,
+                                                                                                                                            prov_bfs: move v_prov_bfs,
+                                                                                                                                            callable: move v_callable,
+                                                                                                                                            ..
+                                                                                                                                        }
+                                                                                                                                    }
                                                                                                                             }
                                                                                                                     }
                                                                                                             }
@@ -3948,6 +3987,7 @@ public machine release_scratcharena(
         callable,
         boundary_sources,
         column_stream,
+        column_stream_checkpoint,
         metadata,
         prov_bfs,
         ..
@@ -3955,6 +3995,7 @@ public machine release_scratcharena(
     release_prov_bfs(move prov_bfs);
     release_sc_callable(move callable);
     release_metadata(move metadata);
+    |pages|::release_plain::<|at|::ColumnStream>(move column_stream_checkpoint);
     |pages|::release_plain::<|at|::ColumnStream>(move column_stream);
     |pages|::release_plain::<|at|::BoundarySource>(move boundary_sources);
     release_tmp(move tmp);
@@ -4503,6 +4544,7 @@ public data InputSizing [copy] {
     callable_contracts: u64;
     callable_contract_params: u64;
     callable_descriptors: u64;
+    scalar_applications: u64;
     calling_items: u64;
     calling_refs: u64;
     schemas: u64;
@@ -4602,6 +4644,7 @@ public machine sizing_for_program(
         callable_contracts: clamp_shift(max_u64(state.callable_contract_count +| wave_machines +| 64u64, 256u64), scale_shift),
         callable_contract_params: clamp_shift(max_u64(state.callable_contract_param_count +| (wave_machines *| 8u64) +| 256u64, 2048u64), scale_shift),
         callable_descriptors: clamp_shift(max_u64(state.callable_descriptor_count +| (wave_machines *| 2u64) +| 128u64, 1024u64), scale_shift),
+        scalar_applications: clamp_shift(max_u64(state.scalar_application_count +| (wave_types *| 2u64) +| 64u64, 128u64), scale_shift),
         calling_items: clamp_shift(max_u64(base_boundaries +| 64u64, 256u64), scale_shift),
         calling_refs: clamp_shift(max_u64((base_boundaries *| 4u64) +| 128u64, 512u64), scale_shift),
         schemas: clamp_shift(max_u64(base_services +| 64u64, 128u64), scale_shift),
@@ -4855,7 +4898,7 @@ machine ensure_callable(
         && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable group.machine_require_bytes, sz.machine_require_bytes) && |dyn|::ensure_len_zeroed_in_place::<|at|::ByteSpan>(
         @mutable group.machine_require_spans,
         sz.machine_require_spans
-    )
+    ) && |dyn|::ensure_len_zeroed_in_place::<|canon|::PublishedScalarApplication>(@mutable group.scalar_applications, sz.scalar_applications)
 }
 
 public machine ensure_input_arena(
@@ -4960,6 +5003,46 @@ public machine scratch_column_pages_used(
     }
 }
 
+public machine snapshot_column_stream(
+    scratch: @mutable ScratchArena
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: bool8 = match ensure_page_single::<|at|::ColumnStream>(@mutable scratch.column_stream_checkpoint) {
+        false -> false,
+        true -> {
+            let source_streams: @[|at|::ColumnStream] = |pages|::as_slice::<|at|::ColumnStream>(@scratch.column_stream);
+            let checkpoint_streams: @mutable [|at|::ColumnStream] = |pages|::as_mut_slice::<|at|::ColumnStream>(@mutable scratch.column_stream_checkpoint);
+            match source_streams.length > 0u64 && checkpoint_streams.length > 0u64 {
+                true -> |streaming_columns|::snapshot_children(@source_streams[0], @mutable checkpoint_streams[0]),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine restore_column_stream(
+    scratch: @mutable ScratchArena
+) -> bool8 {
+    let checkpoint_streams: @[|at|::ColumnStream] = |pages|::as_slice::<|at|::ColumnStream>(@scratch.column_stream_checkpoint);
+    let target_streams: @mutable [|at|::ColumnStream] = |pages|::as_mut_slice::<|at|::ColumnStream>(@mutable scratch.column_stream);
+    transition checkpoint_streams.length > 0u64 && target_streams.length > 0u64 {
+        true -> |streaming_columns|::restore_children(@checkpoint_streams[0], @mutable target_streams[0]),
+        false -> false
+    }
+}
+
+public machine reset_column_stream_for_first_wave(
+    scratch: @mutable ScratchArena
+) -> bool8 {
+    let target_streams: @mutable [|at|::ColumnStream] = |pages|::as_mut_slice::<|at|::ColumnStream>(@mutable scratch.column_stream);
+    transition target_streams.length > 0u64 {
+        true -> |streaming_columns|::begin(@mutable target_streams[0], 0u64),
+        false -> true
+    }
+}
+
 public machine scratch_sizing_for_input(
     state: @InputScalarState,
     scratch: @ScratchArena,
@@ -5004,7 +5087,10 @@ public machine scratch_sizing_for_input(
     let identity_heads: u64 = next_pow2_min(identities *| 2u64, 4096u64);
     let identity_text: u64 = clamp_shift(max_u64((state.name_len *| 4u64) +| (base_identities *| 64u64) +| 65536u64, 131072u64), scale_shift);
     let id_tmp: u64 = clamp_shift(max_u64(state.name_len +| 8192u64, 16384u64), scale_shift);
-    let encode_arena: u64 = clamp_shift(max_u64((ops *| 128u64) +| (state.name_len *| 4u64) +| (stypes *| 256u64) +| 262144u64, 524288u64), scale_shift);
+    let encode_arena: u64 = clamp_shift(
+        max_u64((ops *| 128u64) +| (state.name_len *| 4u64) +| (stypes *| 256u64) +| (state.scalar_application_count *| 32u64) +| 262144u64, 524288u64),
+        scale_shift
+    );
     let col_records: u64 = clamp_shift(max_u64(sc.columns_used +| (ops *| 128u64) +| (machines *| 512u64) +| 262144u64, 524288u64), scale_shift);
     let col_pages: u64 = clamp_shift(max_u64(pages_used +| (ops *| 64u64) +| (machines *| 256u64) +| 262144u64, 524288u64), scale_shift);
     let meta_bytes: u64 = clamp_shift(max_u64((machines *| 64u64) +| (boundaries *| 128u64) +| 65536u64, 131072u64), scale_shift);
@@ -5534,7 +5620,9 @@ public machine bind_input<'storage>(
         callable_contract_param_count: st.callable_contract_param_count,
         callable_contract_params: |dyn|::as_mut_slice::<|at|::ScalarValue>(@mutable arena.callable.callable_contract_params),
         callable_descriptor_count: st.callable_descriptor_count,
-        callable_descriptors: |dyn|::as_mut_slice::<|canon|::PublishedMachineDescriptor>(@mutable arena.callable.callable_descriptors)
+        callable_descriptors: |dyn|::as_mut_slice::<|canon|::PublishedMachineDescriptor>(@mutable arena.callable.callable_descriptors),
+        scalar_application_count: st.scalar_application_count,
+        scalar_applications: |dyn|::as_mut_slice::<|canon|::PublishedScalarApplication>(@mutable arena.callable.scalar_applications)
     }
 }
 
@@ -5623,7 +5711,8 @@ public machine capture_input_state(
         machine_require_span_count: input.machine_require_span_count,
         callable_contract_count: input.callable_contract_count,
         callable_contract_param_count: input.callable_contract_param_count,
-        callable_descriptor_count: input.callable_descriptor_count
+        callable_descriptor_count: input.callable_descriptor_count,
+        scalar_application_count: input.scalar_application_count
     }
 }
 
@@ -5928,6 +6017,7 @@ public machine ensure_target_for_retained_product(
         callable_contracts: max_u64(st.callable_contract_count +| 16u64, 64u64),
         callable_contract_params: max_u64(st.callable_contract_param_count +| 64u64, 256u64),
         callable_descriptors: max_u64(st.callable_descriptor_count +| 16u64, 64u64),
+        scalar_applications: max_u64(st.scalar_application_count +| 16u64, 64u64),
         calling_items: max_u64(st.boundary_machine_count +| 64u64, 128u64),
         calling_refs: max_u64((st.boundary_machine_count *| 4u64) +| 128u64, 256u64),
         schemas: max_u64(st.service_count +| 64u64, 128u64),
@@ -6014,6 +6104,7 @@ public machine bind_retained_product_from_arena(
             target.callable_contract_count = st.callable_contract_count;
             target.callable_contract_param_count = st.callable_contract_param_count;
             target.callable_descriptor_count = st.callable_descriptor_count;
+            target.scalar_application_count = st.scalar_application_count;
             target.layouts.count = st.layouts_count;
             target.layouts.target_count = st.layouts_target_count;
             target.layouts.field_count = st.layouts_field_count;
@@ -6163,6 +6254,10 @@ machine copy_retained_input_tables_b(
         |dyn|::as_slice::<|canon|::PublishedMachineDescriptor>(@source.callable.callable_descriptors),
         @mutable target.callable_descriptors[..],
         st.callable_descriptor_count
+    ) && copy_rows::<|canon|::PublishedScalarApplication>(
+        |dyn|::as_slice::<|canon|::PublishedScalarApplication>(@source.callable.scalar_applications),
+        @mutable target.scalar_applications[..],
+        st.scalar_application_count
     ) && copy_rows::<|at|::LayoutRecord>(
         |dyn|::as_slice::<|at|::LayoutRecord>(@source.layouts.layout_records),
         @mutable target.layouts.records[..],

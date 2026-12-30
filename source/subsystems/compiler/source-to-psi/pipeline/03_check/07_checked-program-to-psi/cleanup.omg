@@ -78,6 +78,8 @@ public data PlaceUse [copy] {
     first_owned: u64;
     owned_count: u64;
     decompose_arg: u64;
+    field_moved: u64;
+    vacant_stored: u64;
 }
 
 public data RetireNode [copy] {
@@ -445,6 +447,50 @@ public machine index_transfers(
                                                 operations(input, places, slot + 1, end)
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    row.op_tag == |structural|::OP_MOVE_STRUCTURAL_FIELD -> {
+                        let source_place: u64 = row.id_a;
+                        let path_first: u64 = row.first_a as u64;
+                        let path_count: u64 = row.count_a as u64;
+                        match {
+                            row.result_kind != |block_wire|::TAG_OP_RESULT_STRUCTURAL -> false,
+                            result >= input.struct_op_result_count || result >= input.struct_op_results.length -> false,
+                            source_place == 0u64 || source_place > places.length -> false,
+                            path_first > input.path_seg_count || path_count > input.path_seg_count - path_first -> false,
+                            _ -> {
+                                let moved_result_place: u64 = input.struct_op_results[result].place_id;
+                                match moved_result_place == 0u64 || moved_result_place > places.length || moved_result_place == source_place {
+                                    true -> false,
+                                    false -> {
+                                        places[source_place - 1u64].field_moved = slot + 1u64;
+                                        operations(input, places, slot + 1, end)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    row.op_tag == |block_wire|::OP_STORE_STRUCTURAL_FIELD_VACANT -> {
+                        let destination_place: u64 = row.id_a;
+                        let path_first: u64 = row.first_a as u64;
+                        let path_count: u64 = row.count_a as u64;
+                        let value_arg_slot: u64 = row.first_b as u64;
+                        match {
+                            row.result_kind != |block_wire|::TAG_OP_RESULT_UNIT -> false,
+                            destination_place == 0u64 || destination_place > places.length -> false,
+                            path_first > input.path_seg_count || path_count > input.path_seg_count - path_first -> false,
+                            row.count_b != 1u32 || value_arg_slot >= input.struct_arg_count || value_arg_slot >= input.struct_args.length -> false,
+                            _ -> {
+                                let stored_value: |codec|::PublishedStructArg = input.struct_args[value_arg_slot];
+                                match stored_value.access != |tags|::ACCESS_OWNED || stored_value.seg_count != 0u32 || stored_value.place_id == 0u64
+                                        || stored_value.place_id > places.length || stored_value.place_id == destination_place {
+                                    true -> false,
+                                    false -> {
+                                        places[destination_place - 1u64].vacant_stored = slot + 1u64;
+                                        operations(input, places, slot + 1, end)
                                     }
                                 }
                             }
@@ -2649,7 +2695,7 @@ public machine return_discards(
         !outgoing(input, roots, flow, @mutable next) -> false,
         first_struct < input.struct_op_count && !collect(input, flow, first, end, returned, false, true) -> false,
         !settle_inherited(input, roots, flow, returned, false, false) -> false,
-        !parameters(input, flow, roots.first_param, next, parameter_count, returned) -> false,
+        !parameters(input, flow, roots.first_param, next, parameter_count, returned, first_struct) -> false,
         start == input.cleanup_action_count -> true,
         _ -> write_discards(input, block_index, start, structural_result, true, false)
     };
@@ -2986,6 +3032,7 @@ machine discard_result(
                     let whole_transferred: bool8 = move_summary.kind == WINDOW_MOVE_WHOLE;
                     let already_settled: bool8 = key < place_len && (returned == home.place_id || mark.released != 0u64 || whole_transferred || mark.array > index +| 1u64);
                     match {
+                        key < place_len && mark.field_moved != 0u64 -> false,
                         home.multiplicity != |tags|::MULTIPLICITY_AFFINE && home.multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
                         entry_id == 0 || entry_id > input.structural_type_count || entry_id > input.structural_types.length || home.place_id == 0 -> false,
                         key >= place_len -> false,
@@ -3376,7 +3423,8 @@ machine parameters(
     first: u64,
     state: ParameterState,
     limit: u64,
-    returned: u64
+    returned: u64,
+    first_struct: u64
 ) -> bool8
     terminates by limit
 {
@@ -3393,8 +3441,18 @@ machine parameters(
                 true -> entries[at] as u64,
                 false -> 0u64
             };
-            let param_decomposed_for_proj: bool8 = is_decomposed(|dynamic_buffer|::as_slice::<PlaceUse>(@flow.places), parameter.place_id);
+            let places_view: @[PlaceUse] = |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places);
+            let param_place_key: u64 = parameter.place_id -| 1u64;
+            let param_mark: PlaceUse = match parameter.place_id > 0u64 && param_place_key < places_view.length {
+                true -> places_view[param_place_key],
+                false -> PlaceUse { .. }
+            };
+            let invalid_field_move_target: bool8 = param_mark.field_moved != 0u64 && parameter.access != |tags|::ACCESS_MUTABLE_BORROW;
+            let unrestored_mutable_vacancy: bool8 = parameter.access == |tags|::ACCESS_MUTABLE_BORROW && param_mark.field_moved > first_struct
+                && param_mark.vacant_stored < param_mark.field_moved;
+            let param_decomposed_for_proj: bool8 = is_decomposed(places_view, parameter.place_id);
             match {
+                invalid_field_move_target || unrestored_mutable_vacancy -> false,
                 consumed && parameter.place_id == returned -> false,
                 state.projection_start != 0 && at >= entries.length -> false,
                 move_list_head != 0u64 && (!consumed || parameter.access != |tags|::ACCESS_OWNED || !complement_and_retire_place_list(input, |dynamic_buffer|::as_slice::<ProjectedMoveNode>(@flow.projected_moves), parameter.place_id, param_decomposed_for_proj, move_list_head, parameter.structural_type)) ->
@@ -3428,11 +3486,11 @@ machine parameters(
                             false,
                             param_spec
                         ) {
-                        true -> parameters(input, flow, first, state, limit - 1, returned),
+                        true -> parameters(input, flow, first, state, limit - 1, returned, first_struct),
                         false -> false
                     }
                 },
-                _ -> parameters(input, flow, first, state, limit - 1, returned)
+                _ -> parameters(input, flow, first, state, limit - 1, returned, first_struct)
             }
         }
     };

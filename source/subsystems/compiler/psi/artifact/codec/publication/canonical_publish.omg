@@ -1645,6 +1645,20 @@ public data PublishedBlocks<'storage> {
     cases: @'storage mutable [|cases|::Table];
 }
 
+public const LAYOUT_MEASUREMENT_SIZE: u8 = 1u8;
+public const LAYOUT_MEASUREMENT_ALIGNMENT: u8 = 2u8;
+public const LAYOUT_SEMANTICS_VERSION: u32 = 1u32;
+
+public data PublishedScalarApplication [copy] {
+    subject_id: u64;
+    measurement: u8;
+}
+
+public machine layout_observation_scalar_type(
+) -> |scalar|::ScalarType {
+    |scalar|::unsigned_type(64u16)
+}
+
 public data CanonicalPublishInput<'storage> {
     retired_machines: u64;
     candidate_count: u64;
@@ -1772,6 +1786,8 @@ public data CanonicalPublishInput<'storage> {
     callable_contract_params: @'storage mutable [|scalar|::ScalarValue];
     callable_descriptor_count: u64;
     callable_descriptors: @'storage mutable [PublishedMachineDescriptor];
+    scalar_application_count: u64;
+    scalar_applications: @'storage mutable [PublishedScalarApplication];
 }
 
 public data PublishedObligationSeal [copy] {
@@ -2107,6 +2123,7 @@ public machine reset_publish_input(
     input.callable_contract_count = 0u64;
     input.callable_contract_param_count = 0u64;
     input.callable_descriptor_count = 0u64;
+    input.scalar_application_count = 0u64;
 }
 
 machine clear_digest(
@@ -4997,7 +5014,8 @@ public machine push_zeroed_storage(
         false -> 0,
         true -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[index];
-            let nonlinear: bool8 = row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
+            let nonlinear: bool8 = (row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE)
+                && !row.owns_linear_claim;
             let plain: bool8 = match row.shape_tag {
                 |stype|::TAG_RECORD_PACKED -> row.field_count > 0,
                 |stype|::TAG_SUM -> {
@@ -5032,16 +5050,21 @@ public machine push_zeroed_storage(
     ) -> bool8
         terminates by depth
     {
-        let outcome: bool8 = match target > 0 && target < parent && target <= input.structural_types.length {
+        let outcome: bool8 = match target > 0 && target < parent && target <= input.structural_type_count && target <= input.structural_types.length {
             false -> false,
             true -> {
                 let element: PublishedStructuralTypeSpec = input.structural_types[target -| 1];
+                let valid_multiplicity: bool8 = element.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || element.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE
+                    || element.multiplicity == |decl_tags|::MULTIPLICITY_LINEAR;
+                let nonlinear_element: bool8 = (element.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || element.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE)
+                    && !element.owns_linear_claim;
                 match {
-                    element.id != target || (element.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED && element.multiplicity != |decl_tags|::MULTIPLICITY_AFFINE) || element.owns_linear_claim ->
-                        false,
+                    element.id != target || !valid_multiplicity -> false,
+                    parent_extent == 0u64 -> true,
+                    !nonlinear_element -> false,
                     element.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR -> true,
-                    element.shape_tag == |stype|::TAG_RECORD_PACKED -> parent_extent > 0 && element.field_count > 0,
-                    element.shape_tag == |stype|::TAG_FIXED_ARRAY && parent_extent > 0 && element.array_length > 0 && depth > 0 ->
+                    element.shape_tag == |stype|::TAG_RECORD_PACKED -> element.field_count > 0,
+                    element.shape_tag == |stype|::TAG_FIXED_ARRAY && depth > 0 ->
                         zeroable_array_element(input, element.target_type, target, element.array_length, depth - 1u64),
                     _ -> false
                 }
@@ -5232,6 +5255,201 @@ public machine push_field_copy(
                     ),
                 false -> 0
             }
+        }
+    };
+    outcome
+}
+
+// Moves a structural field or whole dereferenced window out of a mutable
+// borrowed place via `OP_MOVE_STRUCTURAL_FIELD` (tag 77), producing a fresh
+// owned structural home with the field's declared multiplicity.
+public machine push_field_move(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    source: u64,
+    first: u64,
+    count: u64,
+    field_id: u64
+) -> u64 {
+    let slot: u64 = storage -| 1u64;
+    let outcome: u64 = match {
+        storage == 0u64 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0u64,
+        producer == 0u64 || source == 0u64 || first > input.path_segs.length || count > 16u64 -> 0u64,
+        first > input.path_seg_count || count > input.path_seg_count - first -> 0u64,
+        first > 4294967295u64 || count > 4294967295u64 -> 0u64,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[slot];
+            let valid_multiplicity: bool8 = row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE
+                || row.multiplicity == |decl_tags|::MULTIPLICITY_LINEAR;
+            match row.id == storage && valid_multiplicity {
+                false -> 0u64,
+                true -> {
+                    let operation_index: u64 = input.struct_op_count;
+                    let place: u64 = push_structural_home(
+                        input,
+                        producer,
+                        storage,
+                        row.multiplicity,
+                        |structural_operation_encode|::OP_MOVE_STRUCTURAL_FIELD,
+                        source,
+                        first as u32,
+                        count as u32
+                    );
+                    match place != 0u64 && operation_index < input.struct_ops.length {
+                        true -> {
+                            input.struct_ops[operation_index].id_b = field_id;
+                            place
+                        },
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Populates a vacant structural slot via `OP_STORE_STRUCTURAL_FIELD_VACANT`
+// (tag 78), transferring ownership of a whole `value_place` into `destination`.
+public machine push_vacant_field_store(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    destination: u64,
+    first: u64,
+    count: u64,
+    field_id: u64,
+    value_place: u64
+) -> bool8 {
+    let argument_slot: u64 = input.struct_arg_count;
+    let struct_op_slot: u64 = input.struct_op_count;
+    let operation_slot: u64 = input.op_count;
+    let outcome: bool8 = match {
+        producer == 0u64 || destination == 0u64 || value_place == 0u64 || value_place == destination -> false,
+        first > input.path_segs.length || first > input.path_seg_count || count > 16u64 || count > input.path_seg_count - first -> false,
+        first > 4294967295u64 || count > 4294967295u64 || argument_slot > 4294967295u64 || struct_op_slot > 4294967295u64 -> false,
+        argument_slot >= input.struct_args.length || struct_op_slot >= input.struct_ops.length || operation_slot >= input.ops.length -> {
+            input.exhausted = true;
+            false
+        },
+        _ -> {
+            input.struct_args[argument_slot] = PublishedStructArg { place_id: value_place, access: |decl_tags|::ACCESS_OWNED, .. };
+            input.struct_arg_count = argument_slot + 1u64;
+            input.struct_ops[struct_op_slot] = PublishedStructOp {
+                op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT,
+                result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+                id_a: destination,
+                id_b: field_id,
+                first_a: first as u32,
+                count_a: count as u32,
+                first_b: argument_slot as u32,
+                count_b: 1u32,
+                ..
+            };
+            input.struct_op_count = struct_op_slot + 1u64;
+            input.ops[operation_slot] = |scalar|::ScalarOperation {
+                id: producer,
+                kind: OP_STRUCTURAL_DISPATCH,
+                constant: struct_op_slot,
+                result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+                ..
+            };
+            input.op_count = operation_slot + 1u64;
+            true
+        }
+    };
+    outcome
+}
+
+// Interns a module-level Section 10 `ScalarApplication::LayoutObservation`
+// entry (`Size` = 1, `Alignment` = 2) and returns its 1-based application id.
+public machine push_layout_observation(
+    input: @mutable CanonicalPublishInput,
+    subject_id: u64,
+    measurement: u8
+) -> u64 {
+    let subject_index: u64 = subject_id -| 1u64;
+    let count: u64 = input.scalar_application_count;
+    let measurement_valid: bool8 = measurement == LAYOUT_MEASUREMENT_SIZE || measurement == LAYOUT_MEASUREMENT_ALIGNMENT;
+    let outcome: u64 = match {
+        subject_id == 0u64 || subject_index >= input.structural_type_count || subject_index >= input.structural_types.length -> 0u64,
+        input.structural_types[subject_index].id != subject_id || !measurement_valid -> 0u64,
+        count > input.scalar_applications.length -> 0u64,
+        _ -> {
+            let existing: u64 = find_existing(input, subject_id, measurement, 0u64, count);
+            match existing != 0u64 {
+                true -> existing,
+                false ->
+                    match {
+                        count >= 4294967295u64 -> 0u64,
+                        count >= input.scalar_applications.length -> {
+                            input.exhausted = true;
+                            0u64
+                        },
+                        _ -> {
+                            input.scalar_applications[count] = PublishedScalarApplication { subject_id: subject_id, measurement: measurement };
+                            input.scalar_application_count = count + 1u64;
+                            count + 1u64
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine find_existing(
+        input: @CanonicalPublishInput,
+        subject_id: u64,
+        measurement: u8,
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= input.scalar_applications.length
+        terminates by limit - index
+    {
+        transition {
+            index == limit -> 0u64,
+            input.scalar_applications[index].subject_id == subject_id && input.scalar_applications[index].measurement == measurement -> index + 1u64,
+            _ -> find_existing(input, subject_id, measurement, index + 1u64, limit)
+        }
+    }
+}
+
+// Publishes `OperationKind::ReadScalarApplication` (tag 132) producing a
+// fixed unsigned 64-bit scalar value from a declared Section 10 application.
+public machine push_read_scalar_application(
+    input: @mutable CanonicalPublishInput,
+    operation_id: u64,
+    value_id: u64,
+    application_id: u64
+) -> bool8 {
+    let struct_op_slot: u64 = input.struct_op_count;
+    let operation_slot: u64 = input.op_count;
+    let outcome: bool8 = match {
+        operation_id == 0u64 || value_id == 0u64 || application_id == 0u64 -> false,
+        application_id > input.scalar_application_count || application_id > input.scalar_applications.length -> false,
+        struct_op_slot > 4294967295u64 -> false,
+        struct_op_slot >= input.struct_ops.length || operation_slot >= input.ops.length -> {
+            input.exhausted = true;
+            false
+        },
+        _ -> {
+            input.struct_ops[struct_op_slot] = PublishedStructOp {
+                op_tag: |structural_operation_encode|::OP_READ_SCALAR_APPLICATION,
+                result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+                id_a: application_id,
+                ..
+            };
+            input.struct_op_count = struct_op_slot + 1u64;
+            input.ops[operation_slot] = |scalar|::ScalarOperation {
+                id: operation_id,
+                kind: OP_STRUCTURAL_DISPATCH,
+                constant: struct_op_slot,
+                result: |scalar|::ScalarValue { id: value_id, scalar_type: layout_observation_scalar_type() },
+                ..
+            };
+            input.op_count = operation_slot + 1u64;
+            true
         }
     };
     outcome

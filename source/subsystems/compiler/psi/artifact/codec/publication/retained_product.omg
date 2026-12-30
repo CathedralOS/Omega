@@ -128,6 +128,7 @@ public machine copy_declarations(
     target.callable_contract_count = source.callable_contract_count;
     target.callable_contract_param_count = source.callable_contract_param_count;
     target.callable_descriptor_count = source.callable_descriptor_count;
+    target.scalar_application_count = source.scalar_application_count;
     copy_rows::<|canon|::PublishedMachineSpec>(@source.machines[..], @mutable target.machines[..], source.machine_count) && copy_rows::<|canon|::PublishedParameter>(
         @source.params[..],
         @mutable target.params[..],
@@ -205,6 +206,10 @@ public machine copy_declarations(
         @source.callable_descriptors[..],
         @mutable target.callable_descriptors[..],
         source.callable_descriptor_count
+    ) && copy_rows::<|canon|::PublishedScalarApplication>(
+        @source.scalar_applications[..],
+        @mutable target.scalar_applications[..],
+        source.scalar_application_count
     )
 }
 

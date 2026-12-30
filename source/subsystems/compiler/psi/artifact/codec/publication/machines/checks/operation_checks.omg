@@ -1093,6 +1093,12 @@ machine validate_one_struct_op(
                                 sop.op_tag == |structural_operation_encode|::OP_INTEGER_BIT_OP ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.sub_tag <= |structural_operation_encode|::BIT_OP_COUNT_ONES
                                         && sop.id_a != 0u64,
+                                sop.op_tag == |structural_operation_encode|::OP_READ_SCALAR_APPLICATION ->
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(
+                                        operation.result.scalar_type,
+                                        |canon|::layout_observation_scalar_type()
+                                    ) && sop.id_a >= 1u64 && sop.id_a <= input.scalar_application_count && sop.id_a <= input.scalar_applications.length
+                                        && sop.id_b == 0u64 && sop.id_c == 0u64 && sop.id_d == 0u64 && ca == 0u64 && cb == 0u64,
                                 |extended_operation_encoding|::is_extended_struct_op_tag(sop.op_tag) ->
                                     |extended_operation_encoding|::validate_extended_struct_op(input, sop),
                                 _ -> false

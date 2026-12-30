@@ -210,60 +210,93 @@ public machine extend(
     valid
 }
 
-// Each selected entry owns its own compressor. Completed child pages are
-// copied by their caller, and only live tails and page spans are needed here.
-public machine copy_children(
+machine copy_children_state(
     source: @Stream,
-    result: @mutable Stream
+    target: @mutable Stream,
+    require_complete: bool8
 ) -> bool8 {
-    let ready: bool8 = !source.failed && source.emitted == 0 && source.previous == source.expected && begin(result, source.expected) && copy_column(
+    let count_ok: bool8 = match require_complete {
+        true -> source.previous == source.expected,
+        false -> source.previous <= source.expected
+    };
+    let ready: bool8 = !source.failed && source.emitted == 0 && count_ok && begin(target, source.expected) && copy_column(
         @source.blocks,
-        @mutable result.blocks,
+        @mutable target.blocks,
         source.compressor.encoded
-    ) && copy_column(@source.operations, @mutable result.operations, source.compressor.encoded);
-    result.previous = source.previous;
-    result.compressor.encoded = source.compressor.encoded;
-    result.failed = !ready;
+    ) && copy_column(@source.operations, @mutable target.operations, source.compressor.encoded);
+    target.previous = source.previous;
+    target.compressor.encoded = source.compressor.encoded;
+    target.failed = !ready;
     ready
 
     machine copy_column(
-        source: @Column,
-        target: @mutable Column,
+        source_column: @Column,
+        target_column: @mutable Column,
         encoded: u64
     ) -> bool8 {
-        let length: u64 = source.used;
-        let count: u64 = source.full;
+        let length: u64 = source_column.used;
+        let count: u64 = source_column.full;
         let outcome: bool8 = match {
-            length >= source.pending.length || count > source.pages.length -> false,
-            !|bytes|::write_bytes(@mutable target.pending[..], 0, @source.pending[..length]).ok -> false,
+            length >= source_column.pending.length || count > source_column.pages.length -> false,
+            !|bytes|::write_bytes(@mutable target_column.pending[..], 0, @source_column.pending[..length]).ok -> false,
             _ -> {
-                target.used = length;
-                target.full = count;
-                copy_spans(@source.pages[..count], @mutable target.pages[..], 0, encoded)
+                target_column.used = length;
+                target_column.full = count;
+                copy_spans(@source_column.pages[..count], @mutable target_column.pages[..], 0, encoded)
             }
         };
         outcome
     }
 
     machine copy_spans(
-        source: @[PageSpan],
-        target: @mutable [PageSpan],
+        source_spans: @[PageSpan],
+        target_spans: @mutable [PageSpan],
         index: u64,
         encoded: u64
     ) -> bool8
-        requires index <= source.length
-        terminates by source.length - index
+        requires index <= source_spans.length
+        terminates by source_spans.length - index
     {
         let outcome: bool8 = match {
-            index == source.length -> true,
-            index >= target.length || source[index].start >= source[index].end || source[index].end > encoded -> false,
+            index == source_spans.length -> true,
+            index >= target_spans.length || source_spans[index].start >= source_spans[index].end || source_spans[index].end > encoded -> false,
             _ -> {
-                target [index] = source[index];
-                copy_spans(source, target, index + 1, encoded)
+                target_spans[index] = source_spans[index];
+                copy_spans(source_spans, target_spans, index + 1, encoded)
             }
         };
         outcome
     }
+}
+
+// Each selected entry owns its own compressor. Completed child pages are
+// copied by their caller, and only live tails and page spans are needed here.
+public machine copy_children(
+    source: @Stream,
+    result: @mutable Stream
+) -> bool8 {
+    copy_children_state(source, result, true)
+}
+
+// Snapshots an in-progress child stream before retiring a wave so a capacity
+// retry can roll back partial child writes and clear `failed`.
+public machine snapshot_children(
+    source: @Stream,
+    checkpoint: @mutable Stream
+) -> bool8 {
+    transition !source.failed && source.emitted == 0 && source.previous <= source.expected {
+        true -> copy_children_state(source, checkpoint, false),
+        false -> false
+    }
+}
+
+// Restores an in-progress child stream from a prior `snapshot_children`
+// checkpoint, clearing any failed state left by an aborted wave flush.
+public machine restore_children(
+    checkpoint: @Stream,
+    target: @mutable Stream
+) -> bool8 {
+    copy_children_state(checkpoint, target, false)
 }
 
 // Children are complete before their parent contract can name the
