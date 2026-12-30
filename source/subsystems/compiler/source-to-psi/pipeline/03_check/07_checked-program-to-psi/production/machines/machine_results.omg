@@ -162,12 +162,17 @@ public machine describe(
                 _ -> {
                     let record: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1];
                     let placeholder: |scalar|::ScalarType = |scalar|::unit_result_type();
-                    // Linear records return by ownership transfer; non-linear records require descriptor cleanup.
+                    // A closed opaque type owns its linear claim just as a
+                    // record or sum does. Only the whole owner can transfer it.
+                    let opaque_owner: bool8 = record.shape_tag == |stype|::TAG_OPAQUE && record.id == storage_id && record.owns_linear_claim && !record.descriptor_cleanup
+                        && !record.no_code_affine_cleanup && !record.has_nominal_cleanup && record.cleanup_machine == 0 && record.field_count == 0
+                        && record.case_count == 0 && record.target_type == 0 && !record.has_target_access;
                     let linear_allowed: bool8 = record.multiplicity == |tags|::MULTIPLICITY_LINEAR && (record.shape_tag == |stype|::TAG_RECORD_PACKED
-                        || record.shape_tag == |stype|::TAG_SUM) && !record.has_erased_lifetimes;
+                        || record.shape_tag == |stype|::TAG_SUM || opaque_owner) && !record.has_erased_lifetimes;
                     let nominal_affine_allowed: bool8 = record.multiplicity == |tags|::MULTIPLICITY_AFFINE && record.has_nominal_cleanup && (record.shape_tag == |stype|::TAG_RECORD_PACKED
                         || record.shape_tag == |stype|::TAG_SUM) && !record.has_erased_lifetimes;
-                    match !uninhabited && !linear_allowed && !nominal_affine_allowed && (record.owns_linear_claim || !record.descriptor_cleanup) {
+                    match !uninhabited && !linear_allowed && !nominal_affine_allowed && (record.multiplicity == |tags|::MULTIPLICITY_LINEAR || record.owns_linear_claim
+                            || !record.descriptor_cleanup) {
                         true -> plain,
                         false ->
                             Shape {
@@ -237,6 +242,15 @@ public machine return_place(
                 input
             );
             |codec|::push_structural_return(input, block_slot_index, edge, place)
+        },
+        shape.multiplicity == |tags|::MULTIPLICITY_LINEAR -> {
+            let owner: |projection|::Place = places[value_id - 1];
+            owner.access == |tags|::ACCESS_OWNED && owner.storage == shape.storage && owner.resident_source == 0 && owner.prefix == 0 && |codec|::push_structural_return(
+                input,
+                block_slot_index,
+                edge,
+                |projection|::whole(owner)
+            )
         },
         _ -> |codec|::push_structural_return(input, block_slot_index, edge, |projection|::whole(places[value_id - 1]))
     };

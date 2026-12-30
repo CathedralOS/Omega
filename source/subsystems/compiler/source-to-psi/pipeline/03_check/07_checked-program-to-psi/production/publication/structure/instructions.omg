@@ -2501,7 +2501,9 @@ machine emit_cast_op(
             let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, type_id);
             match {
                 |typed_table|::is_erased_data_type(typed, type_id) -> {},
-                |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, type_id)) ->
+                // A checked reference tag retains the existing place and path.
+                // Scalar representation views only handle unqualified recasts.
+                (instruction.imm_u64 != 0 && |typed_table|::type_kind(@typed.pool, type_id) == |typed_table|::TY_KIND_REFERENCE) || |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, type_id)) ->
                     emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
                 |scalar_views|::handles(typed, instruction) ->
                     emit_scalar_view_op(typed, program, instruction, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
