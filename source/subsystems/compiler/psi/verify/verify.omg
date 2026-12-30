@@ -1345,7 +1345,7 @@ public machine verify_psiart_v4_module_with_catalog_slices(
                     |refusals|::ArtifactVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::EnvelopeMalformed { status: |artifact_envelope|::ENV_UNEXPECTED_END }
                     },
-                orig_slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER ->
+                orig_slices.marker != |artifact_envelope|::ARTIFACT_FORMAT_MARKER ->
                     |refusals|::ArtifactVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::UnsupportedArtifactFormat { marker: orig_slices.marker }
                     },
@@ -1645,7 +1645,7 @@ machine verify_psiart_v4_module_inner(
                     |refusals|::ArtifactVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::EnvelopeMalformed { status: |artifact_envelope|::ENV_UNEXPECTED_END }
                     },
-                orig_slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER ->
+                orig_slices.marker != |artifact_envelope|::ARTIFACT_FORMAT_MARKER ->
                     |refusals|::ArtifactVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::UnsupportedArtifactFormat { marker: orig_slices.marker }
                     },

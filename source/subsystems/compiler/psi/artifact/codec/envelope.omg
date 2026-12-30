@@ -11,7 +11,6 @@ use proof_ledger.omg as ledger;
 public const ARTIFACT_FORMAT_MARKER: u16 = 4u16;
 // Fixed header prefix when has_debug == false: magic (8) + marker (2) + semantic_len (8) + opt_len (8) + has_debug (1) + pub_len (8).
 public const ENVELOPE_HEADER_BYTES_NO_DEBUG: u64 = 35u64;
-public const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = ARTIFACT_FORMAT_MARKER;
 
 public const ENV_OK: u8 = 0u8;
 public const ENV_INVALID_MAGIC: u8 = 1u8;

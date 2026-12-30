@@ -661,7 +661,7 @@ public machine test_module_inspection_non_scalar_populated(
         |module_inspection|::ModuleInspection::Module { summary } -> {
             v4_fingerprint = summary.identity.program_fingerprint;
             |fixture|::require_ok(summary.identity.vocabulary_marker == 143u16);
-            |fixture|::require_ok(summary.sections.marker == |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
+            |fixture|::require_ok(summary.sections.marker == |artifact_envelope|::ARTIFACT_FORMAT_MARKER);
             |fixture|::require_ok(summary.sections.has_publication && !summary.sections.has_debug);
             |fixture|::require_ok(summary.identity_count == 7u64);
             |fixture|::require_ok(summary.seal_count == 0u64 && summary.matched_seal_count == 0u64);

@@ -125,7 +125,7 @@ public machine verify_published_envelope(
     crashes? Trap
 {
     let decoded: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(bytes, |closed|::default_load_limits());
-    check(decoded.status == |artifact|::ENV_OK && decoded.slices.marker == |artifact|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
+    check(decoded.status == |artifact|::ENV_OK && decoded.slices.marker == |artifact|::ARTIFACT_FORMAT_MARKER);
     check(decoded.slices.has_publication && decoded.slices.semantic_len > 0 && decoded.slices.publication_len > 0);
 }
 

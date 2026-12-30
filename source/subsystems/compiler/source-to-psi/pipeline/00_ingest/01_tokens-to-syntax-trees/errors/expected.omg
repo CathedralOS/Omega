@@ -1476,7 +1476,7 @@ public machine error_message(
         Reason::PublicUnsupported -> |source_text|::append_bytes(out, 0, "`public` is not yet supported on this declaration kind"),
         Reason::DuplicatePublic -> |source_text|::append_bytes(out, 0, "duplicate `public` visibility modifier"),
         Reason::Duplicate { original } -> {
-            let position: |source_text|::SourcePosition = |source_text|::line_column_at_offset(source, original);
+            let position: |source_text|::SourcePosition = |source_text|::source_position_of(source, original);
             match error.start <= error.end && error.end <= source.length {
                 true -> {
                     let left: u64 = |source_text|::append_bytes(out, 0, "duplicate file import alias `");

@@ -2609,6 +2609,8 @@ public machine test_indexed_data_layout_sigma_and_builders()
         }
     ];
 
+    mutable field_slots: [u32; 4];
+    mutable aux_slots: [u32; 4];
     let layout: |plain_and_indexed_data|::IndexedBlockLayout = |plain_and_indexed_data|::compute_indexed_block_layout(
         200u32,
         @params[..],
@@ -2616,7 +2618,9 @@ public machine test_indexed_data_layout_sigma_and_builders()
         @indices[..],
         @cases[..],
         @payloads[..],
-        1u64
+        1u64,
+        @mutable field_slots[..],
+        @mutable aux_slots[..]
     );
     require_true(layout.status == |plain_and_indexed_data|::INDEXED_OK);
     require_true(layout.uniform_param_count == 1u32 && layout.non_uniform_param_count == 1u32);
@@ -2627,9 +2631,27 @@ public machine test_indexed_data_layout_sigma_and_builders()
 
     // Fail-closed validation: unknown index field and payload colliding with shared field.
     let bad_indices: [u32; 1] = [99u32];
-    require_true(|plain_and_indexed_data|::validate_indexed_data_spec(@params[..], @fields[..], @bad_indices[..], @cases[..], @payloads[..], 1u64) == |plain_and_indexed_data|::INDEXED_ERR_UNKNOWN_INDEX_FIELD);
+    require_true(|plain_and_indexed_data|::validate_indexed_data_spec_strict_with_scratch(
+        @params[..],
+        @fields[..],
+        @bad_indices[..],
+        @cases[..],
+        @payloads[..],
+        1u64,
+        @mutable field_slots[..],
+        @mutable aux_slots[..]
+    ) == |plain_and_indexed_data|::INDEXED_ERR_UNKNOWN_INDEX_FIELD);
     let colliding_payloads: [|plain_and_indexed_data|::IndexedFieldSpec; 1] = [|plain_and_indexed_data|::IndexedFieldSpec { name: 30u32, domain: two_handle }];
-    require_true(|plain_and_indexed_data|::validate_indexed_data_spec(@params[..], @fields[..], @indices[..], @cases[..], @colliding_payloads[..], 1u64) == |plain_and_indexed_data|::INDEXED_ERR_DUPLICATE_PAYLOAD);
+    require_true(|plain_and_indexed_data|::validate_indexed_data_spec_strict_with_scratch(
+        @params[..],
+        @fields[..],
+        @indices[..],
+        @cases[..],
+        @colliding_payloads[..],
+        1u64,
+        @mutable field_slots[..],
+        @mutable aux_slots[..]
+    ) == |plain_and_indexed_data|::INDEXED_ERR_DUPLICATE_PAYLOAD);
 
     // Empty index -> Box(Empty -> Empty) and BoxIntro(Empty -> Empty, λx:Empty. x).
     let empty_u32: [u32; 0] = [];
@@ -4584,60 +4606,6 @@ public machine test_indexed_invariant_retains_body_universes()
         @mutable entries[..]
     );
     require_true(forged.status == |typing_and_conversion|::TYPE_ERR_UNBOUND_LEVEL && forged.failed_decl == 0);
-}
-
-machine fill_distinct_indexed_fields(
-    fields: @mutable [|plain_and_indexed_data|::IndexedFieldSpec],
-    index: u64
-)
-    requires index <= fields.length && fields.length <= 1000u64
-    terminates by fields.length - index
-{
-    match index < fields.length {
-        true -> {
-            fields[index] = |plain_and_indexed_data|::IndexedFieldSpec { name: (index + 100u64) as u32, domain: 1u32 };
-            fill_distinct_indexed_fields(fields, index + 1u64)
-        },
-        false -> {}
-    };
-}
-
-public machine test_indexed_data_spec_past_stack_fast_path()
-    satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
-    let empty_params: [|plain_and_indexed_data|::IndexedFieldSpec; 0] = [];
-    let empty_payloads: [|plain_and_indexed_data|::IndexedFieldSpec; 0] = [];
-    let single_case: [|plain_and_indexed_data|::IndexedCaseSpec; 1] = [|plain_and_indexed_data|::IndexedCaseSpec { payload_start: 0u32, payload_count: 0u32, constraints: 0u32, child_start: 0u32, child_count: 0u32 }];
-    let idx_ref: [u32; 1] = [399u32];
-    mutable fields: [|plain_and_indexed_data|::IndexedFieldSpec; 300];
-    fill_distinct_indexed_fields(@mutable fields[..], 0u64);
-    mutable slots: [u32; 1024];
-
-    // Positive twins (> 256 stack fast path): both exact fallback and caller-scratch probe accept 300 distinct fields.
-    require_true(|plain_and_indexed_data|::validate_indexed_data_spec(@empty_params[..], @fields[..], @idx_ref[..], @single_case[..], @empty_payloads[..], 0u64) == |plain_and_indexed_data|::INDEXED_OK);
-    require_true(|plain_and_indexed_data|::validate_indexed_data_spec_with_scratch(
-        @empty_params[..],
-        @fields[..],
-        @idx_ref[..],
-        @single_case[..],
-        @empty_payloads[..],
-        0u64,
-        @mutable slots[..]
-    ) == |plain_and_indexed_data|::INDEXED_OK);
-
-    // Negative twins: duplicate field at slot 299 fails closed in both routes.
-    fields[299u64].name = fields[0u64].name;
-    require_true(|plain_and_indexed_data|::validate_indexed_data_spec(@empty_params[..], @fields[..], @idx_ref[..], @single_case[..], @empty_payloads[..], 0u64) == |plain_and_indexed_data|::INDEXED_ERR_DUPLICATE_FIELD);
-    require_true(|plain_and_indexed_data|::validate_indexed_data_spec_with_scratch(
-        @empty_params[..],
-        @fields[..],
-        @idx_ref[..],
-        @single_case[..],
-        @empty_payloads[..],
-        0u64,
-        @mutable slots[..]
-    ) == |plain_and_indexed_data|::INDEXED_ERR_DUPLICATE_FIELD);
 }
 
 public machine test_plain_and_indexed_data_strict_scratch_twins()

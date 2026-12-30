@@ -3256,7 +3256,7 @@ public machine verify_canonical_psiart_closed_module(
         closed_module: |publication_checks|::empty_closed_module_meta()
     };
     let decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult = |ledger_dyn|::envelope_decode_within_dynamic(bytes, limits);
-    let outcome: CanonicalPsiClosedVerification = match decoded_envelope.status != |artifact_envelope|::ENV_OK || decoded_envelope.slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER
+    let outcome: CanonicalPsiClosedVerification = match decoded_envelope.status != |artifact_envelope|::ENV_OK || decoded_envelope.slices.marker != |artifact_envelope|::ARTIFACT_FORMAT_MARKER
             || !decoded_envelope.slices.has_publication {
         true -> fail,
         false -> {

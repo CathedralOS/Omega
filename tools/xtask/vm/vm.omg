@@ -640,17 +640,6 @@ public machine build_remote_wait_quiet_script(
     move script_buffer
 }
 
-public machine build_remote_start_script(
-    label: @[u8],
-    job_body: @[u8]
-) -> |byte_buffer|::ByteBuffer
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Abort
-{
-    build_remote_start_script_with_mbx(label, job_body, "")
-}
-
 public machine build_remote_start_script_with_mbx(
     label: @[u8],
     job_body: @[u8],
