@@ -206,6 +206,8 @@ public machine emit_load_value_at(
                         kind: |types_and_layouts|::VAL_KIND_SCALAR,
                         type_id: target_type_id,
                         reg_a: dest_reg,
+                        place_base: src_addr_reg,
+                        place_offset: src_offset,
                         scalar_type: scalar_tag,
                         ..
                     };

@@ -1274,7 +1274,8 @@ machine lower_load_or_param(
                 scalar_type: slot.scalar_type,
                 is_mutable_ref: |types_and_layouts|::is_reference_mutable(@lowered.types.pool, slot.type_id),
                 static_machine_id: slot.static_machine_id,
-                from_local: local_id
+                from_local: local_id,
+                ..
             };
             |bridge_tables|::BRIDGE_OK
         }
@@ -2232,6 +2233,32 @@ machine lower_borrow(
                 ..
             };
             |bridge_tables|::BRIDGE_OK
+        },
+        source.kind == |types_and_layouts|::VAL_KIND_SCALAR && source.place_base != 0u64 -> {
+            mutable address: u64 = 0u64;
+            let status: u8 = |bridge_tables|::emit_address_add_const(
+                tables,
+                source.place_base,
+                source.place_offset,
+                @mutable state.next_reg_id,
+                @mutable state.next_psi_op_id,
+                @mutable address
+            );
+            match status == |bridge_tables|::BRIDGE_OK {
+                true -> {
+                    $out_val = |machine_state|::ValueSlot {
+                        kind: |types_and_layouts|::VAL_KIND_REFERENCE,
+                        type_id: instruction.type_id,
+                        reg_a: address,
+                        scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        is_mutable_ref: is_mut,
+                        from_local: source.from_local,
+                        ..
+                    };
+                },
+                false -> {}
+            };
+            status
         },
         source.from_local != 0u32 -> {
             let local_slot: |machine_state|::LocalSlot = |machine_state|::get_local_slot(state, source.from_local);

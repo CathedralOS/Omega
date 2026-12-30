@@ -17,6 +17,10 @@ public data ValueSlot [copy] {
     is_mutable_ref: bool8;
     static_machine_id: u64;
     from_local: u32;
+    // A scalar load yields a value, but borrowing the same projection
+    // needs the original storage, including a computed element address.
+    place_base: u64;
+    place_offset: u64;
 }
 
 public data LocalSlot [copy] {

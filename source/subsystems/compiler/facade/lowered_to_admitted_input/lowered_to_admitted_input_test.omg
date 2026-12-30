@@ -890,6 +890,11 @@ public machine test_projections_past_wide_fields(
             },
             false -> {}
         };
+        // Borrowing the second field must retain its address after the load.
+        // A temporary would disconnect a write through the reference from Outer.
+        let field_reference: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, |lowered_types|::TYPE_U64, access, 0u32);
+        let borrowed: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BORROW, field_reference, result, access, 0u64);
+        _ = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_DEREF, |lowered_types|::TYPE_U64, borrowed, 0u32, 0u64);
         let nested: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, inner, base, 0u32, 0u64);
         let value: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, wide, nested, 1u32, 0u64);
         |lowered_ir|::set_block_terminator(@mutable program, block, |lowered_ir|::TERM_RETURN, value, 0u32, 0u32, 0u32);
@@ -911,7 +916,20 @@ public machine test_projections_past_wide_fields(
         require_ok(status == expected);
         match status == |bridge|::BRIDGE_OK {
             true -> {
-                require_ok(count_ops_of_kind(@tables, |abstract_ir|::ADMIT_OP_LOAD_FIELD) == 3u64);
+                require_ok(count_ops_of_kind(@tables, |abstract_ir|::ADMIT_OP_LOAD_FIELD) == 4u64);
+                let operations: @[|abstract_ir|::AdmittedOpInput] = |dynamic_buffer|::as_slice::<|abstract_ir|::AdmittedOpInput>(@tables.ad_ops);
+                match operations.length >= 5u64 {
+                    true -> {
+                        require_ok(operations[0].storage_byte_offset == 32u32);
+                        match write {
+                            true -> check_borrow(@operations[2..5], operations[0].left_value_id),
+                            false -> check_borrow(@operations[1..4], operations[0].left_value_id)
+                        };
+                    },
+                    false -> {
+                        crash Trap;
+                    }
+                };
                 verify_stage00_admits(@tables, bufs);
             },
             false -> {}
@@ -919,6 +937,18 @@ public machine test_projections_past_wide_fields(
         |bridge|::admitted_input_tables_release(move tables);
         |lowered_ir|::lowered_program_release(move program);
     }
+}
+
+machine check_borrow(
+    steps: @[|abstract_ir|::AdmittedOpInput],
+    base: u64
+)
+    requires steps.length == 3u64
+    crashes? Trap
+{
+    require_ok(steps[0].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && steps[0].immediate_magnitude == 32u64);
+    require_ok(steps[1].operation_kind == |abstract_ir|::ADMIT_OP_ADD && steps[1].left_value_id == base && steps[1].right_value_id == steps[0].result_value_id);
+    require_ok(steps[2].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && steps[2].left_value_id == steps[1].result_value_id);
 }
 
 // Register bindings are simultaneous, but a by-value parameter passed
