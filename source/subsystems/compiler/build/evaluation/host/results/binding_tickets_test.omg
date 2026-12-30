@@ -1083,10 +1083,12 @@ public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_
     expect_unit(@mutable context, @mutable buffers, site(8u64, 4u64), mode_arguments);
     expect_finish(@mutable context, @mutable buffers, true, true);
     expect(|tickets|::returned_to(@context.host, context.owner) && context.host.provider_count == 4u64 && context.host.committed == 0u64);
-    expect(context.host.providers[0u64].index == 1u64 && context.host.providers[0u64].target == |catalog|::TARGET_LINUX_X86_64 && context.host.providers[0u64].mode == |catalog|::COMP_MODE_FUSED);
-    expect(context.host.providers[1u64].index == 0u64 && context.host.providers[1u64].target == |catalog|::TARGET_LINUX_ARM64);
-    expect(context.host.providers[2u64].target == |catalog|::TARGET_WINDOWS_X86_64 && context.host.providers[2u64].mode == |catalog|::COMP_MODE_INDEPENDENT);
-    expect(context.host.providers[3u64].target == |catalog|::TARGET_NONE && context.host.providers[3u64].mode == |catalog|::COMP_MODE_INDEPENDENT);
+    let committed_providers: @[|tickets|::Provider] = |tickets|::providers_slice(@buffers);
+    expect(committed_providers.length >= 4u64);
+    expect(committed_providers[0u64].index == 1u64 && committed_providers[0u64].target == |catalog|::TARGET_LINUX_X86_64 && committed_providers[0u64].mode == |catalog|::COMP_MODE_FUSED);
+    expect(committed_providers[1u64].index == 0u64 && committed_providers[1u64].target == |catalog|::TARGET_LINUX_ARM64);
+    expect(committed_providers[2u64].target == |catalog|::TARGET_WINDOWS_X86_64 && committed_providers[2u64].mode == |catalog|::COMP_MODE_INDEPENDENT);
+    expect(committed_providers[3u64].target == |catalog|::TARGET_NONE && committed_providers[3u64].mode == |catalog|::COMP_MODE_INDEPENDENT);
     |tickets|::release_activation_buffers(move buffers);
 }
 
@@ -1119,9 +1121,10 @@ public machine test_provider_and_root_tickets_cannot_cross_or_escape_on_failed_r
     expect_refused(@mutable context, @mutable buffers, site(4u64, 3u64), root_ticket);
     expect_refused(@mutable context, @mutable buffers, site(2u64, 2u64), product_ticket);
     expect_unit(@mutable context, @mutable buffers, site(4u64, 3u64), product_ticket);
-    expect(context.host.provider_count == 1u64 && context.host.providers[0u64].target == |catalog|::TARGET_NONE && context.host.providers[0u64].mode == |catalog|::COMP_MODE_FUSED);
+    let active_providers: @[|tickets|::Provider] = |tickets|::providers_slice(@buffers);
+    expect(context.host.provider_count == 1u64 && active_providers.length == 1u64 && active_providers[0u64].target == |catalog|::TARGET_NONE && active_providers[0u64].mode == |catalog|::COMP_MODE_FUSED);
     expect_finish(@mutable context, @mutable buffers, true, false);
-    expect(!|tickets|::returned_to(@context.host, context.owner) && context.host.committed == 0u64 && context.host.provider_count == 0u64);
+    expect(!|tickets|::returned_to(@context.host, context.owner) && context.host.committed == 0u64 && context.host.provider_count == 0u64 && |tickets|::providers_slice(@buffers).length == 0u64);
     reset_context(@mutable context, @mutable buffers, context.owner);
     expect(context.host.provider_count == 0u64 && context.host.provider_sites == 0u64);
     |tickets|::release_activation_buffers(move buffers);
@@ -1278,8 +1281,10 @@ public machine test_targeted_provider_requires_the_original_group_execution()
     expect(context.host.provider_count == 0u64 && context.host.consumed == 2u64);
 
     expect_unit(@mutable context, @mutable buffers, site(4u64, 4u64), |tickets|::Arguments::TargetedGroup { ticket: 2u64, code: 4u64, settings_root: 45u64 });
-    expect(context.host.provider_count == 1u64 && context.host.providers[0u64].mode == |catalog|::COMP_MODE_FUSED);
-    match context.host.providers[0u64].scope {
+    let group_providers: @[|tickets|::Provider] = |tickets|::providers_slice(@buffers);
+    expect(context.host.provider_count == 1u64 && group_providers.length >= 1u64 && group_providers[0u64].mode == |catalog|::COMP_MODE_FUSED);
+    let group_scope: |tickets|::ProviderScope = group_providers[0u64].scope;
+    match group_scope {
         |tickets|::ProviderScope::Group { registration } -> expect(registration == 1u64),
         |tickets|::ProviderScope::Product -> {
             crash Trap;
@@ -1611,5 +1616,184 @@ public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
         let operation_base: u64 = pair_index * 2u64 + 1u64;
         expect_numbered_result(dispatch_owner(context, buffers, site_on(1u64, operation_base, 1u64), context.receiver), false, expected_ticket);
         expect_unit(context, buffers, site_on(1u64, operation_base + 1u64, 2u64), |tickets|::Arguments::Unsigned { ticket: expected_ticket });
+    }
+}
+
+public machine test_providers_grow_beyond_legacy_512_cap_and_reject_invalid_or_duplicate()
+    satisfies BindingTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable buffers: |tickets|::ActivationBuffers = allocate_buffers();
+    mutable context: ActivationContext = begin_context(@mutable buffers, 61u64, 9u8, 41u64, 12u64);
+    let total_providers: u64 = 600u64;
+    let machine_id: u64 = 3u64;
+
+    // Positive twin: register 600 distinct provider sites (crossing legacy 512 cap).
+    install_provider_batch(@mutable context, @mutable buffers, machine_id, 0u64, total_providers);
+    expect(context.host.provider_sites == total_providers && context.host.count == total_providers);
+
+    // Negative twins (registration): duplicate index, skipped index, and duplicate site all fail closed.
+    let extra_prepare: |tickets|::Site = site_on(machine_id, 5000u64, 1u64);
+    let extra_commit: |tickets|::Site = site_on(machine_id, 5001u64, 2u64);
+    expect(!install_provider(@mutable context, @mutable buffers, extra_prepare, extra_commit, 0u64, |tickets|::ProviderForm::Target));
+    expect(!install_provider(@mutable context, @mutable buffers, extra_prepare, extra_commit, total_providers - 1u64, |tickets|::ProviderForm::Target));
+    expect(!install_provider(@mutable context, @mutable buffers, extra_prepare, extra_commit, total_providers + 1u64, |tickets|::ProviderForm::Target));
+    expect(!install_provider(
+        @mutable context,
+        @mutable buffers,
+        site_on(machine_id, 1u64, 1u64),
+        extra_commit,
+        total_providers,
+        |tickets|::ProviderForm::Target
+    ));
+    expect(!install_provider(
+        @mutable context,
+        @mutable buffers,
+        extra_prepare,
+        site_on(machine_id, 2u64, 2u64),
+        total_providers,
+        |tickets|::ProviderForm::Target
+    ));
+    expect(context.host.provider_sites == total_providers && context.host.count == total_providers);
+
+    // Positive twin: commit all 600 providers into ActivationBuffers.providers dynamically.
+    commit_provider_batch(@mutable context, @mutable buffers, machine_id, 0u64, total_providers);
+    expect(context.host.provider_count == total_providers && context.host.issued == total_providers && context.host.consumed == total_providers);
+
+    // Negative twins (commit after >512): invalid target code, invalid mode, mismatched pair, and double consume fail closed.
+    let check_prepare: |tickets|::Site = site_on(machine_id, 1025u64, 1u64);
+    let check_commit: |tickets|::Site = site_on(machine_id, 1026u64, 2u64);
+    let wrong_commit: |tickets|::Site = site_on(machine_id, 1028u64, 2u64);
+    expect_numbered_result(dispatch_owner(@mutable context, @mutable buffers, check_prepare, context.receiver), false, total_providers);
+    expect_refused(
+        @mutable context,
+        @mutable buffers,
+        check_commit,
+        |tickets|::Arguments::TargetedMode {
+            ticket: total_providers,
+            code: |catalog|::TARGET_COUNT as u64,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+    expect_refused(
+        @mutable context,
+        @mutable buffers,
+        check_commit,
+        |tickets|::Arguments::TargetedMode {
+            ticket: total_providers,
+            code: 256u64,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+    expect_refused(@mutable context, @mutable buffers, check_commit, |tickets|::Arguments::TargetedMode { ticket: total_providers, code: 0u64, mode: 2u8 });
+    expect_refused(
+        @mutable context,
+        @mutable buffers,
+        wrong_commit,
+        |tickets|::Arguments::TargetedMode {
+            ticket: total_providers,
+            code: 0u64,
+            mode: |catalog|::COMP_MODE_FUSED
+        }
+    );
+    expect(context.host.provider_count == total_providers && |tickets|::providers_slice(@buffers).length == total_providers);
+
+    // Consume the extra ticket validly, then verify double-consume fails closed.
+    expect_unit(
+        @mutable context,
+        @mutable buffers,
+        check_commit,
+        |tickets|::Arguments::TargetedMode {
+            ticket: total_providers,
+            code: 4u64,
+            mode: |catalog|::COMP_MODE_INDEPENDENT
+        }
+    );
+    expect_refused(
+        @mutable context,
+        @mutable buffers,
+        check_commit,
+        |tickets|::Arguments::TargetedMode {
+            ticket: total_providers,
+            code: 4u64,
+            mode: |catalog|::COMP_MODE_INDEPENDENT
+        }
+    );
+
+    expect_finish(@mutable context, @mutable buffers, true, true);
+    let expected_total: u64 = total_providers + 1u64;
+    expect(|tickets|::returned_to(@context.host, context.owner) && context.host.provider_count == expected_total);
+    let rows: @[|tickets|::Provider] = |tickets|::providers_slice(@buffers);
+    expect(rows.length == expected_total);
+    expect(rows[0u64].index == 0u64 && rows[0u64].target == |catalog|::TARGET_LINUX_ARM64 && rows[0u64].mode == |catalog|::COMP_MODE_FUSED && (rows[0u64].scope in |tickets|::ProviderScope::Product));
+    expect(rows[511u64].index == 511u64 && rows[511u64].mode == |catalog|::COMP_MODE_INDEPENDENT);
+    expect(rows[512u64].index == 512u64 && rows[512u64].target == |catalog|::TARGET_LINUX_X86_64 && rows[512u64].mode == |catalog|::COMP_MODE_FUSED);
+    expect(rows[513u64].index == 513u64 && rows[513u64].mode == |catalog|::COMP_MODE_INDEPENDENT);
+    expect(rows[599u64].index == 599u64 && rows[599u64].mode == |catalog|::COMP_MODE_INDEPENDENT);
+    expect(rows[600u64].index == 512u64 && rows[600u64].target == |catalog|::TARGET_WINDOWS_X86_64 && rows[600u64].mode == |catalog|::COMP_MODE_INDEPENDENT);
+
+    // Resetting clears dynamic provider rows cleanly for a subsequent activation.
+    mutable next_owner: |tickets|::Owner = context.owner;
+    next_owner.invocation = 62u64;
+    reset_context(@mutable context, @mutable buffers, next_owner);
+    expect(context.host.provider_count == 0u64 && context.host.provider_sites == 0u64 && |tickets|::providers_slice(@buffers).length == 0u64);
+    |tickets|::release_activation_buffers(move buffers);
+
+    machine install_provider_batch(
+        context: @mutable ActivationContext,
+        buffers: @mutable |tickets|::ActivationBuffers,
+        machine_id: u64,
+        provider_index: u64,
+        limit: u64
+    )
+        requires provider_index <= limit && limit <= 1000u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by limit - provider_index
+    {
+        match provider_index < limit {
+            true -> {
+                let operation_base: u64 = provider_index * 2u64;
+                let prepare: |tickets|::Site = site_on(machine_id, operation_base + 1u64, 1u64);
+                let commit: |tickets|::Site = site_on(machine_id, operation_base + 2u64, 2u64);
+                expect(install_provider(context, buffers, prepare, commit, provider_index, |tickets|::ProviderForm::TargetedMode));
+                install_provider_batch(context, buffers, machine_id, provider_index + 1u64, limit)
+            },
+            false -> {}
+        };
+    }
+
+    machine commit_provider_batch(
+        context: @mutable ActivationContext,
+        buffers: @mutable |tickets|::ActivationBuffers,
+        machine_id: u64,
+        provider_index: u64,
+        limit: u64
+    )
+        requires provider_index <= limit && limit <= 1000u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by limit - provider_index
+    {
+        match provider_index < limit {
+            true -> {
+                let operation_base: u64 = provider_index * 2u64;
+                let prepare: |tickets|::Site = site_on(machine_id, operation_base + 1u64, 1u64);
+                let commit: |tickets|::Site = site_on(machine_id, operation_base + 2u64, 2u64);
+                let target_code: u64 = match (provider_index % 3u64) == 0u64 {
+                    true -> 0u64,
+                    false -> 1u64
+                };
+                let mode_value: u8 = match (provider_index % 2u64) == 0u64 {
+                    true -> |catalog|::COMP_MODE_FUSED,
+                    false -> |catalog|::COMP_MODE_INDEPENDENT
+                };
+                expect_numbered_result(dispatch_owner(context, buffers, prepare, context.receiver), false, provider_index);
+                expect_unit(context, buffers, commit, |tickets|::Arguments::TargetedMode { ticket: provider_index, code: target_code, mode: mode_value });
+                commit_provider_batch(context, buffers, machine_id, provider_index + 1u64, limit)
+            },
+            false -> {}
+        };
     }
 }

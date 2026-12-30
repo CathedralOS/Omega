@@ -89,7 +89,8 @@ public machine test_provider_option_uses_the_owned_active_case_at_the_published_
     let arguments: |tickets|::Arguments = |adapter|::arguments(@row, @buffers.vm);
     check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, select, arguments) in |tickets|::Result::Unit);
     check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
-    check(host.provider_count == 1 && host.providers[0].target == 1 && host.providers[0].mode == 0);
+    let committed_providers: @[|tickets|::Provider] = |tickets|::providers_slice(@buffers.session_buffers.activation);
+    check(host.provider_count == 1 && committed_providers.length >= 1u64 && committed_providers[0].target == 1 && committed_providers[0].mode == 0);
     buffers.vm.waiting.call.serial = 2;
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
     buffers.vm.waiting.call.serial = 3;
@@ -239,6 +240,7 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
         @host,
+        @buffers.session_buffers.activation,
         8,
         2,
         7,
@@ -251,6 +253,7 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
         @host,
+        @buffers.session_buffers.activation,
         8,
         3,
         7,
@@ -262,6 +265,7 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
         @host,
+        @buffers.session_buffers.activation,
         9,
         2,
         7,
@@ -273,6 +277,7 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
         @host,
+        @buffers.session_buffers.activation,
         8,
         2,
         7,
@@ -292,11 +297,12 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     check(|roots|::matches_text(@buffers.session_buffers.provider_names, second.request.provider.name, "|os|::Clock"));
     _ = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|api|::Clock");
     _ = |roots|::intern_name(@mutable buffers.session_buffers.published_names.providers, "|os|::Clock");
-    host.providers[1].index = 1;
+    set_activation_provider_index(@mutable buffers.session_buffers.activation, 1u64, 1u64);
     check(!|returned|::retain(
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
         @host,
+        @buffers.session_buffers.activation,
         8,
         2,
         7,
@@ -305,12 +311,13 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
         @mutable buffers.session_buffers.returned_providers
     ));
     check(buffers.session.providers.count == 0 && buffers.session_buffers.provider_names.count == 0);
-    host.providers[1].index = 0;
+    set_activation_provider_index(@mutable buffers.session_buffers.activation, 1u64, 0u64);
     buffers.companion.providers.rows[0].request.provider.name = 3;
     check(!|returned|::retain(
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
         @host,
+        @buffers.session_buffers.activation,
         8,
         2,
         7,
@@ -324,6 +331,7 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
         @host,
+        @buffers.session_buffers.activation,
         8,
         2,
         7,
@@ -333,6 +341,18 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     ));
     |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     check(buffers.session.providers.count == 0 && buffers.session.providers.owner.invocation == 0);
+
+    machine set_activation_provider_index(
+        activation_buffers: @mutable |tickets|::ActivationBuffers,
+        row_index: u64,
+        provider_site_index: u64
+    )
+        crashes? Trap
+    {
+        let rows: @mutable [|tickets|::Provider] = |tickets|::providers_mut(activation_buffers);
+        check(row_index < rows.length);
+        rows[row_index].index = provider_site_index;
+    }
 }
 
 machine choose(
@@ -364,6 +384,7 @@ machine linux(
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
         @buffers.session.host,
+        @buffers.session_buffers.activation,
         buffers.session.last_activation,
         original,
         @buffers.session.providers,
@@ -488,6 +509,7 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
         @buffers.companion,
         @buffers.session_buffers.published_names.providers,
         @buffers.session.host.roots,
+        @buffers.session_buffers.activation,
         9,
         2,
         7,
@@ -548,17 +570,17 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
     altered = skipped;
     altered.mode = 4;
     set_provider_row(@mutable buffers.session_buffers.returned_providers, 1u64, altered);
-    buffers.session.host.roots.providers[1].mode = 4;
+    set_activation_provider_mode(@mutable buffers.session_buffers.activation, 1u64, 4u8);
     check(!linux(buffers, original, @mutable output, @mutable output_buffers));
     set_provider_row(@mutable buffers.session_buffers.returned_providers, 1u64, skipped);
-    buffers.session.host.roots.providers[1].mode = skipped.mode;
+    set_activation_provider_mode(@mutable buffers.session_buffers.activation, 1u64, skipped.mode);
     altered = skipped;
     altered.target = 254;
     set_provider_row(@mutable buffers.session_buffers.returned_providers, 1u64, altered);
-    buffers.session.host.roots.providers[1].target = 254;
+    set_activation_provider_target(@mutable buffers.session_buffers.activation, 1u64, 254u8);
     check(!linux(buffers, original, @mutable output, @mutable output_buffers));
     set_provider_row(@mutable buffers.session_buffers.returned_providers, 1u64, skipped);
-    buffers.session.host.roots.providers[1].target = skipped.target;
+    set_activation_provider_target(@mutable buffers.session_buffers.activation, 1u64, skipped.target);
     let saved_count: u32 = buffers.session_buffers.provider_names.count;
     buffers.session_buffers.provider_names.count = 0;
     check(!linux(buffers, original, @mutable output, @mutable output_buffers));
@@ -611,5 +633,29 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
         let rows: @mutable [|returned|::Selection] = |returned|::rows_mut_slice(bufs);
         check(index < rows.length);
         rows[index].scope = scope;
+    }
+
+    machine set_activation_provider_mode(
+        activation_buffers: @mutable |tickets|::ActivationBuffers,
+        row_index: u64,
+        mode_value: u8
+    )
+        crashes? Trap
+    {
+        let rows: @mutable [|tickets|::Provider] = |tickets|::providers_mut(activation_buffers);
+        check(row_index < rows.length);
+        rows[row_index].mode = mode_value;
+    }
+
+    machine set_activation_provider_target(
+        activation_buffers: @mutable |tickets|::ActivationBuffers,
+        row_index: u64,
+        target_value: u8
+    )
+        crashes? Trap
+    {
+        let rows: @mutable [|tickets|::Provider] = |tickets|::providers_mut(activation_buffers);
+        check(row_index < rows.length);
+        rows[row_index].target = target_value;
     }
 }

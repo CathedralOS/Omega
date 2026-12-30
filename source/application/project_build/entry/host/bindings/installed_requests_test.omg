@@ -3,6 +3,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_evaluation_host_results}/dependency_buffers.omg;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {checked_program_to_psi}/production/build_requests.omg as source;
@@ -302,7 +303,8 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
     |fixtures|::check(|dependencies|::complete(@mutable buffers.session.host, @mutable buffers.session_buffers.activation, result).event in |engine|::RunEvent::CompleteUnit);
     |fixtures|::check(buffers.session.host.roots.returned && buffers.session.host.roots.issued == 4 && buffers.session.host.roots.consumed == 4);
     |fixtures|::check(buffers.session.host.roots.enabled_unsafe_atoms.bits == |vocabulary|::unsafe_atom_bit(atom));
-    |fixtures|::check(buffers.session.host.roots.provider_count == 1 && buffers.session.host.roots.providers[0].index == 0);
+    let provider_rows: @[|tickets|::Provider] = |tickets|::providers_slice(@buffers.session_buffers.activation);
+    |fixtures|::check(buffers.session.host.roots.provider_count == 1 && provider_rows.length >= 1u64 && provider_rows[0].index == 0);
     |fixtures|::check(buffers.session.host.registrations.count == 0);
 
     machine published(

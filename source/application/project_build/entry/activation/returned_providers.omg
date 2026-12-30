@@ -86,6 +86,7 @@ public machine retain(
     companion: @|source|::Companions,
     publication_names: @|companion_names|::CompanionNames,
     host: @|tickets|::Activation,
+    activation_buffers: @|tickets|::ActivationBuffers,
     invocation: u64,
     root: u64,
     receiver: u64,
@@ -98,13 +99,14 @@ public machine retain(
     clear(output, output_names, out_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.provider_count;
+    let provider_rows: @[|tickets|::Provider] = |tickets|::providers_slice(activation_buffers);
     let outcome: bool8 = match {
         count == 0 -> true,
         companion.refused || !|tickets|::returned_to(host, owner) -> false,
         host.original.root != root || host.original.record_type != receiver -> false,
         host.provider_sites != companion.providers.count || host.provider_sites > companion.providers.rows.length -> false,
-        count > host.providers.length -> false,
-        !collect(@companion.providers, publication_names, @host.providers[..count], output, output_names, out_bufs, 0) -> {
+        count > provider_rows.length -> false,
+        !collect(@companion.providers, publication_names, @provider_rows[..count], output, output_names, out_bufs, 0) -> {
             clear(output, output_names, out_bufs);
             false
         },
@@ -225,6 +227,7 @@ public machine for_target(
     companion: @|source|::Companions,
     publication_names: @|companion_names|::CompanionNames,
     host: @|dependencies|::Host,
+    activation_buffers: @|tickets|::ActivationBuffers,
     invocation: u64,
     original: |tickets|::Receiver,
     retained: @Executed,
@@ -242,6 +245,7 @@ public machine for_target(
     clear(@mutable output.requests, output_names, out_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = retained.count;
+    let provider_rows: @[|tickets|::Provider] = |tickets|::providers_slice(activation_buffers);
     let retained_rows: @[Selection] = |dynamic_buffer|::as_slice::<Selection>(@retained_bufs.rows);
     let outcome: bool8 = match {
         companion.refused || target >= |catalog|::TARGET_COUNT || invocation == 0 || host.registrations.owner.activation_id != invocation -> false,
@@ -250,10 +254,10 @@ public machine for_target(
             false,
         host.roots.provider_sites != companion.providers.count || companion.providers.count > companion.providers.rows.length -> false,
         !|companion_names|::bounded(publication_names) || !bounded(retained_names) -> false,
-        count != host.roots.provider_count || count > host.roots.providers.length || count > retained_rows.length -> false,
+        count != host.roots.provider_count || count > provider_rows.length || count > retained_rows.length -> false,
         count == 0 && (retained.owner.invocation != 0 || retained_names.count != 0 || retained_names.byte_len != 0) -> false,
         count != 0 && !|tickets|::returned_to(@host.roots, retained.owner) -> false,
-        !matches(@companion.providers, publication_names, @host.roots.providers[..count], retained, retained_names, retained_rows, 0) -> false,
+        !matches(@companion.providers, publication_names, @provider_rows[..count], retained, retained_names, retained_rows, 0) -> false,
         !retain_product(retained, retained_names, retained_rows, @mutable output.requests, output_names, out_bufs, 0) -> {
             clear(@mutable output.requests, output_names, out_bufs);
             false

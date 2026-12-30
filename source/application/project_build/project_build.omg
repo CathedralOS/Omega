@@ -6554,6 +6554,7 @@ machine prepare_after_admission(
                     |local|::after_packages(
                         @child.query.inputs.packages,
                         @execution.dependencies.host,
+                        @buffers.root_session.activation,
                         @product.planning.providers,
                         @buffers.product_providers,
                         target

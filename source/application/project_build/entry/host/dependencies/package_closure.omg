@@ -368,8 +368,9 @@ machine retain_requests_scoped(
         @host.roots,
         host.roots.owner
     );
-    let pending: bool8 = application && committed != 0 && providers != 0 && providers <= host.roots.providers.length && returned;
-    let child_provider_ok: bool8 = !application && committed == 0 && providers != 0 && providers <= host.roots.providers.length && returned;
+    let provider_rows_length: u64 = |tickets|::providers_slice(activation_buffers).length;
+    let pending: bool8 = application && committed != 0 && providers != 0 && providers <= provider_rows_length && returned;
+    let child_provider_ok: bool8 = !application && committed == 0 && providers != 0 && providers <= provider_rows_length && returned;
     let native_ok: bool8 = natives != 0 && natives <= |tickets|::native_slice(activation_buffers).length && returned;
     // retain_reach already resolved each option against this issuer.
     // Count every ticket even if two descriptions interned one service.
