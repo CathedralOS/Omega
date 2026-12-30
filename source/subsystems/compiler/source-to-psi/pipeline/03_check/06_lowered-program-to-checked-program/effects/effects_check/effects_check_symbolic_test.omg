@@ -1,0 +1,729 @@
+// Positive + fail-closed negative twins for W2-6 `effects/effects_check/` symbolic modules:
+// 1. `fx_control.omg`: `>64` canonical-image spill (slots 75 & 100!) with diamond CFG join
+//    intersection and per-root invalidation, plus `resolve_storage_location` (referent stripping
+//    + dynamic-segment rejection), `resolve_root_place`, `is_exclusive_root`, `invalidated_roots`.
+// 2. `operational.omg`: `calls_validate_and_join`, `build_reverse_caller_csr_dynamic`,
+//    `judge_operational` (least fixed point, must-effect/must-crash checks, call ack checks,
+//    suspending terminal call -> `OP_ERR_UNSUPPORTED`), and `crossings_are_stated`.
+// 3. `gs_regime.omg`: `validate_gs_regime_module` over >70-block CFG chain + conflict twin.
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use effects_check.omg as ec;
+use fx_control.omg as fx;
+use gs_regime.omg as gs;
+use operational.omg as op;
+
+public trait Stage06EffectsCheckSymbolicTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine fill_u32_zeros_loop(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<u32>(buf, 0u32) {
+                false -> false,
+                true -> fill_u32_zeros_loop(buf, count, index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine test_fx_control_over_64_canonical_image_spill_and_storage_resolution_twins()
+    satisfies Stage06EffectsCheckSymbolicTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Storage resolution & root invalidation twins:
+    //    place 1 = EstablishLocal (exclusive root)
+    //    place 2 = EstablishReference(storage: None, source = place 1 . field(3))
+    //    place 3 = MoveStructuralValue(source = place 2 . referent)
+    //    place 4 = Shared parameter (non-exclusive root)
+    let places: [|fx|::FxPlaceInfoRow; 4] = [
+        |fx|::FxPlaceInfoRow {
+            place_id: 1u32,
+            place_kind: |fx|::FX_PLACE_OPERATION_RESULT,
+            producer_op_id: 1u32,
+            producer_kind: |fx|::FX_PROD_ESTABLISH_LOCAL,
+            source_place_id: 0u32,
+            source_path_start: 0u32,
+            source_path_len: 0u32,
+            param_access: 0u8
+        },
+        |fx|::FxPlaceInfoRow {
+            place_id: 2u32,
+            place_kind: |fx|::FX_PLACE_OPERATION_RESULT,
+            producer_op_id: 2u32,
+            producer_kind: |fx|::FX_PROD_ESTABLISH_REF_NO_STORAGE,
+            source_place_id: 1u32,
+            source_path_start: 0u32,
+            source_path_len: 1u32,
+            param_access: 0u8
+        },
+        |fx|::FxPlaceInfoRow {
+            place_id: 3u32,
+            place_kind: |fx|::FX_PLACE_OPERATION_RESULT,
+            producer_op_id: 3u32,
+            producer_kind: |fx|::FX_PROD_MOVE_STRUCTURAL,
+            source_place_id: 2u32,
+            source_path_start: 1u32,
+            source_path_len: 1u32,
+            param_access: 0u8
+        },
+        |fx|::FxPlaceInfoRow {
+            place_id: 4u32,
+            place_kind: |fx|::FX_PLACE_PARAMETER,
+            producer_op_id: 0u32,
+            producer_kind: |fx|::FX_PROD_OTHER,
+            source_place_id: 0u32,
+            source_path_start: 0u32,
+            source_path_len: 0u32,
+            param_access: |fx|::FX_ACCESS_SHARED
+        }
+    ];
+    let path_pool: [|lp_bind|::PlaceSegment; 2] = [
+        |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 3u64 },
+        |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_REFERENT, value: 0u64 }
+    ];
+    let op_metas: [|fx|::FxOpMetaRow; 2] = [
+        |fx|::FxOpMetaRow {
+            operation_id: 10u32,
+            has_structural_result: false,
+            result_place_id: 0u32,
+            use_start: 0u32,
+            use_len: 1u32
+        },
+        |fx|::FxOpMetaRow {
+            operation_id: 11u32,
+            has_structural_result: true,
+            result_place_id: 3u32,
+            use_start: 1u32,
+            use_len: 1u32
+        }
+    ];
+    // use 0: pure read on place 2 (does NOT destroy immutability); use 1: write on place 2!
+    let uses_immut: [|fx|::FxStorageUseRow; 2] = [
+        |fx|::FxStorageUseRow { operation_id: 10u32, root_place_id: 2u32, is_pure_read: true },
+        |fx|::FxStorageUseRow {
+            operation_id: 11u32,
+            root_place_id: 4u32,
+            is_pure_read: false
+        }
+    ];
+    let empty_ops: [|fx|::FxOpMetaRow; 0] = [];
+    require_true(|fx|::resolve_root_place(@places[..], @empty_ops[..], @uses_immut[..], 3u32) == 1u32);
+    require_true(|fx|::is_exclusive_root(@places[..], 1u32));
+    require_true(!|fx|::is_exclusive_root(@places[..], 4u32));
+
+    match |dynamic_buffer|::allocate::<|lp_bind|::PlaceSegment>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as p1_val } -> {
+            mutable out_path: |dynamic_buffer|::DynamicBuffer<|lp_bind|::PlaceSegment> = move p1_val;
+            match |dynamic_buffer|::allocate::<|lp_bind|::PlaceSegment>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|lp_bind|::PlaceSegment>(move out_path);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as p2_val } -> {
+                    mutable scr_path: |dynamic_buffer|::DynamicBuffer<|lp_bind|::PlaceSegment> = move p2_val;
+                    // Positive: resolving place 3 + field(9) strips referent across EstablishReference -> root 1, [field(3), field(9)].
+                    let init_static: [|lp_bind|::PlaceSegment; 1] = [|lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 9u64 }];
+                    let res_ok: |fx|::ResolvedLocationOutcome = |fx|::resolve_storage_location(
+                        @places[..],
+                        @path_pool[..],
+                        @empty_ops[..],
+                        @uses_immut[..],
+                        3u32,
+                        @init_static[..],
+                        @mutable out_path,
+                        @mutable scr_path
+                    );
+                    let ps: @[|lp_bind|::PlaceSegment] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceSegment>(@out_path);
+                    require_true(res_ok.resolved && res_ok.root_place_id == 1u32 && ps.length == 2u64 && ps[0u64].kind == |lp_bind|::SEG_FIELD
+                        && ps[0u64].value == 3u64 && ps[1u64].value == 9u64);
+
+                    // Negative twin: dynamic RuntimeIndex segment refuses resolution!
+                    let init_dyn: [|lp_bind|::PlaceSegment; 1] = [|lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_RUNTIME_INDEX, value: 1u64 }];
+                    let res_bad: |fx|::ResolvedLocationOutcome = |fx|::resolve_storage_location(
+                        @places[..],
+                        @path_pool[..],
+                        @empty_ops[..],
+                        @uses_immut[..],
+                        3u32,
+                        @init_dyn[..],
+                        @mutable out_path,
+                        @mutable scr_path
+                    );
+                    require_true(!res_bad.resolved);
+
+                    |dynamic_buffer|::release::<|lp_bind|::PlaceSegment>(move scr_path);
+                }
+            };
+            |dynamic_buffer|::release::<|lp_bind|::PlaceSegment>(move out_path);
+        }
+    };
+
+    // invalidated_roots collects both direct and resolved roots while skipping pure reads.
+    match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as r_val } -> {
+            mutable inv_roots: |dynamic_buffer|::DynamicBuffer<u32> = move r_val;
+            require_true(|fx|::invalidated_roots(@places[..], @op_metas[..], @uses_immut[..], 0u64, @mutable inv_roots));
+            require_true(inv_roots.length == 0u64);
+            require_true(|fx|::invalidated_roots(@places[..], @op_metas[..], @uses_immut[..], 1u64, @mutable inv_roots));
+            require_true(inv_roots.length == 4u64);
+            |dynamic_buffer|::release::<u32>(move inv_roots);
+        }
+    };
+
+    // 2. >64 canonical-image spill diamond CFG twins (image slots 75 & 100 — BOTH > 64!):
+    //    Block 0: fxsave(slot 75, root 10) + fxsave(slot 100, root 20) -> branch {1, 2}
+    //    Block 1: keeps both slots {75, 100} -> jump 3
+    //    Block 2: writes root 20 (invalidating slot 100 in spill word 0, keeping slot 75!) -> jump 3
+    //    Block 3 (join):
+    //      Positive twin: fxrstor(untrusted slot 101) -> fxrstor(slot 75, survived join!) -> float/call -> return => FX_OK!
+    //      Negative twin: fxrstor(slot 100, dropped at join!) -> float/call (op 505) => FX_ERR_FLOAT_OR_CALL!
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tab_val } -> {
+            mutable tables: |sym_tables|::WaveCheckTables = move tab_val;
+            match |fx|::fx_dyn_state_pool_create() {
+                |fx|::FxDynStatePoolCreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables);
+                    crash Trap;
+                },
+                |fx|::FxDynStatePoolCreateOutcome::Ok { pool as pool_val } -> {
+                    mutable pool: |fx|::FxDynStatePool = move pool_val;
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |fx|::fx_dyn_state_pool_release(move pool);
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as roots_val } -> {
+                            mutable slot_roots: |dynamic_buffer|::DynamicBuffer<u32> = move roots_val;
+                            // Allocate 120 image slots (>64, spilling across 1 spill word [64..127]).
+                            require_true(fill_u32_zeros_loop(@mutable slot_roots, 120u64, 0u64));
+                            let sr_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable slot_roots);
+                            require_true(sr_mut.length == 120u64);
+                            sr_mut[75u64] = 10u32;
+                            sr_mut[100u64] = 20u32;
+                            let inv_pool: [u32; 1] = [20u32];
+                            let succs: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
+
+                            // Positive twin: restore from surviving >64 slot 75!
+                            let ops_ok: [|fx|::FxDynOp; 6] = [
+                                |fx|::FxDynOp {
+                                    kind: |fx|::FX_OP_FXSAVE,
+                                    op_id: 500u32,
+                                    image_slot: 75u32,
+                                    root_place_id: 10u32,
+                                    resolved_root_place_id: 10u32,
+                                    is_exclusive_static: true,
+                                    invalidated_root_start: 0u32,
+                                    invalidated_root_len: 0u32
+                                },
+                                |fx|::FxDynOp {
+                                    kind: |fx|::FX_OP_FXSAVE,
+                                    op_id: 501u32,
+                                    image_slot: 100u32,
+                                    root_place_id: 20u32,
+                                    resolved_root_place_id: 20u32,
+                                    is_exclusive_static: true,
+                                    invalidated_root_start: 0u32,
+                                    invalidated_root_len: 0u32
+                                },
+                                |fx|::FxDynOp {
+                                    kind: |fx|::FX_OP_WRITE_STORAGE,
+                                    op_id: 502u32,
+                                    image_slot: 0u32,
+                                    root_place_id: 20u32,
+                                    resolved_root_place_id: 20u32,
+                                    is_exclusive_static: false,
+                                    invalidated_root_start: 0u32,
+                                    invalidated_root_len: 1u32
+                                },
+                                |fx|::FxDynOp {
+                                    kind: |fx|::FX_OP_FXRSTOR,
+                                    op_id: 503u32,
+                                    image_slot: 101u32,
+                                    root_place_id: 0u32,
+                                    resolved_root_place_id: 0u32,
+                                    is_exclusive_static: false,
+                                    invalidated_root_start: 0u32,
+                                    invalidated_root_len: 0u32
+                                },
+                                |fx|::FxDynOp {
+                                    kind: |fx|::FX_OP_FXRSTOR,
+                                    op_id: 504u32,
+                                    image_slot: 75u32,
+                                    root_place_id: 10u32,
+                                    resolved_root_place_id: 10u32,
+                                    is_exclusive_static: true,
+                                    invalidated_root_start: 0u32,
+                                    invalidated_root_len: 0u32
+                                },
+                                |fx|::FxDynOp {
+                                    kind: |fx|::FX_OP_FLOAT_OR_CALL,
+                                    op_id: 505u32,
+                                    image_slot: 0u32,
+                                    root_place_id: 0u32,
+                                    resolved_root_place_id: 0u32,
+                                    is_exclusive_static: false,
+                                    invalidated_root_start: 0u32,
+                                    invalidated_root_len: 0u32
+                                }
+                            ];
+                            let blocks: [|fx|::FxBlock; 4] = [
+                                |fx|::FxBlock {
+                                    op_start: 0u32,
+                                    op_end: 2u32,
+                                    term_kind: |fx|::FX_TERM_BRANCH,
+                                    edge_id: 1u32,
+                                    succ_start: 0u32,
+                                    succ_end: 2u32
+                                },
+                                |fx|::FxBlock {
+                                    op_start: 0u32,
+                                    op_end: 0u32,
+                                    term_kind: |fx|::FX_TERM_BRANCH,
+                                    edge_id: 2u32,
+                                    succ_start: 2u32,
+                                    succ_end: 3u32
+                                },
+                                |fx|::FxBlock {
+                                    op_start: 2u32,
+                                    op_end: 3u32,
+                                    term_kind: |fx|::FX_TERM_BRANCH,
+                                    edge_id: 3u32,
+                                    succ_start: 3u32,
+                                    succ_end: 4u32
+                                },
+                                |fx|::FxBlock {
+                                    op_start: 3u32,
+                                    op_end: 6u32,
+                                    term_kind: |fx|::FX_TERM_RETURN,
+                                    edge_id: 4u32,
+                                    succ_start: 0u32,
+                                    succ_end: 0u32
+                                }
+                            ];
+                            let res_spill_ok: |fx|::FxCheckResult = |ec|::ec_validate_fx_control_dynamic(
+                                @tables,
+                                0u64,
+                                @blocks[..],
+                                @ops_ok[..],
+                                @succs[..],
+                                |dynamic_buffer|::as_slice::<u32>(@slot_roots),
+                                @inv_pool[..],
+                                @mutable pool
+                            );
+                            require_true(res_spill_ok.error_code == |fx|::FX_OK);
+
+                            // Negative twin: restore from >64 slot 100 that was invalidated on branch 2 -> FX_ERR_FLOAT_OR_CALL at op 505!
+                            mutable ops_bad: [|fx|::FxDynOp; 6] = ops_ok;
+                            ops_bad[4u64].image_slot = 100u32;
+                            ops_bad[4u64].root_place_id = 20u32;
+                            ops_bad[4u64].resolved_root_place_id = 20u32;
+                            let res_spill_bad: |fx|::FxCheckResult = |ec|::ec_validate_fx_control_dynamic(
+                                @tables,
+                                0u64,
+                                @blocks[..],
+                                @ops_bad[..],
+                                @succs[..],
+                                |dynamic_buffer|::as_slice::<u32>(@slot_roots),
+                                @inv_pool[..],
+                                @mutable pool
+                            );
+                            require_true(res_spill_bad.error_code == |fx|::FX_ERR_FLOAT_OR_CALL && res_spill_bad.site_id == 505u32 && res_spill_bad.source_fxrstor_op == 504u32);
+
+                            |dynamic_buffer|::release::<u32>(move slot_roots);
+                        }
+                    };
+                    |fx|::fx_dyn_state_pool_release(move pool);
+                }
+            };
+            |sym_tables|::wave_check_tables_release(move tables);
+        }
+    };
+}
+
+public machine test_operational_judge_crossings_and_gs_regime_dynamic_twins()
+    satisfies Stage06EffectsCheckSymbolicTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::symbolic_catalog_create() {
+        |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as cat_val } -> {
+            mutable catalog: |sym_tables|::SymbolicCatalog = move cat_val;
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sym_tables|::symbolic_catalog_release(move catalog);
+                    crash Trap;
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tab_val } -> {
+                    mutable tables: |sym_tables|::WaveCheckTables = move tab_val;
+                    // Push wave invocation at op 100 (machine 1 calling machine 2).
+                    let empty_acts: [|lp_edges|::Actual; 0] = [];
+                    let empty_reqs: [u32; 0] = [];
+                    let inv1: u32 = |lp_edges|::invocation_table_push(
+                        @mutable tables.invocations,
+                        0u32,
+                        100u32,
+                        |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 2u64 },
+                        @empty_acts[..],
+                        @empty_reqs[..],
+                        0u32,
+                        0u32,
+                        false,
+                        false
+                    );
+                    require_true(inv1 == 1u32);
+
+                    match |op|::op_judge_scratch_create() {
+                        |op|::OpJudgeScratchCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            |sym_tables|::symbolic_catalog_release(move catalog);
+                            crash Trap;
+                        },
+                        |op|::OpJudgeScratchCreateOutcome::Ok { scratch as scr_val } -> {
+                            mutable scr: |op|::OpJudgeScratch = move scr_val;
+                            // Machine 0 (id=1): calls machine 1 (id=2) at op 100 with `suspends?` ack.
+                            // Machine 1 (id=2): suspends via fixed boundary call at op 200 (must_suspend = false, may_suspend = true).
+                            let blocks: [|op|::OpEffectBlock; 2] = [
+                                |op|::OpEffectBlock {
+                                    is_return: true,
+                                    body_must_mask: 0u8,
+                                    edge_must_mask: 0u8,
+                                    succ_start: 0u64,
+                                    succ_end: 0u64
+                                },
+                                |op|::OpEffectBlock {
+                                    is_return: true,
+                                    body_must_mask: 0u8,
+                                    edge_must_mask: 0u8,
+                                    succ_start: 0u64,
+                                    succ_end: 0u64
+                                }
+                            ];
+                            let empty_u32: [u32; 0] = [];
+                            let machines: [|op|::OpJudgeMachineRow; 2] = [
+                                |op|::OpJudgeMachineRow {
+                                    machine_id: 1u32,
+                                    has_declared_suspends: false,
+                                    declared_suspends: false,
+                                    closed_app_suspends_dep_params: false,
+                                    has_declared_blocks: false,
+                                    declared_blocks: false,
+                                    closed_app_blocks_dep_params: false,
+                                    published_may_suspend: true,
+                                    published_may_block: false,
+                                    has_declaration: true,
+                                    decl_published_may_suspend: true,
+                                    decl_published_may_block: false,
+                                    declared_must_suspend: false,
+                                    declared_must_block: false,
+                                    declared_must_crash: false,
+                                    entry_block_idx: 0u32,
+                                    block_start: 0u32,
+                                    block_len: 1u32,
+                                    succ_start: 0u32,
+                                    succ_len: 0u32,
+                                    call_start: 0u32,
+                                    call_len: 1u32,
+                                    formation_start: 0u32,
+                                    formation_len: 1u32,
+                                    wave_inv_start: 0u32,
+                                    wave_inv_len: 1u32
+                                },
+                                |op|::OpJudgeMachineRow {
+                                    machine_id: 2u32,
+                                    has_declared_suspends: true,
+                                    declared_suspends: true,
+                                    closed_app_suspends_dep_params: false,
+                                    has_declared_blocks: false,
+                                    declared_blocks: false,
+                                    closed_app_blocks_dep_params: false,
+                                    published_may_suspend: true,
+                                    published_may_block: false,
+                                    has_declaration: true,
+                                    decl_published_may_suspend: true,
+                                    decl_published_may_block: false,
+                                    declared_must_suspend: false,
+                                    declared_must_block: false,
+                                    declared_must_crash: false,
+                                    entry_block_idx: 0u32,
+                                    block_start: 1u32,
+                                    block_len: 1u32,
+                                    succ_start: 0u32,
+                                    succ_len: 0u32,
+                                    call_start: 1u32,
+                                    call_len: 1u32,
+                                    formation_start: 1u32,
+                                    formation_len: 1u32,
+                                    wave_inv_start: 0u32,
+                                    wave_inv_len: 0u32
+                                }
+                            ];
+                            let ack_susp_opt: |op|::CallAckRow = |op|::CallAckRow {
+                                origin: |op|::CALL_ORIGIN_AUTHORED,
+                                suspend_modality: |op|::MODALITY_POSSIBLE,
+                                block_modality: |op|::MODALITY_NONE,
+                                suspension_position: true
+                            };
+                            let calls_ok: [|op|::OpCallRow; 2] = [
+                                |op|::OpCallRow {
+                                    caller_machine_idx: 0u32,
+                                    site: |op|::CallSiteKey { kind: |op|::OP_SITE_OPERATION, id: 100u32 },
+                                    callee_kind: |op|::OP_CALLEE_MACHINE,
+                                    callee_machine_idx: 1u32,
+                                    has_callee_machine: true,
+                                    has_required_contract: false,
+                                    fixed_flags_mask: 0u8,
+                                    is_tail: false,
+                                    ack: ack_susp_opt,
+                                    callee_span_start: 0u32,
+                                    callee_span_len: 0u32
+                                },
+                                |op|::OpCallRow {
+                                    caller_machine_idx: 1u32,
+                                    site: |op|::CallSiteKey { kind: |op|::OP_SITE_OPERATION, id: 200u32 },
+                                    callee_kind: |op|::OP_CALLEE_BOUNDARY,
+                                    callee_machine_idx: 0u32,
+                                    has_callee_machine: false,
+                                    has_required_contract: false,
+                                    fixed_flags_mask: 1u8,
+                                    is_tail: false,
+                                    ack: ack_susp_opt,
+                                    callee_span_start: 0u32,
+                                    callee_span_len: 0u32
+                                }
+                            ];
+                            let formations_ok: [|op|::CallFormationRow; 2] = [
+                                |op|::CallFormationRow {
+                                    site: |op|::CallSiteKey { kind: |op|::OP_SITE_OPERATION, id: 100u32 },
+                                    has_tail_callee: false,
+                                    tail_callee_id: 0u32,
+                                    ack: ack_susp_opt
+                                },
+                                |op|::CallFormationRow {
+                                    site: |op|::CallSiteKey { kind: |op|::OP_SITE_OPERATION, id: 200u32 },
+                                    has_tail_callee: false,
+                                    tail_callee_id: 0u32,
+                                    ack: ack_susp_opt
+                                }
+                            ];
+                            let op_sites_ok: [|op|::OpCrossingSiteRow; 2] = [
+                                |op|::OpCrossingSiteRow {
+                                    machine_id: 1u32,
+                                    operation_id: 100u32,
+                                    has_crossing: true,
+                                    crossing_id: 1u32,
+                                    expected_plan_hash: 1001u64,
+                                    expected_site_hash: 2001u64
+                                },
+                                |op|::OpCrossingSiteRow {
+                                    machine_id: 2u32,
+                                    operation_id: 200u32,
+                                    has_crossing: true,
+                                    crossing_id: 2u32,
+                                    expected_plan_hash: 1002u64,
+                                    expected_site_hash: 2002u64
+                                }
+                            ];
+                            let plans_ok: [|op|::PublishedCrossingRow; 2] = [
+                                |op|::PublishedCrossingRow { crossing_id: 1u32, frontier_hash: 1001u64 },
+                                |op|::PublishedCrossingRow { crossing_id: 2u32, frontier_hash: 1002u64 }
+                            ];
+                            let sites_ok: [|op|::PublishedCrossingRow; 2] = [
+                                |op|::PublishedCrossingRow { crossing_id: 1u32, frontier_hash: 2001u64 },
+                                |op|::PublishedCrossingRow { crossing_id: 2u32, frontier_hash: 2002u64 }
+                            ];
+
+                            // Positive twin: full operational judge + crossings_are_stated passes with 2 crossings!
+                            let r_ok: |op|::OpJudgeOutcome = |ec|::ec_judge_operational(
+                                @catalog,
+                                @tables,
+                                @machines[..],
+                                @blocks[..],
+                                @empty_u32[..],
+                                @calls_ok[..],
+                                @formations_ok[..],
+                                @empty_u32[..],
+                                @op_sites_ok[..],
+                                @plans_ok[..],
+                                @sites_ok[..],
+                                2u32,
+                                @mutable scr
+                            );
+                            require_true(r_ok.status == |op|::OP_OK && r_ok.crossing_count == 2u64);
+
+                            // Negative twin 1: bare `suspends` (MODALITY_GUARANTEED) on non-guaranteed callee refuses OP_ERR_VIOLATION!
+                            mutable calls_bare_susp: [|op|::OpCallRow; 2] = calls_ok;
+                            calls_bare_susp[0u64].ack.suspend_modality = |op|::MODALITY_GUARANTEED;
+                            let r_bare: |op|::OpJudgeOutcome = |ec|::ec_judge_operational(
+                                @catalog,
+                                @tables,
+                                @machines[..],
+                                @blocks[..],
+                                @empty_u32[..],
+                                @calls_bare_susp[..],
+                                @formations_ok[..],
+                                @empty_u32[..],
+                                @op_sites_ok[..],
+                                @plans_ok[..],
+                                @sites_ok[..],
+                                2u32,
+                                @mutable scr
+                            );
+                            require_true(r_bare.status == |op|::OP_ERR_VIOLATION && r_bare.fault_site == 100u32);
+
+                            // Negative twin 2: deleting suspension crossing on suspending op 100 refuses OP_ERR_FOREIGN_IDENTITY!
+                            mutable op_sites_missing: [|op|::OpCrossingSiteRow; 2] = op_sites_ok;
+                            op_sites_missing[0u64].has_crossing = false;
+                            let r_miss_cross: |op|::OpJudgeOutcome = |ec|::ec_judge_operational(
+                                @catalog,
+                                @tables,
+                                @machines[..],
+                                @blocks[..],
+                                @empty_u32[..],
+                                @calls_ok[..],
+                                @formations_ok[..],
+                                @empty_u32[..],
+                                @op_sites_missing[..],
+                                @plans_ok[..],
+                                @sites_ok[..],
+                                2u32,
+                                @mutable scr
+                            );
+                            require_true(r_miss_cross.status == |op|::OP_ERR_FOREIGN_IDENTITY && r_miss_cross.fault_site == 100u32);
+
+                            // Negative twin 3: suspending non-tail terminal Edge call refuses OP_ERR_UNSUPPORTED!
+                            mutable calls_term_susp: [|op|::OpCallRow; 2] = calls_ok;
+                            calls_term_susp[1u64].site.kind = |op|::OP_SITE_EDGE;
+                            mutable formations_term: [|op|::CallFormationRow; 2] = formations_ok;
+                            formations_term[1u64].site.kind = |op|::OP_SITE_EDGE;
+                            let r_term: |op|::OpJudgeOutcome = |ec|::ec_judge_operational(
+                                @catalog,
+                                @tables,
+                                @machines[..],
+                                @blocks[..],
+                                @empty_u32[..],
+                                @calls_term_susp[..],
+                                @formations_term[..],
+                                @empty_u32[..],
+                                @op_sites_ok[..],
+                                @plans_ok[..],
+                                @sites_ok[..],
+                                2u32,
+                                @mutable scr
+                            );
+                            require_true(r_term.status == |op|::OP_ERR_UNSUPPORTED && r_term.fault_site == 200u32);
+
+                            |op|::op_judge_scratch_release(move scr);
+                        }
+                    };
+
+                    // GS.base dynamic module verification (positive + conflict negative twin).
+                    match |gs|::gs_dynamic_scratch_create() {
+                        |gs|::GsDynamicScratchCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            |sym_tables|::symbolic_catalog_release(move catalog);
+                            crash Trap;
+                        },
+                        |gs|::GsDynamicScratchCreateOutcome::Ok { scratch as gscr_val } -> {
+                            mutable gscr: |gs|::GsDynamicScratch = move gscr_val;
+                            let gs_ops: [|gs|::GsOp; 3] = [
+                                |gs|::GsOp { kind: |gs|::GS_OP_SWAPGS, op_id: 1u32 },
+                                |gs|::GsOp { kind: |gs|::GS_OP_ORDINARY_CALL, op_id: 2u32 },
+                                |gs|::GsOp { kind: |gs|::GS_OP_SWAPGS, op_id: 3u32 }
+                            ];
+                            let gs_succs: [u32; 1] = [1u32];
+                            let gs_blocks: [|gs|::GsBlock; 2] = [
+                                |gs|::GsBlock {
+                                    op_start: 0u32,
+                                    op_end: 2u32,
+                                    term_kind: |gs|::GS_TERM_BRANCH,
+                                    edge_id: 10u32,
+                                    succ_start: 0u32,
+                                    succ_end: 1u32
+                                },
+                                |gs|::GsBlock {
+                                    op_start: 2u32,
+                                    op_end: 3u32,
+                                    term_kind: |gs|::GS_TERM_PRIV_SYSRET,
+                                    edge_id: 11u32,
+                                    succ_start: 0u32,
+                                    succ_end: 0u32
+                                }
+                            ];
+                            mutable gs_machines: [|gs|::GsMachineSpanRow; 1] = [|gs|::GsMachineSpanRow { machine_id: 1u32, entry_idx: 0u32, enters_with_user_gs: true, block_start: 0u32, block_len: 2u32, op_start: 0u32, op_len: 3u32, succ_start: 0u32, succ_len: 1u32 }];
+                            require_true(|ec|::ec_validate_gs_regime_module(
+                                @catalog,
+                                @tables,
+                                @gs_machines[..],
+                                @gs_blocks[..],
+                                @gs_ops[..],
+                                @gs_succs[..],
+                                @mutable gscr
+                            ).error_code == |gs|::GS_OK);
+                            // Negative twin: enters_with_user_gs=false means first swapgs leaves User GS at ordinary call (op 2)!
+                            gs_machines[0u64].enters_with_user_gs = false;
+                            let gs_bad: |gs|::GsModuleCheckResult = |ec|::ec_validate_gs_regime_module(
+                                @catalog,
+                                @tables,
+                                @gs_machines[..],
+                                @gs_blocks[..],
+                                @gs_ops[..],
+                                @gs_succs[..],
+                                @mutable gscr
+                            );
+                            require_true(gs_bad.error_code == |gs|::GS_ERR_USER_AT_CALL && gs_bad.site_id == 2u32);
+                            |gs|::gs_dynamic_scratch_release(move gscr);
+                        }
+                    };
+                    |sym_tables|::wave_check_tables_release(move tables);
+                }
+            };
+            |sym_tables|::symbolic_catalog_release(move catalog);
+        }
+    };
+}

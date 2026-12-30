@@ -2,22 +2,28 @@
 //
 // Directory map:
 // - `effects.omg`: package entry point wiring ceilings, crashes, and static reach analyses.
-// - `ceilings.omg`: service and effect ceiling checks.
-// - `crashes.omg`: crash condition classification and propagation.
-// - `static_reach.omg`: static reachability checks.
+// - `ceilings.omg`: service, entry, operational, unsafe-atom/privileged-op, and refinement ceiling checks.
+// - `crashes.omg`: crash condition classification, CPU-feature trap goals, postorder specialization, and atomic route publication.
+// - `static_reach.omg`: static reachability checks and symbolic call-reach resolution.
 // - `effects_check/`: fine-grained effect checking subpackage.
-// - `effects_test.omg`: Psi + native verification suite.
+// - `effects_test.omg` & `effects_symbolic_test.omg`: Psi + native verification suites.
 
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use ceilings.omg as ceil;
 use crashes.omg as crsh;
 use static_reach.omg as sreach;
 
+// Legacy `reaches none` exports preserved for root `06_.../build.omg` until Wave 3A.
 public machine stage06_effects_find_service_decl(
     services: @[|ceil|::ServiceDeclRow],
     service_count: u64,
     target_id: u64
 ) -> u64
-    requires service_count <= services.length {
+    requires service_count <= services.length
+    reaches none
+{
     |ceil|::find_service_decl(services, service_count, target_id)
 }
 
@@ -28,7 +34,9 @@ public machine stage06_effects_compose_crash_goal(
     path_parts: u64,
     coverage_kind: u64,
     coverage_id: u64
-) -> |crsh|::ComposedGoal {
+) -> |crsh|::ComposedGoal
+    reaches none
+{
     |crsh|::compose_crash_goal(guard_kind, guard_prop_kind, guard_prop_id, path_parts, coverage_kind, coverage_id)
 }
 
@@ -60,7 +68,9 @@ public machine stage06_effects_validate_static_reach_module_into(
     requires app_root_count <= app_roots.length
     requires app_arg_count <= app_args.length
     requires conformance_count <= conformances.length
-    requires generic_decl_count <= generic_decls.length {
+    requires generic_decl_count <= generic_decls.length
+    reaches none
+{
     |sreach|::validate_static_reach_module_into(
         machines,
         machine_count,
@@ -81,5 +91,124 @@ public machine stage06_effects_validate_static_reach_module_into(
         generic_decl_count,
         pending,
         visited_words
+    )
+}
+
+// Wave 2A symbolic `SymbolicCatalog` + `WaveCheckTables` facades.
+public machine stage06_effects_judge_ceilings(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    tables: @|sym_tables|::WaveCheckTables,
+    machines: @[|ceil|::CeilingMachineRow],
+    boundaries: @[|ceil|::CeilingBoundaryRow],
+    decl_envelopes: @[|ceil|::CeilingDeclEnvelopeRow],
+    callable_contracts: @[|ceil|::CeilingCallableContractRow],
+    envelopes: @[|ceil|::CeilingEnvelopeRow],
+    services: @[|ceil|::ServiceDeclRow],
+    parent_pool: @[u64],
+    service_pool: @[u64],
+    entry_pool: @[|ceil|::CeilingEntryRow],
+    priv_ops: @[|ceil|::PrivilegedOpCeilingRow],
+    calls: @[|ceil|::CeilingCallSiteRow],
+    has_reqs_no_callables: bool8,
+    has_installation_refinement: bool8,
+    installation_refinement_root: u32,
+    has_module_entry: bool8,
+    module_entry_machine: u32,
+    buf: @mutable |ceil|::ContributionsBuf,
+    out_excess: @mutable |dynamic_buffer|::DynamicBuffer<|ceil|::CeilingExcessRow>
+) -> |ceil|::CeilingJudgeOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ceil|::judge_ceilings(
+        catalog,
+        tables,
+        machines,
+        boundaries,
+        decl_envelopes,
+        callable_contracts,
+        envelopes,
+        services,
+        parent_pool,
+        service_pool,
+        entry_pool,
+        priv_ops,
+        calls,
+        has_reqs_no_callables,
+        has_installation_refinement,
+        installation_refinement_root,
+        has_module_entry,
+        module_entry_machine,
+        buf,
+        out_excess
+    )
+}
+
+public machine stage06_effects_coverage_goal(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    caller_routes: @[|crsh|::SymbolicCrashAltRow],
+    caller_route_start: u64,
+    caller_route_len: u64,
+    inv_start: u64,
+    inv_len: u64,
+    blocks: @[|crsh|::CrashBlockSiteRow],
+    block_guard_props: @[u32],
+    ops: @[|crsh|::CrashOpSiteRow],
+    call_routes: @[|crsh|::CalleeCallCrashRow],
+    site_kind: u8,
+    site_id: u32,
+    cause: u8,
+    scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> |crsh|::CoverageGoalOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |crsh|::coverage_goal(
+        tables,
+        caller_routes,
+        caller_route_start,
+        caller_route_len,
+        inv_start,
+        inv_len,
+        blocks,
+        block_guard_props,
+        ops,
+        call_routes,
+        site_kind,
+        site_id,
+        cause,
+        scratch
+    )
+}
+
+public machine stage06_effects_validate_static_reach_symbolic(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    tables: @|sym_tables|::WaveCheckTables,
+    machines: @[|sreach|::MachineMetaRow],
+    sorted_requirements: @[u64],
+    sorted_undeclared: @[u64],
+    has_generic_binders: bool8,
+    params: @[|sreach|::StaticReachParamRow],
+    app_roots: @[u64],
+    app_args: @[|sreach|::StaticAppArgRow],
+    conformances: @[|sreach|::StaticConformanceRow],
+    generic_decls: @[|sreach|::GenericCallableDeclRow],
+    termination_checks: @[|sreach|::GenericTerminationCheckRow],
+    scratch: @mutable |sreach|::StaticReachSymbolicScratch
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sreach|::validate_static_reach_symbolic(
+        catalog,
+        tables,
+        machines,
+        sorted_requirements,
+        sorted_undeclared,
+        has_generic_binders,
+        params,
+        app_roots,
+        app_args,
+        conformances,
+        generic_decls,
+        termination_checks,
+        scratch
     )
 }

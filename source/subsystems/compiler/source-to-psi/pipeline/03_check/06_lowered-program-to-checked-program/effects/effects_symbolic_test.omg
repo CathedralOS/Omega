@@ -1,0 +1,1162 @@
+// Positive + fail-closed negative twins for W2-6 `effects/` symbolic modules:
+// `ceilings.omg` (service-ceiling, unsafe-atom/privileged-op, `PrivilegeExit`,
+// `fixed_refinement_reach`, check-form & requirement envelopes, `judge_ceilings` /
+// `judge_declared_rows`), `crashes.omg` (`coverage_goal`, disabled CPU feature
+// refusal, unstated crash-route refusal, `callees_first`, `IncomingCalls`,
+// `narrow_undeclared_machine_routes`, atomic `publish_routes`), and
+// `static_reach.omg` (`validate_static_reach_symbolic` >128-node dynamic graph,
+// generic termination-on-non-terminating refusal, `resolve_call_reach_symbolic`).
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use ceilings.omg as ceil;
+use crashes.omg as crsh;
+use effects.omg as eff;
+use static_reach.omg as sreach;
+
+public trait Stage06EffectsSymbolicTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine make_runtime_machine(
+    machine_id: u32,
+    env_idx: u32,
+    has_decl_reach: bool8,
+    reach_start: u32,
+    reach_len: u32,
+    entries_start: u32,
+    entries_len: u32,
+    inv_start: u32,
+    inv_len: u32
+) -> |ceil|::CeilingMachineRow
+    reaches none
+{
+    |ceil|::CeilingMachineRow {
+        machine_id: machine_id,
+        has_declaration: true,
+        has_blocks: true,
+        is_undeclared: false,
+        is_requirement: false,
+        has_runtime_envelope: true,
+        runtime_envelope_idx: env_idx,
+        has_check_form_envelope: false,
+        check_form_envelope_idx: 0u32,
+        has_generic_envelope: false,
+        generic_envelope_idx: 0u32,
+        generic_termination_concrete: false,
+        has_requirement_ceiling: false,
+        requirement_envelope_idx: 0u32,
+        requirement_has_declared_envelope: false,
+        requirement_matches_declaration: false,
+        has_declared_service_reach: has_decl_reach,
+        declared_reach_start: reach_start,
+        declared_reach_len: reach_len,
+        published_reach_start: reach_start,
+        published_reach_len: reach_len,
+        published_entries_start: entries_start,
+        published_entries_len: entries_len,
+        published_may_suspend: false,
+        published_may_block: false,
+        published_terminates: true,
+        invocation_start: inv_start,
+        invocation_len: inv_len
+    }
+}
+
+public machine test_ceilings_service_unsafe_atom_privilege_exit_and_refinement_twins()
+    satisfies Stage06EffectsSymbolicTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::symbolic_catalog_create() {
+        |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as cat_val } -> {
+            mutable catalog: |sym_tables|::SymbolicCatalog = move cat_val;
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sym_tables|::symbolic_catalog_release(move catalog);
+                    crash Trap;
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tab_val } -> {
+                    mutable tables: |sym_tables|::WaveCheckTables = move tab_val;
+                    // Register machines 1, 2, 3 in SymbolicCatalog & WaveCheckTables.
+                    let c1: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                        @mutable catalog.machine_spans,
+                        |sym_tables|::MachineContractSpan {
+                            machine_id: 1u32,
+                            requires_start: 0u32,
+                            requires_len: 0u32,
+                            ensures_start: 0u32,
+                            ensures_len: 0u32,
+                            membership_start: 0u32,
+                            membership_len: 0u32,
+                            rank_start: 0u32,
+                            rank_len: 0u32,
+                            has_body_law_contract: false
+                        }
+                    );
+                    let c2: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                        @mutable catalog.machine_spans,
+                        |sym_tables|::MachineContractSpan {
+                            machine_id: 2u32,
+                            requires_start: 0u32,
+                            requires_len: 0u32,
+                            ensures_start: 0u32,
+                            ensures_len: 0u32,
+                            membership_start: 0u32,
+                            membership_len: 0u32,
+                            rank_start: 0u32,
+                            rank_len: 0u32,
+                            has_body_law_contract: false
+                        }
+                    );
+                    let c3: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                        @mutable catalog.machine_spans,
+                        |sym_tables|::MachineContractSpan {
+                            machine_id: 3u32,
+                            requires_start: 0u32,
+                            requires_len: 0u32,
+                            ensures_start: 0u32,
+                            ensures_len: 0u32,
+                            membership_start: 0u32,
+                            membership_len: 0u32,
+                            rank_start: 0u32,
+                            rank_len: 0u32,
+                            has_body_law_contract: false
+                        }
+                    );
+                    let w1: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                        @mutable tables.machine_spans,
+                        |sym_tables|::MachineWaveSpan {
+                            machine_id: 1u32,
+                            value_start: 0u32,
+                            value_len: 0u32,
+                            knowledge_start: 0u32,
+                            knowledge_len: 0u32,
+                            place_start: 0u32,
+                            place_len: 0u32,
+                            obligation_start: 0u32,
+                            obligation_len: 0u32,
+                            edge_start: 0u32,
+                            edge_len: 0u32,
+                            invocation_start: 0u32,
+                            invocation_len: 0u32,
+                            collection_start: 0u32,
+                            collection_len: 0u32,
+                            aux_flags: 0u32
+                        }
+                    );
+                    let w2: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                        @mutable tables.machine_spans,
+                        |sym_tables|::MachineWaveSpan {
+                            machine_id: 2u32,
+                            value_start: 0u32,
+                            value_len: 0u32,
+                            knowledge_start: 0u32,
+                            knowledge_len: 0u32,
+                            place_start: 0u32,
+                            place_len: 0u32,
+                            obligation_start: 0u32,
+                            obligation_len: 0u32,
+                            edge_start: 0u32,
+                            edge_len: 0u32,
+                            invocation_start: 0u32,
+                            invocation_len: 0u32,
+                            collection_start: 0u32,
+                            collection_len: 0u32,
+                            aux_flags: 0u32
+                        }
+                    );
+                    let w3: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                        @mutable tables.machine_spans,
+                        |sym_tables|::MachineWaveSpan {
+                            machine_id: 3u32,
+                            value_start: 0u32,
+                            value_len: 0u32,
+                            knowledge_start: 0u32,
+                            knowledge_len: 0u32,
+                            place_start: 0u32,
+                            place_len: 0u32,
+                            obligation_start: 0u32,
+                            obligation_len: 0u32,
+                            edge_start: 0u32,
+                            edge_len: 0u32,
+                            invocation_start: 0u32,
+                            invocation_len: 0u32,
+                            collection_start: 0u32,
+                            collection_len: 0u32,
+                            aux_flags: 0u32
+                        }
+                    );
+                    require_true(c1 && c2 && c3 && w1 && w2 && w3);
+
+                    // Push invocation for helper machine 2 calling installation-bound boundary 10.
+                    let empty_acts: [|lp_edges|::Actual; 0] = [];
+                    let empty_reqs: [u32; 0] = [];
+                    let inv1: u32 = |lp_edges|::invocation_table_push(
+                        @mutable tables.invocations,
+                        1u32,
+                        20u32,
+                        |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 10u64 },
+                        @empty_acts[..],
+                        @empty_reqs[..],
+                        0u32,
+                        0u32,
+                        false,
+                        false
+                    );
+                    require_true(inv1 == 1u32);
+
+                    // Services: 1 (root), 2 (parent 1 — unsafe atom / native borrow service), 3 (parent 1 — privilege exit).
+                    let services: [|ceil|::ServiceDeclRow; 3] = [
+                        |ceil|::ServiceDeclRow { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
+                        |ceil|::ServiceDeclRow { id: 2u64, parent_start: 0u64, parent_count: 1u64 },
+                        |ceil|::ServiceDeclRow { id: 3u64, parent_start: 0u64, parent_count: 1u64 }
+                    ];
+                    let parent_pool: [u64; 1] = [1u64];
+                    // Pool spans: [0..1]=[1], [1..3]=[1,2], [3..5]=[1,3], [5..6]=[2].
+                    let service_pool: [u64; 6] = [1u64, 1u64, 2u64, 1u64, 3u64, 2u64];
+                    let entry_pool: [|ceil|::CeilingEntryRow; 3] = [
+                        |ceil|::CeilingEntryRow {
+                            kind: |ceil|::ENTRY_SERVICE,
+                            id_or_param: 1u64,
+                            projection_hash: 0u64
+                        },
+                        |ceil|::CeilingEntryRow {
+                            kind: |ceil|::ENTRY_SERVICE,
+                            id_or_param: 2u64,
+                            projection_hash: 0u64
+                        },
+                        |ceil|::CeilingEntryRow {
+                            kind: |ceil|::ENTRY_SERVICE,
+                            id_or_param: 3u64,
+                            projection_hash: 0u64
+                        }
+                    ];
+                    let envelopes: [|ceil|::CeilingEnvelopeRow; 4] = [
+                        // 0: caller closed reach {1}, entries {1}, terminates
+                        |ceil|::CeilingEnvelopeRow {
+                            envelope_kind: |ceil|::ENVELOPE_RUNTIME,
+                            reach_open: false,
+                            reach_start: 0u32,
+                            reach_len: 1u32,
+                            entries_open: false,
+                            entry_start: 0u32,
+                            entry_len: 1u32,
+                            suspends_known: true,
+                            suspends: false,
+                            blocks_known: true,
+                            blocks: false,
+                            may_diverge: false
+                        },
+                        // 1: helper / boundary reach {1, 2}, entries {1}, terminates
+                        |ceil|::CeilingEnvelopeRow {
+                            envelope_kind: |ceil|::ENVELOPE_RUNTIME,
+                            reach_open: false,
+                            reach_start: 1u32,
+                            reach_len: 2u32,
+                            entries_open: false,
+                            entry_start: 0u32,
+                            entry_len: 1u32,
+                            suspends_known: true,
+                            suspends: false,
+                            blocks_known: true,
+                            blocks: false,
+                            may_diverge: false
+                        },
+                        // 2: open abstract reach
+                        |ceil|::CeilingEnvelopeRow {
+                            envelope_kind: |ceil|::ENVELOPE_ABSTRACT,
+                            reach_open: true,
+                            reach_start: 0u32,
+                            reach_len: 0u32,
+                            entries_open: false,
+                            entry_start: 0u32,
+                            entry_len: 1u32,
+                            suspends_known: true,
+                            suspends: false,
+                            blocks_known: true,
+                            blocks: false,
+                            may_diverge: false
+                        },
+                        // 3: privilege machine reach {1, 3}, entries {1}
+                        |ceil|::CeilingEnvelopeRow {
+                            envelope_kind: |ceil|::ENVELOPE_RUNTIME,
+                            reach_open: false,
+                            reach_start: 3u32,
+                            reach_len: 2u32,
+                            entries_open: false,
+                            entry_start: 0u32,
+                            entry_len: 1u32,
+                            suspends_known: true,
+                            suspends: false,
+                            blocks_known: true,
+                            blocks: false,
+                            may_diverge: false
+                        }
+                    ];
+                    let machines: [|ceil|::CeilingMachineRow; 3] = [
+                        make_runtime_machine(1u32, 0u32, true, 0u32, 1u32, 0u32, 1u32, 0u32, 0u32),
+                        make_runtime_machine(2u32, 1u32, false, 1u32, 2u32, 0u32, 1u32, 0u32, 1u32),
+                        make_runtime_machine(3u32, 3u32, true, 3u32, 2u32, 0u32, 1u32, 0u32, 0u32)
+                    ];
+                    let boundaries: [|ceil|::CeilingBoundaryRow; 1] = [|ceil|::CeilingBoundaryRow { boundary_id: 10u32, has_envelope: true, envelope_idx: 1u32, service_reach_is_installation_bound: true, published_reach_start: 1u32, published_reach_len: 2u32, published_entries_start: 0u32, published_entries_len: 1u32, fixed_reach_start: 0u32, fixed_reach_len: 1u32 }];
+                    let empty_decls: [|ceil|::CeilingDeclEnvelopeRow; 0] = [];
+                    let empty_contracts: [|ceil|::CeilingCallableContractRow; 0] = [];
+                    let empty_calls: [|ceil|::CeilingCallSiteRow; 0] = [];
+                    let empty_privs: [|ceil|::PrivilegedOpCeilingRow; 0] = [];
+
+                    match |ceil|::contributions_buf_create() {
+                        |ceil|::ContributionsBufCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            |sym_tables|::symbolic_catalog_release(move catalog);
+                            crash Trap;
+                        },
+                        |ceil|::ContributionsBufCreateOutcome::Ok { buf as buf_val } -> {
+                            mutable buf: |ceil|::ContributionsBuf = move buf_val;
+                            match |dynamic_buffer|::allocate::<|ceil|::CeilingExcessRow>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |ceil|::contributions_buf_release(move buf);
+                                    |sym_tables|::wave_check_tables_release(move tables);
+                                    |sym_tables|::symbolic_catalog_release(move catalog);
+                                    crash Trap;
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ex_val } -> {
+                                    mutable excess: |dynamic_buffer|::DynamicBuffer<|ceil|::CeilingExcessRow> = move ex_val;
+
+                                    // 1. Positive twin: unsafe atom / PrivilegeExit within declared ceiling -> OK, 0 excess.
+                                    let priv_ok: [|ceil|::PrivilegedOpCeilingRow; 2] = [
+                                        |ceil|::PrivilegedOpCeilingRow {
+                                            machine_id: 1u32,
+                                            site_kind: |ceil|::SITE_OPERATION,
+                                            site_id: 10u32,
+                                            op_kind: |ceil|::PRIV_OP_NATIVE_BORROW_OR_UNSAFE_ATOM,
+                                            required_service_start: 0u32,
+                                            required_service_len: 1u32,
+                                            external_service_id: 0u64,
+                                            has_external_service: false,
+                                            priv_exit_machine_control: 0u64,
+                                            priv_exit_interrupt_control: 0u64
+                                        },
+                                        |ceil|::PrivilegedOpCeilingRow {
+                                            machine_id: 3u32,
+                                            site_kind: |ceil|::SITE_EDGE,
+                                            site_id: 11u32,
+                                            op_kind: |ceil|::PRIV_OP_PRIVILEGE_EXIT,
+                                            required_service_start: 0u32,
+                                            required_service_len: 0u32,
+                                            external_service_id: 0u64,
+                                            has_external_service: false,
+                                            priv_exit_machine_control: 1u64,
+                                            priv_exit_interrupt_control: 3u64
+                                        }
+                                    ];
+                                    let r_ok: |ceil|::CeilingJudgeOutcome = |eff|::stage06_effects_judge_ceilings(
+                                        @catalog,
+                                        @tables,
+                                        @machines[..],
+                                        @boundaries[..],
+                                        @empty_decls[..],
+                                        @empty_contracts[..],
+                                        @envelopes[..],
+                                        @services[..],
+                                        @parent_pool[..],
+                                        @service_pool[..],
+                                        @entry_pool[..],
+                                        @priv_ok[..],
+                                        @empty_calls[..],
+                                        false,
+                                        false,
+                                        0u32,
+                                        true,
+                                        1u32,
+                                        @mutable buf,
+                                        @mutable excess
+                                    );
+                                    require_true(r_ok.status == |ceil|::CEILING_OK && r_ok.excess_count == 0u64);
+
+                                    // 2. Negative twin: unsafe-atom operation needing service 2 inside authored ceiling {1} records AXIS_REACH excess!
+                                    let priv_atom_excess: [|ceil|::PrivilegedOpCeilingRow; 1] = [|ceil|::PrivilegedOpCeilingRow { machine_id: 1u32, site_kind: |ceil|::SITE_OPERATION, site_id: 42u32, op_kind: |ceil|::PRIV_OP_NATIVE_BORROW_OR_UNSAFE_ATOM, required_service_start: 5u32, required_service_len: 1u32, external_service_id: 0u64, has_external_service: false, priv_exit_machine_control: 0u64, priv_exit_interrupt_control: 0u64 }];
+                                    let r_atom: |ceil|::CeilingJudgeOutcome = |eff|::stage06_effects_judge_ceilings(
+                                        @catalog,
+                                        @tables,
+                                        @machines[..],
+                                        @boundaries[..],
+                                        @empty_decls[..],
+                                        @empty_contracts[..],
+                                        @envelopes[..],
+                                        @services[..],
+                                        @parent_pool[..],
+                                        @service_pool[..],
+                                        @entry_pool[..],
+                                        @priv_atom_excess[..],
+                                        @empty_calls[..],
+                                        false,
+                                        false,
+                                        0u32,
+                                        true,
+                                        1u32,
+                                        @mutable buf,
+                                        @mutable excess
+                                    );
+                                    let ex_slice: @[|ceil|::CeilingExcessRow] = |dynamic_buffer|::as_slice::<|ceil|::CeilingExcessRow>(@excess);
+                                    require_true(r_atom.status == |ceil|::CEILING_OK && ex_slice.length == 1u64 && ex_slice[0u64].axis == |ceil|::AXIS_REACH
+                                        && ex_slice[0u64].site_id == 42u32 && ex_slice[0u64].first_outside_id == 2u64);
+
+                                    // 3. Negative twin: PrivilegeExit using service 3 inside machine 1 (ceiling {1}) refuses ForeignIdentity!
+                                    let priv_exit_bad: [|ceil|::PrivilegedOpCeilingRow; 1] = [|ceil|::PrivilegedOpCeilingRow { machine_id: 1u32, site_kind: |ceil|::SITE_EDGE, site_id: 43u32, op_kind: |ceil|::PRIV_OP_PRIVILEGE_EXIT, required_service_start: 0u32, required_service_len: 0u32, external_service_id: 0u64, has_external_service: false, priv_exit_machine_control: 1u64, priv_exit_interrupt_control: 3u64 }];
+                                    let r_pe: |ceil|::CeilingJudgeOutcome = |eff|::stage06_effects_judge_ceilings(
+                                        @catalog,
+                                        @tables,
+                                        @machines[..],
+                                        @boundaries[..],
+                                        @empty_decls[..],
+                                        @empty_contracts[..],
+                                        @envelopes[..],
+                                        @services[..],
+                                        @parent_pool[..],
+                                        @service_pool[..],
+                                        @entry_pool[..],
+                                        @priv_exit_bad[..],
+                                        @empty_calls[..],
+                                        false,
+                                        false,
+                                        0u32,
+                                        true,
+                                        1u32,
+                                        @mutable buf,
+                                        @mutable excess
+                                    );
+                                    require_true(r_pe.status == |ceil|::CEILING_ERR_FOREIGN_IDENTITY && r_pe.fault_site == 43u32);
+
+                                    // 4. Call excess twin: machine 1 ({1}) calling machine 2 ({1,2}) reports excess {2} without installation refinement,
+                                    //    and PASSES (0 excess!) with installation_bound_refinement=1 because helper 2 only reaches installation-bound boundary 10!
+                                    let call_1_to_2: [|ceil|::CeilingCallSiteRow; 1] = [|ceil|::CeilingCallSiteRow { caller_machine_id: 1u32, site_kind: |ceil|::SITE_OPERATION, site_id: 77u32, is_tail_call: false, callee_kind: |ceil|::CEILING_CALLEE_MACHINE, callee_id: 2u32, has_required_contract: false, required_contract_id: 0u32, has_selected_contract: false, selected_contract_id: 0u32, has_applied_reach: false, applied_reach_open: false, applied_reach_start: 0u32, applied_reach_len: 0u32, is_static_reach_binder: false }];
+                                    let r_call_ex: |ceil|::CeilingJudgeOutcome = |eff|::stage06_effects_judge_ceilings(
+                                        @catalog,
+                                        @tables,
+                                        @machines[..],
+                                        @boundaries[..],
+                                        @empty_decls[..],
+                                        @empty_contracts[..],
+                                        @envelopes[..],
+                                        @services[..],
+                                        @parent_pool[..],
+                                        @service_pool[..],
+                                        @entry_pool[..],
+                                        @empty_privs[..],
+                                        @call_1_to_2[..],
+                                        false,
+                                        false,
+                                        0u32,
+                                        true,
+                                        1u32,
+                                        @mutable buf,
+                                        @mutable excess
+                                    );
+                                    require_true(r_call_ex.status == |ceil|::CEILING_OK && r_call_ex.excess_count == 1u64);
+                                    let r_call_refined: |ceil|::CeilingJudgeOutcome = |eff|::stage06_effects_judge_ceilings(
+                                        @catalog,
+                                        @tables,
+                                        @machines[..],
+                                        @boundaries[..],
+                                        @empty_decls[..],
+                                        @empty_contracts[..],
+                                        @envelopes[..],
+                                        @services[..],
+                                        @parent_pool[..],
+                                        @service_pool[..],
+                                        @entry_pool[..],
+                                        @empty_privs[..],
+                                        @call_1_to_2[..],
+                                        false,
+                                        true,
+                                        1u32,
+                                        true,
+                                        1u32,
+                                        @mutable buf,
+                                        @mutable excess
+                                    );
+                                    require_true(r_call_refined.status == |ceil|::CEILING_OK && r_call_refined.excess_count == 0u64);
+
+                                    // 5. Negative twin: open applied reach vs closed caller ceiling refuses CEILING_ERR_EXCEEDED_REACH!
+                                    let call_open: [|ceil|::CeilingCallSiteRow; 1] = [|ceil|::CeilingCallSiteRow { caller_machine_id: 1u32, site_kind: |ceil|::SITE_OPERATION, site_id: 78u32, is_tail_call: false, callee_kind: |ceil|::CEILING_CALLEE_MACHINE, callee_id: 2u32, has_required_contract: false, required_contract_id: 0u32, has_selected_contract: false, selected_contract_id: 0u32, has_applied_reach: true, applied_reach_open: true, applied_reach_start: 0u32, applied_reach_len: 0u32, is_static_reach_binder: false }];
+                                    let r_open: |ceil|::CeilingJudgeOutcome = |ceil|::judge_declared_rows(
+                                        @catalog,
+                                        @tables,
+                                        @machines[..],
+                                        @boundaries[..],
+                                        @empty_decls[..],
+                                        @empty_contracts[..],
+                                        @envelopes[..],
+                                        @services[..],
+                                        @parent_pool[..],
+                                        @service_pool[..],
+                                        @entry_pool[..],
+                                        @empty_privs[..],
+                                        @call_open[..],
+                                        false,
+                                        false,
+                                        0u32,
+                                        true,
+                                        1u32,
+                                        @mutable buf,
+                                        @mutable excess
+                                    );
+                                    require_true(r_open.status == |ceil|::CEILING_ERR_EXCEEDED_REACH && r_open.fault_site == 78u32);
+
+                                    |dynamic_buffer|::release::<|ceil|::CeilingExcessRow>(move excess);
+                                }
+                            };
+                            |ceil|::contributions_buf_release(move buf);
+                        }
+                    };
+                    |sym_tables|::wave_check_tables_release(move tables);
+                }
+            };
+            |sym_tables|::symbolic_catalog_release(move catalog);
+        }
+    };
+}
+
+public machine test_crashes_cpu_unstated_route_postorder_and_atomic_publish_twins()
+    satisfies Stage06EffectsSymbolicTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tab_val } -> {
+            mutable tables: |sym_tables|::WaveCheckTables = move tab_val;
+            let p_atom: u32 = |sa|::symbolic_arena_intern_atom(@mutable tables.body_props, 501u64);
+            let p_truth: u32 = |sa|::symbolic_arena_intern_truth(@mutable tables.body_props);
+            require_true(p_atom != 0u32 && p_truth != 0u32);
+
+            // CPU obligations: op 10 requires AVX2 (id 20, Dynamic -> Conjunction(SSE2, AVX2 -> False));
+            // op 11 requires disabled feature 21 -> CRASH_ERR_UNSUPPORTED!
+            require_true(|dynamic_buffer|::push_in_place::<|sym_tables|::CpuObligationRow>(
+                @mutable tables.auxiliary.cpu_obligations,
+                |sym_tables|::CpuObligationRow {
+                    operation_id: 10u32,
+                    feature_id: 20u32,
+                    policy_kind: |crsh|::CPU_POLICY_DYNAMIC
+                }
+            ));
+            require_true(|dynamic_buffer|::push_in_place::<|sym_tables|::CpuObligationRow>(
+                @mutable tables.auxiliary.cpu_obligations,
+                |sym_tables|::CpuObligationRow {
+                    operation_id: 11u32,
+                    feature_id: 21u32,
+                    policy_kind: |crsh|::CPU_POLICY_DISABLED
+                }
+            ));
+
+            // Invocations: inv #1 at op 12 (machine 1 -> machine 2); inv #2 at op 20 (machine 2 -> machine 3).
+            let empty_acts: [|lp_edges|::Actual; 0] = [];
+            let empty_reqs: [u32; 0] = [];
+            let inv1: u32 = |lp_edges|::invocation_table_push(
+                @mutable tables.invocations,
+                1u32,
+                12u32,
+                |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 2u64 },
+                @empty_acts[..],
+                @empty_reqs[..],
+                0u32,
+                0u32,
+                false,
+                false
+            );
+            let inv2: u32 = |lp_edges|::invocation_table_push(
+                @mutable tables.invocations,
+                2u32,
+                20u32,
+                |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 3u64 },
+                @empty_acts[..],
+                @empty_reqs[..],
+                0u32,
+                0u32,
+                false,
+                false
+            );
+            require_true(inv1 == 1u32 && inv2 == 2u32);
+
+            // Obligation #1: CrashCoverage for specialization tests.
+            let pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_AFTER_OPERATION,
+                primary_id: 12u64,
+                action_ordinal: 0u32
+            };
+            let obl1: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_CRASH_COVERAGE,
+                    primary_id: 12u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: pt
+                }
+            );
+            require_true(obl1 == 1u32);
+
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move tables);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as scr_val } -> {
+                    mutable scratch: |dynamic_buffer|::DynamicBuffer<u32> = move scr_val;
+                    let caller_routes: [|crsh|::SymbolicCrashAltRow; 1] = [|crsh|::SymbolicCrashAltRow { cause: |crsh|::CRASH_CAUSE_TRAP, is_truth: false, prop_id: p_atom }];
+                    let blocks: [|crsh|::CrashBlockSiteRow; 2] = [
+                        |crsh|::CrashBlockSiteRow {
+                            block_id: 1u32,
+                            term_kind: |crsh|::CRASH_TERM_CRASH,
+                            crash_cause: |crsh|::CRASH_CAUSE_TRAP,
+                            edge_id: 1u32,
+                            site_guard_start: 0u32,
+                            site_guard_len: 0u32
+                        },
+                        |crsh|::CrashBlockSiteRow {
+                            block_id: 2u32,
+                            term_kind: |crsh|::CRASH_TERM_OTHER,
+                            crash_cause: 0u8,
+                            edge_id: 2u32,
+                            site_guard_start: 0u32,
+                            site_guard_len: 0u32
+                        }
+                    ];
+                    let empty_u32: [u32; 0] = [];
+                    let ops: [|crsh|::CrashOpSiteRow; 3] = [
+                        |crsh|::CrashOpSiteRow {
+                            operation_id: 10u32,
+                            is_trapping_integer: false,
+                            completes_prop_id: 0u32
+                        },
+                        |crsh|::CrashOpSiteRow {
+                            operation_id: 11u32,
+                            is_trapping_integer: false,
+                            completes_prop_id: 0u32
+                        },
+                        |crsh|::CrashOpSiteRow {
+                            operation_id: 12u32,
+                            is_trapping_integer: false,
+                            completes_prop_id: 0u32
+                        }
+                    ];
+                    let call_routes_none: [|crsh|::CalleeCallCrashRow; 1] = [|crsh|::CalleeCallCrashRow { invocation_id: 1u32, cause: |crsh|::CRASH_CAUSE_TRAP, has_route: false, guard_prop_id: 0u32 }];
+
+                    // 1. Positive twin: CPU feature obligation synthesizes Implication(Conjunction(SSE2, AVX2 -> False), coverage).
+                    let cpu_ok: |crsh|::CoverageGoalOutcome = |eff|::stage06_effects_coverage_goal(
+                        @mutable tables,
+                        @caller_routes[..],
+                        0u64,
+                        1u64,
+                        0u64,
+                        1u64,
+                        @blocks[..],
+                        @empty_u32[..],
+                        @ops[..],
+                        @call_routes_none[..],
+                        |crsh|::CRASH_SITE_OPERATION,
+                        10u32,
+                        |crsh|::CRASH_CAUSE_TRAP,
+                        @mutable scratch
+                    );
+                    require_true(cpu_ok.status == |crsh|::CRASH_OK);
+                    let g_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@tables.body_props, cpu_ok.goal_prop_id);
+                    require_true(g_node.found && g_node.node.kind == |sa|::PROP_NODE_IMPLICATION);
+
+                    // 2. Negative twin: disabled CPU feature refuses with CRASH_ERR_UNSUPPORTED!
+                    let cpu_dis: |crsh|::CoverageGoalOutcome = |eff|::stage06_effects_coverage_goal(
+                        @mutable tables,
+                        @caller_routes[..],
+                        0u64,
+                        1u64,
+                        0u64,
+                        1u64,
+                        @blocks[..],
+                        @empty_u32[..],
+                        @ops[..],
+                        @call_routes_none[..],
+                        |crsh|::CRASH_SITE_OPERATION,
+                        11u32,
+                        |crsh|::CRASH_CAUSE_TRAP,
+                        @mutable scratch
+                    );
+                    require_true(cpu_dis.status == |crsh|::CRASH_ERR_UNSUPPORTED);
+
+                    // 3. Negative twin: unstated callee crash route (has_route=false) & mismatched Crash terminator cause refuse ForeignIdentity!
+                    let call_unstated: |crsh|::CoverageGoalOutcome = |eff|::stage06_effects_coverage_goal(
+                        @mutable tables,
+                        @caller_routes[..],
+                        0u64,
+                        1u64,
+                        0u64,
+                        1u64,
+                        @blocks[..],
+                        @empty_u32[..],
+                        @ops[..],
+                        @call_routes_none[..],
+                        |crsh|::CRASH_SITE_OPERATION,
+                        12u32,
+                        |crsh|::CRASH_CAUSE_TRAP,
+                        @mutable scratch
+                    );
+                    require_true(call_unstated.status == |crsh|::CRASH_ERR_FOREIGN_IDENTITY);
+                    let blk_wrong_cause: |crsh|::CoverageGoalOutcome = |eff|::stage06_effects_coverage_goal(
+                        @mutable tables,
+                        @caller_routes[..],
+                        0u64,
+                        1u64,
+                        0u64,
+                        1u64,
+                        @blocks[..],
+                        @empty_u32[..],
+                        @ops[..],
+                        @call_routes_none[..],
+                        |crsh|::CRASH_SITE_BLOCK,
+                        1u32,
+                        |crsh|::CRASH_CAUSE_ABORT,
+                        @mutable scratch
+                    );
+                    require_true(blk_wrong_cause.status == |crsh|::CRASH_ERR_FOREIGN_IDENTITY);
+
+                    // 4. callees_first postorder (1 -> 2 -> 3 => order [3, 2, 1]) + IncomingCalls CSR + narrow + atomic publish_routes!
+                    let all_routes: [|crsh|::SymbolicCrashAltRow; 3] = [
+                        |crsh|::SymbolicCrashAltRow {
+                            cause: |crsh|::CRASH_CAUSE_TRAP,
+                            is_truth: true,
+                            prop_id: p_truth
+                        },
+                        |crsh|::SymbolicCrashAltRow {
+                            cause: |crsh|::CRASH_CAUSE_TRAP,
+                            is_truth: true,
+                            prop_id: p_truth
+                        },
+                        |crsh|::SymbolicCrashAltRow {
+                            cause: |crsh|::CRASH_CAUSE_TRAP,
+                            is_truth: true,
+                            prop_id: p_truth
+                        }
+                    ];
+                    let meta_machines: [|crsh|::CrashMachineMetaRow; 3] = [
+                        |crsh|::CrashMachineMetaRow {
+                            machine_id: 1u32,
+                            has_blocks: true,
+                            has_declared_crash_routes: false,
+                            declared_must_crash: false,
+                            has_callback_crash_dependency: false,
+                            route_start: 0u32,
+                            route_len: 1u32,
+                            invocation_start: 0u32,
+                            invocation_len: 1u32,
+                            obligation_start: 0u32,
+                            obligation_len: 1u32
+                        },
+                        |crsh|::CrashMachineMetaRow {
+                            machine_id: 2u32,
+                            has_blocks: true,
+                            has_declared_crash_routes: false,
+                            declared_must_crash: false,
+                            has_callback_crash_dependency: false,
+                            route_start: 1u32,
+                            route_len: 1u32,
+                            invocation_start: 1u32,
+                            invocation_len: 1u32,
+                            obligation_start: 0u32,
+                            obligation_len: 1u32
+                        },
+                        |crsh|::CrashMachineMetaRow {
+                            machine_id: 3u32,
+                            has_blocks: true,
+                            has_declared_crash_routes: false,
+                            declared_must_crash: false,
+                            has_callback_crash_dependency: false,
+                            route_start: 2u32,
+                            route_len: 1u32,
+                            invocation_start: 0u32,
+                            invocation_len: 0u32,
+                            obligation_start: 0u32,
+                            obligation_len: 1u32
+                        }
+                    ];
+                    match |crsh|::callees_first_scratch_create() {
+                        |crsh|::CalleesFirstScratchCreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move scratch);
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |crsh|::CalleesFirstScratchCreateOutcome::Ok { scratch as cf_val } -> {
+                            mutable cf: |crsh|::CalleesFirstScratch = move cf_val;
+                            require_true(|crsh|::callees_first(@tables, @meta_machines[..], @all_routes[..], @mutable cf, @mutable scratch) == |crsh|::CRASH_OK);
+                            let ord: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch);
+                            require_true(ord.length == 3u64 && ord[0u64] == 3u32 && ord[1u64] == 2u32 && ord[2u64] == 1u32);
+                            |crsh|::callees_first_scratch_release(move cf);
+                        }
+                    };
+
+                    // IncomingCalls CSR + atomic publish_routes (commit positive twin & non-substitutable rollback twin).
+                    match |crsh|::incoming_calls_create() {
+                        |crsh|::IncomingCallsCreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move scratch);
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |crsh|::IncomingCallsCreateOutcome::Ok { incoming as inc_val } -> {
+                            mutable incoming: |crsh|::IncomingCallsTable = move inc_val;
+                            let raw_sites: [|crsh|::CrashCallerSiteRow; 2] = [
+                                |crsh|::CrashCallerSiteRow {
+                                    caller_machine_idx: 0u32,
+                                    callee_machine_id: 2u32,
+                                    block_idx: 1u32,
+                                    has_operation: true,
+                                    operation_idx: 0u32,
+                                    substitutable: true,
+                                    continuation_hash: 0u64
+                                },
+                                |crsh|::CrashCallerSiteRow {
+                                    caller_machine_idx: 1u32,
+                                    callee_machine_id: 3u32,
+                                    block_idx: 2u32,
+                                    has_operation: true,
+                                    operation_idx: 0u32,
+                                    substitutable: false,
+                                    continuation_hash: 99u64
+                                }
+                            ];
+                            require_true(|crsh|::incoming_calls_index(@tables, @meta_machines[..], @raw_sites[..], @mutable incoming) == |crsh|::CRASH_OK);
+                            require_true(!|crsh|::incoming_calls_is_called(@incoming, 0u64));
+                            require_true(|crsh|::incoming_calls_is_called(@incoming, 1u64));
+                            require_true(|crsh|::incoming_calls_is_called(@incoming, 2u64));
+                            require_true(|crsh|::incoming_calls_caller_machines(@incoming, 1u64, @meta_machines[..], @mutable scratch));
+                            let callers_of_2: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch);
+                            require_true(callers_of_2.length == 1u64 && callers_of_2[0u64] == 1u32);
+
+                            // Narrow machine 2 (called, site proved impossible -> narrows Truth to Falsehood!).
+                            match |dynamic_buffer|::allocate::<|crsh|::SymbolicCrashAltRow>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |crsh|::incoming_calls_release(move incoming);
+                                    |dynamic_buffer|::release::<u32>(move scratch);
+                                    |sym_tables|::wave_check_tables_release(move tables);
+                                    crash Trap;
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as nr_val } -> {
+                                    mutable narrowed: |dynamic_buffer|::DynamicBuffer<|crsh|::SymbolicCrashAltRow> = move nr_val;
+                                    let verdicts_ok: [|crsh|::CrashSiteImpossibilityRow; 1] = [|crsh|::CrashSiteImpossibilityRow { obligation_id: 1u32, cause: |crsh|::CRASH_CAUSE_TRAP, guard_unproved_err: false, proved_impossible: true }];
+                                    let nar_called: |crsh|::SpecializeOutcome = |crsh|::narrow_undeclared_machine_routes(
+                                        @mutable tables,
+                                        meta_machines[1u64],
+                                        @all_routes[..],
+                                        @verdicts_ok[..],
+                                        true,
+                                        @mutable narrowed
+                                    );
+                                    let nar_slice: @[|crsh|::SymbolicCrashAltRow] = |dynamic_buffer|::as_slice::<|crsh|::SymbolicCrashAltRow>(@narrowed);
+                                    require_true(nar_called.status == |crsh|::CRASH_OK && nar_called.changed && nar_slice.length == 1u64 && !nar_slice[0u64].is_truth);
+
+                                    // Publish onto machine 2 (idx 1, substitutable=true -> commits!) and machine 3 (idx 2, substitutable=false -> untouched!).
+                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|crsh|::SymbolicCrashAltRow>(move narrowed);
+                                            |crsh|::incoming_calls_release(move incoming);
+                                            |dynamic_buffer|::release::<u32>(move scratch);
+                                            |sym_tables|::wave_check_tables_release(move tables);
+                                            crash Trap;
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as stg_val } -> {
+                                            mutable staged: |dynamic_buffer|::DynamicBuffer<u64> = move stg_val;
+                                            mutable hashes: [u64; 3] = [11u64, 22u64, 33u64];
+                                            let p_commit: |crsh|::PublishRoutesOutcome = |crsh|::publish_routes(
+                                                1u64,
+                                                true,
+                                                nar_slice,
+                                                @mutable incoming,
+                                                @mutable hashes[..],
+                                                @mutable staged
+                                            );
+                                            require_true(p_commit.status == |crsh|::CRASH_OK && p_commit.committed && p_commit.updated_callers == 1u64
+                                                && hashes[1u64] != 22u64);
+                                            let p_skip: |crsh|::PublishRoutesOutcome = |crsh|::publish_routes(
+                                                2u64,
+                                                true,
+                                                nar_slice,
+                                                @mutable incoming,
+                                                @mutable hashes[..],
+                                                @mutable staged
+                                            );
+                                            require_true(p_skip.status == |crsh|::CRASH_OK && !p_skip.committed && hashes[2u64] == 33u64);
+                                            |dynamic_buffer|::release::<u64>(move staged);
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<|crsh|::SymbolicCrashAltRow>(move narrowed);
+                                }
+                            };
+                            |crsh|::incoming_calls_release(move incoming);
+                        }
+                    };
+                    |dynamic_buffer|::release::<u32>(move scratch);
+                }
+            };
+            |sym_tables|::wave_check_tables_release(move tables);
+        }
+    };
+}
+
+machine push_140_children_loop(
+    out: @mutable |dynamic_buffer|::DynamicBuffer<|sreach|::StaticAppArgRow>,
+    index: u64
+) -> bool8
+    requires index <= 140u64
+    terminates by 140u64 - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < 140u64 {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<|sreach|::StaticAppArgRow>(
+                    out,
+                    |sreach|::StaticAppArgRow {
+                        caller: 1u64,
+                        requirement: 10u64,
+                        selected: 10u64,
+                        conformance_idx: 1u64,
+                        child_start: 0u64,
+                        child_count: 0u64
+                    }
+                ) {
+                false -> false,
+                true -> push_140_children_loop(out, index + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine test_static_reach_symbolic_dynamic_over_128_and_termination_twins()
+    satisfies Stage06EffectsSymbolicTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::symbolic_catalog_create() {
+        |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as cat_val } -> {
+            mutable catalog: |sym_tables|::SymbolicCatalog = move cat_val;
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |sym_tables|::symbolic_catalog_release(move catalog);
+                    crash Trap;
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tab_val } -> {
+                    mutable tables: |sym_tables|::WaveCheckTables = move tab_val;
+                    let empty_acts: [|lp_edges|::Actual; 0] = [];
+                    let empty_reqs: [u32; 0] = [];
+                    let inv1: u32 = |lp_edges|::invocation_table_push(
+                        @mutable tables.invocations,
+                        0u32,
+                        2u32,
+                        |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 10u64 },
+                        @empty_acts[..],
+                        @empty_reqs[..],
+                        0u32,
+                        0u32,
+                        false,
+                        false
+                    );
+                    require_true(inv1 == 1u32);
+
+                    match |sreach|::static_reach_symbolic_scratch_create() {
+                        |sreach|::StaticReachSymbolicScratchCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move tables);
+                            |sym_tables|::symbolic_catalog_release(move catalog);
+                            crash Trap;
+                        },
+                        |sreach|::StaticReachSymbolicScratchCreateOutcome::Ok { scratch as sr_val } -> {
+                            mutable sr: |sreach|::StaticReachSymbolicScratch = move sr_val;
+                            match |dynamic_buffer|::allocate::<|sreach|::StaticAppArgRow>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |sreach|::static_reach_symbolic_scratch_release(move sr);
+                                    |sym_tables|::wave_check_tables_release(move tables);
+                                    |sym_tables|::symbolic_catalog_release(move catalog);
+                                    crash Trap;
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as args_val } -> {
+                                    mutable app_args: |dynamic_buffer|::DynamicBuffer<|sreach|::StaticAppArgRow> = move args_val;
+                                    // 141-node fanout (>128!) proves zero fixed pending/visited cap.
+                                    require_true(|dynamic_buffer|::push_in_place::<|sreach|::StaticAppArgRow>(
+                                        @mutable app_args,
+                                        |sreach|::StaticAppArgRow {
+                                            caller: 1u64,
+                                            requirement: 10u64,
+                                            selected: 2u64,
+                                            conformance_idx: 0u64,
+                                            child_start: 1u64,
+                                            child_count: 140u64
+                                        }
+                                    ));
+                                    require_true(push_140_children_loop(@mutable app_args, 0u64));
+
+                                    let machines: [|sreach|::MachineMetaRow; 2] = [
+                                        |sreach|::MachineMetaRow {
+                                            id: 1u64,
+                                            has_declaration: true,
+                                            has_blocks: true,
+                                            has_runtime_envelope: true,
+                                            published_may_suspend: false,
+                                            published_may_block: false
+                                        },
+                                        |sreach|::MachineMetaRow {
+                                            id: 2u64,
+                                            has_declaration: false,
+                                            has_blocks: true,
+                                            has_runtime_envelope: false,
+                                            published_may_suspend: false,
+                                            published_may_block: false
+                                        }
+                                    ];
+                                    let reqs: [u64; 1] = [10u64];
+                                    let undecl: [u64; 0] = [];
+                                    let params: [|sreach|::StaticReachParamRow; 1] = [|sreach|::StaticReachParamRow { owner: 1u64, requirement: 10u64, has_originating_header: true }];
+                                    let roots: [u64; 1] = [0u64];
+                                    let confs: [|sreach|::StaticConformanceRow; 2] = [
+                                        |sreach|::StaticConformanceRow {
+                                            header_matches: true,
+                                            envelope_matches: true,
+                                            declaration_matches: true,
+                                            impl_kind: |sreach|::IMPL_MACHINE,
+                                            impl_owner: 0u64,
+                                            impl_target: 2u64
+                                        },
+                                        |sreach|::StaticConformanceRow {
+                                            header_matches: true,
+                                            envelope_matches: true,
+                                            declaration_matches: true,
+                                            impl_kind: |sreach|::IMPL_PARAMETER,
+                                            impl_owner: 1u64,
+                                            impl_target: 10u64
+                                        }
+                                    ];
+                                    let gdecls: [|sreach|::GenericCallableDeclRow; 1] = [|sreach|::GenericCallableDeclRow { machine: 2u64, has_specialization: false, published_may_suspend: false, published_may_block: false }];
+                                    let term_ok: [|sreach|::GenericTerminationCheckRow; 1] = [|sreach|::GenericTerminationCheckRow { machine_id: 2u64, declares_terminates: true, termination_depends_on_concrete_non_terminating: false }];
+                                    let term_bad: [|sreach|::GenericTerminationCheckRow; 1] = [|sreach|::GenericTerminationCheckRow { machine_id: 2u64, declares_terminates: true, termination_depends_on_concrete_non_terminating: true }];
+
+                                    // Positive twin (>128 fanout passes with unbounded DynamicBuffer scratch).
+                                    require_true(|eff|::stage06_effects_validate_static_reach_symbolic(
+                                        @catalog,
+                                        @tables,
+                                        @machines[..],
+                                        @reqs[..],
+                                        @undecl[..],
+                                        true,
+                                        @params[..],
+                                        @roots[..],
+                                        |dynamic_buffer|::as_slice::<|sreach|::StaticAppArgRow>(@app_args),
+                                        @confs[..],
+                                        @gdecls[..],
+                                        @term_ok[..],
+                                        @mutable sr
+                                    ) == |sreach|::STATIC_REACH_OK);
+
+                                    // Negative twin: `terminates` depending on concrete non-terminating callee refuses!
+                                    require_true(|eff|::stage06_effects_validate_static_reach_symbolic(
+                                        @catalog,
+                                        @tables,
+                                        @machines[..],
+                                        @reqs[..],
+                                        @undecl[..],
+                                        true,
+                                        @params[..],
+                                        @roots[..],
+                                        |dynamic_buffer|::as_slice::<|sreach|::StaticAppArgRow>(@app_args),
+                                        @confs[..],
+                                        @gdecls[..],
+                                        @term_bad[..],
+                                        @mutable sr
+                                    ) == |sreach|::STATIC_REACH_TERMINATION_ON_NON_TERMINATING);
+
+                                    // resolve_call_reach_symbolic verifies WaveCheckTables.invocations match (positive + missing-invocation negative twin).
+                                    let summaries: [|sreach|::StaticReachSummaryRow; 1] = [|sreach|::StaticReachSummaryRow { machine_id: 10u64, concrete_start: 0u64, concrete_count: 1u64, param_start: 0u64, param_count: 0u64 }];
+                                    let s_conc: [u64; 1] = [5u64];
+                                    let empty_u64: [u64; 0] = [];
+                                    let empty_apps: [|sreach|::StaticReachCallAppRow; 0] = [];
+                                    let empty_cargs: [|sreach|::StaticReachCallArgRow; 0] = [];
+                                    let empty_ceil: [|sreach|::RequirementReachCeilingRow; 0] = [];
+                                    let r_inv_ok: |sreach|::CallReachOutcome = |sreach|::resolve_call_reach_symbolic(
+                                        @tables,
+                                        true,
+                                        1u64,
+                                        0u64,
+                                        2u64,
+                                        10u64,
+                                        false,
+                                        @summaries[..],
+                                        @s_conc[..],
+                                        @empty_u64[..],
+                                        @empty_apps[..],
+                                        @empty_cargs[..],
+                                        @empty_u64[..],
+                                        @empty_u64[..],
+                                        @empty_ceil[..],
+                                        @empty_u64[..],
+                                        @mutable sr
+                                    );
+                                    require_true(r_inv_ok.status == |sreach|::CALL_REACH_OK && r_inv_ok.service_count == 1u64);
+                                    let r_inv_miss: |sreach|::CallReachOutcome = |sreach|::resolve_call_reach_symbolic(
+                                        @tables,
+                                        true,
+                                        1u64,
+                                        0u64,
+                                        99u64,
+                                        10u64,
+                                        false,
+                                        @summaries[..],
+                                        @s_conc[..],
+                                        @empty_u64[..],
+                                        @empty_apps[..],
+                                        @empty_cargs[..],
+                                        @empty_u64[..],
+                                        @empty_u64[..],
+                                        @empty_ceil[..],
+                                        @empty_u64[..],
+                                        @mutable sr
+                                    );
+                                    require_true(r_inv_miss.status == |sreach|::CALL_REACH_REFUSED);
+
+                                    |dynamic_buffer|::release::<|sreach|::StaticAppArgRow>(move app_args);
+                                }
+                            };
+                            |sreach|::static_reach_symbolic_scratch_release(move sr);
+                        }
+                    };
+                    |sym_tables|::wave_check_tables_release(move tables);
+                }
+            };
+            |sym_tables|::symbolic_catalog_release(move catalog);
+        }
+    };
+}

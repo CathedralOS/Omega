@@ -1,18 +1,24 @@
-use callable_arrivals.omg;
-use captured.omg;
-use arrivals_and_captured_contracts.omg;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use arrivals_and_captured_contracts.omg as entry;
+use callable_arrivals.omg as carr;
+use captured.omg as cap;
 
 public trait Stage06ArrivalsAndCapturedContractsTests {
     machine run()
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
+    ensures condition
+    reaches none
     crashes? Trap
 {
-    match cond {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
@@ -20,286 +26,397 @@ machine assert_true(
     };
 }
 
-machine make_discharged_machine(
-    is_requirement: bool8,
-    unproved_count: u64,
-    has_errors: bool8,
+machine push_many_witness_rows(
+    witness: @mutable |carr|::ArrivalWitness,
+    row_count: u64,
+    index: u64
+) -> bool8
+    requires index <= row_count
+    terminates by row_count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < row_count {
+        false -> true,
+        true -> {
+            let symbol_id: u64 = 100u64 +| index;
+            let pushed_req: bool8 = |carr|::arrival_witness_push_required_input(witness, symbol_id);
+            let pushed_nom: bool8 = match pushed_req {
+                false -> false,
+                true ->
+                    |carr|::arrival_witness_push_nominal(
+                        witness,
+                        |carr|::NominalPremiseRow {
+                            path_root: symbol_id,
+                            occ_symbol: symbol_id,
+                            occ_ordinal: index,
+                            member_span_valid: true
+                        }
+                    )
+            };
+            let pushed_mach: bool8 = match pushed_nom {
+                false -> false,
+                true ->
+                    |carr|::arrival_witness_push_machine(
+                        witness,
+                        |carr|::DischargedMachineRow {
+                            is_requirement: (index & 1u64) == 0u64,
+                            unproved_count: 3u64,
+                            has_other_verdict_err: false,
+                            has_use_err: false,
+                            has_window_err: false,
+                            conflict_count: 0u64
+                        }
+                    )
+            };
+            match pushed_mach {
+                false -> false,
+                true -> push_many_witness_rows(witness, row_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine set_nominal_path_root(
+    witness: @mutable |carr|::ArrivalWitness,
+    index: u64,
+    new_root: u64
+)
+    reaches none
+    crashes? Trap
+{
+    let slice: @mutable [|carr|::NominalPremiseRow] = |dynamic_buffer|::as_mut_slice::<|carr|::NominalPremiseRow>(@mutable witness.nominal_premises);
+    assert_true(index < slice.length);
+    slice[index].path_root = new_root;
+}
+
+machine set_machine_conflict(
+    witness: @mutable |carr|::ArrivalWitness,
+    index: u64,
     conflict_count: u64
-) -> |callable_arrivals|::DischargedMachineRow {
-    |callable_arrivals|::DischargedMachineRow {
-        is_requirement: is_requirement,
-        unproved_count: unproved_count,
-        has_other_verdict_err: has_errors,
-        has_use_err: has_errors,
-        has_window_err: has_errors,
-        conflict_count: conflict_count
-    }
-}
-
-machine make_membership_row(
-    domain_id: u64,
-    authorizes_boundary: bool8
-) -> |captured|::MembershipRow {
-    |captured|::MembershipRow {
-        root_place: 5u64,
-        is_current: true,
-        domain_id: domain_id,
-        authorizes_boundary: authorizes_boundary
-    }
-}
-
-machine make_scalar_param(
-    id: u64,
-    scalar_type: u64
-) -> |captured|::ScalarParam {
-    |captured|::ScalarParam { id: id, scalar_type: scalar_type, has_qualifications: false }
-}
-
-machine make_base_captured_header_spec(
-    first_membership: |captured|::MembershipRow,
-    max_existing_id: u64
-) -> |captured|::CapturedHeaderSpec {
-    let parameter_u64: |captured|::ScalarParam = make_scalar_param(1u64, 64u64);
-    mutable spec: |captured|::CapturedHeaderSpec = zero_value::<|captured|::CapturedHeaderSpec>();
-    spec.has_provider_boundary = true;
-    spec.result_place = 5u64;
-    spec.memberships[0u64] = first_membership;
-    spec.membership_count = 1u64;
-    spec.required_scalars[0u64] = parameter_u64;
-    spec.required_scalar_count = 1u64;
-    spec.max_existing_id = max_existing_id;
-    spec.is_machine_impl = true;
-    spec.selected_scalars[0u64] = parameter_u64;
-    spec.selected_scalars[1u64] = parameter_u64;
-    spec.selected_scalars[2u64] = parameter_u64;
-    spec.selected_scalar_count = 1u64;
-    spec
-}
-
-machine make_establishment_route(
-    domain_id: u64,
-    route_kind: u8
-) -> |captured|::EstablishmentRouteRow {
-    |captured|::EstablishmentRouteRow {
-        domain_id: domain_id,
-        route_kind: route_kind,
-        declaration_id: 90u64,
-        identity_id: 700u64
-    }
-}
-
-public machine test_callable_arrival_witnesses_and_unavailable_priority()
-    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+)
+    reaches none
     crashes? Trap
 {
-    mutable first_arrival_witness_specification: |callable_arrivals|::ArrivalWitnessSpec = |callable_arrivals|::empty_witness();
-    first_arrival_witness_specification.nominal_premises[0u64] = |callable_arrivals|::NominalPremiseRow {
-        path_root: 50u64,
-        occ_symbol: 50u64,
-        occ_ordinal: 0u64,
-        member_span_valid: true
+    let slice: @mutable [|carr|::DischargedMachineRow] = |dynamic_buffer|::as_mut_slice::<|carr|::DischargedMachineRow>(@mutable witness.machines);
+    assert_true(index < slice.length);
+    slice[index].conflict_count = conflict_count;
+}
+
+machine set_selected_qualified(
+    input: @mutable |cap|::CapturedHeaderInput,
+    index: u64,
+    has_qualifications: bool8
+)
+    reaches none
+    crashes? Trap
+{
+    let slice: @mutable [|cap|::ScalarParam] = |dynamic_buffer|::as_mut_slice::<|cap|::ScalarParam>(@mutable input.selected_scalars);
+    assert_true(index < slice.length);
+    slice[index].has_qualifications = has_qualifications;
+}
+
+machine assert_appended_bounds(
+    result: @|cap|::CheckingHeaderOutcome,
+    expected_len: u64,
+    expected_first: u64,
+    expected_last: u64
+)
+    requires expected_len > 0u64
+    reaches none
+    crashes? Trap
+{
+    let appended: @[u64] = |dynamic_buffer|::as_slice::<u64>(@result.appended_ids);
+    assert_true(appended.length == expected_len);
+    assert_true(appended[0u64] == expected_first && appended[expected_len - 1u64] == expected_last);
+}
+
+// Mandatory positive + negative twin: >8 (16) callable arrivals on DynamicBuffer
+// with zero fixed-array cap and unavailable-first error priority.
+public machine test_callable_arrivals_over_8_dynamic_positive_and_negative()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |carr|::arrival_witness_create() {
+        |carr|::ArrivalWitnessCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |carr|::ArrivalWitnessCreateOutcome::Ok { witness as witness_val } -> {
+            mutable witness: |carr|::ArrivalWitness = move witness_val;
+            assert_true(push_many_witness_rows(@mutable witness, 16u64, 0u64));
+            // Positive twin: 16 nominal premises + 16 machines (8 non-requirements * 3 unproved = 24).
+            let ok_outcome: |carr|::WitnessCheckOutcome = |entry|::arrivals_contracts_check_witness_dynamic(@witness);
+            assert_true(ok_outcome.status == |carr|::WITNESS_OK && ok_outcome.unproved_total == 24u64);
+
+            // Negative twin 1: nominal premise mismatch at index 13 (>8) refuses with ForeignNominalMismatch.
+            set_nominal_path_root(@mutable witness, 13u64, 9999u64);
+            let mismatch_outcome: |carr|::WitnessCheckOutcome = |carr|::check_witness_dynamic(@witness);
+            assert_true(mismatch_outcome.status == |carr|::WITNESS_FOREIGN_NOMINAL_MISMATCH);
+            set_nominal_path_root(@mutable witness, 13u64, 113u64);
+
+            // Negative twin 2: conflict on machine 15 (>8) refuses with ConflictErr.
+            set_machine_conflict(@mutable witness, 15u64, 1u64);
+            assert_true(|carr|::check_witness_dynamic(@witness).status == |carr|::WITNESS_CONFLICT_ERR);
+            set_machine_conflict(@mutable witness, 15u64, 0u64);
+
+            // Batch check: unavailable/error witness supersedes unproved counts across witnesses.
+            match |carr|::arrival_witness_batch_create() {
+                |carr|::ArrivalWitnessBatchCreateOutcome::Failed -> {
+                    |carr|::arrival_witness_release(move witness);
+                    crash Trap;
+                },
+                |carr|::ArrivalWitnessBatchCreateOutcome::Ok { batch as batch_val } -> {
+                    mutable batch: |carr|::ArrivalWitnessBatch = move batch_val;
+                    assert_true(|carr|::arrival_witness_batch_push_witness(@mutable batch, @witness));
+                    assert_true(|carr|::arrival_witness_batch_push_witness(@mutable batch, @witness));
+                    let sum_outcome: |carr|::WitnessCheckOutcome = |carr|::check_all_witnesses_batch(@batch);
+                    assert_true(sum_outcome.status == |carr|::WITNESS_OK && sum_outcome.unproved_total == 48u64);
+
+                    witness.discharge_err = true;
+                    assert_true(|carr|::arrival_witness_batch_push_witness(@mutable batch, @witness));
+                    let err_outcome: |carr|::WitnessCheckOutcome = |carr|::check_all_witnesses_batch(@batch);
+                    assert_true(err_outcome.status == |carr|::WITNESS_DISCHARGE_ERR && err_outcome.unproved_total == 0u64);
+                    |carr|::arrival_witness_batch_release(move batch);
+                }
+            };
+            |carr|::arrival_witness_release(move witness);
+        }
     };
-    first_arrival_witness_specification.nominal_count = 1u64;
-    first_arrival_witness_specification.required_input_symbols[0u64] = 50u64;
-    first_arrival_witness_specification.required_input_count = 1u64;
-    first_arrival_witness_specification.machines[0u64] = make_discharged_machine(true, 9u64, true, 1u64);
-    first_arrival_witness_specification.machines[1u64] = make_discharged_machine(false, 2u64, false, 0u64);
-    first_arrival_witness_specification.machine_count = 2u64;
-
-    // Requirement machines are skipped; non-requirement unproved obligations accumulate.
-    let first_witness_check_outcome: |callable_arrivals|::WitnessCheckOutcome = |callable_arrivals|::check_witness(@first_arrival_witness_specification);
-    assert_true((first_witness_check_outcome.status == 0u64) && (first_witness_check_outcome.unproved_total == 2u64));
-
-    // Nominal mismatch -> ForeignNominalMismatch (2).
-    mutable w_bad_nom: |callable_arrivals|::ArrivalWitnessSpec = first_arrival_witness_specification;
-    w_bad_nom.nominal_premises[0u64].path_root = 99u64;
-    assert_true(|callable_arrivals|::check_witness(@w_bad_nom).status == 2u64);
-
-    // Conflict in non-requirement machine -> ConflictErr (7).
-    mutable w_conf: |callable_arrivals|::ArrivalWitnessSpec = first_arrival_witness_specification;
-    w_conf.machines[1u64].conflict_count = 1u64;
-    assert_true(|callable_arrivals|::check_witness(@w_conf).status == 7u64);
-
-    // Empty witness list fast path.
-    let list_ok: [|callable_arrivals|::ArrivalWitnessSpec; 4] = [
-        first_arrival_witness_specification,
-        first_arrival_witness_specification,
-        first_arrival_witness_specification,
-        first_arrival_witness_specification
-    ];
-    assert_true(|callable_arrivals|::check_all_witnesses(@list_ok[..], 0u64).status == 0u64);
-    let r_sum: |callable_arrivals|::WitnessCheckOutcome = |callable_arrivals|::check_all_witnesses(@list_ok[..], 2u64);
-    assert_true((r_sum.status == 0u64) && (r_sum.unproved_total == 4u64));
-
-    // Any unavailable witness overrides accumulated unproved failures.
-    let list_err: [|callable_arrivals|::ArrivalWitnessSpec; 4] = [
-        first_arrival_witness_specification,
-        w_bad_nom,
-        w_conf,
-        first_arrival_witness_specification
-    ];
-    assert_true(|callable_arrivals|::check_all_witnesses(@list_err[..], 3u64).status == 2u64);
 }
 
-public machine test_captured_header_borrow_strip_and_lazy_clone()
-    satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap
+machine push_many_captured_rows(
+    input: @mutable |cap|::CapturedHeaderInput,
+    ordinary_count: u64,
+    captured_count: u64,
+    total_steps: u64,
+    index: u64
+) -> bool8
+    requires index <= total_steps
+    requires ordinary_count <= total_steps
+    requires captured_count <= total_steps - ordinary_count
+    terminates by total_steps - index
+    reaches |virtual_memory|::OsPageMemory
 {
-    let m_auth: |captured|::MembershipRow = make_membership_row(1u64, true);
-    let m_keep: |captured|::MembershipRow = make_membership_row(2u64, false);
-
-    // Fast path: no captured scalars and no boundary-established result domain -> Borrowed (!cloned_header).
-    mutable spec: |captured|::CapturedHeaderSpec = make_base_captured_header_spec(m_keep, 4u64);
-    spec.captured_types[0u64] = 32u64;
-    spec.captured_types[1u64] = 64u64;
-    spec.selected_scalars[1u64] = make_scalar_param(2u64, 32u64);
-    let r_bor: |captured|::CheckingHeaderResult = |captured|::checking_header(@spec);
-    assert_true((r_bor.status == 0u64) && !r_bor.cloned_header && (r_bor.kept_memberships == 1u64));
-
-    // Malformed captured application (non-machine impl or mismatched tail) fails WITHOUT cloning!
-    spec.memberships[0u64] = m_auth;
-    spec.memberships[1u64] = m_keep;
-    spec.membership_count = 2u64;
-    spec.captured_count = 2u64;
-    spec.is_machine_impl = false;
-    let r_not_mach: |captured|::CheckingHeaderResult = |captured|::checking_header(@spec);
-    assert_true((r_not_mach.status == 1u64) && !r_not_mach.cloned_header);
-
-    spec.is_machine_impl = true;
-    spec.machine_value_param_count = 1u64;
-    let r_mis: |captured|::CheckingHeaderResult = |captured|::checking_header(@spec);
-    assert_true((r_mis.status == 2u64) && !r_mis.cloned_header);
-
-    // Valid captured application strips the 1 authorized membership, keeps the other,
-    // and mints fresh ValueIds 5 and 6 for the 2 captured scalars.
-    spec.machine_value_param_count = 2u64;
-    spec.selected_scalar_count = 3u64;
-    let r_ok: |captured|::CheckingHeaderResult = |captured|::checking_header(@spec);
-    assert_true((r_ok.status == 0u64) && r_ok.cloned_header);
-    assert_true((r_ok.kept_memberships == 1u64) && (r_ok.final_scalar_count == 3u64));
-    assert_true((r_ok.appended_count == 2u64) && (r_ok.appended_ids[0u64] == 5u64) && (r_ok.appended_ids[1u64] == 6u64));
-}
-
-public machine test_captured_header_strip_only_and_id_overflow()
-    satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap
-{
-    // Zero captured scalars, 1 boundary-established membership -> clones and strips to 0.
-    mutable spec: |captured|::CapturedHeaderSpec = make_base_captured_header_spec(make_membership_row(1u64, true), 1000000u64);
-    spec.captured_types[0u64] = 64u64;
-    spec.machine_value_param_count = 1u64;
-    spec.selected_scalar_count = 2u64;
-    let r_strip: |captured|::CheckingHeaderResult = |captured|::checking_header(@spec);
-    assert_true((r_strip.status == 0u64) && r_strip.cloned_header && (r_strip.kept_memberships == 0u64));
-
-    // Fresh ValueId overflow returns status 3.
-    spec.captured_count = 1u64;
-    assert_true(|captured|::checking_header(@spec).status == 3u64);
-
-    // Oversized counts exceeding fixed array capacities fail closed without cloning.
-    mutable bad_cap: |captured|::CapturedHeaderSpec = spec;
-    bad_cap.captured_count = 0u64;
-    bad_cap.membership_count = 5u64;
-    let r_bad_mem: |captured|::CheckingHeaderResult = |captured|::checking_header(@bad_cap);
-    assert_true((r_bad_mem.status == 2u64) && !r_bad_mem.cloned_header);
-
-    bad_cap.membership_count = 1u64;
-    bad_cap.captured_count = 5u64;
-    bad_cap.machine_value_param_count = 5u64;
-    bad_cap.selected_scalar_count = 99u64;
-    let r_bad_cnt: |captured|::CheckingHeaderResult = |captured|::checking_header(@bad_cap);
-    assert_true((r_bad_cnt.status == 2u64) && !r_bad_cnt.cloned_header);
-}
-
-public machine test_oversized_counts_and_large_unproved_totals_fail_closed()
-    satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap
-{
-    // Callable arrival witness oversized counts fail closed and large unproved sums never drop to 0.
-    mutable width: |callable_arrivals|::ArrivalWitnessSpec = |callable_arrivals|::empty_witness();
-    width.nominal_count = 5u64;
-    assert_true(|callable_arrivals|::check_witness(@width).status == 2u64);
-    width.nominal_count = 0u64;
-    width.machine_count = 5u64;
-    assert_true(|callable_arrivals|::check_witness(@width).status == 4u64);
-
-    width.machine_count = 1u64;
-    width.machines[0u64] = make_discharged_machine(false, 1500u64, false, 0u64);
-    let w_list: [|callable_arrivals|::ArrivalWitnessSpec; 4] = [width, width, width, width];
-    assert_true(|callable_arrivals|::check_all_witnesses(@w_list[..], 5u64).status == 1u64);
-    let r_big: |callable_arrivals|::WitnessCheckOutcome = |callable_arrivals|::check_all_witnesses(@w_list[..], 2u64);
-    assert_true((r_big.status == 0u64) && (r_big.unproved_total == 3000u64));
-}
-
-public machine test_wired_all_arrivals_and_captured_contracts_entrypoints()
-    satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap
-{
-    let arrival_witness_specification: |callable_arrivals|::ArrivalWitnessSpec = |arrivals_and_captured_contracts|::arrivals_contracts_empty_witness();
-    assert_true(!arrival_witness_specification.input_err && arrival_witness_specification.machine_count == 0u64);
-
-    mutable hspec: |captured|::CapturedHeaderSpec;
-    let hres: |captured|::CheckingHeaderResult = |arrivals_and_captured_contracts|::arrivals_contracts_checking_header(@hspec);
-    assert_true(hres.status == 0u64);
-}
-
-public machine test_captured_header_template_specialization_establishment_routes()
-    satisfies Stage06ArrivalsAndCapturedContractsTests::run
-    crashes? Trap
-{
-    mutable spec: |captured|::CapturedHeaderSpec = make_base_captured_header_spec(make_membership_row(11u64, false), 4u64);
-    spec.memberships[1u64] = make_membership_row(12u64, false);
-    spec.membership_count = 2u64;
-
-    let specialization: |captured|::TemplateSpecializationContext = |captured|::TemplateSpecializationContext {
-        has_specialization: true,
-        template_callable: 700u64
+    let outcome: bool8 = match index < total_steps {
+        false -> true,
+        true -> {
+            let step_ok: bool8 = match {
+                index < ordinary_count -> {
+                    let param: |cap|::ScalarParam = |cap|::ScalarParam {
+                        id: index +| 1u64,
+                        scalar_type: 64u64,
+                        has_qualifications: false
+                    };
+                    |dynamic_buffer|::push_in_place::<|cap|::ScalarParam>(@mutable input.required_scalars, param) && |dynamic_buffer|::push_in_place::<|cap|::ScalarParam>(
+                        @mutable input.selected_scalars,
+                        param
+                    )
+                },
+                index < ordinary_count + captured_count -> {
+                    let cap_idx: u64 = index - ordinary_count;
+                    let scalar_type: u64 = 32u64 +| ((cap_idx & 1u64) *| 32u64);
+                    let param: |cap|::ScalarParam = |cap|::ScalarParam {
+                        id: 1000u64 +| cap_idx,
+                        scalar_type: scalar_type,
+                        has_qualifications: false
+                    };
+                    |dynamic_buffer|::push_in_place::<u64>(@mutable input.captured_types, scalar_type) && |dynamic_buffer|::push_in_place::<|cap|::ScalarParam>(
+                        @mutable input.selected_scalars,
+                        param
+                    )
+                },
+                _ -> {
+                    let mem_idx: u64 = index - (ordinary_count + captured_count);
+                    let row: |cap|::MembershipRow = |cap|::MembershipRow {
+                        root_place: 5u64,
+                        is_current: true,
+                        domain_id: 10u64 +| mem_idx,
+                        authorizes_boundary: (mem_idx & 3u64) == 0u64
+                    };
+                    |dynamic_buffer|::push_in_place::<|cap|::MembershipRow>(@mutable input.memberships, row)
+                }
+            };
+            match step_ok {
+                false -> false,
+                true -> push_many_captured_rows(input, ordinary_count, captured_count, total_steps, index + 1u64)
+            }
+        }
     };
-    // Positive twin: BoundaryRequirement route matching template_callable authorizes stripping domain 11.
-    let routes_boundary: [|captured|::EstablishmentRouteRow; 2] = [
-        make_establishment_route(11u64, |captured|::ROUTE_BOUNDARY_REQUIREMENT),
-        make_establishment_route(12u64, |captured|::ROUTE_CHECKED_REQUIREMENT)
-    ];
-    let authorized_result: |captured|::CheckingHeaderResult = |arrivals_and_captured_contracts|::arrivals_contracts_checking_header_with_routes(
-        @spec,
-        @specialization,
-        @routes_boundary[..],
-        2u64
-    );
-    assert_true((authorized_result.status == 0u64) && authorized_result.cloned_header && (authorized_result.kept_memberships == 1u64));
+    outcome
+}
 
-    // Negative twin 1: CheckedRequirement or ExactMachine route alone must NOT authorize boundary stripping.
-    let routes_non_boundary: [|captured|::EstablishmentRouteRow; 2] = [
-        make_establishment_route(11u64, |captured|::ROUTE_CHECKED_REQUIREMENT),
-        make_establishment_route(11u64, |captured|::ROUTE_EXACT_MACHINE)
-    ];
-    let borrowed_result: |captured|::CheckingHeaderResult = |arrivals_and_captured_contracts|::arrivals_contracts_checking_header_with_routes(
-        @spec,
-        @specialization,
-        @routes_non_boundary[..],
-        2u64
-    );
-    assert_true((borrowed_result.status == 0u64) && !borrowed_result.cloned_header && (borrowed_result.kept_memberships == 2u64));
+// Mandatory positive + negative twin: >8 (12 captured scalars, 10 ordinary scalars,
+// 16 memberships) on DynamicBuffer without any [T; 4]/[T; 8] ceiling.
+public machine test_captured_header_over_8_dynamic_positive_and_negative()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |cap|::captured_header_input_create() {
+        |cap|::CapturedHeaderInputCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |cap|::CapturedHeaderInputCreateOutcome::Ok { input as input_val } -> {
+            mutable input: |cap|::CapturedHeaderInput = move input_val;
+            input.has_provider_boundary = true;
+            input.result_place = 5u64;
+            input.max_existing_id = 40u64;
+            input.is_machine_impl = true;
+            input.machine_value_param_count = 12u64;
+            assert_true(push_many_captured_rows(@mutable input, 10u64, 12u64, 38u64, 0u64));
 
-    // Negative twin 2: absent template specialization must NOT match BoundaryRequirement routes.
-    let no_specialization: |captured|::TemplateSpecializationContext = |captured|::TemplateSpecializationContext {
-        has_specialization: false,
-        template_callable: 700u64
+            match |cap|::checking_header_outcome_create() {
+                |cap|::CheckingHeaderOutcomeCreate::Failed -> {
+                    |cap|::captured_header_input_release(move input);
+                    crash Trap;
+                },
+                |cap|::CheckingHeaderOutcomeCreate::Ok { outcome as result_val } -> {
+                    mutable result: |cap|::CheckingHeaderOutcome = move result_val;
+
+                    // Positive twin: 4 authorized memberships stripped (16 -> 12 kept), 12 fresh ValueIds minted (41..52).
+                    assert_true(|cap|::checking_header_into(@input, @mutable result));
+                    assert_true(result.status == |cap|::CAPTURED_OK && result.cloned_header);
+                    assert_true(result.kept_membership_count == 12u64 && result.kept_memberships.length == 12u64);
+                    assert_true(result.final_scalar_count == 22u64 && result.final_scalars.length == 22u64);
+                    assert_appended_bounds(@result, 12u64, 41u64, 52u64);
+
+                    // Negative twin 1: non-machine implementation refuses without cloning.
+                    input.is_machine_impl = false;
+                    assert_true(|cap|::checking_header_into(@input, @mutable result));
+                    assert_true(result.status == |cap|::CAPTURED_ERR_NOT_MACHINE && !result.cloned_header);
+                    input.is_machine_impl = true;
+
+                    // Negative twin 2: qualified formal in tail at position 21 (>8) refuses without cloning.
+                    set_selected_qualified(@mutable input, 21u64, true);
+                    assert_true(|cap|::checking_header_into(@input, @mutable result));
+                    assert_true(result.status == |cap|::CAPTURED_ERR_FORMAL_MISMATCH && !result.cloned_header);
+                    set_selected_qualified(@mutable input, 21u64, false);
+
+                    // Negative twin 3: exact u64 ValueId overflow refuses with CAPTURED_ERR_ID_OVERFLOW.
+                    input.max_existing_id = 18446744073709551610u64;
+                    assert_true(|cap|::checking_header_into(@input, @mutable result));
+                    assert_true(result.status == |cap|::CAPTURED_ERR_ID_OVERFLOW);
+
+                    |cap|::checking_header_outcome_release(move result);
+                }
+            };
+            |cap|::captured_header_input_release(move input);
+        }
     };
-    let unspecialized_result: |captured|::CheckingHeaderResult = |arrivals_and_captured_contracts|::arrivals_contracts_checking_header_with_routes(
-        @spec,
-        @no_specialization,
-        @routes_boundary[..],
-        2u64
-    );
-    assert_true((unspecialized_result.status == 0u64) && !unspecialized_result.cloned_header && (unspecialized_result.kept_memberships == 2u64));
+}
 
-    // Negative twin 3: out-of-bounds route_count fails closed without cloning.
-    let overflow_result: |captured|::CheckingHeaderResult = |arrivals_and_captured_contracts|::arrivals_contracts_checking_header_with_routes(
-        @spec,
-        @specialization,
-        @routes_boundary[..],
-        9u64
-    );
-    assert_true((overflow_result.status == 2u64) && !overflow_result.cloned_header);
+public machine test_template_routes_and_symbolic_catalog_attachment()
+    satisfies Stage06ArrivalsAndCapturedContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::symbolic_catalog_create() {
+        |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as catalog_val } -> {
+            mutable catalog: |sym_tables|::SymbolicCatalog = move catalog_val;
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::ContractMembershipRow>(
+                @mutable catalog.machine_memberships,
+                |sym_tables|::ContractMembershipRow {
+                    machine_id: 7u32,
+                    subject_kind: 1u8,
+                    flags: 1u8,
+                    subject_id: 5u32,
+                    domain_id: 11u32,
+                    prop_id: 0u32
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::ContractMembershipRow>(
+                @mutable catalog.machine_memberships,
+                |sym_tables|::ContractMembershipRow {
+                    machine_id: 7u32,
+                    subject_kind: 1u8,
+                    flags: 1u8,
+                    subject_id: 5u32,
+                    domain_id: 12u32,
+                    prop_id: 0u32
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 7u32,
+                    requires_start: 0u32,
+                    requires_len: 0u32,
+                    ensures_start: 0u32,
+                    ensures_len: 0u32,
+                    membership_start: 0u32,
+                    membership_len: 2u32,
+                    rank_start: 0u32,
+                    rank_len: 0u32,
+                    has_body_law_contract: false
+                }
+            ));
+
+            match |cap|::captured_header_input_create() {
+                |cap|::CapturedHeaderInputCreateOutcome::Failed -> {
+                    |sym_tables|::symbolic_catalog_release(move catalog);
+                    crash Trap;
+                },
+                |cap|::CapturedHeaderInputCreateOutcome::Ok { input as input_val } -> {
+                    mutable input: |cap|::CapturedHeaderInput = move input_val;
+                    input.has_provider_boundary = true;
+                    input.result_place = 5u64;
+                    input.is_machine_impl = true;
+                    assert_true(|cap|::load_captured_memberships_from_catalog(@catalog, 7u32, 0u32, @mutable input));
+                    // Unknown machine fails closed.
+                    assert_true(!|cap|::load_captured_memberships_from_catalog(@catalog, 99u32, 0u32, @mutable input));
+
+                    let specialization: |cap|::TemplateSpecializationContext = |cap|::TemplateSpecializationContext {
+                        has_specialization: true,
+                        template_callable: 700u64
+                    };
+                    let routes: [|cap|::EstablishmentRouteRow; 2] = [
+                        |cap|::EstablishmentRouteRow {
+                            domain_id: 11u64,
+                            route_kind: |cap|::ROUTE_BOUNDARY_REQUIREMENT,
+                            declaration_id: 90u64,
+                            identity_id: 700u64
+                        },
+                        |cap|::EstablishmentRouteRow {
+                            domain_id: 12u64,
+                            route_kind: |cap|::ROUTE_CHECKED_REQUIREMENT,
+                            declaration_id: 90u64,
+                            identity_id: 700u64
+                        }
+                    ];
+                    match |cap|::checking_header_outcome_create() {
+                        |cap|::CheckingHeaderOutcomeCreate::Failed -> {
+                            |cap|::captured_header_input_release(move input);
+                            |sym_tables|::symbolic_catalog_release(move catalog);
+                            crash Trap;
+                        },
+                        |cap|::CheckingHeaderOutcomeCreate::Ok { outcome as res_val } -> {
+                            mutable res: |cap|::CheckingHeaderOutcome = move res_val;
+                            assert_true(|entry|::arrivals_contracts_checking_header_with_routes_into(@input, @specialization, @routes[..], 2u64, @mutable res));
+                            assert_true(res.status == |cap|::CAPTURED_OK && res.cloned_header && res.kept_membership_count == 1u64);
+
+                            // Negative twin: CheckedRequirement alone does NOT authorize stripping -> borrowed (!cloned_header).
+                            let no_strip_routes: [|cap|::EstablishmentRouteRow; 1] = [|cap|::EstablishmentRouteRow { domain_id: 11u64, route_kind: |cap|::ROUTE_CHECKED_REQUIREMENT, declaration_id: 90u64, identity_id: 700u64 }];
+                            assert_true(|entry|::arrivals_contracts_checking_header_with_routes_into(
+                                @input,
+                                @specialization,
+                                @no_strip_routes[..],
+                                1u64,
+                                @mutable res
+                            ));
+                            assert_true(res.status == |cap|::CAPTURED_OK && !res.cloned_header && res.kept_membership_count == 2u64);
+
+                            |cap|::checking_header_outcome_release(move res);
+                        }
+                    };
+
+                    |cap|::captured_header_input_release(move input);
+                }
+            };
+            |sym_tables|::symbolic_catalog_release(move catalog);
+        }
+    };
 }
