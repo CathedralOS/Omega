@@ -17,6 +17,7 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
+use {xtask_shared}/json_codec.omg;
 use {xtask_shared}/host_platform.omg;
 use {xtask_shared}/process.omg;
 use {xtask_shared}/text_list.omg;
@@ -726,6 +727,71 @@ public machine test_repository_root_nested_and_refusal()
     |byte_buffer|::buffer_release(move target_root_buf);
     blocks? remove_scratch_tree(scratch_slice);
     |byte_buffer|::buffer_release(move scratch);
+}
+
+public machine test_claim_note_and_release_on_local_origin()
+    satisfies HostSuite::run
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
+    let scratch: |byte_buffer|::ByteBuffer = blocks? create_scratch_workspace();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+    let checkout: |byte_buffer|::ByteBuffer = join_rel(view_bytes(@scratch), "claim_workspace", is_win);
+    let repo: @[u8] = view_bytes(@checkout);
+    blocks? init_scratch_git_repo(repo, true, is_win);
+
+    let claim_args: [@[u8]; 3] = ["claim", "--item", "local-test"];
+    blocks? expect(repo, @claim_args[..], 0i32);
+    let path: |byte_buffer|::ByteBuffer = join_rel(repo, ".git/omega-claim-tickets", is_win);
+    let record: |byte_buffer|::ByteBuffer = match blocks? |host_io|::read_whole_file(view_bytes(@path)) {
+        |host_io|::FileReadOutcome::Ok { contents } -> move contents,
+        |host_io|::FileReadOutcome::Missing -> {
+            crash Trap;
+        },
+        |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+            crash Trap;
+        }
+    };
+    let line: @[u8] = view_bytes(@record);
+    let field: |json_codec|::JsonSpan = |json_codec|::json_find_object_field(line, |json_codec|::json_value_span(line, 0), "ticket");
+    let ticket: |byte_buffer|::ByteBuffer = match |json_codec|::json_decode_string(line, field) {
+        |json_codec|::JsonStringOutcome::Invalid -> {
+            crash Trap;
+        },
+        |json_codec|::JsonStringOutcome::Ok { decoded } -> move decoded
+    };
+    let note_args: [@[u8]; 5] = ["note", "--ticket", view_bytes(@ticket), "--text", "progress"];
+    let release_args: [@[u8]; 3] = ["release", "--ticket", view_bytes(@ticket)];
+    blocks? expect(repo, @note_args[..], 0i32);
+    blocks? expect(repo, @release_args[..], 0i32);
+    blocks? expect(repo, @note_args[..], 1i32);
+
+    |byte_buffer|::buffer_release(move ticket);
+    |byte_buffer|::buffer_release(move record);
+    |byte_buffer|::buffer_release(move path);
+    |byte_buffer|::buffer_release(move checkout);
+    blocks? remove_scratch_tree(view_bytes(@scratch));
+    |byte_buffer|::buffer_release(move scratch);
+
+    machine expect(
+        repo: @[u8],
+        items: @[@[u8]],
+        expected: i32
+    )
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_list|::ProcessListHost + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let arguments: |text_list|::TextList = make_args(items);
+        let result: i32 = blocks? |claims|::run_cli_in_repo(repo, @arguments, 0u64);
+        |text_list|::text_list_release(move arguments);
+        assert_true(result == expected);
+    }
 }
 
 public machine test_claims_preflight_without_git()

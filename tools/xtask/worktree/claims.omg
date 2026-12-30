@@ -23,11 +23,13 @@ const LEASE_SECONDS: i64 = 7200i64;
 const WRITE_ATTEMPTS: u64 = 5u64;
 const CAS_RETRY_SIGNAL: i32 = -99i32;
 
-const CAS_MODE_CLAIM: u64 = 1u64;
-const CAS_MODE_RELEASE: u64 = 2u64;
-const CAS_MODE_NOTE: u64 = 3u64;
-const CAS_MODE_HANDOFF_ADD: u64 = 4u64;
-const CAS_MODE_HANDOFF_RESOLVE: u64 = 5u64;
+data Mutation [copy] {
+    case Claim;
+    case Release;
+    case Note;
+    case AddHandoff;
+    case ResolveHandoff;
+}
 
 machine claims_ref(
 ) -> @[u8]
@@ -2881,7 +2883,7 @@ machine renew_existing_claim_in_array(
 
 machine cas_update_json(
     repository: @[u8],
-    mode: u64,
+    mode: Mutation,
     primary_key: @[u8],
     payload_json: @[u8]
 ) -> i32
@@ -2895,7 +2897,7 @@ machine cas_update_json(
 
     machine step_cas(
         repo: @[u8],
-        cas_mode: u64,
+        cas_mode: Mutation,
         key_arg: @[u8],
         payload_arg: @[u8],
         attempt: u64
@@ -2932,7 +2934,7 @@ machine cas_update_json(
 
     machine compute_cas_payload(
         record_json: @|byte_buffer|::ByteBuffer,
-        cas_mode: u64,
+        cas_mode: Mutation,
         key_arg: @[u8],
         payload_arg: @[u8],
         now_ts: TimestampNanos
@@ -3001,7 +3003,7 @@ machine cas_update_json(
     }
 
     machine build_mutation_parts(
-        cas_mode: u64,
+        cas_mode: Mutation,
         key_arg: @[u8],
         payload_arg: @[u8],
         now_ts: TimestampNanos,
@@ -3014,7 +3016,7 @@ machine cas_update_json(
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory
     {
         let outcome: CasMutationParts = match cas_mode {
-            CAS_MODE_CLAIM -> {
+            Mutation::Claim -> {
                 mutable conflict: bool8 = false;
                 let next_claims: |byte_buffer|::ByteBuffer = append_claim_checked(claims_json, payload_arg, @mutable conflict);
                 CasMutationParts {
@@ -3024,7 +3026,7 @@ machine cas_update_json(
                     failed: conflict
                 }
             },
-            CAS_MODE_RELEASE -> {
+            Mutation::Release -> {
                 mutable removed_unused: bool8 = false;
                 let next_claims: |byte_buffer|::ByteBuffer = remove_objects_by_field(claims_json, "ticket", key_arg, @mutable removed_unused);
                 CasMutationParts {
@@ -3034,7 +3036,7 @@ machine cas_update_json(
                     failed: false
                 }
             },
-            CAS_MODE_NOTE -> {
+            Mutation::Note -> {
                 mutable renewed_live: bool8 = false;
                 let next_claims: |byte_buffer|::ByteBuffer = renew_existing_claim_in_array(claims_json, key_arg, now_ts, @mutable renewed_live);
                 let next_notes: |byte_buffer|::ByteBuffer = match !renewed_live {
@@ -3053,7 +3055,7 @@ machine cas_update_json(
                     failed: !renewed_live
                 }
             },
-            CAS_MODE_HANDOFF_ADD -> {
+            Mutation::AddHandoff -> {
                 mutable conflict: bool8 = false;
                 let next_handoffs: |byte_buffer|::ByteBuffer = append_handoff_checked(handoffs_json, payload_arg, @mutable conflict);
                 CasMutationParts {
@@ -3063,7 +3065,7 @@ machine cas_update_json(
                     failed: conflict
                 }
             },
-            CAS_MODE_HANDOFF_RESOLVE -> {
+            Mutation::ResolveHandoff -> {
                 mutable removed_any: bool8 = false;
                 let next_handoffs: |byte_buffer|::ByteBuffer = remove_objects_by_field(handoffs_json, "id", key_arg, @mutable removed_any);
                 match !removed_any {
@@ -3079,14 +3081,7 @@ machine cas_update_json(
                     next_handoffs: move next_handoffs,
                     failed: !removed_any
                 }
-            },
-            _ ->
-                CasMutationParts {
-                    next_claims: |byte_buffer|::buffer_create(16u64),
-                    next_notes: |byte_buffer|::buffer_create(16u64),
-                    next_handoffs: |byte_buffer|::buffer_create(16u64),
-                    failed: true
-                }
+            }
         };
         move outcome
     }
@@ -4505,7 +4500,7 @@ machine cmd_handoff_add(
                             |byte_buffer|::buffer_append_byte(@mutable payload, 125u8);
                             let exit_code: i32 = blocks? cas_update_json(
                                 repository,
-                                CAS_MODE_HANDOFF_ADD,
+                                Mutation::AddHandoff,
                                 @id_buffer[0..id_length],
                                 |byte_buffer|::buffer_as_bytes(@payload)
                             );
@@ -4643,7 +4638,7 @@ machine cmd_resolve_handoff(
                             2i32
                         },
                         false -> {
-                            let exit_code: i32 = blocks? cas_update_json(repository, CAS_MODE_HANDOFF_RESOLVE, id_value, "");
+                            let exit_code: i32 = blocks? cas_update_json(repository, Mutation::ResolveHandoff, id_value, "");
                             match exit_code == 0i32 {
                                 true -> {
                                     |console|::Console::write("{\n  \"id\": ");
@@ -4808,7 +4803,7 @@ machine cmd_claim(
                     };
                     |byte_buffer|::buffer_append_byte(@mutable claim_json, 125u8);
                     let payload_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@claim_json);
-                    let push_code: i32 = blocks? cas_update_json(repository, CAS_MODE_CLAIM, ticket_slice, payload_slice);
+                    let push_code: i32 = blocks? cas_update_json(repository, Mutation::Claim, ticket_slice, payload_slice);
                     match push_code == 0i32 {
                         true -> {
                             blocks? append_held_ticket(repository, payload_slice);
@@ -5030,7 +5025,7 @@ machine cmd_release(
                 },
                 false -> {
                     let ticket_slice: @[u8] = |text_list|::text_list_at(arguments, ticket_index);
-                    let exit_code: i32 = blocks? cas_update_json(repository, CAS_MODE_RELEASE, ticket_slice, "");
+                    let exit_code: i32 = blocks? cas_update_json(repository, Mutation::Release, ticket_slice, "");
                     match exit_code == 0i32 {
                         true -> {
                             let held_lines: |text_list|::TextList = blocks? load_held_ticket_lines(repository);
@@ -5182,7 +5177,7 @@ machine cmd_note(
                             note_json = |json_codec|::json_push_string_field(move note_json, "created_utc", @utc_buffer[0..utc_length], true);
                             note_json = |json_codec|::json_push_null_field(move note_json, "swept_utc", true);
                             |byte_buffer|::buffer_append_byte(@mutable note_json, 125u8);
-                            let exit_code: i32 = blocks? cas_update_json(repository, CAS_MODE_NOTE, ticket_value, |byte_buffer|::buffer_as_bytes(@note_json));
+                            let exit_code: i32 = blocks? cas_update_json(repository, Mutation::Note, ticket_value, |byte_buffer|::buffer_as_bytes(@note_json));
                             |byte_buffer|::buffer_release(move note_json);
                             match exit_code == 0i32 {
                                 true -> {
