@@ -1,4 +1,3 @@
-use build_bindings.omg as bind;
 use filesystem/platforms/linux/watch_io.omg as linux_watch_io;
 use filesystem/platforms/darwin/watch_io.omg as darwin_watch_io;
 use filesystem/platforms/windows/watch_io.omg as windows_watch_io;
@@ -25,38 +24,248 @@ machine configure(
     Build::bind_native::<|linux_watch_io|::Arm64Io::drain>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
     Build::select_provider::<|watch|::DirectoryChanges, |darwin_watch|::Notifications>(builder, macos_x86_64);
     Build::select_provider::<|watch|::DirectoryChanges, |darwin_watch|::Notifications>(builder, macos_arm64);
-    Build::bind_native::<|darwin_watch_io|::Events::open>(builder, macos_x86_64, |bind|::libsystem_symbol::<5>("_open"));
-    Build::bind_native::<|darwin_watch_io|::Events::open>(builder, macos_arm64, |bind|::libsystem_symbol::<5>("_open"));
-    Build::bind_native::<|darwin_watch_io|::Events::queue>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_kqueue"));
-    Build::bind_native::<|darwin_watch_io|::Events::queue>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_kqueue"));
-    Build::bind_native::<|darwin_watch_io|::Events::cloexec>(builder, macos_x86_64, |bind|::libsystem_symbol::<6>("_ioctl"));
-    Build::bind_native::<|darwin_watch_io|::Events::cloexec>(builder, macos_arm64, |bind|::libsystem_symbol::<6>("_ioctl"));
-    Build::bind_native::<|darwin_watch_io|::Events::add>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_kevent"));
-    Build::bind_native::<|darwin_watch_io|::Events::add>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_kevent"));
-    Build::bind_native::<|darwin_watch_io|::Events::wait>(builder, macos_x86_64, |bind|::libsystem_symbol::<7>("_kevent"));
-    Build::bind_native::<|darwin_watch_io|::Events::wait>(builder, macos_arm64, |bind|::libsystem_symbol::<7>("_kevent"));
+    Build::bind_native::<|darwin_watch_io|::Events::open>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_open" }
+        }
+    );
+    Build::bind_native::<|darwin_watch_io|::Events::open>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_open" }
+        }
+    );
+    Build::bind_native::<|darwin_watch_io|::Events::queue>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_kqueue"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch_io|::Events::queue>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_kqueue"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch_io|::Events::cloexec>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_ioctl" }
+        }
+    );
+    Build::bind_native::<|darwin_watch_io|::Events::cloexec>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_ioctl" }
+        }
+    );
+    Build::bind_native::<|darwin_watch_io|::Events::add>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_kevent"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch_io|::Events::add>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_kevent"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch_io|::Events::wait>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_kevent"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch_io|::Events::wait>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_kevent"
+            }
+        }
+    );
     Build::select_provider::<|watch|::DirectoryChanges, |windows_watch|::Notifications>(builder, windows_x86_64);
     Build::select_provider::<|watch|::DirectoryChanges, |windows_watch|::Notifications>(builder, windows_arm64);
-    Build::bind_native::<|windows_watch_io|::Events::open>(builder, windows_x86_64, |bind|::kernel32_export::<11>("CreateFileW"));
-    Build::bind_native::<|windows_watch_io|::Events::open>(builder, windows_arm64, |bind|::kernel32_export::<11>("CreateFileW"));
-    Build::bind_native::<|windows_watch_io|::Events::allocate>(builder, windows_x86_64, |bind|::kernel32_export::<10>("LocalAlloc"));
-    Build::bind_native::<|windows_watch_io|::Events::allocate>(builder, windows_arm64, |bind|::kernel32_export::<10>("LocalAlloc"));
-    Build::bind_native::<|windows_watch_io|::Events::release>(builder, windows_x86_64, |bind|::kernel32_export::<9>("LocalFree"));
-    Build::bind_native::<|windows_watch_io|::Events::release>(builder, windows_arm64, |bind|::kernel32_export::<9>("LocalFree"));
-    Build::bind_native::<|windows_watch_io|::Events::submit>(builder, windows_x86_64, |bind|::kernel32_export::<21>("ReadDirectoryChangesW"));
-    Build::bind_native::<|windows_watch_io|::Events::submit>(builder, windows_arm64, |bind|::kernel32_export::<21>("ReadDirectoryChangesW"));
-    Build::bind_native::<|windows_watch_io|::Events::finish>(builder, windows_x86_64, |bind|::kernel32_export::<19>("GetOverlappedResult"));
-    Build::bind_native::<|windows_watch_io|::Events::finish>(builder, windows_arm64, |bind|::kernel32_export::<19>("GetOverlappedResult"));
-    Build::bind_native::<|windows_watch_io|::Events::cancel>(builder, windows_x86_64, |bind|::kernel32_export::<10>("CancelIoEx"));
-    Build::bind_native::<|windows_watch_io|::Events::cancel>(builder, windows_arm64, |bind|::kernel32_export::<10>("CancelIoEx"));
-    Build::bind_native::<|windows_watch_io|::Events::close>(builder, windows_x86_64, |bind|::kernel32_export::<11>("CloseHandle"));
-    Build::bind_native::<|windows_watch_io|::Events::close>(builder, windows_arm64, |bind|::kernel32_export::<11>("CloseHandle"));
-    Build::bind_native::<|windows_watch_io|::Events::wait>(builder, windows_x86_64, |bind|::kernel32_export::<19>("WaitForSingleObject"));
-    Build::bind_native::<|windows_watch_io|::Events::wait>(builder, windows_arm64, |bind|::kernel32_export::<19>("WaitForSingleObject"));
-    Build::bind_native::<|windows_watch_io|::Events::clear>(builder, windows_x86_64, |bind|::msvcrt_export::<6>("memset"));
-    Build::bind_native::<|windows_watch_io|::Events::clear>(builder, windows_arm64, |bind|::msvcrt_export::<6>("memset"));
-    Build::bind_native::<|windows_watch_io|::Events::header>(builder, windows_x86_64, |bind|::msvcrt_export::<6>("memcpy"));
-    Build::bind_native::<|windows_watch_io|::Events::header>(builder, windows_arm64, |bind|::msvcrt_export::<6>("memcpy"));
-    Build::bind_native::<|windows_watch_io|::Events::encode>(builder, windows_x86_64, |bind|::kernel32_export::<19>("WideCharToMultiByte"));
-    Build::bind_native::<|windows_watch_io|::Events::encode>(builder, windows_arm64, |bind|::kernel32_export::<19>("WideCharToMultiByte"));
+    Build::bind_native::<|windows_watch_io|::Events::open>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileW" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::open>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateFileW" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::allocate>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LocalAlloc" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::allocate>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LocalAlloc" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::release>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LocalFree" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::release>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LocalFree" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::submit>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadDirectoryChangesW" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::submit>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ReadDirectoryChangesW" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::finish>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetOverlappedResult" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::finish>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetOverlappedResult" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::cancel>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CancelIoEx" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::cancel>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CancelIoEx" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::close>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::close>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::wait>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::wait>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::clear>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "memset" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::clear>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "memset" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::header>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "memcpy" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::header>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "msvcrt.dll", export: "memcpy" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::encode>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
+        }
+    );
+    Build::bind_native::<|windows_watch_io|::Events::encode>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
+        }
+    );
 }

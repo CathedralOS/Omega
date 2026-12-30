@@ -1,4 +1,4 @@
-use build_bindings.omg as bind;
+use {omega}/language/core/process/external_binding.omg as native;
 use window/platforms/windows/gui_host.omg as windows_gui_host;
 use window/platforms/windows/gui.omg as windows_gui_impl;
 
@@ -11,69 +11,371 @@ machine configure(
     Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_thread_dpi_awareness_context>(
         builder,
         windows_x86_64,
-        |bind|::user32_export::<28>("SetThreadDpiAwarenessContext")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "user32.dll",
+                export: "SetThreadDpiAwarenessContext"
+            }
+        }
     );
     Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_thread_dpi_awareness_context>(
         builder,
         windows_arm64,
-        |bind|::user32_export::<28>("SetThreadDpiAwarenessContext")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "user32.dll",
+                export: "SetThreadDpiAwarenessContext"
+            }
+        }
     );
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_dpi_for_window>(builder, windows_x86_64, |bind|::user32_export::<15>("GetDpiForWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_dpi_for_window>(builder, windows_arm64, |bind|::user32_export::<15>("GetDpiForWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_window_rect>(builder, windows_x86_64, |bind|::user32_export::<13>("GetWindowRect"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_window_rect>(builder, windows_arm64, |bind|::user32_export::<13>("GetWindowRect"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::monitor_from_window>(builder, windows_x86_64, |bind|::user32_export::<17>("MonitorFromWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::monitor_from_window>(builder, windows_arm64, |bind|::user32_export::<17>("MonitorFromWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_monitor_info>(builder, windows_x86_64, |bind|::user32_export::<15>("GetMonitorInfoW"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_monitor_info>(builder, windows_arm64, |bind|::user32_export::<15>("GetMonitorInfoW"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_zoomed>(builder, windows_x86_64, |bind|::user32_export::<8>("IsZoomed"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_zoomed>(builder, windows_arm64, |bind|::user32_export::<8>("IsZoomed"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_iconic>(builder, windows_x86_64, |bind|::user32_export::<8>("IsIconic"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_iconic>(builder, windows_arm64, |bind|::user32_export::<8>("IsIconic"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_window_pos>(builder, windows_x86_64, |bind|::user32_export::<12>("SetWindowPos"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_window_pos>(builder, windows_arm64, |bind|::user32_export::<12>("SetWindowPos"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::create_window>(builder, windows_x86_64, |bind|::user32_export::<15>("CreateWindowExA"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::create_window>(builder, windows_arm64, |bind|::user32_export::<15>("CreateWindowExA"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::create_window_wide>(builder, windows_x86_64, |bind|::user32_export::<15>("CreateWindowExW"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::create_window_wide>(builder, windows_arm64, |bind|::user32_export::<15>("CreateWindowExW"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::load_cursor>(builder, windows_x86_64, |bind|::user32_export::<11>("LoadCursorW"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::load_cursor>(builder, windows_arm64, |bind|::user32_export::<11>("LoadCursorW"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_cursor>(builder, windows_x86_64, |bind|::user32_export::<9>("SetCursor"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_cursor>(builder, windows_arm64, |bind|::user32_export::<9>("SetCursor"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::show_window>(builder, windows_x86_64, |bind|::user32_export::<10>("ShowWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::show_window>(builder, windows_arm64, |bind|::user32_export::<10>("ShowWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::foreground_window>(builder, windows_x86_64, |bind|::user32_export::<19>("GetForegroundWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::foreground_window>(builder, windows_arm64, |bind|::user32_export::<19>("GetForegroundWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_window>(builder, windows_x86_64, |bind|::user32_export::<8>("IsWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_window>(builder, windows_arm64, |bind|::user32_export::<8>("IsWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::destroy_window>(builder, windows_x86_64, |bind|::user32_export::<13>("DestroyWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::destroy_window>(builder, windows_arm64, |bind|::user32_export::<13>("DestroyWindow"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::peek_message>(builder, windows_x86_64, |bind|::user32_export::<12>("PeekMessageA"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::peek_message>(builder, windows_arm64, |bind|::user32_export::<12>("PeekMessageA"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::translate_message>(builder, windows_x86_64, |bind|::user32_export::<16>("TranslateMessage"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::translate_message>(builder, windows_arm64, |bind|::user32_export::<16>("TranslateMessage"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::dispatch_message>(builder, windows_x86_64, |bind|::user32_export::<16>("DispatchMessageA"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::dispatch_message>(builder, windows_arm64, |bind|::user32_export::<16>("DispatchMessageA"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::key_state>(builder, windows_x86_64, |bind|::user32_export::<16>("GetAsyncKeyState"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::key_state>(builder, windows_arm64, |bind|::user32_export::<16>("GetAsyncKeyState"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::adjust_rectangle>(builder, windows_x86_64, |bind|::user32_export::<18>("AdjustWindowRectEx"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::adjust_rectangle>(builder, windows_arm64, |bind|::user32_export::<18>("AdjustWindowRectEx"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_dc>(builder, windows_x86_64, |bind|::user32_export::<5>("GetDC"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_dc>(builder, windows_arm64, |bind|::user32_export::<5>("GetDC"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::release_dc>(builder, windows_x86_64, |bind|::user32_export::<9>("ReleaseDC"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::release_dc>(builder, windows_arm64, |bind|::user32_export::<9>("ReleaseDC"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::client_rectangle>(builder, windows_x86_64, |bind|::user32_export::<13>("GetClientRect"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::client_rectangle>(builder, windows_arm64, |bind|::user32_export::<13>("GetClientRect"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::stretch_dibits>(builder, windows_x86_64, |bind|::pe_export::<9, 13>("gdi32.dll", "StretchDIBits"));
-    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::stretch_dibits>(builder, windows_arm64, |bind|::pe_export::<9, 13>("gdi32.dll", "StretchDIBits"));
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_dpi_for_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetDpiForWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_dpi_for_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetDpiForWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_window_rect>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindowRect" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_window_rect>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetWindowRect" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::monitor_from_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "MonitorFromWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::monitor_from_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "MonitorFromWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_monitor_info>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetMonitorInfoW" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_monitor_info>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetMonitorInfoW" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_zoomed>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsZoomed" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_zoomed>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsZoomed" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_iconic>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsIconic" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_iconic>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsIconic" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_window_pos>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetWindowPos" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_window_pos>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetWindowPos" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::create_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "CreateWindowExA" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::create_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "CreateWindowExA" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::create_window_wide>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "CreateWindowExW" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::create_window_wide>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "CreateWindowExW" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::load_cursor>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "LoadCursorW" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::load_cursor>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "LoadCursorW" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_cursor>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetCursor" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_cursor>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetCursor" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::show_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ShowWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::show_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ShowWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::foreground_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetForegroundWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::foreground_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetForegroundWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::is_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "IsWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::destroy_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "DestroyWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::destroy_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "DestroyWindow" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::peek_message>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "PeekMessageA" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::peek_message>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "PeekMessageA" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::translate_message>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "TranslateMessage" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::translate_message>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "TranslateMessage" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::dispatch_message>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "DispatchMessageA" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::dispatch_message>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "DispatchMessageA" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::key_state>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetAsyncKeyState" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::key_state>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetAsyncKeyState" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::adjust_rectangle>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "AdjustWindowRectEx" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::adjust_rectangle>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "AdjustWindowRectEx" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_dc>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetDC" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::get_dc>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetDC" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::release_dc>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ReleaseDC" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::release_dc>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ReleaseDC" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::client_rectangle>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetClientRect" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::client_rectangle>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetClientRect" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::stretch_dibits>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "gdi32.dll", export: "StretchDIBits" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::stretch_dibits>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "gdi32.dll", export: "StretchDIBits" }
+        }
+    );
     Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::stretch_dibits_4096>(
         builder,
         windows_x86_64,
-        |bind|::pe_export::<9, 13>("gdi32.dll", "StretchDIBits")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "gdi32.dll", export: "StretchDIBits" }
+        }
     );
     Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::stretch_dibits_4096>(
         builder,
         windows_arm64,
-        |bind|::pe_export::<9, 13>("gdi32.dll", "StretchDIBits")
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "gdi32.dll", export: "StretchDIBits" }
+        }
     );
 }
