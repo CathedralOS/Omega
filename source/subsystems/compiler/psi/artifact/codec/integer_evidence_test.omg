@@ -271,13 +271,17 @@ public machine test_contract_prop_lists_unbounded_heapsort()
     let ensures_write_result: |bytes|::WriteResult = |evidence|::write_contract_ensures_list_unbounded(@mutable out_asc[..], 0u64, @asc_props[..]);
     require_ok(ensures_write_result.ok && ensures_write_result.next_pos > 2048u64 && out_asc[0u64] == 48u8);
 
-    // 4. Pure stack requires wrapper refuses > 32 inline props while ensures wrapper is unbounded.
-    require_ok(!|evidence|::write_contract_requires_list(@mutable out_asc[..], 0u64, @asc_props[..]).ok);
+    // Machine and service publication must produce the same list with only the output slice.
+    let direct: |bytes|::WriteResult = |evidence|::write_contract_requires_list(@mutable out_asc[..], 0u64, @rev_props[..]);
+    require_ok(direct.ok && direct.next_pos == reversed_write_result.next_pos);
+    require_ok(contract_bytes_eq(@out_rev[..reversed_write_result.next_pos], @out_asc[..direct.next_pos], 0u64));
+    require_ok(!|evidence|::write_contract_requires_list(@mutable out_asc[..2048u64], 0u64, @asc_props[..]).ok);
     let ensures_direct: |bytes|::WriteResult = |evidence|::write_contract_ensures_list(@mutable out_asc[..], 0u64, @asc_props[..]);
     require_ok(ensures_direct.ok && ensures_direct.next_pos == ensures_write_result.next_pos);
 
     // 5. Negative twin 1: non-adjacent duplicate past index 32 (heapsort path) fails closed.
     rev_props[44u64] = rev_props[5u64];
+    require_ok(!|evidence|::write_contract_requires_list(@mutable out_rev[..], 0u64, @rev_props[..]).ok);
     require_ok(!|evidence|::write_contract_requires_list_with_scratch(
         @mutable out_rev[..],
         0u64,
@@ -358,6 +362,32 @@ public machine test_embedded_sum_prop_encoding_and_refusals()
     bad_prop = ok_prop;
     bad_prop.right_value_id = 1u64;
     require_ok(!|evidence|::encode_scalar_contract_prop(@mutable payload, bad_prop));
+
+    // Even a short list can exceed 2048 bytes when every row is a sum.
+    mutable clauses: [|evidence|::ScalarContractProp; 32];
+    fill_sums(@mutable clauses[..], ok_prop, 0u64);
+    mutable output: [u8; 2916];
+    let written: |bytes|::WriteResult = |evidence|::write_contract_requires_list(@mutable output[..], 0u64, @clauses[..]);
+    require_ok(written.ok && written.next_pos == output.length && output[0] == 32u8);
+    require_ok(!|evidence|::write_contract_requires_list(@mutable output[..2915u64], 0u64, @clauses[..]).ok);
+
+    machine fill_sums(
+        clauses: @mutable [|evidence|::ScalarContractProp],
+        clause: |evidence|::ScalarContractProp,
+        index: u64
+    )
+        requires index <= clauses.length
+        terminates by clauses.length - index
+    {
+        match index < clauses.length {
+            true -> {
+                clauses[index] = clause;
+                clauses[index].right_literal = index as i128;
+                fill_sums(clauses, clause, index + 1u64)
+            },
+            false -> {}
+        };
+    }
 }
 
 public machine test_receiving_range_orders_and_binds_both_byte_limits()
