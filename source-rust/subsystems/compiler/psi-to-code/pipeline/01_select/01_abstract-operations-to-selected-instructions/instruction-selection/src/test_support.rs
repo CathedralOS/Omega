@@ -1,24 +1,49 @@
-// Test-only harness that binds and selects instructions from an independently
-// constructed `PreparedExecutionPlan` and `BoundInstallations`.
-
 pub use crate::input::{BoundInstallations, InstallationBindingError};
 pub use crate::installation_resources::InstallationRequirements;
 
-use crate::{OptimizedSelectionPipelineError, input::BoundExecutionPlan};
+pub use crate::streaming::PreparedSelectionSession;
+use crate::{OptimizedSelectionPipelineError, streaming::SelectionPreparation};
+pub use legalized_operations::function_ranges::SingleRange;
+use std::sync::Arc;
 
-/// Check whether this prepared plan selects with exactly these installations.
-pub fn select_instructions_for_plan(
-    plan: &legalized_operations::PreparedExecutionPlan,
-    installations: &BoundInstallations,
-) -> Result<
-    crate::instruction_selection::ValidatedSelectedInstructions,
-    OptimizedSelectionPipelineError,
-> {
-    let bound = BoundExecutionPlan::bind(plan.plan(), plan.receipt(), installations)
-        .map_err(OptimizedSelectionPipelineError::Binding)?;
-    let environment =
-        register_environment::baseline_target_register_environment(plan.plan().target)
-            .map_err(OptimizedSelectionPipelineError::RegisterEnvironment)?;
-    crate::instruction_selection::select_bound_instructions(&bound, &environment)
-        .map_err(OptimizedSelectionPipelineError::Selection)
+/// Hand-authored plans have no authority to publish emission facts.
+pub struct FixtureInput(
+    pub legalized_operations::PreparedExecutionPlan,
+    pub BoundInstallations,
+);
+impl TryFrom<FixtureInput> for SelectionPreparation<()> {
+    type Error = OptimizedSelectionPipelineError;
+    fn try_from(FixtureInput(plan, installations): FixtureInput) -> Result<Self, Self::Error> {
+        let selections = optimization_core::OptimizationSelections::default();
+        let program = legalized_operations::PreparedInstructionSelection {
+            plan: Arc::new(plan),
+            target_rules: selections
+                .project_phase(optimization_core::OptimizationExecutionPhase::TargetOperations),
+            selections,
+            budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1).unwrap(),
+        };
+        Ok(Self {
+            program,
+            installation_facts: Arc::new(installations),
+            features: target::X86FeatureSet::EMPTY,
+            permits_vectors: true,
+            crypto_rounds: Vec::new(),
+            publication: (),
+        })
+    }
+}
+
+#[cfg(test)]
+use legalized_operations as operations;
+#[cfg(test)]
+use target_vocabulary::TerminalPsiProvenance;
+#[cfg(test)]
+#[path = "../../../../../representations/target-operations/legalized-operations/tests/fixtures/slab.rs"]
+pub(crate) mod fixtures;
+
+#[cfg(test)]
+pub(crate) fn fixture_slab(input: fixtures::FunctionFixture) -> operations::LegalizedSlab {
+    let mut slab = operations::LegalizedSlab::default();
+    let header = input.write(&mut slab);
+    slab.finish(header)
 }

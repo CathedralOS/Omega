@@ -43,27 +43,25 @@ mod scalar;
 mod structural;
 mod structural_audit_rewrite;
 
-use scalar::{eliminate_scalar, eliminate_scalar_on_slab};
-use structural::{eliminate_structural, eliminate_structural_on_slab};
+use scalar::eliminate_scalar_on_slab;
+use structural::eliminate_structural_on_slab;
 
 use crate::graph_scratch::Slab;
 
 #[cfg(test)]
-fn eliminate(function: &mut LegalizedScalarFunction) -> Vec<InvariantScalarParameter> {
-    CfgDominance::default().eliminate(function, None)
+fn eliminate(
+    input: fixtures::FunctionFixture,
+) -> (
+    legalized_operations::LegalizedSlab,
+    Vec<InvariantScalarParameter>,
+) {
+    let mut slab = legalized_operations::LegalizedSlab::default();
+    let mut header = input.write(&mut slab);
+    let eliminated = CfgDominance::default().eliminate_on_slab(&mut slab, &mut header, None);
+    (slab.finish(header), eliminated)
 }
 
 impl CfgDominance {
-    pub(super) fn eliminate(
-        &mut self,
-        function: &mut LegalizedScalarFunction,
-        declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
-    ) -> Vec<InvariantScalarParameter> {
-        let eliminated = self.eliminate_inner(function, declarations);
-        self.trim_scratch();
-        eliminated
-    }
-
     pub(super) fn eliminate_on_slab(
         &mut self,
         slab: &mut legalized_operations::LegalizedSlab,
@@ -121,42 +119,6 @@ impl CfgDominance {
         let mut eliminated = Vec::new();
         if has_non_entry_scalar {
             eliminate_scalar_on_slab(slab, header, self, &mut eliminated);
-        }
-        eliminated
-    }
-
-    fn eliminate_inner(
-        &mut self,
-        function: &mut LegalizedScalarFunction,
-        declarations: Option<legalized_operations::native_geometry::NativeDeclarations<'_>>,
-    ) -> Vec<InvariantScalarParameter> {
-        if function.blocks.len() <= 1 {
-            return Vec::new();
-        }
-        let mut has_non_entry_structural = false;
-        let mut has_non_entry_scalar = false;
-        for block in &function.blocks {
-            if block.id == function.entry_block {
-                continue;
-            }
-            has_non_entry_structural |= !block.structural_parameters.is_empty();
-            has_non_entry_scalar |= !block.parameters.is_empty();
-            if has_non_entry_structural && has_non_entry_scalar {
-                break;
-            }
-        }
-        if !has_non_entry_structural && !has_non_entry_scalar {
-            return Vec::new();
-        }
-        let Some(()) = self.rebuild(function) else {
-            return Vec::new();
-        };
-        if has_non_entry_structural {
-            eliminate_structural(function, self, declarations);
-        }
-        let mut eliminated = Vec::new();
-        if has_non_entry_scalar {
-            eliminate_scalar(function, self, &mut eliminated);
         }
         eliminated
     }
@@ -523,8 +485,8 @@ use {
     abstract_operations::{StructuralCopyPath, StructuralScalarStoreDestination},
     calling_conventions::ValuePlacement,
     legalized_operations::{
-        LegalizedDescriptorOrigin, LegalizedScalarArgument, LegalizedScalarBlock,
-        LegalizedScalarCall, LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind,
+        LegalizedDescriptorOrigin, LegalizedScalarArgument, LegalizedScalarCall,
+        LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind,
         LegalizedScalarReturnValue, LegalizedScalarSuccessor, LegalizedStructuralBinding,
         LegalizedStructuralCaseSource, LegalizedStructuralContract,
     },
@@ -540,3 +502,10 @@ use {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+use legalized_operations as operations;
+#[cfg(test)]
+use target_vocabulary::TerminalPsiProvenance;
+#[cfg(test)]
+#[path = "../../../../../../../../representations/target-operations/legalized-operations/tests/fixtures/slab.rs"]
+pub(crate) mod fixtures;

@@ -1,12 +1,13 @@
+use fixtures::{BlockFixture, FunctionFixture};
 // Unit tests and shared `LegalizedOperationPlan` fixtures for call-source validation,
 // scalar call ABI shape checks, and value-reference queries.
 
 use super::{
     LegalizedCallSourceError, LegalizedCallUnitParameter, LegalizedOperationPlan,
-    LegalizedScalarArgument, LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarFunction,
-    LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturn,
-    LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedStructuralContract,
-    LegalizedValueDefinition, NativeCallOrigin,
+    LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstruction,
+    LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
+    LegalizedScalarTerminator, LegalizedStructuralContract, LegalizedValueDefinition,
+    NativeCallOrigin,
 };
 pub(super) use calling_conventions::{
     CallSignature, CallingPolicy, ValueShape, evaluate_call_plan,
@@ -34,9 +35,8 @@ pub(super) use terminal_psi::{
 
 mod value_references;
 
-pub(super) fn structural_call_mut(plan: &mut LegalizedOperationPlan) -> &mut LegalizedScalarCall {
-    let LegalizedScalarInstructionKind::Call(call) =
-        &mut plan.scalar_functions[0].blocks[0].instructions[0].kind
+pub(super) fn structural_call_mut(plan: &mut FunctionFixture) -> &mut LegalizedScalarCall {
+    let LegalizedScalarInstructionKind::Call(call) = &mut plan.blocks[0].instructions[0].kind
     else {
         panic!("structural call fixture");
     };
@@ -59,7 +59,7 @@ where
     T::new(raw).expect("nonzero test identity")
 }
 
-pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
+pub(super) fn call_aware_fixture() -> FunctionFixture {
     let extent_type = id::<StructuralTypeId>(1);
     let granted = id::<StructuralDomainId>(1);
     let image_place = id(1);
@@ -130,6 +130,166 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
         .collect::<Vec<_>>();
     let call = id::<OperationId>(1);
     let return_edge = id::<EdgeId>(1);
+    FunctionFixture {
+        machine: id(1),
+        attachment: None,
+        provenance: TerminalPsiProvenance {
+            operations: std::sync::Arc::from([call]),
+            edges: std::sync::Arc::from([return_edge]),
+        },
+        call_plan: call_plan.clone(),
+        parameters: Vec::new(),
+        structural: Some(LegalizedStructuralContract {
+            result: None,
+            structural_types: vec![StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                id: extent_type,
+                identity: terminal_psi::TerminalIdentityIndex(1),
+                shape: StructuralTypeShape::Record {
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                    fields: vec![
+                        StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            storage: None,
+                            id: id::<StructuralFieldId>(1),
+                            identity: terminal_psi::TerminalIdentityIndex(2),
+                            relevance: BindingRelevance::Relevant,
+                            field_type: StructuralFieldType::Scalar(
+                                semantic_vocabulary::ScalarType::Integer(
+                                    semantic_vocabulary::IntegerType::address(64).expect("addr"),
+                                ),
+                            ),
+                        },
+                        StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            storage: None,
+                            id: id::<StructuralFieldId>(2),
+                            identity: terminal_psi::TerminalIdentityIndex(3),
+                            relevance: BindingRelevance::Relevant,
+                            field_type: StructuralFieldType::Scalar(
+                                semantic_vocabulary::ScalarType::Integer(
+                                    semantic_vocabulary::IntegerType::new(
+                                        IntegerSign::Unsigned,
+                                        64,
+                                    )
+                                    .expect("u64"),
+                                ),
+                            ),
+                        },
+                    ],
+                },
+            }]
+            .into(),
+            parameters: parameters.into(),
+            structural_places: std::sync::Arc::from([
+                StructuralPlaceDeclaration {
+                    id: image_place,
+                    kind: StructuralPlaceKind::Parameter { position: 0 },
+                },
+                StructuralPlaceDeclaration {
+                    id: storage_place,
+                    kind: StructuralPlaceKind::Parameter { position: 1 },
+                },
+            ]),
+            entry_claims: std::sync::Arc::from([
+                EntryClaim {
+                    claim: id(1),
+                    input: image_place,
+                    path: Vec::new().into(),
+                },
+                EntryClaim {
+                    claim: id(2),
+                    input: storage_place,
+                    path: Vec::new().into(),
+                },
+            ]),
+            block_entry_claims: std::sync::Arc::from([]),
+            published_service_ceiling: std::sync::Arc::from([]),
+        }),
+        entry_block: id(1),
+        blocks: vec![BlockFixture {
+            id: id(1),
+            structural_parameters: std::sync::Arc::from([]),
+            parameters: Vec::new(),
+            instructions: vec![LegalizedScalarInstruction {
+                operation: call,
+                result: None,
+                kind: LegalizedScalarInstructionKind::Call(std::sync::Arc::new(
+                    LegalizedScalarCall {
+                        suspension_crossing: None,
+                        descriptor_origins: std::sync::Arc::from([]),
+                        access_bindings: std::sync::Arc::from([]),
+                        structural_result: None,
+                        call_plan,
+                        result_placement: None,
+                        source: NativeCallOrigin::Authored,
+                        target: target_vocabulary::NativeCallTarget::Machine(id(2)),
+                        arguments: arguments.into(),
+                        claim_transfers: vec![
+                            ClaimTransfer {
+                                claim: id(1),
+                                argument_index: 0,
+                                path: Vec::new().into(),
+                            },
+                            ClaimTransfer {
+                                claim: id(2),
+                                argument_index: 1,
+                                path: Vec::new().into(),
+                            },
+                        ]
+                        .into(),
+                        requirement_obligations: vec![
+                            semantic_vocabulary::ObligationId::new(1).unwrap(),
+                        ]
+                        .into(),
+                        crash_continuations: vec![terminal_psi::CrashRouteBucket {
+                            cause: terminal_psi::CrashCause::Trap,
+                            alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
+                        }]
+                        .into(),
+                    },
+                )),
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(call),
+                    units: 2,
+                }]
+                .into(),
+                effect: EffectLink {
+                    input: 0,
+                    output: 1,
+                },
+                ownership: vec![OwnershipEvent::ClaimTransfer(vec![id(1), id(2)])].into(),
+            }],
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: return_edge,
+                value: LegalizedScalarReturnValue::Unit,
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Edge(return_edge),
+                    units: 1,
+                }]
+                .into(),
+                effect: EffectLink {
+                    input: 1,
+                    output: 2,
+                },
+                ownership: vec![OwnershipEvent::Cleanup(Vec::new())].into(),
+            }),
+        }],
+    }
+}
+
+fn empty_plan() -> LegalizedOperationPlan {
     LegalizedOperationPlan {
         invariant_scalar_parameters: Default::default(),
         execution: None,
@@ -147,172 +307,15 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
         target: NativeTarget::from_omega_target_name(Some("uefi_x86_64")).expect("UEFI target"),
         profile: None,
         entry: id(1),
-        scalar_functions: vec![LegalizedScalarFunction {
-            machine: id(1),
-            attachment: None,
-            provenance: TerminalPsiProvenance {
-                operations: std::sync::Arc::from([call]),
-                edges: std::sync::Arc::from([return_edge]),
-            },
-            call_plan: call_plan.clone(),
-            parameters: Vec::new(),
-            structural: Some(LegalizedStructuralContract {
-                result: None,
-                structural_types: vec![StructuralTypeDeclaration {
-                    declaration_identity: Default::default(),
-                    requires: Vec::new(),
-                    quotient_carrier: None,
-                    owns_linear_claim: false,
-                    no_code_affine_cleanup: false,
-                    multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                    descriptor_cleanup: false,
-                    has_erased_lifetimes: false,
-                    nominal_cleanup: None,
-                    scalar_restriction: None,
-                    id: extent_type,
-                    identity: terminal_psi::TerminalIdentityIndex(1),
-                    shape: StructuralTypeShape::Record {
-                        storage: terminal_psi::StructuralRecordStorage::Packed,
-                        fields: vec![
-                            StructuralFieldDeclaration {
-                                declaration_identity: Default::default(),
-                                inline_carrier: None,
-                                storage: None,
-                                id: id::<StructuralFieldId>(1),
-                                identity: terminal_psi::TerminalIdentityIndex(2),
-                                relevance: BindingRelevance::Relevant,
-                                field_type: StructuralFieldType::Scalar(
-                                    semantic_vocabulary::ScalarType::Integer(
-                                        semantic_vocabulary::IntegerType::address(64)
-                                            .expect("addr"),
-                                    ),
-                                ),
-                            },
-                            StructuralFieldDeclaration {
-                                declaration_identity: Default::default(),
-                                inline_carrier: None,
-                                storage: None,
-                                id: id::<StructuralFieldId>(2),
-                                identity: terminal_psi::TerminalIdentityIndex(3),
-                                relevance: BindingRelevance::Relevant,
-                                field_type: StructuralFieldType::Scalar(
-                                    semantic_vocabulary::ScalarType::Integer(
-                                        semantic_vocabulary::IntegerType::new(
-                                            IntegerSign::Unsigned,
-                                            64,
-                                        )
-                                        .expect("u64"),
-                                    ),
-                                ),
-                            },
-                        ],
-                    },
-                }]
-                .into(),
-                parameters: parameters.into(),
-                structural_places: std::sync::Arc::from([
-                    StructuralPlaceDeclaration {
-                        id: image_place,
-                        kind: StructuralPlaceKind::Parameter { position: 0 },
-                    },
-                    StructuralPlaceDeclaration {
-                        id: storage_place,
-                        kind: StructuralPlaceKind::Parameter { position: 1 },
-                    },
-                ]),
-                entry_claims: std::sync::Arc::from([
-                    EntryClaim {
-                        claim: id(1),
-                        input: image_place,
-                        path: Vec::new().into(),
-                    },
-                    EntryClaim {
-                        claim: id(2),
-                        input: storage_place,
-                        path: Vec::new().into(),
-                    },
-                ]),
-                block_entry_claims: std::sync::Arc::from([]),
-                published_service_ceiling: std::sync::Arc::from([]),
-            }),
-            entry_block: id(1),
-            blocks: vec![LegalizedScalarBlock {
-                id: id(1),
-                structural_parameters: std::sync::Arc::from([]),
-                parameters: Vec::new(),
-                instructions: vec![LegalizedScalarInstruction {
-                    operation: call,
-                    result: None,
-                    kind: LegalizedScalarInstructionKind::Call(std::sync::Arc::new(
-                        LegalizedScalarCall {
-                            suspension_crossing: None,
-                            descriptor_origins: std::sync::Arc::from([]),
-                            access_bindings: std::sync::Arc::from([]),
-                            structural_result: None,
-                            call_plan,
-                            result_placement: None,
-                            source: NativeCallOrigin::Authored,
-                            target: target_vocabulary::NativeCallTarget::Machine(id(2)),
-                            arguments: arguments.into(),
-                            claim_transfers: vec![
-                                ClaimTransfer {
-                                    claim: id(1),
-                                    argument_index: 0,
-                                    path: Vec::new().into(),
-                                },
-                                ClaimTransfer {
-                                    claim: id(2),
-                                    argument_index: 1,
-                                    path: Vec::new().into(),
-                                },
-                            ]
-                            .into(),
-                            requirement_obligations: vec![
-                                semantic_vocabulary::ObligationId::new(1).unwrap(),
-                            ]
-                            .into(),
-                            crash_continuations: vec![terminal_psi::CrashRouteBucket {
-                                cause: terminal_psi::CrashCause::Trap,
-                                alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
-                            }]
-                            .into(),
-                        },
-                    )),
-                    work: vec![WorkSettlement {
-                        site: PsiProvenance::Operation(call),
-                        units: 2,
-                    }]
-                    .into(),
-                    effect: EffectLink {
-                        input: 0,
-                        output: 1,
-                    },
-                    ownership: vec![OwnershipEvent::ClaimTransfer(vec![id(1), id(2)])].into(),
-                }],
-                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
-                    edge: return_edge,
-                    value: LegalizedScalarReturnValue::Unit,
-                    work: vec![WorkSettlement {
-                        site: PsiProvenance::Edge(return_edge),
-                        units: 1,
-                    }]
-                    .into(),
-                    effect: EffectLink {
-                        input: 1,
-                        output: 2,
-                    },
-                    ownership: vec![OwnershipEvent::Cleanup(Vec::new())].into(),
-                }),
-            }],
-        }],
+        scalar_slabs: Vec::new(),
         place_facts: Default::default(),
         inlined_origins: Default::default(),
     }
 }
 
-pub(super) fn installed_provider_plan() -> LegalizedOperationPlan {
-    let mut plan = call_aware_plan();
-    let function = &mut plan.scalar_functions[0];
+pub(super) fn installed_provider_fixture() -> FunctionFixture {
+    let mut plan = call_aware_fixture();
+    let function = &mut plan;
     let signature = function.structural.as_ref().expect("structural signature");
     let boundary = id::<BoundaryMachineId>(1);
     let provider = ProviderCandidateConformance {
@@ -393,15 +396,13 @@ pub(super) fn installed_provider_plan() -> LegalizedOperationPlan {
     plan
 }
 
-pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
-    let mut plan = call_aware_plan();
-    plan.scalar_functions.clear();
-    plan.target = NativeTarget::linux_x64();
+pub(super) fn scalar_call_unit_fixture() -> FunctionFixture {
+    let target = NativeTarget::linux_x64();
     let scalar_type =
         semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let shape = ValueShape::integer(8, 8);
     let call_plan = evaluate_call_plan(
-        CallingPolicy::native_for_target(plan.target),
+        CallingPolicy::native_for_target(target),
         &CallSignature {
             parameters: vec![shape, shape],
             result: Some(shape),
@@ -465,7 +466,7 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
             crash_continuations: std::sync::Arc::from([]),
         }))
     };
-    plan.scalar_functions.push(LegalizedScalarFunction {
+    FunctionFixture {
         structural: None,
         machine,
         attachment: Some(attachment),
@@ -474,7 +475,7 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
             edges: std::sync::Arc::from([edge]),
         },
         call_plan: evaluate_call_plan(
-            CallingPolicy::native_for_target(plan.target),
+            CallingPolicy::native_for_target(target),
             &CallSignature {
                 parameters: Vec::new(),
                 result: None,
@@ -483,7 +484,7 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
         .unwrap(),
         parameters: Vec::new(),
         entry_block: block,
-        blocks: vec![LegalizedScalarBlock {
+        blocks: vec![BlockFixture {
             id: block,
             structural_parameters: std::sync::Arc::from([]),
             parameters: vec![],
@@ -512,8 +513,7 @@ pub(super) fn scalar_call_unit_plan() -> LegalizedOperationPlan {
                 ownership: vec![OwnershipEvent::Cleanup(Vec::new())].into(),
             }),
         }],
-    });
-    plan
+    }
 }
 
 fn completion_receipts() -> Vec<terminal_psi::CompletionReceipt> {
@@ -533,7 +533,7 @@ fn completion_receipts() -> Vec<terminal_psi::CompletionReceipt> {
 
 #[test]
 fn empty_call_ownership_events_remain_bound_to_the_original_call_origin() {
-    let mut installed = installed_provider_plan();
+    let mut installed = installed_provider_fixture();
     let call = structural_call_mut(&mut installed);
     call.claim_transfers = std::sync::Arc::from([]);
     let NativeCallOrigin::InstalledProvider {
@@ -566,7 +566,7 @@ fn empty_call_ownership_events_remain_bound_to_the_original_call_origin() {
 
 #[test]
 fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordinals() {
-    let mut installed = installed_provider_plan();
+    let mut installed = installed_provider_fixture();
     let call = structural_call_mut(&mut installed);
     let path = vec![terminal_psi::StructuralPathSegment::Field(
         terminal_psi::TerminalIdentityIndex(1),
@@ -639,12 +639,12 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
 
 #[test]
 fn structural_call_source_validation_preserves_installed_completion_custody() {
-    let mut authored = call_aware_plan();
+    let mut authored = call_aware_fixture();
     structural_call_mut(&mut authored)
         .validate_source(&[OwnershipEvent::ClaimTransfer(vec![id(1), id(2)])])
         .expect("authored call source");
 
-    let mut installed = installed_provider_plan();
+    let mut installed = installed_provider_fixture();
     let call = structural_call_mut(&mut installed);
     call.validate_source(&[OwnershipEvent::ClaimCompletion(completion_receipts())])
         .expect("installed provider source");
@@ -711,7 +711,7 @@ fn empty_aggregate_result_shape_retains_some_and_rejects_fake_storage() {
         CallingPolicy::MicrosoftX64,
         CallingPolicy::Aapcs64,
     ] {
-        let mut plan = scalar_call_unit_plan();
+        let mut plan = scalar_call_unit_fixture();
         let call = call(&mut plan);
         call.arguments = std::sync::Arc::from([]);
         call.call_plan = evaluate_call_plan(
@@ -786,8 +786,8 @@ fn empty_aggregate_result_shape_retains_some_and_rejects_fake_storage() {
     }
 }
 
-fn call(plan: &mut LegalizedOperationPlan) -> &mut LegalizedScalarCall {
-    plan.scalar_functions[0].blocks[0]
+fn call(plan: &mut FunctionFixture) -> &mut LegalizedScalarCall {
+    plan.blocks[0]
         .instructions
         .iter_mut()
         .find_map(|operation| {
@@ -803,7 +803,7 @@ fn call(plan: &mut LegalizedOperationPlan) -> &mut LegalizedScalarCall {
 #[test]
 fn register_call_shape_admits_actual_arity_and_rejects_roster_corruption() {
     for arity in 0..=6 {
-        let mut plan = scalar_call_unit_plan();
+        let mut plan = scalar_call_unit_fixture();
         let call = call(&mut plan);
         let argument = call.arguments[0].clone();
         call.call_plan = evaluate_call_plan(
@@ -860,7 +860,7 @@ fn fixed_scalar_argument_widths_require_exact_register_geometry() {
             (63, 8),
             (64, 8),
         ] {
-            let mut plan = scalar_call_unit_plan();
+            let mut plan = scalar_call_unit_fixture();
             let call = call(&mut plan);
             let source = call.arguments[0].scalar_source().unwrap();
             call.call_plan = evaluate_call_plan(
@@ -934,7 +934,7 @@ fn narrow_scalar_stack_arguments_require_exact_payload_geometry() {
         CallingPolicy::Aapcs64,
     ] {
         for (bits, width) in [(1, 1), (8, 1), (13, 2), (16, 2)] {
-            let mut plan = scalar_call_unit_plan();
+            let mut plan = scalar_call_unit_fixture();
             let call = call(&mut plan);
             let source = call.arguments[0].scalar_source().unwrap();
             call.call_plan = evaluate_call_plan(
@@ -1013,7 +1013,7 @@ fn narrow_scalar_stack_arguments_require_exact_payload_geometry() {
 #[test]
 fn boolean_argument_shape_preserves_width_and_unit_result_absence() {
     for policy in [CallingPolicy::SystemVAMD64, CallingPolicy::MicrosoftX64] {
-        let mut plan = scalar_call_unit_plan();
+        let mut plan = scalar_call_unit_fixture();
         let call = call(&mut plan);
         let source = call.arguments[0].scalar_source().unwrap();
         call.call_plan = evaluate_call_plan(
@@ -1061,7 +1061,7 @@ fn boolean_argument_shape_preserves_width_and_unit_result_absence() {
 #[test]
 fn fixed_integer_result_widths_reject_coherent_fragment_corruption() {
     for width in [1, 2, 4, 8] {
-        let mut plan = scalar_call_unit_plan();
+        let mut plan = scalar_call_unit_fixture();
         let call = call(&mut plan);
         call.arguments = std::sync::Arc::from([]);
         call.call_plan = evaluate_call_plan(
@@ -1102,7 +1102,7 @@ fn fixed_integer_result_widths_reject_coherent_fragment_corruption() {
 
 #[test]
 fn invariant_scalar_translation_is_scoped_to_the_caller_and_value() {
-    let mut plan = call_aware_plan();
+    let mut plan = empty_plan();
     let caller = id::<semantic_vocabulary::MachineId>(3);
     let other = id::<semantic_vocabulary::MachineId>(4);
     let parameter = id::<ValueId>(5);
@@ -1117,4 +1117,16 @@ fn invariant_scalar_translation_is_scoped_to_the_caller_and_value() {
     assert_eq!(plan.legalized_scalar_value(caller, parameter), root);
     assert_eq!(plan.legalized_scalar_value(other, parameter), parameter);
     assert_eq!(plan.legalized_scalar_value(caller, root), root);
+}
+
+use crate as operations;
+#[cfg(test)]
+#[path = "../tests/fixtures/slab.rs"]
+pub(crate) mod fixtures;
+
+#[cfg(test)]
+pub(crate) fn fixture_slab(input: fixtures::FunctionFixture) -> operations::LegalizedSlab {
+    let mut slab = operations::LegalizedSlab::default();
+    let header = input.write(&mut slab);
+    slab.finish(header)
 }

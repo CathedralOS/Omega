@@ -780,7 +780,7 @@ mod tests {
     use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedCallUnitParameter, LegalizedScalarFunction, LegalizedStructuralContract,
+        LegalizedCallUnitParameter, LegalizedStructuralContract,
         LegalizedValueDefinition,
     };
     use operation_evidence::provenance::ValueDefinitionSite;
@@ -851,7 +851,7 @@ mod tests {
                 },
             )
             .unwrap();
-            let function = LegalizedScalarFunction {
+            let function = crate::test_support::fixtures::FunctionFixture {
                 machine,
                 attachment: None,
                 provenance: Default::default(),
@@ -889,7 +889,8 @@ mod tests {
                 entry_block: BlockId::new(1).unwrap(),
                 blocks: Vec::new(),
             };
-            let source = NativeFunction::new(&function, &geometry);
+            let fixture = crate::test_support::fixture_slab(function.clone());
+            let source = NativeFunction::new(&fixture, &geometry);
             let caps = ImmediateCapabilities {
                 architecture: target.architecture,
                 add_i64_immediate: true,

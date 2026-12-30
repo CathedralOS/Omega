@@ -549,7 +549,8 @@ pub(crate) fn direct_fragment_scalar_read_geometry(
         return None;
     }
     if crate::instruction_selection::selection::primitive_local_input::read_storage_fragments(
-        source, row,
+        source,
+        row.structural()?,
     )
     .is_some()
     {

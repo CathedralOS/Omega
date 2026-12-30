@@ -386,9 +386,8 @@ mod tests {
     use crate::instruction_selection::selection::value_transport;
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-        LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn, LegalizedScalarReturnValue,
-        LegalizedScalarTerminator, LegalizedValueDefinition,
+        LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn,
+        LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedValueDefinition,
     };
     use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
     use semantic_vocabulary::{
@@ -521,7 +520,7 @@ mod tests {
             },
         )
         .unwrap();
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -529,7 +528,7 @@ mod tests {
             parameters: Vec::new(),
             entry_block: block_1,
             structural: None,
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
@@ -582,12 +581,16 @@ mod tests {
             }],
         };
         let required = value_transport::required_values(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(function.clone()),
+            ),
             &[v_sum],
             Default::default(),
         );
         let plan = ConversionAliasPlan::analyze(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(function.clone()),
+            ),
             &[],
             &required,
         );
@@ -598,9 +601,9 @@ mod tests {
     #[test]
     fn conversion_alias_plan_allows_subslice_byte_sequence_length_for_reads() {
         use legalized_operations::{
-            LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-            LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn,
-            LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedValueDefinition,
+            LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind,
+            LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarTerminator,
+            LegalizedValueDefinition,
         };
         use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
         use semantic_vocabulary::{
@@ -620,7 +623,7 @@ mod tests {
             input: 0,
             output: 0,
         };
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -637,7 +640,7 @@ mod tests {
             parameters: Vec::new(),
             entry_block: block_1,
             structural: None,
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Default::default(),
@@ -705,12 +708,16 @@ mod tests {
             }],
         };
         let required = value_transport::required_values(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(function.clone()),
+            ),
             &[],
             Default::default(),
         );
         let plan = ConversionAliasPlan::analyze(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(function.clone()),
+            ),
             &[],
             &required,
         );
@@ -756,7 +763,7 @@ mod tests {
             path: Vec::new().into(),
             access: StructuralAccess::SharedBorrow,
         };
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -771,7 +778,7 @@ mod tests {
             parameters: Vec::new(),
             entry_block: block_1,
             structural: None,
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: Default::default(),
@@ -852,12 +859,16 @@ mod tests {
             }],
         };
         let required = value_transport::required_values(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(function.clone()),
+            ),
             &[v_pinned],
             Default::default(),
         );
         let plan = ConversionAliasPlan::analyze(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(function.clone()),
+            ),
             &[v_pinned],
             &required,
         );
@@ -928,7 +939,7 @@ mod tests {
         )
         .unwrap();
         let parameter_placement = call_plan.parameters[0].clone();
-        let function = LegalizedScalarFunction {
+        let function = crate::test_support::fixtures::FunctionFixture {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -941,7 +952,7 @@ mod tests {
                 definition_site: ValueDefinitionSite::FunctionParameter(0),
                 placement: parameter_placement,
             }],
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![crate::test_support::fixtures::BlockFixture {
                 id: block_id,
                 parameters: Vec::new(),
                 structural_parameters: Default::default(),
@@ -1042,12 +1053,16 @@ mod tests {
             }],
         };
         let required = value_transport::required_values(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(function.clone()),
+            ),
             &[],
             Default::default(),
         );
         let plan = ConversionAliasPlan::analyze(
-            &legalized_operations::native_geometry::NativeBody::new(&function),
+            &legalized_operations::native_geometry::NativeBody::from_slab(
+                &crate::test_support::fixture_slab(function.clone()),
+            ),
             &[],
             &required,
         );

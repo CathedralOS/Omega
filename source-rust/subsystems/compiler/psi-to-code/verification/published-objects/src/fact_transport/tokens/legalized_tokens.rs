@@ -50,10 +50,13 @@ pub(super) fn collect_legalized_exact_tokens(
     let mut definitions = OperandDefinitions::default();
     let mut tokens = Vec::new();
     let mut origin_obligations = Vec::new();
-    for function in &legalized_plan.scalar_functions {
+    for slab in &legalized_plan.scalar_slabs {
+        let function = slab.header();
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
+        let body = legalized_operations::native_geometry::NativeBody::from_slab(slab);
+        let function = &body;
         let start = definitions.forwarded.len();
         collect_single_edge_inputs(function, &mut definitions.forwarded);
         sort_by_key_if_needed(&mut definitions.forwarded[start..], |row| row.1);
@@ -72,14 +75,10 @@ pub(super) fn collect_legalized_exact_tokens(
         // Adjacency within one block excludes intervening writes, calls and
         // predecessor changes. A snapshot captured here can outlive the record.
         for block in &function.blocks {
-            collect_field_reads(
-                function.machine,
-                &block.instructions,
-                &mut definitions.forwarded,
-            );
-            for pair in block.instructions.windows(2) {
-                if let Some((captured, original)) =
-                    initial_field_snapshot(module, &pair[0], &pair[1])
+            let rows = block.instructions;
+            collect_field_reads(function.machine, rows, &mut definitions.forwarded);
+            for (establish, read) in rows.iter().zip(rows.iter().skip(1)) {
+                if let Some((captured, original)) = initial_field_snapshot(module, establish, read)
                 {
                     definitions
                         .forwarded
@@ -87,8 +86,8 @@ pub(super) fn collect_legalized_exact_tokens(
                 }
             }
         }
-        for instruction in function.instructions() {
-            match instruction.kind {
+        for instruction in slab.instructions() {
+            match *instruction.kind() {
                 LegalizedScalarInstructionKind::ExactBinary {
                     operator,
                     left,
@@ -285,7 +284,8 @@ pub(super) fn collect_integer_constants(
     lowered_machines: &[MachineId],
 ) -> Vec<(MachineId, ValueId, i128)> {
     let mut constants = Vec::new();
-    for function in &legalized_plan.scalar_functions {
+    for slab in &legalized_plan.scalar_slabs {
+        let function = slab.header();
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
@@ -297,8 +297,8 @@ pub(super) fn collect_integer_constants(
                 }
             }
         }
-        for instruction in function.instructions() {
-            if let LegalizedScalarInstructionKind::Constant(literal) = instruction.kind
+        for instruction in slab.instructions() {
+            if let LegalizedScalarInstructionKind::Constant(literal) = *instruction.kind()
                 && let Some(constant_value) = integer_value_to_i128(literal)
                 && let Some(definition) = instruction.result
             {

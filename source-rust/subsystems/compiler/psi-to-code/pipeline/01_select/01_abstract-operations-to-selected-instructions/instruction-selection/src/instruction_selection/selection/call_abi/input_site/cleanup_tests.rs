@@ -3,8 +3,7 @@
 use super::*;
 use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
 use legalized_operations::{
-    LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarFunction, LegalizedScalarReturn,
-    LegalizedScalarReturnValue,
+    LegalizedScalarCall, LegalizedScalarReturn, LegalizedScalarReturnValue,
 };
 use semantic_vocabulary::{EdgeId, MachineId, ObligationId};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
@@ -33,7 +32,7 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
         requirement_obligations: vec![ObligationId::new(requirement).unwrap()].into(),
         crash_continuations: std::sync::Arc::from([]),
     };
-    let mut function = LegalizedScalarFunction {
+    let mut function = crate::test_support::fixtures::FunctionFixture {
         machine: MachineId::new(1).unwrap(),
         attachment: None,
         provenance: Default::default(),
@@ -44,7 +43,7 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
         blocks: [1, 2]
             .map(|index| {
                 let edge = EdgeId::new(index).unwrap();
-                LegalizedScalarBlock {
+                crate::test_support::fixtures::BlockFixture {
                     id: BlockId::new(index).unwrap(),
                     parameters: Vec::new(),
                     structural_parameters: std::sync::Arc::from([]),
@@ -89,8 +88,9 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
     )
     .unwrap();
     {
+        let fixture = crate::test_support::fixture_slab(function.clone());
         let source =
-            crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+            crate::instruction_selection::native_geometry::NativeInput::new(&fixture, &geometry);
         for index in [1, 2] {
             for action_ordinal in [0, 1] {
                 let site = InvocationSite::Cleanup {
@@ -143,8 +143,9 @@ fn cleanup_lookup_keeps_action_requirements_and_rejects_duplicate_owners() {
         unreachable!()
     };
     *calls = std::sync::Arc::from([calls[0].clone(), calls[0].clone()]);
+    let fixture = crate::test_support::fixture_slab(function.clone());
     let source =
-        crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+        crate::instruction_selection::native_geometry::NativeInput::new(&fixture, &geometry);
     assert!(
         cleanup_call(
             &source,

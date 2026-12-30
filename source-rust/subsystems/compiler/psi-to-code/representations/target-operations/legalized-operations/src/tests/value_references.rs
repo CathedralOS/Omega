@@ -3,19 +3,19 @@
 
 use super::super::LegalizedScalarSuccessor;
 use super::{
-    EffectLink, IntegerSign, IntegerType, LegalizedOperationPlan, LegalizedScalarInstruction,
+    EffectLink, IntegerSign, IntegerType, LegalizedScalarInstruction,
     LegalizedScalarInstructionKind, LegalizedScalarTerminator, ScalarType, StructuralAccess,
-    StructuralMultiplicity, StructuralParameterDeclaration, id, scalar_call_unit_plan,
+    StructuralMultiplicity, StructuralParameterDeclaration, id, scalar_call_unit_fixture,
 };
 use optimization_core::AcceptedObligationFactIdentity;
 
 #[test]
 fn structural_edge_liveness_retains_selector_evidence() {
-    let mut plan = scalar_call_unit_plan();
+    let mut plan = scalar_call_unit_fixture();
     let scalar_type = semantic_vocabulary::ClosedScalarType::Integer(
         semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
     );
-    plan.scalar_functions[0].blocks[0].terminator = LegalizedScalarTerminator::Jump {
+    plan.blocks[0].terminator = LegalizedScalarTerminator::Jump {
         successor: LegalizedScalarSuccessor {
             edge: id(502),
             target: id(503),
@@ -52,8 +52,9 @@ fn structural_edge_liveness_retains_selector_evidence() {
         },
         ownership: Vec::new().into(),
     };
-    assert!(plan.scalar_functions[0].references_value(id(510)));
-    assert!(!plan.scalar_functions[0].references_value(id(512)));
+    let plan = super::fixture_slab(plan);
+    assert!(plan.references_value(id(510)));
+    assert!(!plan.references_value(id(512)));
 }
 
 #[test]
@@ -115,9 +116,9 @@ fn lifecycle_liveness_retains_original_owner_and_projection_evidence() {
     assert!(instruction.result.is_none());
 }
 
-fn primitive_store_plan() -> LegalizedOperationPlan {
-    let mut plan = scalar_call_unit_plan();
-    let row = &mut plan.scalar_functions[0].blocks[0].instructions[0];
+fn primitive_store_fixture() -> super::FunctionFixture {
+    let mut plan = scalar_call_unit_fixture();
+    let row = &mut plan.blocks[0].instructions[0];
     row.result = None;
     row.kind = LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore {
         path: std::sync::Arc::from([]),
@@ -145,15 +146,16 @@ fn primitive_store_plan() -> LegalizedOperationPlan {
 
 #[test]
 fn primitive_store_references_its_input() {
-    let plan = primitive_store_plan();
-    assert!(plan.scalar_functions[0].references_value(id(503)));
-    assert!(!plan.scalar_functions[0].references_value(id(999)));
+    let plan = primitive_store_fixture();
+    let plan = super::fixture_slab(plan);
+    assert!(plan.references_value(id(503)));
+    assert!(!plan.references_value(id(999)));
 }
 
 #[test]
 fn decomposition_keeps_no_result_or_scalar_use() {
-    let mut plan = scalar_call_unit_plan();
-    let row = &mut plan.scalar_functions[0].blocks[0].instructions[0];
+    let mut plan = scalar_call_unit_fixture();
+    let row = &mut plan.blocks[0].instructions[0];
     row.result = None;
     row.kind = LegalizedScalarInstructionKind::DecomposeStructuralValue {
         subject: terminal_psi::StructuralArgument {
@@ -170,8 +172,8 @@ fn decomposition_keeps_no_result_or_scalar_use() {
 
 #[test]
 fn function_abi_finds_the_described_machine() {
-    let plan = scalar_call_unit_plan();
-    let function = &plan.scalar_functions[0];
+    let plan = scalar_call_unit_fixture();
+    let function = &plan;
     let abi = crate::LegalizedFunctionAbi {
         ordinary_entry: None,
         assembly_return: None,
@@ -186,7 +188,7 @@ fn function_abi_finds_the_described_machine() {
         scalar: None,
         mixed_structural_scalar: None,
     };
-    let mut described = plan.clone();
+    let mut described = super::empty_plan();
     described.function_abis = std::sync::Arc::from([abi.clone()]);
     assert_eq!(described.function_abi(function.machine), Some(&abi));
 }

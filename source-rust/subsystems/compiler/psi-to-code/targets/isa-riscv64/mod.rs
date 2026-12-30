@@ -337,10 +337,7 @@ impl Function {
 
 impl FunctionEmitter for RiscvRange {
     type Selected = Function;
-    fn select(
-        &mut self,
-        source: &legalized_operations::LegalizedScalarFunction,
-    ) -> Result<Function, String> {
+    fn select(&mut self, source: &legalized_operations::LegalizedSlab) -> Result<Function, String> {
         selection::Selector::function(source, &mut self.data)
     }
     fn count(function: &Function) -> u64 {

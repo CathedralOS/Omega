@@ -1403,7 +1403,9 @@ impl PlaceAliasingFacts {
                     } = &*kind
                     {
                         if crate::instruction_selection::selection::zeroed_structural_input::home(
-                            source, row,
+                            source,
+                            row.structural(),
+                            row.result,
                         )
                         .is_none()
                         {
@@ -1543,7 +1545,9 @@ impl PlaceAliasingFacts {
                         (result, *shape)
                     } else if let Kind::EstablishZeroedStructural { result, shape } = &*kind {
                         if crate::instruction_selection::selection::zeroed_structural_input::home(
-                            source, row,
+                            source,
+                            row.structural(),
+                            row.result,
                         )
                         .is_none()
                         {

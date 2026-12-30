@@ -313,41 +313,27 @@ pub(crate) fn expected_sites(
 /// sites and unrepresented edges veto a parameter through the same join as ISel.
 pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::FunctionRanges>(
     expected: &[MachineId],
-    functions: &[&legalized_operations::LegalizedScalarFunction],
     slabs: &[&legalized_operations::LegalizedSlab],
     legalized: &BoundExecutionPlan<'_>,
 ) -> (Updates, Vec<usize>) {
-    use legalized_operations::LegalizedScalarInstructionKind as Kind;
     use semantic_vocabulary::IntegerValue;
     let plan = legalized.plan();
     let parts =
-        legalized_operations::function_ranges::map_ranges::<Workers, _>(functions.len(), |range| {
+        legalized_operations::function_ranges::map_ranges::<Workers, _>(slabs.len(), |range| {
             let mut local_incoming = Vec::new();
             let mut constants = Vec::new();
             for index in range {
-                let caller = functions[index];
-                let slab = slabs.get(index).copied();
-                if slab.is_some_and(|body| body.cold_calls.is_empty()) {
+                let slab = slabs[index];
+                if slab.cold_calls.is_empty() {
                     continue;
                 }
+                let caller = slab.header();
                 let machine = caller.machine;
                 let origins = plan.inlined_origins_for(machine);
                 constants.clear();
-                let compact = slab
-                    .into_iter()
-                    .flat_map(|body| body.ops.iter().map(move |row| (body, row)));
-                let literals = compact.clone().filter_map(|(body, row)| {
-                    Some((
-                        body.constant(row)?,
-                        body.op_meta[row.cold_meta_idx as usize].definition_site?,
-                    ))
-                });
-                for (number, result) in literals.chain(caller.instructions().filter_map(|row| {
-                    let Kind::Constant(number) = row.kind else {
-                        return None;
-                    };
-                    Some((number, row.result?))
-                })) {
+                for (number, result) in slab.ops.iter().filter_map(|row| {
+                    Some((slab.constant(row)?, slab.op_meta(row).definition_site?))
+                }) {
                     let value = match number {
                         IntegerValue::Signed(value) => Some(value),
                         IntegerValue::Unsigned(value) => i128::try_from(value).ok(),
@@ -357,18 +343,11 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
                     }
                 }
                 constants.sort_unstable_by_key(|row| row.0);
-                let calls = compact.filter_map(|(body, row)| {
-                    Some((
-                        body.op_meta[row.cold_meta_idx as usize].operation,
-                        body.call(row)?,
-                    ))
-                });
-                for (operation, call) in calls.chain(caller.instructions().filter_map(|row| {
-                    let Kind::Call(call) = &row.kind else {
-                        return None;
-                    };
-                    Some((row.operation, call.as_ref()))
-                })) {
+                for (operation, call) in slab
+                    .ops
+                    .iter()
+                    .filter_map(|row| Some((slab.op_meta(row).operation, slab.call(row)?)))
+                {
                     let NativeCallTarget::Machine(callee) = call.target else {
                         continue;
                     };
@@ -450,11 +429,10 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
     }
     incoming.sort_unstable_by_key(|row| (row.0, row.1));
     let mut forwarding = Forwarding::default();
-    let mut observe = vec![false; functions.len()];
+    let mut observe = vec![false; slabs.len()];
     for calls in incoming.chunk_by(|left, right| left.0 == right.0) {
         let machine = calls[0].0;
-        let Ok(index) = functions.binary_search_by_key(&machine, |function| function.machine)
-        else {
+        let Ok(index) = slabs.binary_search_by_key(&machine, |slab| slab.header().machine) else {
             continue;
         };
         // The slab scan proves constants and direct entry forwarding. For
@@ -464,7 +442,7 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
             arguments.as_ref().is_some_and(|arguments| {
                 arguments.iter().any(|argument| {
                     argument.is_none_or(|input| {
-                        input.parameter.is_some() && functions[*caller].blocks.len() > 1
+                        input.parameter.is_some() && slabs[*caller].header().blocks.len() > 1
                     })
                 })
             })
@@ -473,7 +451,7 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
         }
         let start = expected.partition_point(|&id| id < machine);
         let count = expected[start..].partition_point(|&id| id == machine);
-        for (slot, parameter) in functions[index].parameters.iter().enumerate() {
+        for (slot, parameter) in slabs[index].header().parameters.iter().enumerate() {
             let Some(carrier) = ValueRange::from_scalar_type(parameter.scalar_type.as_checking())
             else {
                 continue;
@@ -503,7 +481,7 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
     // its entire incoming chain, visiting recursive callers only once.
     let mut cursor = 0;
     while cursor < indices.len() {
-        let machine = functions[indices[cursor]].machine;
+        let machine = slabs[indices[cursor]].header().machine;
         cursor += 1;
         let start = incoming.partition_point(|row| row.0 < machine);
         for &(_, _, _, caller) in incoming[start..].iter().take_while(|row| row.0 == machine) {

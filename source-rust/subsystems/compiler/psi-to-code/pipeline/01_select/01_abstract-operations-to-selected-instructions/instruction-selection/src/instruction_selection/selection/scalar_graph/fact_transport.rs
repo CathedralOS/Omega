@@ -298,7 +298,7 @@ pub(crate) struct FactTransportScratch {
 #[cfg(test)]
 pub(crate) fn project_function_selection_transport(
     selected: &SelectedFunction,
-    source: &LegalizedScalarFunction,
+    source: &crate::test_support::fixtures::FunctionFixture,
     scoped_ranges: &ScopedValueRanges,
     proved_value_ranges: &ProvedValueRanges,
     normalize_entry_integers: bool,
@@ -307,7 +307,7 @@ pub(crate) fn project_function_selection_transport(
     let mut scratch = FactTransportScratch::default();
     project_function_selection_transport_with_scratch(
         selected,
-        source,
+        crate::test_support::fixture_slab(source.clone()).header(),
         scoped_ranges,
         proved_value_ranges,
         normalize_entry_integers,
@@ -1456,12 +1456,13 @@ fn build_selected_value_ranges(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::fixtures::{BlockFixture, FunctionFixture};
+
     use super::*;
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarComparison, LegalizedScalarFunction,
-        LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturn,
-        LegalizedScalarReturnValue, LegalizedScalarSuccessor, LegalizedScalarTerminator,
-        LegalizedValueDefinition,
+        LegalizedScalarComparison, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
+        LegalizedScalarReturn, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
+        LegalizedScalarTerminator, LegalizedValueDefinition,
     };
     use operation_evidence::fact_transport::{
         EntryContractRangeProvenance, NativeFactTransportBuilder,
@@ -1533,10 +1534,7 @@ mod tests {
         }
     }
 
-    fn minimal_legalized_source(
-        machine: MachineId,
-        parameter_value: ValueId,
-    ) -> LegalizedScalarFunction {
+    fn minimal_legalized_source(machine: MachineId, parameter_value: ValueId) -> FunctionFixture {
         integer_parameter_source(machine, parameter_value, closed_u8_integer())
     }
 
@@ -1544,7 +1542,7 @@ mod tests {
         machine: MachineId,
         parameter_value: ValueId,
         integer: ClosedIntegerType,
-    ) -> LegalizedScalarFunction {
+    ) -> FunctionFixture {
         let parameter_shape = calling_conventions::ValueShape::for_closed_integer(integer).unwrap();
         let call_plan = calling_conventions::evaluate_call_plan(
             calling_conventions::CallingPolicy::SystemVAMD64,
@@ -1555,7 +1553,7 @@ mod tests {
         )
         .unwrap();
         let parameter_placement = call_plan.parameters[0].clone();
-        LegalizedScalarFunction {
+        FunctionFixture {
             machine,
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -1568,7 +1566,7 @@ mod tests {
             }],
             structural: None,
             entry_block: BlockId::new(1).unwrap(),
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![BlockFixture {
                 id: BlockId::new(1).unwrap(),
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -2002,7 +2000,7 @@ mod tests {
         )
         .unwrap();
         let parameter_placement = call_plan.parameters[0].clone();
-        let source = LegalizedScalarFunction {
+        let source = FunctionFixture {
             machine,
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -2016,7 +2014,7 @@ mod tests {
             structural: None,
             entry_block: block_one,
             blocks: vec![
-                LegalizedScalarBlock {
+                BlockFixture {
                     id: block_one,
                     parameters: Vec::new(),
                     structural_parameters: Arc::from([]),
@@ -2041,7 +2039,7 @@ mod tests {
                         ownership: Vec::new().into(),
                     },
                 },
-                LegalizedScalarBlock {
+                BlockFixture {
                     id: block_two,
                     parameters: vec![LegalizedValueDefinition {
                         value: block_param_value,
@@ -2281,7 +2279,7 @@ mod tests {
         )
         .unwrap();
         let parameter_placement = call_plan.parameters[0].clone();
-        let source = LegalizedScalarFunction {
+        let source = FunctionFixture {
             machine,
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -2294,7 +2292,7 @@ mod tests {
             }],
             structural: None,
             entry_block: block_one,
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![BlockFixture {
                 id: block_one,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),
@@ -2777,7 +2775,7 @@ mod tests {
         )
         .unwrap();
         let parameter_placement = call_plan.parameters[0].clone();
-        let source = LegalizedScalarFunction {
+        let source = FunctionFixture {
             machine,
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -2791,7 +2789,7 @@ mod tests {
             structural: None,
             entry_block,
             blocks: vec![
-                LegalizedScalarBlock {
+                BlockFixture {
                     id: entry_block,
                     parameters: Vec::new(),
                     structural_parameters: Arc::from([]),
@@ -2868,7 +2866,7 @@ mod tests {
                         ownership: Vec::new().into(),
                     },
                 },
-                LegalizedScalarBlock {
+                BlockFixture {
                     id: then_block,
                     parameters: Vec::new(),
                     structural_parameters: Arc::from([]),
@@ -2884,7 +2882,7 @@ mod tests {
                         ownership: Vec::new().into(),
                     }),
                 },
-                LegalizedScalarBlock {
+                BlockFixture {
                     id: else_block,
                     parameters: Vec::new(),
                     structural_parameters: Arc::from([]),
@@ -3264,7 +3262,7 @@ mod tests {
         )
         .unwrap();
         let parameter_placement = call_plan.parameters[0].clone();
-        let source = LegalizedScalarFunction {
+        let source = FunctionFixture {
             machine,
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -3277,7 +3275,7 @@ mod tests {
             }],
             structural: None,
             entry_block: block_one,
-            blocks: vec![LegalizedScalarBlock {
+            blocks: vec![BlockFixture {
                 id: block_one,
                 parameters: Vec::new(),
                 structural_parameters: Arc::from([]),

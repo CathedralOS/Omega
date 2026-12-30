@@ -35,9 +35,9 @@ use calling_conventions::{
     terminal_layout::{StructuralLayoutResolver, StructuralLayouts},
 };
 use legalized_operations::{
-    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind,
-    LegalizedScalarReturnValue as Returned, LegalizedScalarSuccessor,
-    LegalizedScalarTerminator as Terminator,
+    LegalizedScalarInstructionKind as Kind, LegalizedScalarReturnValue as Returned,
+    LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator, LegalizedSlab,
+    native_geometry::NativeRow,
 };
 use semantic_vocabulary::{ClosedScalarType, IntegerSign, PlaceId, StructuralTypeId, ValueId};
 use target_vocabulary::{
@@ -95,9 +95,8 @@ pub(super) struct Selector<'a> {
 
 pub(super) fn validate(plan: &legalized_operations::LegalizedOperationPlan) -> Result<(), String> {
     let entry = plan
-        .scalar_functions
-        .iter()
-        .find(|function| function.machine == plan.entry)
+        .entry_function()
+        .map(legalized_operations::LegalizedSlab::header)
         .ok_or("missing RISC-V entry")?;
     if plan.target != target::NativeTarget::linux_riscv64()
         || !plan.installation_operations.is_empty()
@@ -131,14 +130,15 @@ fn is_trivial_edge(edge: &LegalizedScalarSuccessor) -> bool {
 
 impl<'a> Selector<'a> {
     pub(super) fn function(
-        function: &'a LegalizedScalarFunction,
+        slab: &'a LegalizedSlab,
         data: &'a mut Vec<Vec<u8>>,
     ) -> Result<Function, String> {
+        let function = slab.header();
         if function.call_plan.policy != CallingPolicy::RiscvLp64d {
             return Err("linux_riscv64 requires LP64D calling convention".into());
         }
         let mut supported = true;
-        function.visit_closed_types(|ty| {
+        slab.visit_closed_types(|ty| {
             supported &= match ty {
                 ClosedScalarType::BooleanBits(width) => matches!(width.bytes(), 1 | 2 | 4 | 8),
                 ClosedScalarType::Integer(integer) => (1..=64).contains(&integer.bits()),
@@ -171,12 +171,12 @@ impl<'a> Selector<'a> {
         for parameter in &function.parameters {
             value_types.push((parameter.value, parameter.scalar_type));
         }
-        for block in &function.blocks {
+        for (block_index, block) in function.blocks.iter().enumerate() {
             for parameter in &block.parameters {
                 value_types.push((parameter.value, parameter.scalar_type));
             }
-            for instruction in &block.instructions {
-                if let Some(result) = instruction.result {
+            for row in slab.rows(block_index).iter() {
+                if let Some(result) = row.result {
                     value_types.push((result.value, result.scalar_type));
                 }
             }
@@ -294,8 +294,8 @@ impl<'a> Selector<'a> {
         }
 
         // 3. Local places established by instructions.
-        for instruction in function.instructions() {
-            match &instruction.kind {
+        for row in slab.instructions() {
+            match row.kind().as_ref() {
                 Kind::EstablishPrimitiveLocal { result, shape, .. } => {
                     reserve_place(
                         result.place,
@@ -498,7 +498,7 @@ impl<'a> Selector<'a> {
                 | Kind::BitwiseNot { .. }
                 | Kind::BitOp { .. }
                 | Kind::Compare { .. } => {
-                    if let Some(structural_result) = instruction.kind.get_structural_result() {
+                    if let Some(structural_result) = row.structural_result() {
                         let shape = resolver
                             .as_ref()
                             .and_then(|resolver| {
@@ -574,9 +574,10 @@ impl<'a> Selector<'a> {
         }
         let prologue = std::mem::take(&mut selector.code);
 
-        let rvv_loops = vector::detect_rvv_loops(&selector, function);
+        let body = legalized_operations::native_geometry::NativeBody::from_slab(slab);
+        let rvv_loops = vector::detect_rvv_loops(&selector, &body);
         let mut blocks = Vec::with_capacity(function.blocks.len());
-        for block in &function.blocks {
+        for (block_index, block) in body.blocks.iter().enumerate() {
             if rvv_loops
                 .iter()
                 .any(|plan| plan.body_blocks.contains(&block.id))
@@ -605,8 +606,8 @@ impl<'a> Selector<'a> {
             if let Some(plan) = rvv_loops.iter().find(|plan| plan.header_block == block.id) {
                 selector.emit_rvv_loop(block, plan)?;
             } else {
-                for instruction in &block.instructions {
-                    selector.operation(instruction)?;
+                for row in slab.rows(block_index).iter() {
+                    selector.operation(row)?;
                 }
                 selector.terminator(&block.terminator, function.call_plan.result.as_ref())?;
             }
@@ -806,9 +807,9 @@ impl<'a> Selector<'a> {
         self.unary(Operation::Constant(bits), destination, NONE);
     }
 
-    fn operation(&mut self, instruction: &LegalizedScalarInstruction) -> Result<(), String> {
+    fn operation(&mut self, instruction: NativeRow<'_>) -> Result<(), String> {
         let result = instruction.result;
-        match &instruction.kind {
+        match instruction.kind().as_ref() {
             Kind::Call(call) => self.call(call, result)?,
             Kind::NormalizedForeignCall(call) => self.syscall(call, result)?,
             Kind::IeeeFloatCompare {

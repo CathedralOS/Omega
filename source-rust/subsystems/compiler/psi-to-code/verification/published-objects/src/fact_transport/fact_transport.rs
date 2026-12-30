@@ -513,9 +513,9 @@ pub(super) fn audit_snapshot(
     // cycle-free chain of Stage 04-verified inlining sites embeds it into a
     // surviving caller.
     let mut lowered_machines: Vec<MachineId> = legalized_plan
-        .scalar_functions
+        .scalar_slabs
         .iter()
-        .map(|function| function.machine)
+        .map(|body| body.header().machine)
         .collect();
     sort_if_needed(&mut lowered_machines);
     for &machine in &lowered_machines {
@@ -792,3 +792,27 @@ pub fn sealed_index_order_record(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+use legalized_operations as operations;
+#[cfg(test)]
+use target_operations::TerminalPsiProvenance;
+#[cfg(test)]
+#[path = "../../../../representations/target-operations/legalized-operations/tests/fixtures/slab.rs"]
+pub(crate) mod fixtures;
+
+#[cfg(test)]
+pub(crate) fn fixture_slab(input: fixtures::FunctionFixture) -> operations::LegalizedSlab {
+    let mut slab = operations::LegalizedSlab::default();
+    let header = input.write(&mut slab);
+    slab.finish(header)
+}
+#[cfg(test)]
+fn fixture_instruction(
+    row: &legalized_operations::LegalizedScalarInstruction,
+) -> legalized_operations::LegalizedSlab {
+    let mut slab = legalized_operations::LegalizedSlab::default();
+    slab.push(row);
+    slab.finish_block();
+    slab
+}

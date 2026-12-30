@@ -20,8 +20,8 @@
 use super::*;
 use abstract_operations::StructuralCopyPath;
 use legalized_operations::{
-    LegalizedExactIntegerOperator as ExactOp, LegalizedScalarBlock,
-    LegalizedScalarComparison as Comparison, LegalizedScalarFunction,
+    LegalizedExactIntegerOperator as ExactOp, LegalizedScalarComparison as Comparison,
+    native_geometry::NativeBlock, native_geometry::NativeBody,
 };
 use semantic_vocabulary::{BlockId, IeeeFloatFormat, IntegerValue};
 use target_vocabulary::IeeeFloatArithmeticOperation;
@@ -141,8 +141,8 @@ fn integer_constant_i64(value: IntegerValue) -> Option<i64> {
 }
 
 fn header_structural_access(
-    function: &LegalizedScalarFunction,
-    header: &LegalizedScalarBlock,
+    function: &NativeBody<'_>,
+    header: &NativeBlock<'_>,
     place: PlaceId,
 ) -> Option<StructuralAccess> {
     if let Some(param) = header
@@ -164,8 +164,8 @@ fn header_structural_access(
 }
 
 fn block_has_value_parameter(
-    function: &LegalizedScalarFunction,
-    block: &LegalizedScalarBlock,
+    function: &NativeBody<'_>,
+    block: &NativeBlock<'_>,
     value: ValueId,
 ) -> bool {
     if block
@@ -183,10 +183,10 @@ fn block_has_value_parameter(
 }
 
 fn any_outside_block_matches(
-    function: &LegalizedScalarFunction,
+    function: &NativeBody<'_>,
     header_id: BlockId,
     body_blocks: &[BlockId],
-    mut matches_inst: impl FnMut(&LegalizedScalarInstruction) -> bool,
+    mut matches_inst: impl FnMut(NativeRow<'_>) -> bool,
     mut matches_term: impl FnMut(&Terminator) -> bool,
 ) -> bool {
     for block in &function.blocks {
@@ -201,7 +201,7 @@ fn any_outside_block_matches(
 }
 
 fn value_used_outside(
-    function: &LegalizedScalarFunction,
+    function: &NativeBody<'_>,
     header_id: BlockId,
     body_blocks: &[BlockId],
     target: ValueId,
@@ -216,7 +216,7 @@ fn value_used_outside(
 }
 
 fn any_body_def_used_outside(
-    function: &LegalizedScalarFunction,
+    function: &NativeBody<'_>,
     header_id: BlockId,
     body_blocks: &[BlockId],
     body_defs: &[(ValueId, usize)],
@@ -279,7 +279,7 @@ fn resolve_place_alias(aliases: &[(PlaceId, PlaceId)], mut place: PlaceId) -> Pl
 /// Detect all vectorizable counted loops in `function`.
 pub(super) fn detect_rvv_loops(
     selector: &Selector<'_>,
-    function: &LegalizedScalarFunction,
+    function: &NativeBody<'_>,
 ) -> Vec<RvvLoopPlan> {
     let mut pred_counts: Vec<(BlockId, usize)> = function
         .blocks
@@ -337,8 +337,8 @@ pub(super) fn detect_rvv_loops(
 
 fn try_analyze_header(
     selector: &Selector<'_>,
-    function: &LegalizedScalarFunction,
-    header: &LegalizedScalarBlock,
+    function: &NativeBody<'_>,
+    header: &NativeBlock<'_>,
     pred_counts: &[(BlockId, usize)],
 ) -> Option<RvvLoopPlan> {
     // 1. Header terminator must be Conditional(cond, when_true -> body_start, when_false -> exit).
@@ -361,7 +361,7 @@ fn try_analyze_header(
 
     // Follow a linear chain of single-predecessor body blocks `B1 -> B2 -> ... -> H`.
     let mut body_blocks: Vec<BlockId> = Vec::new();
-    let mut body_insts: Vec<&LegalizedScalarInstruction> = Vec::new();
+    let mut body_insts: Vec<NativeRow<'_>> = Vec::new();
     let mut current_id = when_true.target;
     let mut backedge_opt: Option<&LegalizedScalarSuccessor> = None;
     let mut place_aliases: Vec<(PlaceId, PlaceId)> = Vec::new();
@@ -451,7 +451,7 @@ fn try_analyze_header(
                 right_operand_type,
                 left,
                 right,
-            } = &inst.kind
+            } = inst.kind().as_ref()
             {
                 let left_signed = matches!(
                     operand_type,
@@ -472,7 +472,9 @@ fn try_analyze_header(
                 None
             }
         })?;
-    if header.instructions[compare_inst_index + 1..]
+    if header
+        .instructions
+        .slice(compare_inst_index + 1..header.instructions.len())
         .iter()
         .any(|inst| inst.references_value(*condition))
         || when_false
@@ -498,7 +500,7 @@ fn try_analyze_header(
         elem_refs.push((param, base, kind, stride));
     }
     for inst in &body_insts {
-        match &inst.kind {
+        match inst.kind().as_ref() {
             Kind::StructuralLeafCopy {
                 result: res,
                 source,
@@ -692,7 +694,7 @@ fn try_analyze_header(
 
     // 4. Verify `iv_next == iv + 1` (or `1 + iv`).
     let iv_next_idx = find_body_def(iv_next)?;
-    let iv_one_const_idx = match &body_insts[iv_next_idx].kind {
+    let iv_one_const_idx = match body_insts[iv_next_idx].kind().as_ref() {
         Kind::ExactBinary {
             operator: ExactOp::Add,
             left,
@@ -708,7 +710,7 @@ fn try_analyze_header(
                 return None;
             };
             let const_idx = find_body_def(other)?;
-            match body_insts[const_idx].kind {
+            match *body_insts[const_idx].kind() {
                 Kind::Constant(value) if integer_constant_i64(value) == Some(1) => const_idx,
                 Kind::InstallStaticInterrupt { .. }
                 | Kind::StaticInterrupt { .. }
@@ -934,7 +936,7 @@ fn try_analyze_header(
     //    - Reduction: 0 stores, 1 reduction binding.
     let mut store_info: Option<(usize, PlaceId, PlaceAccessKind, ValueId, ClosedScalarType)> = None;
     for (inst_index, inst) in body_insts.iter().enumerate() {
-        match &inst.kind {
+        match inst.kind().as_ref() {
             Kind::ElementViewWrite {
                 destination,
                 index,
@@ -1228,7 +1230,7 @@ fn try_analyze_header(
         width: VectorElementWidth,
         is_float: bool,
         selector: &'a Selector<'a>,
-        body_insts: &'a [&'a LegalizedScalarInstruction],
+        body_insts: &'a [NativeRow<'a>],
         body_defs: &'a [(ValueId, usize)],
         place_aliases: &'a [(PlaceId, PlaceId)],
     }
@@ -1279,7 +1281,7 @@ fn try_analyze_header(
         };
         visited_insts[inst_idx] = true;
         let inst = body_insts[inst_idx];
-        let expr = match &inst.kind {
+        let expr = match inst.kind().as_ref() {
             Kind::Constant(constant) => {
                 let bits = integer_constant_i64(*constant)?;
                 let b_src = if is_float {
@@ -1359,7 +1361,7 @@ fn try_analyze_header(
             | Kind::BitwiseXor { left, right }
                 if !is_float =>
             {
-                let binary_op = match inst.kind {
+                let binary_op = match *inst.kind() {
                     Kind::WrappingAdd { .. } => VectorBinaryOp::Add,
                     Kind::WrappingSubtract { .. } => VectorBinaryOp::Sub,
                     Kind::WrappingMultiply { .. } => VectorBinaryOp::Mul,
@@ -1696,7 +1698,7 @@ fn try_analyze_header(
             let acc_type = selector.value_type(acc_value)?;
             let acc_next_idx = find_body_def(acc_next)?;
             visited_insts[acc_next_idx] = true;
-            let Kind::WrappingAdd { left, right } = body_insts[acc_next_idx].kind else {
+            let Kind::WrappingAdd { left, right } = *body_insts[acc_next_idx].kind() else {
                 return None;
             };
             let addend_val = if left == acc_value {
@@ -1739,7 +1741,7 @@ fn try_analyze_header(
     // Fail closed if ANY unvisited instruction in `body_insts` is not pure, or if
     // any body-defined value escapes outside the loop.
     for (inst_index, &visited) in visited_insts.iter().enumerate() {
-        if !visited && !is_pure_ignorable_body_inst(&body_insts[inst_index].kind) {
+        if !visited && !is_pure_ignorable_body_inst(body_insts[inst_index].kind().as_ref()) {
             return None;
         }
     }
@@ -1830,7 +1832,7 @@ fn fuse_map_vmacc(exprs: &mut [VecExpr]) {
 impl Selector<'_> {
     pub(super) fn emit_rvv_loop(
         &mut self,
-        header: &LegalizedScalarBlock,
+        header: &NativeBlock<'_>,
         plan: &RvvLoopPlan,
     ) -> Result<(), String> {
         let Terminator::Conditional { when_false, .. } = &header.terminator else {

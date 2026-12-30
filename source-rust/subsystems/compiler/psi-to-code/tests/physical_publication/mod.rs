@@ -429,22 +429,14 @@ fn reject_substituted_provider_record(
     // alone is rejected when verify_execution_plan compares against the target plan.
     let mut substituted_plan = target.execution_plan().plan().clone();
     let scalar_function = substituted_plan
-        .scalar_functions
+        .scalar_slabs
         .iter_mut()
-        .find(|function| function.machine == entry)
+        .find(|function| function.header().machine == entry)
         .expect("prepared plan contains the entry machine");
     let call = scalar_function
-        .blocks
-        .iter_mut()
-        .flat_map(|block| &mut block.instructions)
-        .find_map(|instruction| {
-            let legalized_operations::LegalizedScalarInstructionKind::Call(call) =
-                &mut instruction.kind
-            else {
-                return None;
-            };
-            Some(std::sync::Arc::make_mut(call))
-        })
+        .cold_calls
+        .first_mut()
+        .map(Arc::make_mut)
         .expect("prepared entry contains the legalized provider call");
     let target_operations::NativeCallOrigin::InstalledProvider { provider, .. } = &mut call.source
     else {
@@ -452,7 +444,7 @@ fn reject_substituted_provider_record(
     };
     provider.candidate = substitute_candidate;
     call.target = target_operations::NativeCallTarget::Machine(substitute_candidate);
-    let substituted_prepared = legalized_operations::PreparedExecutionPlan::seal(
+    let substituted_prepared = legalized_operations::PreparedExecutionPlan::seal_with_slabs(
         substituted_plan,
         target.execution_plan().receipt().validator(),
     )
@@ -489,7 +481,8 @@ fn reject_substituted_provider_record(
 fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: MachineId) {
     use instruction_selection::OptimizedSelectionPipelineError;
     use instruction_selection::test_support::{
-        BoundInstallations, InstallationBindingError, select_instructions_for_plan,
+        BoundInstallations, FixtureInput, InstallationBindingError, PreparedSelectionSession,
+        SingleRange,
     };
     use legalized_operations::PreparedExecutionPlan;
     use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
@@ -518,17 +511,19 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
     .bind(body.execution_plan())
     .unwrap();
     let installations = authority.facts().as_ref().clone();
-    let selected = select_instructions_for_plan(published, &installations)
-        .expect("selection needs only the plan, its installations and the registers");
+    let mut selected = PreparedSelectionSession::prepare::<SingleRange>(FixtureInput(
+        published.clone(),
+        installations.clone(),
+    ))
+    .expect("selection needs only the plan, its installations and the registers");
     assert_eq!(
-        selected.plan().contracts.borrowed_storage_layouts,
+        selected.base_contracts().borrowed_storage_layouts,
         published.plan().borrowed_storage_layouts
     );
     assert!(
         std::ptr::eq(
             selected
-                .plan()
-                .contracts
+                .base_contracts()
                 .execution()
                 .unwrap()
                 .callable_invocations(),
@@ -536,23 +531,27 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
         ),
         "selection shares preparation's actual query rows"
     );
-    assert!(
-        selected
-            .plan()
-            .functions
-            .iter()
-            .any(|function| function.machine == entry),
-        "the entry was selected"
-    );
+    let mut sources = selected.take_wave_sources();
+    let mut scratch = selected.new_worker_scratch().unwrap();
+    let mut rows = selected_instructions::SelSlab::default();
+    let mut saw_entry = false;
+    for index in 0..selected.function_count() {
+        let output = selected
+            .select_wave_function(index, sources.take(index), &mut scratch, &mut rows)
+            .unwrap();
+        saw_entry |= output.function.machine == entry;
+    }
+    assert!(saw_entry, "the entry was selected");
 
     let reseal = |plan| {
-        PreparedExecutionPlan::seal(plan, published.receipt().validator())
+        PreparedExecutionPlan::seal_with_slabs(plan, published.receipt().validator())
             .expect("the proposed plan still carries its prepared execution facts")
     };
     let mut missing_context = published.plan().clone();
     missing_context.execution = None;
     assert_eq!(
-        PreparedExecutionPlan::seal(missing_context, published.receipt().validator()).unwrap_err(),
+        PreparedExecutionPlan::seal_with_slabs(missing_context, published.receipt().validator())
+            .unwrap_err(),
         "execution plan has no prepared callable facts"
     );
     let original_facts = published.execution_facts();
@@ -634,9 +633,9 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
         "a coherently resealed foreign geometry roster is refused"
     );
     let entry_function = |plan: &mut legalized_operations::LegalizedOperationPlan| {
-        plan.scalar_functions
+        plan.scalar_slabs
             .iter()
-            .position(|function| function.machine == entry)
+            .position(|function| function.header().machine == entry)
             .expect("the plan holds the entry")
     };
 
@@ -645,11 +644,10 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
     // derivation.
     let mut narrowed = published.plan().clone();
     let index = entry_function(&mut narrowed);
-    let result = narrowed.scalar_functions[index]
-        .blocks
+    let result = narrowed.scalar_slabs[index]
+        .op_meta
         .iter_mut()
-        .flat_map(|block| &mut block.instructions)
-        .find_map(|instruction| instruction.result.as_mut())
+        .find_map(|meta| meta.definition_site.as_mut())
         .expect("the entry defines a value");
     let wide =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
@@ -669,11 +667,10 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
     // compared with its derivation.
     let mut foreign = published.plan().clone();
     let index = entry_function(&mut foreign);
-    let result = foreign.scalar_functions[index]
-        .blocks
+    let result = foreign.scalar_slabs[index]
+        .op_meta
         .iter_mut()
-        .flat_map(|block| &mut block.instructions)
-        .find_map(|instruction| instruction.result.as_mut())
+        .find_map(|meta| meta.definition_site.as_mut())
         .expect("the entry defines a value");
     result.scalar_type =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 24).unwrap());
@@ -704,8 +701,10 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
     let mut other_program = published.plan().psi;
     other_program.program_fingerprint = terminal_psi::SemanticFingerprint::from_bytes([9; 32]);
     let foreign = BoundInstallations::empty(other_program);
-    let error = select_instructions_for_plan(published, &foreign)
-        .expect_err("a foreign interrupt cohort is refused");
+    let error =
+        PreparedSelectionSession::prepare::<SingleRange>(FixtureInput(published.clone(), foreign))
+            .err()
+            .expect("a foreign interrupt cohort is refused");
     assert!(matches!(
         error,
         OptimizedSelectionPipelineError::Binding(InstallationBindingError::InterruptCohortProgram)
@@ -720,8 +719,12 @@ fn check_published_plan(output: &target_lowering::TargetLoweringOutput, entry: M
         }),
         ..installations.clone()
     };
-    let error = select_instructions_for_plan(published, &other_entry)
-        .expect_err("an installed entry for another machine is refused");
+    let error = PreparedSelectionSession::prepare::<SingleRange>(FixtureInput(
+        published.clone(),
+        other_entry,
+    ))
+    .err()
+    .expect("an installed entry for another machine is refused");
     assert!(matches!(
         error,
         OptimizedSelectionPipelineError::Binding(InstallationBindingError::EntryExecution)

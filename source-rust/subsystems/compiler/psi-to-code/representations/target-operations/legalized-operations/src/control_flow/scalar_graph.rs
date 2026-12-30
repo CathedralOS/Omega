@@ -46,23 +46,19 @@ impl LegalizedScalarFunction {
         }
         self.blocks.binary_search_by_key(&block, |row| row.id).ok()
     }
-
+}
+impl crate::LegalizedSlab {
     pub fn references_value(&self, value: ValueId) -> bool {
-        self.blocks.iter().any(|block| {
-            block
-                .instructions
+        self.instructions().any(|row| row.references_value(value))
+            || self
+                .header()
+                .blocks
                 .iter()
-                .any(|instruction| instruction.references_value(value))
-                || block.terminator.references_value(value)
-        })
-    }
-
-    pub fn instructions(&self) -> impl Iterator<Item = &LegalizedScalarInstruction> + '_ {
-        self.blocks.iter().flat_map(|block| &block.instructions)
+                .any(|block| block.terminator.references_value(value))
     }
 
     fn atomic_access_is_boolean(&self, location: &terminal_psi::StructuralArgument) -> bool {
-        let Some(signature) = self.structural.as_ref() else {
+        let Some(signature) = self.header().structural.as_ref() else {
             return false;
         };
         let Some(root) = signature
@@ -71,7 +67,8 @@ impl LegalizedScalarFunction {
             .find(|parameter| parameter.semantic.place == location.place)
             .map(|parameter| parameter.semantic.structural_type)
             .or_else(|| {
-                self.blocks
+                self.header()
+                    .blocks
                     .iter()
                     .find_map(|block| block.structural_parameter(location.place))
                     .map(|parameter| parameter.structural_type)
@@ -79,8 +76,7 @@ impl LegalizedScalarFunction {
             .or_else(|| {
                 self.instructions().find_map(|instruction| {
                     instruction
-                        .kind
-                        .get_structural_result()
+                        .structural_result()
                         .filter(|result| result.place == location.place)
                         .map(|result| result.structural_type)
                 })
@@ -105,19 +101,20 @@ impl LegalizedScalarFunction {
     /// block args, case payloads, instruction operands/results, and returns)
     /// so validators can verify each belongs to the accepted module.
     pub fn visit_closed_types(&self, mut visit: impl FnMut(ClosedScalarType)) {
-        self.parameters
+        self.header()
+            .parameters
             .iter()
             .for_each(|parameter| visit(parameter.scalar_type));
-        for block in &self.blocks {
+        for (index, block) in self.header().blocks.iter().enumerate() {
             block
                 .parameters
                 .iter()
                 .for_each(|parameter| visit(parameter.scalar_type));
-            for instruction in &block.instructions {
+            for instruction in self.rows(index).iter() {
                 if let Some(result) = &instruction.result {
                     visit(result.scalar_type);
                 }
-                match &instruction.kind {
+                match instruction.kind().as_ref() {
                     LegalizedScalarInstructionKind::AtomicAccess {
                         location,
                         scalar_type,
@@ -289,7 +286,8 @@ impl LegalizedScalarFunction {
             }
         }
     }
-
+}
+impl LegalizedScalarFunction {
     pub fn block_parameters(&self) -> impl Iterator<Item = &LegalizedValueDefinition> + '_ {
         self.blocks.iter().flat_map(|block| &block.parameters)
     }
@@ -316,21 +314,18 @@ pub struct LegalizedScalarBlock {
     pub id: BlockId,
     pub parameters: Vec<LegalizedValueDefinition>,
     pub structural_parameters: std::sync::Arc<[terminal_psi::StructuralParameterDeclaration]>,
-    pub instructions: Vec<LegalizedScalarInstruction>,
     pub terminator: LegalizedScalarTerminator,
 }
 
 impl PartialEq for LegalizedScalarBlock {
-    // Compare cheap lengths and `Arc::ptr_eq` before deep instruction equality.
+    // Compare cheap lengths and `Arc::ptr_eq` before comparing parameters and terminators.
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
             && self.parameters.len() == other.parameters.len()
-            && self.instructions.len() == other.instructions.len()
             && (std::sync::Arc::ptr_eq(&self.structural_parameters, &other.structural_parameters)
                 || self.structural_parameters == other.structural_parameters)
             && self.parameters == other.parameters
             && self.terminator == other.terminator
-            && self.instructions == other.instructions
     }
 }
 

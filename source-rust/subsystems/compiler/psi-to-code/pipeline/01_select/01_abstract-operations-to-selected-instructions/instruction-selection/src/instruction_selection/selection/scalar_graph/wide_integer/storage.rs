@@ -6,7 +6,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::{
     Builder, LegalizedScalarInstructionKind, LocalStorageSlotId, SelectedInstructionKind,
     VirtualRegisterId, structural,
 };
-use crate::instruction_selection::selection::primitive_local_input::read_geometry;
+use crate::instruction_selection::selection::primitive_local_input::read_geometry_parts;
 use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
 use legalized_operations::LegalizedScalarInstruction;
 use semantic_vocabulary::ClosedIntegerType;
@@ -164,7 +164,8 @@ pub(crate) fn emit_wide_read(
 ) -> Result<(), SelectedInstructionError> {
     let invalid = SelectedInstructionError::custody;
     let definition = row.result.ok_or_else(invalid)?;
-    let (place, byte_offset, pointer_slots) = read_geometry(source, row).ok_or_else(invalid)?;
+    let (place, byte_offset, pointer_slots) =
+        read_geometry_parts(source, &row.kind, row.result).ok_or_else(invalid)?;
     let (pointer, pointer_slots) = structural::runtime_address::projection_origin(
         source,
         builder,

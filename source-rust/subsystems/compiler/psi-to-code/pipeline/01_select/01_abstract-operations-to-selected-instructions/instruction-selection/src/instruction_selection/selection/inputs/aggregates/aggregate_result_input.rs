@@ -782,9 +782,7 @@ fn a_private_call_returns_a_worker_only_with_its_declared_home() {
     use calling_conventions::terminal_layout::StorageLayoutInputs;
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
     use legalized_operations::native_geometry::{NativeFunction, NativeGeometry};
-    use legalized_operations::{
-        LegalizedScalarCall, LegalizedScalarFunction, LegalizedStructuralContract,
-    };
+    use legalized_operations::{LegalizedScalarCall, LegalizedStructuralContract};
     use target_lowering::test_support::{
         HOST, block_id, machine, place, structural_result, sum_type, ty,
     };
@@ -809,7 +807,7 @@ fn a_private_call_returns_a_worker_only_with_its_declared_home() {
         },
     )
     .unwrap();
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: machine(),
         attachment: None,
         provenance: Default::default(),
@@ -853,7 +851,14 @@ fn a_private_call_returns_a_worker_only_with_its_declared_home() {
             HOST(),
         )
         .unwrap();
-        call_result(&NativeFunction::new(&function, &geometry), call).is_some()
+        call_result(
+            &NativeFunction::new(
+                &crate::test_support::fixture_slab(function.clone()),
+                &geometry,
+            ),
+            call,
+        )
+        .is_some()
     };
     assert!(accepts(&homes, &call));
     assert!(!accepts(&[], &call));
@@ -1699,16 +1704,15 @@ fn structural_producer_lookup_preserves_duplicates_across_blocks() {
     use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
     use legalized_operations::native_geometry::{NativeFunction, NativeGeometry};
     use legalized_operations::{
-        LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
-        LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
-        LegalizedScalarTerminator,
+        LegalizedScalarInstruction, LegalizedScalarInstructionKind, LegalizedScalarReturn,
+        LegalizedScalarReturnValue, LegalizedScalarTerminator,
     };
     use operation_evidence::provenance::EffectLink;
     use target_lowering::test_support::{
         HOST, block_id, edge, machine, op, place, structural_result, ty,
     };
 
-    let block = |id, place_id| LegalizedScalarBlock {
+    let block = |id, place_id| crate::test_support::fixtures::BlockFixture {
         id: block_id(id),
         parameters: vec![],
         structural_parameters: Default::default(),
@@ -1737,7 +1741,7 @@ fn structural_producer_lookup_preserves_duplicates_across_blocks() {
             ownership: vec![].into(),
         }),
     };
-    let function = LegalizedScalarFunction {
+    let function = crate::test_support::fixtures::FunctionFixture {
         machine: machine(),
         attachment: None,
         provenance: Default::default(),
@@ -1756,7 +1760,8 @@ fn structural_producer_lookup_preserves_duplicates_across_blocks() {
     };
     let geometry =
         NativeGeometry::with_storage_inputs(&[], StorageLayoutInputs::default(), HOST()).unwrap();
-    let source = NativeFunction::new(&function, &geometry);
+    let fixture = crate::test_support::fixture_slab(function.clone());
+    let source = NativeFunction::new(&fixture, &geometry);
     let producers = |id| {
         let mut operations: Vec<_> = source
             .structural_result_instructions(place(id))

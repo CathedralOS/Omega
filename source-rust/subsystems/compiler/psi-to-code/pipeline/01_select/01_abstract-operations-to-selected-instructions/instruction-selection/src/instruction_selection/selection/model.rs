@@ -1,49 +1,5 @@
-// Defines the validated instruction-selection output wrapper, validation
-// receipt, and error taxonomy.
-
+// Instruction selection errors.
 use register_model::RegisterConstraintKey;
-#[cfg(feature = "test-support")]
-use selected_instructions::SelectedInstructionPlan;
-
-#[cfg(feature = "test-support")]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValidatedSelectedInstructions {
-    pub(crate) plan: std::sync::Arc<SelectedInstructionPlan>, // Shared immutable selected instruction plan.
-    pub(crate) receipt: SelectedInstructionValidationReceipt, // Proof token tying `plan` to its unit and schedule.
-}
-
-#[cfg(feature = "test-support")]
-impl ValidatedSelectedInstructions {
-    pub fn shared_plan(&self) -> std::sync::Arc<SelectedInstructionPlan> {
-        std::sync::Arc::clone(&self.plan)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn plan(&self) -> &SelectedInstructionPlan {
-        &self.plan
-    }
-
-    pub const fn receipt(&self) -> SelectedInstructionValidationReceipt {
-        self.receipt
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SelectedInstructionValidationReceipt {
-    pub(crate) optimization_unit: optimization_core::OptimizationUnitIdentity, // Unit identity verified during selection.
-    pub(crate) work_schedule: semantic_vocabulary::WorkScheduleIdentity, // Schedule identity bound to the selected plan.
-}
-
-impl SelectedInstructionValidationReceipt {
-    pub const fn optimization_unit(self) -> optimization_core::OptimizationUnitIdentity {
-        self.optimization_unit
-    }
-
-    #[cfg(feature = "test-support")]
-    pub const fn work_schedule(self) -> semantic_vocabulary::WorkScheduleIdentity {
-        self.work_schedule
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectedInstructionError {

@@ -1,4 +1,4 @@
-// Entry point for lowering `LegalizedScalarFunction` graphs into symbolic
+// Entry point for lowering `LegalizedSlab` graphs into symbolic
 // Alpha instructions (`SelectedFunction`).
 //
 // `select_with_descriptors` runs a pre-pass over function parameters, block
@@ -65,11 +65,11 @@ use calling_conventions::{
 };
 use legalized_operations::{
     LegalizedExactIntegerOperator as Operator, LegalizedRuntimeIndexOperand,
-    LegalizedScalarArgument as Argument, LegalizedScalarCall, LegalizedScalarFunction,
-    LegalizedScalarInstruction, LegalizedScalarInstructionKind as Operation,
-    LegalizedScalarReturnValue as Returned, LegalizedScalarSuccessor,
-    LegalizedScalarTerminator as Terminator, LegalizedStructuralBinding,
-    LegalizedStructuralCaseSuccessor, native_geometry::NativeGeometry,
+    LegalizedScalarArgument as Argument, LegalizedScalarCall,
+    LegalizedScalarInstructionKind as Operation, LegalizedScalarReturnValue as Returned,
+    LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator, LegalizedSlab,
+    LegalizedStructuralBinding, LegalizedStructuralCaseSuccessor, native_geometry::NativeGeometry,
+    native_geometry::NativeRow,
 };
 use semantic_vocabulary::{
     BlockId, ClosedIntegerType, ClosedScalarType, IntegerSign, IntegerType, IntegerValue,
@@ -324,15 +324,16 @@ impl SelectedFunction {
 }
 
 pub(crate) fn select_with_descriptors(
-    function: &LegalizedScalarFunction,
+    slab: &LegalizedSlab,
     descriptors: &[(MachineDescriptorId, MachineId)],
 ) -> Result<SelectedFunction, String> {
+    let function = slab.header();
     if function.call_plan.policy != CallingPolicy::Alpha {
         return Err("invalid Alpha function calling convention".into());
     }
     let result_passing = alpha_result_passing(function.call_plan.result.as_ref())?;
     let mut valid = Ok(());
-    function.visit_closed_types(|kind| {
+    slab.visit_closed_types(|kind| {
         if valid.is_ok() {
             valid = match kind {
                 ClosedScalarType::BooleanBits(_)
@@ -354,7 +355,7 @@ pub(crate) fn select_with_descriptors(
             wide_slot: None,
         });
     }
-    for block in &function.blocks {
+    for (block_index, block) in function.blocks.iter().enumerate() {
         for parameter in &block.parameters {
             values.push(ValueMeta {
                 id: parameter.value,
@@ -362,17 +363,17 @@ pub(crate) fn select_with_descriptors(
                 wide_slot: None,
             });
         }
-        for instruction in &block.instructions {
-            if let Some(result) = &instruction.result {
+        for row in slab.rows(block_index).iter() {
+            if let Some(result) = &row.result {
                 values.push(ValueMeta {
                     id: result.value,
                     scalar_type: Some(result.scalar_type),
                     wide_slot: None,
                 });
                 if !integer::is_wide_integer(result.scalar_type)
-                    && let Operation::Constant(value) = &instruction.kind
+                    && let Some(value) = row.constant()
                 {
-                    let bits = match *value {
+                    let bits = match value {
                         IntegerValue::Signed(signed_val) => i64::try_from(signed_val)
                             .ok()
                             .map(|narrowed_value| narrowed_value as u64),
@@ -673,8 +674,8 @@ pub(crate) fn select_with_descriptors(
         }
         Ok(total)
     };
-    for instruction in function.instructions() {
-        match &instruction.kind {
+    for row in slab.instructions() {
+        match row.kind().as_ref() {
             Operation::EstablishPrimitiveLocal { result, value, .. } => {
                 let closed = ClosedScalarType::try_from(value.scalar_type)
                     .map_err(|_| "unclosed Alpha primitive local scalar type")?;
@@ -1675,7 +1676,7 @@ pub(crate) fn select_with_descriptors(
     }
     let prologue = std::mem::take(&mut selector.code);
     let mut blocks = Vec::with_capacity(function.blocks.len());
-    for block in &function.blocks {
+    for (block_index, block) in function.blocks.iter().enumerate() {
         let mut parameters = Vec::new();
         let mut has_wide_parameters = false;
         if block.id == function.entry_block {
@@ -1697,9 +1698,9 @@ pub(crate) fn select_with_descriptors(
         selector
             .code
             .push(Instruction::Label(Label::Block(function.machine, block.id)));
-        for (index, instruction) in block.instructions.iter().enumerate() {
-            let next = (index + 1 == block.instructions.len()).then_some(&block.terminator);
-            selector.operation(instruction, next)?;
+        for (index, row) in slab.rows(block_index).iter().enumerate() {
+            let next = (index + 1 == slab.block_op_count(block_index)).then_some(&block.terminator);
+            selector.operation(row, next)?;
         }
         if !matches!(
             selector.code.last(),

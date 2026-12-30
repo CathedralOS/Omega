@@ -403,7 +403,7 @@ pub(crate) fn seal_execution_plan(
         target: target.target,
         profile: target.profile,
         entry: target.entry,
-        scalar_functions: rosters.scalar_functions,
+        scalar_slabs: rosters.scalar_slabs,
         invariant_scalar_parameters: rosters.invariant_scalar_parameters.into(),
         installation_operations: rosters.uses.installations.as_slice().to_vec(),
         function_abis,
@@ -416,7 +416,6 @@ pub(crate) fn seal_execution_plan(
     legalized_operations::PreparedExecutionPlan::seal_with_slabs(
         plan,
         legalization_validator_identity(),
-        rosters.scalar_slabs,
     )
     .map_err(|reason| LegalizationError::CallableValueProvenance { reason })
 }
@@ -599,12 +598,15 @@ pub fn verify_execution_plan(
             "the surviving installations differ from the target's",
         ));
     }
-    for function in &plan.scalar_functions {
+    for function in &plan.scalar_slabs {
+        let header = function
+            .checked_header()
+            .ok_or_else(|| mismatch(None, "invalid legalized function rows"))?;
         let mut foreign = false;
         function.visit_closed_types(|scalar| foreign |= !closed_types.retains(scalar));
         if foreign {
             return Err(mismatch(
-                Some(function.machine),
+                Some(header.machine),
                 "a closed type the module does not retain",
             ));
         }
@@ -651,11 +653,12 @@ pub fn verify_execution_plan(
             "the invariant scalar parameter substitutions",
         ));
     }
-    if expected.scalar_functions.len() != plan.scalar_functions.len() {
+    if expected.scalar_slabs.len() != plan.scalar_slabs.len() {
         return Err(mismatch(None, "the plan has a different set of functions"));
     }
-    for (expected, published) in expected.scalar_functions.iter().zip(&plan.scalar_functions) {
+    for (expected, published) in expected.scalar_slabs.iter().zip(&plan.scalar_slabs) {
         if expected != published {
+            let (expected, published) = (expected.header(), published.header());
             let part = if expected.machine != published.machine {
                 "the plan orders its functions differently"
             } else if expected.parameters != published.parameters
