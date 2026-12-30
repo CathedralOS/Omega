@@ -3077,6 +3077,7 @@ public machine valid_value_argument_span(
 public machine all_value_parameters(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     target_sym: u32
 ) -> bool8 {
     let outcome: bool8 = match target_sym == 0u32 || ((target_sym - 1u32) as u64) >= resolved.type_parameters.length {
@@ -3085,7 +3086,7 @@ public machine all_value_parameters(
             let params: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, (target_sym - 1u32) as u64);
             match params.count == 0u32 || params.start.arena_index == 0u32 {
                 true -> false,
-                false -> scan_value_params(resolved, typed, target_sym, params.count as u64, 0u64)
+                false -> scan_value_params(resolved, typed, prepared, target_sym, params.count as u64, 0u64)
             }
         }
     };
@@ -3094,6 +3095,7 @@ public machine all_value_parameters(
     machine scan_value_params(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         target_sym: u32,
         count: u64,
         offset: u64
@@ -3104,8 +3106,13 @@ public machine all_value_parameters(
         let outcome: bool8 = match offset == count {
             true -> true,
             false ->
-                match target_generic_param_is_value(resolved, target_sym, offset) && !target_generic_param_is_callable(resolved, typed, target_sym, offset) {
-                    true -> scan_value_params(resolved, typed, target_sym, count, offset + 1u64),
+                match target_generic_param_is_value(resolved, prepared, target_sym, offset) && !target_generic_param_is_callable(
+                        resolved,
+                        typed,
+                        target_sym,
+                        offset
+                    ) {
+                    true -> scan_value_params(resolved, typed, prepared, target_sym, count, offset + 1u64),
                     false -> false
                 }
         };
@@ -3189,6 +3196,7 @@ machine target_generic_param_is_callable(
 
 public machine target_generic_param_is_value(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     target_sym: u32,
     offset: u64
 ) -> bool8 {
@@ -3214,7 +3222,7 @@ public machine target_generic_param_is_value(
                             binder != 0u32 && binder_slot < resolved.parameter_role.length && |resolved_syntax_side_table|::parameter_role_get(
                                 resolved,
                                 binder_slot
-                            ) == |resolved_syntax_side_table|::PARAMETER_VALUE
+                            ) == |resolved_syntax_side_table|::PARAMETER_VALUE && |prepared_syntax_side_table|::is_runtime_value_binder(prepared, binder)
                         }
                     }
                 }
@@ -3363,7 +3371,7 @@ public machine extract_call_static_type_args(
                                             |static_args|::caller_binder(resolved, caller, raw_symbol) -> raw_symbol,
                                             raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_MACHINE && target_generic_param_is_callable(resolved, typed, target_sym, offset) ->
                                                 raw_symbol,
-                                            target_generic_param_is_value(resolved, target_sym, offset) && raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (|resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PARAMETER || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) ->
+                                            target_generic_param_is_value(resolved, prepared, target_sym, offset) && raw_symbol > 0u32 && ((raw_symbol - 1u32) as u64) < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (|resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_LOCAL || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PARAMETER || |resolved_syntax_side_table|::symbol_kind_get(resolved, (raw_symbol - 1u32) as u64) == |resolved_syntax_side_table|::KIND_PATTERN_BINDING) ->
                                                 raw_symbol,
                                             _ -> |resolved_syntax_side_table|::SYMBOL_NONE
                                         }

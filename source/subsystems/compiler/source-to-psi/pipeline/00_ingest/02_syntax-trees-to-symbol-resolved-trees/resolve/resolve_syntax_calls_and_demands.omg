@@ -1172,8 +1172,7 @@ machine is_generic_callable_symbol(
                 false -> false,
                 true -> {
                     let parent_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, parent - 1u64);
-                    parent_kind == |resolved_syntax_side_table|::KIND_MACHINE || parent_kind == |resolved_syntax_side_table|::KIND_STATE || (parent_kind == |resolved_syntax_side_table|::KIND_TRAIT
-                        && |resolved_syntax_side_table|::symbol_is_boundary_trait_get(resolved, parent - 1u64))
+                    parent_kind == |resolved_syntax_side_table|::KIND_MACHINE || parent_kind == |resolved_syntax_side_table|::KIND_STATE || parent_kind == |resolved_syntax_side_table|::KIND_TRAIT
                 }
             }
         },

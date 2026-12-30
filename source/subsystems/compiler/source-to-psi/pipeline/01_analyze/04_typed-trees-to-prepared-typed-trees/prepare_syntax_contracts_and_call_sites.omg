@@ -53,7 +53,7 @@ public machine register_boundary_contract(
             |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, symbol),
         requirement.native_callback_parameters.count != 0 && !register_callbacks(tables, resolved, symbol, parameters, parameters.count, false, prepared) ->
             |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, symbol),
-        parameters.count > 0 && !mark_value_binders(tables, resolved, symbol, parameters, parameters.count, prepared) ->
+        parameters.count > 0 && !mark_value_binders_in_span(tables, resolved, symbol, parameters, parameters.count, prepared) ->
             |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         _ -> {
             |prepared_syntax_side_table|::set_sym_param_count(prepared, symbol, requirement.parameters.count);
@@ -114,41 +114,6 @@ public machine register_boundary_contract(
         outcome
     }
 
-    machine mark_value_binders(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        owner: u32,
-        parameters: |relocation|::PageHandleSpan,
-        remaining: u32,
-        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
-    ) -> bool8
-        terminates by remaining
-    {
-        let end: u64 = (parameters.start.arena_index as u64) + (remaining as u64);
-        let outcome: bool8 = match {
-            remaining == 0u32 -> true,
-            end < 2u64 || end - 2u64 >= tables.generics.types.length || end - 2u64 > |ps_root|::MAX_U32_U64 -> false,
-            |declarations|::gen_types_get(@tables.generics, end - 2u64).kind in |declarations|::TypeParameterKind::Value -> {
-                let binder: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
-                    resolved,
-                    owner,
-                    (end - 2u64) as u32,
-                    |resolved_syntax_side_table|::KIND_GENERIC_PARAM
-                );
-                match binder > 0u32 && (binder as u64) <= prepared.runtime_value_binder.length {
-                    false -> false,
-                    true -> {
-                        |prepared_syntax_side_table|::runtime_value_binder_set(prepared, (binder - 1u32) as u64, 1u8);
-                        prepared.sym_dirty = prepared.sym_dirty | |prepared_syntax_side_table|::SYM_DIRTY_RUNTIME_VALUE_BINDER;
-                        mark_value_binders(tables, resolved, owner, parameters, remaining - 1u32, prepared)
-                    }
-                }
-            },
-            _ -> mark_value_binders(tables, resolved, owner, parameters, remaining - 1u32, prepared)
-        };
-        outcome
-    }
-
     machine constant_parameters(
         tables: @|trees|::SyntaxTreeTables,
         parameters: |relocation|::PageHandleSpan,
@@ -167,6 +132,108 @@ public machine register_boundary_contract(
         };
         outcome
     }
+}
+
+machine mark_value_binders_in_span(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    parameters: |relocation|::PageHandleSpan,
+    remaining: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> bool8
+    terminates by remaining
+{
+    let end: u64 = (parameters.start.arena_index as u64) + (remaining as u64);
+    let outcome: bool8 = match {
+        remaining == 0u32 -> true,
+        end < 2u64 || end - 2u64 >= tables.generics.types.length || end - 2u64 > |ps_root|::MAX_U32_U64 -> false,
+        |declarations|::gen_types_get(@tables.generics, end - 2u64).kind in |declarations|::TypeParameterKind::Value -> {
+            let binder: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                resolved,
+                owner,
+                (end - 2u64) as u32,
+                |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+            );
+            match binder > 0u32 && (binder as u64) <= prepared.runtime_value_binder.length {
+                false -> false,
+                true -> {
+                    |prepared_syntax_side_table|::runtime_value_binder_set(prepared, (binder - 1u32) as u64, 1u8);
+                    prepared.sym_dirty = prepared.sym_dirty | |prepared_syntax_side_table|::SYM_DIRTY_RUNTIME_VALUE_BINDER;
+                    mark_value_binders_in_span(tables, resolved, owner, parameters, remaining - 1u32, prepared)
+                }
+            }
+        },
+        _ -> mark_value_binders_in_span(tables, resolved, owner, parameters, remaining - 1u32, prepared)
+    };
+    outcome
+}
+
+// Preserve `TypeParameterKind::Value` (as distinct from `Const`) on bodyless
+// or deferred non-boundary trait requirements while their declaration page is
+// loaded so cross-file requirement calls never misclassify `const` generics as
+// runtime value arguments.
+public machine register_trait_requirement_value_binders(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    requirement: |machines|::Machine,
+    symbol: u32,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) {
+    let member: u64 = symbol as u64;
+    let parameters: |relocation|::PageHandleSpan = requirement.generics.type_parameters;
+    let invalid_symbol: bool8 = symbol == 0u32 || member >(resolved.symbol_count as u64) || member > resolved.type_parameters.length;
+    match invalid_symbol {
+        true -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, symbol),
+        false ->
+            match parameters.count == 0u32 {
+                true -> {},
+                false -> {
+                    let expected_span: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, member - 1u64);
+                    let invalid_span: bool8 = parameters.start.arena_index == 0u32 || parameters.start.generation != tables.text.sources[0].generation
+                        || parameters.start.arena_index != expected_span.start.arena_index || parameters.start.generation != expected_span.start.generation;
+                    match invalid_span {
+                        true ->
+                            |prepared_syntax_side_table|::record_refusal(
+                                prepared,
+                                |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                0u64,
+                                0u64,
+                                symbol
+                            ),
+                        false -> {
+                            let need_grow: bool8 = prepared.runtime_value_binder.length < (resolved.symbol_count as u64);
+                            let capacity_ok: bool8 = match need_grow {
+                                false -> true,
+                                true -> |prepared_syntax_side_table|::ensure_sym_len(prepared, resolved.symbol_count as u64)
+                            };
+                            match capacity_ok {
+                                false ->
+                                    |prepared_syntax_side_table|::record_refusal(
+                                        prepared,
+                                        |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY,
+                                        0u64,
+                                        0u64,
+                                        symbol
+                                    ),
+                                true ->
+                                    match mark_value_binders_in_span(tables, resolved, symbol, parameters, parameters.count, prepared) {
+                                        true -> {},
+                                        false ->
+                                            |prepared_syntax_side_table|::record_refusal(
+                                                prepared,
+                                                |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                0u64,
+                                                0u64,
+                                                symbol
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
 }
 
 data ValueFormalSpan [copy] {
@@ -2543,6 +2610,7 @@ machine prepare_generic_call_site(
                         match requirement && member_arguments.count > 0u32 && member_arguments.count == expected_generic_count && |prepare_syntax_const_and_calls|::all_value_parameters(
                                 resolved,
                                 typed,
+                                prepared,
                                 target_sym
                             ) {
                             true ->

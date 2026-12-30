@@ -9543,6 +9543,248 @@ public machine test_direct_signature_instantiates_unqualified_generic_boundary_r
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 
+public machine test_direct_signature_instantiates_non_boundary_trait_requirement_twins()
+    satisfies UnqualifiedBoundaryGenericTests::run
+    crashes? Trap
+{
+    // Mirrors `control.omg:263,341` (`Operation::apply::<Capacity>(@wide_first, @wide_second)`):
+    // static-receiver calls on non-boundary `KIND_TRAIT` `KIND_STATE` members with `const`
+    // generic parameters must instantiate array extents for both open caller binders and
+    // concrete literals, while receiver-less calls stay uninstantiated and plain-type
+    // arity overflow refuses fail-closed.
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    let trait_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "NamespaceOp", true, 0u32, 0u64, 11u64);
+    let apply_symbol: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, trait_symbol, "apply", true, 0u32, 0u64, 5u64);
+    let capacity_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, apply_symbol, "Capacity", false, 0u32, 0u64, 8u64);
+    let plain_method: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_STATE, trait_symbol, "convert", true, 1u32, 0u64, 7u64);
+    let plain_type_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, plain_method, "Item", false, 1u32, 0u64, 4u64);
+    let caller_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "two_path", true, 1u32, 0u64, 8u64);
+    let caller_cap_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, caller_symbol, "CallerCap", false, 2u32, 0u64, 9u64);
+    let receiver_param: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_GENERIC_PARAM, caller_symbol, "Operation", false, 3u32, 0u64, 9u64);
+    require_ok(trait_symbol > 0u32 && apply_symbol > 0u32 && capacity_param > 0u32 && plain_method > 0u32 && plain_type_param > 0u32 && caller_symbol > 0u32
+        && caller_cap_param > 0u32 && receiver_param > 0u32);
+
+    |resolved_table|::type_parameters_set(@mutable resolved, (apply_symbol - 1u32) as u64, make_span(0u64, 1u64));
+    |resolved_table|::generic_binders_set(@mutable resolved, (apply_symbol - 1u32) as u64, |resolved_table|::GenericBinders { plain_types: false,.. });
+    |resolved_table|::type_parameters_set(@mutable resolved, (plain_method - 1u32) as u64, make_span(1u64, 1u64));
+    |resolved_table|::generic_binders_set(@mutable resolved, (plain_method - 1u32) as u64, |resolved_table|::GenericBinders { plain_types: true,.. });
+    |resolved_table|::type_parameters_set(@mutable resolved, (caller_symbol - 1u32) as u64, make_span(2u64, 2u64));
+    |resolved_table|::parameter_role_set(@mutable resolved, (capacity_param - 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, (caller_cap_param - 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+    |resolved_table|::parameter_role_set(@mutable resolved, (receiver_param - 1u32) as u64, |resolved_table|::PARAMETER_VALUE);
+
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        0,
+        |declarations|::TypeParameter {
+            name: make_ident(0u64, 8u64),
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        1,
+        |declarations|::TypeParameter {
+            name: make_ident(0u64, 4u64),
+            kind: |declarations|::TypeParameterKind::Type,
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        2,
+        |declarations|::TypeParameter {
+            name: make_ident(0u64, 9u64),
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    |declarations|::gen_types_set(
+        @mutable tables.generics,
+        3,
+        |declarations|::TypeParameter {
+            name: make_ident(0u64, 9u64),
+            kind: |declarations|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+            ..
+        }
+    );
+    tables.generics.type_count = 4u32;
+
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let array_param_type: u32 = |typed_table|::intern_array(
+        @mutable typed.pool,
+        |typed_table|::TYPE_U16,
+        |typed_table|::FixedArrayLength::ConstParameter { symbol: capacity_param }
+    );
+    let shared_array_type: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        array_param_type,
+        |typed_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let apply_args_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, shared_array_type);
+    let apply_raw_sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, apply_args_start, 1u32, |typed_table|::TYPE_I32);
+    let plain_param_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_PARAM, plain_type_param, 0u32, 0u32);
+    let plain_args_start: u32 = typed.pool.args_count;
+    _ = |typed_table|::append_type_arg(@mutable typed.pool, plain_param_ty);
+    let plain_raw_sig: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, plain_args_start, 1u32, plain_param_ty);
+
+    |type_declarations|::set_sym_type(@mutable typed, capacity_param, |typed_table|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, caller_cap_param, |typed_table|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, apply_symbol, apply_raw_sig);
+    |type_declarations|::set_sym_type(@mutable typed, plain_method, plain_raw_sig);
+
+    // Static argument 0: Name(CallerCap), Static argument 1: ConstLiteral(16), Static argument 2: ConstLiteral(32).
+    |expressions|::expr_path_members_set(@mutable tables.expressions, 0u64, make_ident(0u64, 9u64));
+    tables.expressions.path_count = 1u32;
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0,
+        |expressions|::StaticMachineArgument::Name {
+            path: make_span(0u64, 1u64),
+            application: |expressions|::StaticSymbolApplication { .. }
+        }
+    );
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1,
+        |expressions|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 16u64,.. }, .. }
+    );
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2,
+        |expressions|::StaticMachineArgument::ConstLiteral { value: |numbers|::IntegerLiteral { magnitude: 32u64,.. }, .. }
+    );
+    tables.expressions.static_count = 3u32;
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, caller_cap_param);
+
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        0,
+        |expressions|::ExpressionNode::Name {
+            members: make_span(0u64, 1u64),
+            extra: |expressions|::store_name_extra(
+                @mutable tables.expressions,
+                |identifiers|::ident_missing(),
+                |relocation|::PageHandleSpan { .. },
+                |expressions|::StaticSymbolApplication { .. }
+            )
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        2,
+        |expressions|::ExpressionNode::Name {
+            members: make_span(0u64, 1u64),
+            extra: |expressions|::store_name_extra(
+                @mutable tables.expressions,
+                |identifiers|::ident_missing(),
+                |relocation|::PageHandleSpan { .. },
+                |expressions|::StaticSymbolApplication { .. }
+            )
+        }
+    );
+    tables.expressions.count = 3u64;
+    |resolved_table|::expr_syms_set(@mutable resolved, 0, apply_symbol);
+    |resolved_table|::expr_syms_set(@mutable resolved, 2, receiver_param);
+    |typed_table|::expr_types_set(@mutable typed, 0, apply_raw_sig);
+
+    // Positive Twin A: `Operation::apply::<CallerCap>(@wide)` instantiates `@[u16; apply::Capacity]` -> `@[u16; CallerCap]`.
+    let open_cap_call: |expressions|::TableCallExpression = |expressions|::TableCallExpression {
+        receiver: make_handle(2u64),
+        callee: make_handle(0u64),
+        target_is_static: true,
+        machine_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    let open_sig: u32 = |calls|::direct_signature(@tables, @resolved, open_cap_call, apply_symbol, |typed_table|::TYPE_I32, 1u64, 0u64, 10u64, @mutable typed);
+    require_ok(|typed_table|::is_ok(@typed) && open_sig != apply_raw_sig && |typed_table|::type_kind(@typed.pool, open_sig) == |typed_table|::TY_KIND_MACHINE);
+    let open_param_index: u64 = |typed_table|::type_data_a(@typed.pool, open_sig) as u64;
+    require_ok(open_param_index < typed.pool.args.length);
+    let open_param_ref: u32 = |typed_table|::pool_args_get(@typed.pool, open_param_index);
+    let open_param_arr: u32 = |typed_table|::type_data_a(@typed.pool, open_param_ref);
+    require_ok(
+        match |typed_table|::array_length(@typed.pool, open_param_arr) {
+            |typed_table|::FixedArrayLength::ConstParameter { symbol } -> symbol == caller_cap_param,
+            _ -> false
+        }
+    );
+
+    // Positive Twin B: `Operation::apply::<16>(@wide)` instantiates `@[u16; apply::Capacity]` -> `@[u16; 16]`.
+    |typed_table|::expr_types_set(@mutable typed, 0, apply_raw_sig);
+    let lit_cap_call: |expressions|::TableCallExpression = |expressions|::TableCallExpression {
+        receiver: make_handle(2u64),
+        callee: make_handle(0u64),
+        target_is_static: true,
+        machine_arguments: make_span(1u64, 1u64),
+        ..
+    };
+    let lit_sig: u32 = |calls|::direct_signature(@tables, @resolved, lit_cap_call, apply_symbol, |typed_table|::TYPE_I32, 1u64, 0u64, 10u64, @mutable typed);
+    require_ok(|typed_table|::is_ok(@typed) && lit_sig != apply_raw_sig && |typed_table|::type_kind(@typed.pool, lit_sig) == |typed_table|::TY_KIND_MACHINE);
+    let lit_param_index: u64 = |typed_table|::type_data_a(@typed.pool, lit_sig) as u64;
+    require_ok(lit_param_index < typed.pool.args.length);
+    let lit_param_ref: u32 = |typed_table|::pool_args_get(@typed.pool, lit_param_index);
+    let lit_param_arr: u32 = |typed_table|::type_data_a(@typed.pool, lit_param_ref);
+    require_ok(
+        match |typed_table|::array_length(@typed.pool, lit_param_arr) {
+            |typed_table|::FixedArrayLength::Literal { value } -> value == 16u64,
+            _ -> false
+        }
+    );
+
+    // Fail-closed Negative Twin A: receiver-less call to a non-boundary trait `KIND_STATE` stays uninstantiated.
+    |typed_table|::expr_types_set(@mutable typed, 0, apply_raw_sig);
+    |typed_table|::inferred_calls_set(@mutable typed, 1, |typed_table|::TYPE_NONE);
+    let no_recv_call: |expressions|::TableCallExpression = |expressions|::TableCallExpression {
+        callee: make_handle(0u64),
+        machine_arguments: make_span(1u64, 1u64),
+        ..
+    };
+    let uninstantiated_sig: u32 = |calls|::direct_signature(
+        @tables,
+        @resolved,
+        no_recv_call,
+        apply_symbol,
+        |typed_table|::TYPE_I32,
+        1u64,
+        0u64,
+        10u64,
+        @mutable typed
+    );
+    require_ok(|typed_table|::is_ok(@typed) && uninstantiated_sig == apply_raw_sig && |typed_table|::inferred_calls_get(@typed, 1) == |typed_table|::TYPE_NONE);
+
+    // Fail-closed Negative Twin B: plain-type non-boundary trait method with arity overflow refuses `TYPE_REFUSAL_ARITY_MISMATCH`.
+    |resolved_table|::expr_syms_set(@mutable resolved, 0, plain_method);
+    |typed_table|::expr_types_set(@mutable typed, 0, plain_raw_sig);
+    let bad_arity_call: |expressions|::TableCallExpression = |expressions|::TableCallExpression {
+        receiver: make_handle(2u64),
+        callee: make_handle(0u64),
+        target_is_static: true,
+        machine_arguments: make_span(1u64, 2u64),
+        ..
+    };
+    let refused_sig: u32 = |calls|::direct_signature(
+        @tables,
+        @resolved,
+        bad_arity_call,
+        plain_method,
+        |typed_table|::TYPE_U64,
+        1u64,
+        0u64,
+        10u64,
+        @mutable typed
+    );
+    require_ok(refused_sig == |typed_table|::TYPE_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_ARITY_MISMATCH);
+
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
 public trait AuditServiceSelectionTests {
     machine run()
         crashes? Trap;

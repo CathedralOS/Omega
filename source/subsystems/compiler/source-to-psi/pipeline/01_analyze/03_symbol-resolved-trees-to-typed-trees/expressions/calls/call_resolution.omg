@@ -994,9 +994,20 @@ machine direct_signature(
             ) == |resolved_syntax_side_table|::KIND_MACHINE || |resolved_syntax_side_table|::symbol_kind_get(resolved, parent - 1u64) == |resolved_syntax_side_table|::KIND_STATE)
         }
     };
+    let is_trait_requirement_call: bool8 = match !is_generic_callable_value && call.target_is_static && call.receiver.arena_index != 0u32 && owner > 0u64
+            && owner <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1u64) == |resolved_syntax_side_table|::KIND_STATE {
+        false -> false,
+        true -> {
+            let parent: u64 = |resolved_syntax_side_table|::symbol_parent_get(resolved, owner - 1u64) as u64;
+            parent > 0u64 && parent <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && |resolved_syntax_side_table|::symbol_kind_get(
+                resolved,
+                parent - 1u64
+            ) == |resolved_syntax_side_table|::KIND_TRAIT
+        }
+    };
     let outcome: u32 = match {
         owner == 0 || owner > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> raw,
-        (!is_generic_callable_value && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_MACHINE && !is_boundary_requirement && !is_nested_generic_state) || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count == 0 || (!is_generic_callable_value && |resolved_syntax_side_table|::overloaded(resolved, symbol)) ->
+        (!is_generic_callable_value && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_MACHINE && !is_boundary_requirement && !is_nested_generic_state && !is_trait_requirement_call) || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count == 0 || (!is_generic_callable_value && |resolved_syntax_side_table|::overloaded(resolved, symbol)) ->
             raw,
         !is_sealed_prim && !is_boundary_requirement && !is_generic_callable_value && !|resolved_syntax_side_table|::generic_binders_get(resolved, owner - 1).plain_types && args.count > 0 && (args.count != |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) -> {
             lower_static_type_refs(tables, resolved, args, typed);
