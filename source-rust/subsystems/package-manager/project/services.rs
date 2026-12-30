@@ -21,6 +21,36 @@ pub(super) struct SourceServices<'a, 's, 'p> {
     pub requests: &'a mut Vec<((DependencyPurpose, usize), PreparedRequest)>, // Kept sorted by `(purpose, ordinal)` for binary-search reuse.
 }
 
+/// A private catalogue and its original acquisition suffice for reflection
+/// when the published entry has no request operations. Never acquire a child
+/// or consult the mutable project host from the worker.
+pub(super) struct CapturedQueries(pub(super) AcquiredBuildSource);
+
+impl PlanningServices for CapturedQueries {
+    fn query_dependencies(
+        &mut self,
+        activation: &TerminalBuildActivation,
+        _query: &BuildProductQuery,
+    ) -> Result<Vec<ProductQueryDependency>, CompileFailure> {
+        if !activation.requests().is_empty() {
+            return Err(refused(
+                "isolated Build query has outstanding registrations",
+            ));
+        }
+        Ok(Vec::new())
+    }
+
+    fn declared_source(
+        &mut self,
+        activation: &TerminalBuildActivation,
+    ) -> Result<Option<PackageCompilationInputs>, CompileFailure> {
+        self.0
+            .declared_source_inputs(activation)
+            .map(Some)
+            .map_err(refused)
+    }
+}
+
 fn refused(reason: impl Into<String>) -> CompileFailure {
     vec![
         Diagnostic::error(reason)
@@ -1141,25 +1171,81 @@ impl OpenHandoff<'_> {
     }
 }
 
-/// Only products whose input handoffs have committed can enter this batch.
-/// An unrelated sibling may wait here while the walker descends into another
-/// branch. The bound covers the whole walk, including nested calls.
-struct CaptureBatch<'a> {
-    ready: Vec<OpenHandoff<'a>>, // Independent jobs whose dependency handoffs are already committed.
+type FormedHandoff<'a> = (
+    Option<OpenHandoff<'a>>,
+    Result<PackageBuildHandoff, CompileFailure>,
+);
+
+type Demand = (
+    semantic_vocabulary::PackageKeyIdentity,
+    DependencyPurpose,
+    target::TargetProfile,
+);
+
+struct HandoffRow<T> {
+    demand: Demand,
+    level: usize,
+    payload: Option<T>,
 }
 
-impl CaptureBatch<'_> {
-    fn finish(&mut self, products: &mut DependencyProducts) -> Result<(), CompileFailure> {
-        for (job, formed) in
-            project_build::map_dependency_wave(std::mem::take(&mut self.ready), |mut job| {
-                let formed = job.open_and_form();
-                (job, formed)
-            })
-        {
-            job.commit(formed, products)?;
-        }
-        Ok(())
+// Keep postorder as the commit order, independently of the level at which
+// each handoff can be formed. Leave the completed prefix intact on failure.
+fn plan_handoffs<T>(
+    demands: &[Demand],
+    active: &mut Vec<Demand>,
+    rows: &mut Vec<HandoffRow<T>>,
+    select: &impl Fn(Demand) -> Result<(T, Vec<Demand>), HandoffFailure>,
+) -> Result<usize, HandoffFailure> {
+    let mut level = 0;
+    for &demand in demands {
+        let child_level = if let Some(row) = rows.iter().find(|row| row.demand == demand) {
+            row.level
+        } else {
+            if active.contains(&demand) {
+                return Err(refused("dependency graph contains a cycle").into());
+            }
+            let (payload, children) = select(demand)?;
+            active.push(demand);
+            let child_level = plan_handoffs(&children, active, rows, select)?;
+            active.pop();
+            rows.push(HandoffRow {
+                demand,
+                level: child_level,
+                payload: Some(payload),
+            });
+            child_level
+        };
+        level = level.max(child_level + 1);
     }
+    Ok(level)
+}
+
+fn handoff_waves<T>(
+    rows: &[HandoffRow<T>],
+    independent: Option<target::TargetProfile>,
+) -> Vec<Vec<usize>> {
+    let mut waves = Vec::new();
+    let mut floor = 0;
+    for (index, row) in rows.iter().enumerate() {
+        // Suppliers extend the shared source catalogue in walk order. Keep
+        // them between isolated waves so every fork sees the same prefix.
+        let supplier =
+            row.demand.1 == DependencyPurpose::Product && independent == Some(row.demand.2);
+        let level = if supplier {
+            waves.len()
+        } else {
+            row.level + floor
+        };
+        while waves.len() <= level {
+            waves.push(Vec::new());
+        }
+        waves[level].push(index);
+        if supplier {
+            floor = level + 1;
+        }
+    }
+    waves.retain(|wave| !wave.is_empty());
+    waves
 }
 
 /// In-flight Build rechecks for a Product and its dependency Products.
@@ -1504,12 +1590,125 @@ impl HandoffSources<'_> {
         products: &mut DependencyProducts,
     ) -> Result<PackageCompilationInputs, HandoffFailure> {
         let inputs = self.select_dependency_inputs(settled, purpose, target)?;
-        let mut batch = CaptureBatch { ready: Vec::new() };
-        let result = self.join_dependency_inputs(inputs, target, products, &mut batch);
-        // A pending earlier declaration failure takes precedence over a later
-        // opening failure. A successful walk already drained all its demands.
-        batch.finish(products)?;
-        result
+        let demands = |inputs: &PackageCompilationInputs, target| {
+            inputs
+                .required_dependency_source_instances()
+                .into_iter()
+                .filter_map(|(package, purpose)| {
+                    let deployment = self.deployment(purpose, target);
+                    products
+                        .find_completed(package, purpose, deployment)
+                        .is_none()
+                        .then_some((package, purpose, deployment))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut rows = Vec::new();
+        let walk = plan_handoffs(
+            &demands(&inputs, target),
+            &mut Vec::new(),
+            &mut rows,
+            &|(package, purpose, deployment)| {
+                let index = self.find_settled_by_identity(package).ok_or_else(|| {
+                    refused("dependency graph has no corresponding settled Build")
+                })?;
+                let selected =
+                    self.select_dependency_inputs(&self.settled[index].build, purpose, deployment)?;
+                let children = demands(&selected, deployment);
+                Ok(((index, selected), children))
+            },
+        );
+        let mut formed: Vec<Option<FormedHandoff<'_>>> = Vec::with_capacity(rows.len());
+        formed.resize_with(rows.len(), || None);
+        let mut limit = rows.len();
+        let mut failure = walk.err();
+        for wave in handoff_waves(&rows, products.independent_target) {
+            let mut ready = Vec::new();
+            for index in wave {
+                if index >= limit {
+                    break;
+                }
+                let (package, purpose, deployment) = rows[index].demand;
+                let (child_index, selected) =
+                    rows[index].payload.take().expect("one wave per demand");
+                let child = &self.settled[child_index];
+                let keep_supplier = purpose == DependencyPurpose::Product
+                    && products.independent_target == Some(deployment);
+                let prepared = (|| -> Result<_, HandoffFailure> {
+                    let joined =
+                        self.join_dependency_inputs(selected, deployment, products, &|demand| {
+                            let slot = rows.iter().position(|row| row.demand == demand)?;
+                            let (_, result) = formed[slot].as_ref()?;
+                            result.as_ref().ok().cloned()
+                        })?;
+                    if !keep_supplier
+                        && let Some(bundle) = stored_handoff(child, purpose, deployment, &joined)?
+                    {
+                        formed[index] = Some((None, Ok(bundle.clone())));
+                        return Ok(());
+                    }
+                    if !child.build.has_live_source() {
+                        return Err(HandoffFailure::NeedsLiveBuild(child_index));
+                    }
+                    ready.push((
+                        index,
+                        OpenHandoff {
+                            package,
+                            purpose,
+                            deployment,
+                            settled: &child.build,
+                            inputs: Some(joined),
+                            product: None,
+                            keep_supplier,
+                            timings: super::planning_timings(self.timings),
+                        },
+                    ));
+                    Ok(())
+                })();
+                if let Err(error) = prepared {
+                    limit = index;
+                    failure = Some(error);
+                    break;
+                }
+            }
+            for (index, job, result) in
+                project_build::map_dependency_wave(ready, |(index, mut job)| {
+                    let result = job.open_and_form();
+                    (index, job, result)
+                })
+            {
+                if result.is_err() {
+                    limit = limit.min(index + 1);
+                }
+                formed[index] = Some((Some(job), result));
+            }
+        }
+        for (row, outcome) in rows.into_iter().zip(formed).take(limit) {
+            let (job, result) = outcome.ok_or_else(|| {
+                refused("dependency Product did not produce its requested handoff")
+            })?;
+            if let Some(job) = job {
+                job.commit(result, products)?;
+            } else {
+                let (package, purpose, deployment) = row.demand;
+                products.record_completed(package, purpose, deployment, result?);
+            }
+        }
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        self.join_dependency_inputs(inputs, target, products, &|_| None)
+    }
+
+    fn deployment(
+        &self,
+        purpose: DependencyPurpose,
+        target: target::TargetProfile,
+    ) -> target::TargetProfile {
+        match purpose {
+            DependencyPurpose::Product => target,
+            DependencyPurpose::Build => self.profile,
+        }
     }
 
     fn select_dependency_inputs(
@@ -1536,83 +1735,25 @@ impl HandoffSources<'_> {
         Ok(inputs)
     }
 
-    fn join_dependency_inputs<'batch>(
-        &'batch self,
+    fn join_dependency_inputs(
+        &self,
         inputs: PackageCompilationInputs,
         target: target::TargetProfile,
-        products: &mut DependencyProducts,
-        batch: &mut CaptureBatch<'batch>,
+        products: &DependencyProducts,
+        staged: &impl Fn(Demand) -> Option<PackageBuildHandoff>,
     ) -> Result<PackageCompilationInputs, HandoffFailure> {
         let required_instances = inputs.required_dependency_source_instances();
-        let profile = |purpose| match purpose {
-            DependencyPurpose::Product => target,
-            DependencyPurpose::Build => self.profile,
-        };
-        for &(package, purpose) in &required_instances {
-            let deployment = profile(purpose);
-            if products
-                .find_completed(package, purpose, deployment)
-                .is_some()
-                || batch.ready.iter().any(|job| {
-                    job.package == package && job.purpose == purpose && job.deployment == deployment
-                })
-            {
-                continue;
-            }
-            let child_index = self
-                .find_settled_by_identity(package)
-                .ok_or_else(|| refused("dependency graph has no corresponding settled Build"))?;
-            let child = &self.settled[child_index];
-            let selected = self.select_dependency_inputs(&child.build, purpose, deployment)?;
-            let child_inputs =
-                self.join_dependency_inputs(selected, deployment, products, batch)?;
-            let keep_supplier = purpose == DependencyPurpose::Product
-                && products.independent_target == Some(deployment);
-            if !keep_supplier
-                && let Some(bundle) = stored_handoff(child, purpose, deployment, &child_inputs)?
-            {
-                batch.finish(products)?;
-                products.record_completed(package, purpose, deployment, bundle.clone());
-                continue;
-            }
-            if !child.build.has_live_source() {
-                return Err(HandoffFailure::NeedsLiveBuild(child_index));
-            }
-            let handoff_timings = super::planning_timings(self.timings);
-            if keep_supplier {
-                batch.finish(products)?;
-            }
-            batch.ready.push(OpenHandoff {
-                package,
-                purpose,
-                deployment,
-                settled: &child.build,
-                inputs: Some(child_inputs),
-                product: None,
-                keep_supplier,
-                timings: handoff_timings,
-            });
-            if keep_supplier {
-                batch.finish(products)?;
-            }
-        }
-        // Consume the completed rows in the exact instance order, independent of
-        // where in the depth-first walk each declaration was first requested.
         let mut bundles = Vec::with_capacity(required_instances.len());
         for (package, purpose) in required_instances {
-            let deployment = profile(purpose);
-            if products
+            let deployment = self.deployment(purpose, target);
+            let bundle = products
                 .find_completed(package, purpose, deployment)
-                .is_none()
-            {
-                batch.finish(products)?;
-            }
-            let row = products
-                .find_completed(package, purpose, deployment)
+                .map(|row| row.handoff.clone())
+                .or_else(|| staged((package, purpose, deployment)))
                 .ok_or_else(|| {
                     refused("dependency Product did not produce its requested handoff")
                 })?;
-            bundles.push(row.handoff.clone());
+            bundles.push(bundle);
         }
         let inputs = inputs
             .with_complete_dependency_build_handoffs(bundles)
@@ -1721,6 +1862,70 @@ mod tests {
     use super::validate_unique_supplied_aliases;
     use crate::project::bundled_store::{BundledChildStack, StoredBundledChild};
     use package_compilation::build_declarations::DependencyPurpose;
+
+    fn demand(tag: u8) -> super::Demand {
+        (
+            semantic_vocabulary::PackageKeyIdentity::from_digest([tag; 32]).unwrap(),
+            DependencyPurpose::Product,
+            target::TargetProfile::LinuxX64,
+        )
+    }
+
+    #[test]
+    fn handoffs_dispatch_maximal_levels_but_commit_in_walk_order() {
+        let mut rows = Vec::new();
+        let result = super::plan_handoffs(
+            &[demand(5), demand(6)],
+            &mut Vec::new(),
+            &mut rows,
+            &|(package, ..)| {
+                let tag = package.digest()[0];
+                let children = match tag {
+                    1 | 2 => vec![],
+                    3 => vec![demand(1)],
+                    4 => vec![demand(1), demand(2)],
+                    5 => vec![demand(3), demand(4)],
+                    6 => vec![demand(4)],
+                    other => panic!("unexpected demand {other}"),
+                };
+                Ok((tag, children))
+            },
+        );
+        assert!(matches!(result, Ok(3)));
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.payload.unwrap())
+                .collect::<Vec<_>>(),
+            [1, 3, 2, 4, 5, 6]
+        );
+        assert_eq!(
+            super::handoff_waves(&rows, None),
+            [vec![0, 2], vec![1, 3], vec![4, 5]]
+        );
+        assert_eq!(
+            super::handoff_waves(&rows, Some(target::TargetProfile::LinuxX64)),
+            (0..6).map(|index| vec![index]).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn handoff_cycle_refuses_before_opening_the_cycle() {
+        let mut rows = Vec::new();
+        let result = super::plan_handoffs(&[demand(1)], &mut Vec::new(), &mut rows, &|(
+            package,
+            ..,
+        )| {
+            Ok(((), vec![demand(3 - package.digest()[0])]))
+        });
+        let Err(super::HandoffFailure::Compile(error)) = result else {
+            panic!("cycle was not refused")
+        };
+        assert_eq!(
+            error.into_diagnostics()[0].message,
+            "dependency graph contains a cycle"
+        );
+        assert!(rows.is_empty());
+    }
 
     fn stored_child(tag: u8) -> StoredBundledChild {
         let mut store_key = [0u8; 32];

@@ -522,7 +522,10 @@ struct SourceHost<'session, 'policy> {
     ready_builds: std::collections::VecDeque<(
         AcquiredBuildSource,
         Option<project_build::SourcePreparation>,
-        Result<project_build::PreparedPlanningStage, PackageCommandError>,
+        Result<
+            std::ops::ControlFlow<ReturnedPlanningStage, project_build::PreparedPlanningStage>,
+            PackageCommandError,
+        >,
     )>,
     bundled_timings: CompileTimings,
     toolchain_identity_slot: Option<(String, std::path::PathBuf)>, // Cached once per host so all store keys share one toolchain identity.
@@ -580,15 +583,11 @@ impl SourceHost<'_, '_> {
         if owns_defer_scope {
             self.in_defer_scope = true;
         }
-        let before = self.settled.len();
         let result = self.join_sources(acquired, root, allow_pre_execute, owns_defer_scope);
         if owns_defer_scope {
             self.in_defer_scope = false;
             self.deferred.clear();
             self.ready_builds.clear();
-            if self.settled.len() > before {
-                project_build::purge_phase_memory();
-            }
         }
         self.active.pop();
         result
@@ -1565,7 +1564,6 @@ fn open_products_with_scoped(
             .record_result(OPEN_RESOLVE_JOIN, || host.join(acquired, returned, true))?;
         open_timings.extend(&host.bundled_timings);
         host.ensure_live_before_lock(&resolved.root, profiles, preparation.has_accepted_lock())?;
-        host.preparation.frontends.clear();
         let mut settled = host.settled;
         let settled_by_identity = host.settled_by_identity;
         let project = open_timings.record_result(OPEN_RESOLVE_LOCKFILE, || {
@@ -1763,14 +1761,6 @@ fn open_products_with_scoped(
                     let dependency_timings = dependencies.take_timings();
                     let handoff_timings = dependencies.take_handoff_timings();
                     let suppliers = dependencies.into_suppliers();
-                    if alongside {
-                        // Independent suppliers still compile via `ComponentSuppliers::publish`
-                        // during `--check`, so keep their parsed syntax and release only
-                        // Build-stage frontend caches.
-                        for (_, supplier) in &suppliers {
-                            supplier.release_frontend_caches();
-                        }
-                    }
                     let planned = planned
                         .with_dependency_timings(dependency_timings)
                         .with_handoff_timings(handoff_timings)
@@ -1784,12 +1774,13 @@ fn open_products_with_scoped(
                 (target, product)
             })
             .collect::<Vec<(TargetProfile, Deployment)>>();
-        for (_, product) in &products {
-            if let Ok(planned) = product {
-                if alongside {
+        // The Build frontend belongs to ProjectCore. Its remaining readers
+        // (including outstanding rechecks) release their handles as they finish.
+        // Only alongside checks can discard the source catalogue here.
+        if alongside {
+            for (_, product) in &products {
+                if let Ok(planned) = product {
                     planned.release_catalogue();
-                } else {
-                    planned.release_frontend_caches();
                 }
             }
         }

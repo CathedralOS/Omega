@@ -7,6 +7,14 @@ use package_compilation::BuildSnapshotRequest;
 use project_build::{PlanningRequest, PlanningSources};
 use std::path::Path;
 
+type AssemblyJob = (
+    usize,
+    AcquiredBuildSource,
+    Option<project_build::SourcePreparation>,
+    project_build::SourcePreparation,
+    Result<package_compilation::BuildExecutionInputs, PackageCommandError>,
+);
+
 impl SourceHost<'_, '_> {
     // Reserve staging directories and assign source IDs in walk order. Only
     // closed compilation work runs on workers. Services, successor stages
@@ -21,7 +29,8 @@ impl SourceHost<'_, '_> {
             return;
         }
         let empty_backing = project_build::build_execution::DependencyBacking::default();
-        let mut jobs = Vec::new();
+        let mut local = Vec::new();
+        let mut isolated = Vec::new();
         for child in ready {
             if self.find_settled_by_source(&child).is_some()
                 || self
@@ -65,33 +74,61 @@ impl SourceHost<'_, '_> {
             let preparation = child_bundled_prep
                 .clone()
                 .unwrap_or_else(|| self.preparation.clone());
-            let assembled = (|| -> Result<_, PackageCommandError> {
-                let execution = self.execution_inputs(
-                    &child,
-                    Some((super::DependencyPurpose::Product, &empty_backing)),
-                    None,
-                )?;
-                Ok(project_build::assemble_in_project(
-                    PlanningRequest {
-                        root: &child.entry_path(),
-                        sources: PlanningSources::CapturedWithLibraries {
-                            source: child.source_capture(),
-                            libraries: Vec::new(),
-                        },
-                        execution,
-                        artifact_only: false,
-                    },
-                    preparation,
-                    &mut self.project_core,
-                    planning_timings(self.timings),
-                )?)
-            })();
-            jobs.push(((child, child_bundled_prep), assembled));
+            let execution = self.execution_inputs(
+                &child,
+                Some((super::DependencyPurpose::Product, &empty_backing)),
+                None,
+            );
+            let order = local.len() + isolated.len();
+            let queue = if is_eligible_bundled {
+                &mut isolated
+            } else {
+                &mut local
+            };
+            queue.push((order, child, child_bundled_prep, preparation, execution));
         }
+        let mut isolated_core = self.project_core.clone();
+        let timings = self.timings;
+        let assemble =
+            |jobs: Vec<AssemblyJob>,
+             core: &mut package_compilation::source_assembly::ProjectCore| {
+                let jobs = jobs
+                    .into_iter()
+                    .map(|(order, child, bundled, preparation, execution)| {
+                        let stage = execution.and_then(|execution| {
+                            Ok(project_build::assemble_in_project(
+                                PlanningRequest {
+                                    root: &child.entry_path(),
+                                    sources: PlanningSources::CapturedWithLibraries {
+                                        source: child.source_capture(),
+                                        libraries: Vec::new(),
+                                    },
+                                    execution,
+                                    artifact_only: false,
+                                },
+                                preparation,
+                                core,
+                                planning_timings(timings),
+                            )?)
+                        });
+                        let queries = bundled
+                            .as_ref()
+                            .map(|_| services::CapturedQueries(child.clone()));
+                        ((order, child, bundled), queries, stage)
+                    })
+                    .collect();
+                project_build::finish_assembled_wave(jobs)
+            };
+        let (mut finished, bundled) = project_build::SourcePreparation::join_build_work(
+            || assemble(local, &mut self.project_core),
+            || assemble(isolated, &mut isolated_core),
+        );
+        finished.extend(bundled);
+        finished.sort_unstable_by_key(|((order, ..), _)| *order);
         self.ready_builds.extend(
-            project_build::finish_assembled_wave(jobs)
+            finished
                 .into_iter()
-                .map(|((child, bundled_prep), stage)| (child, bundled_prep, stage)),
+                .map(|((_, child, bundled), stage)| (child, bundled, stage)),
         );
     }
 
@@ -232,7 +269,7 @@ impl SourceHost<'_, '_> {
                     .as_ref()
                     .unwrap_or(&self.preparation)
                     .clone();
-                project_build::prepare_in_project(
+                std::ops::ControlFlow::Continue(project_build::prepare_in_project(
                     PlanningRequest {
                         root: &path,
                         sources,
@@ -242,17 +279,20 @@ impl SourceHost<'_, '_> {
                     preparation,
                     &mut self.project_core,
                     planning_timings(self.timings),
-                )?
+                )?)
             };
             let mut requests = Default::default();
-            let stage = project_build::interpret(
-                stage,
-                &mut services::SourceServices {
-                    host: self,
-                    acquired: &receiving,
-                    requests: &mut requests,
-                },
-            )?;
+            let stage = match stage {
+                std::ops::ControlFlow::Break(returned) => returned,
+                std::ops::ControlFlow::Continue(prepared) => project_build::interpret(
+                    prepared,
+                    &mut services::SourceServices {
+                        host: self,
+                        acquired: &receiving,
+                        requests: &mut requests,
+                    },
+                )?,
+            };
             self.session
                 .record_source_completion(stage.source_completion_accounting().clone());
             if let Some(write_log) = self.check_log {
