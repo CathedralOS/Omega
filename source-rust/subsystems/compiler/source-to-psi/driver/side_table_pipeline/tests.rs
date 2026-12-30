@@ -2461,16 +2461,130 @@ fn disjunctive_guard_preserves_indexed_record_bounds_on_fallthrough() {
     let transition = source
         .replace("let size: u64 = match", "transition")
         .replace("};\n    size", "}");
-    for program in [source, transition.as_str()] {
+    let extracted_local = source
+        .replace(
+            "    let size: u64 = match {\n        span.first >= span.start || span.start >= span.stop || span.stop > bytes.length -> 0,",
+            "    let skip: bool8 = span.first >= span.start || span.start >= span.stop || span.stop > bytes.length;\n    let size: u64 = match {\n        skip -> 0,",
+        );
+    let extracted_transition = extracted_local
+        .replace("let size: u64 = match", "transition")
+        .replace("};\n    size", "}");
+    let extracted_subject_match = extracted_local.replace(
+        "match {\n        skip -> 0,\n        _ -> read(bytes, span.stop)",
+        "match skip {\n        true -> 0,\n        false -> read(bytes, span.stop)",
+    );
+    let extracted_negated = extracted_local
+        .replace(
+            "    let size: u64 = match {\n        skip -> 0,\n        _ -> read(bytes, span.stop)",
+            "    let keep: bool8 = !skip;\n    let size: u64 = match {\n        keep -> read(bytes, span.stop),\n        _ -> 0",
+        );
+
+    for program in [
+        source,
+        transition.as_str(),
+        extracted_local.as_str(),
+        extracted_transition.as_str(),
+    ] {
         assert_pipeline_accepts(program);
         let unchecked = program.replace(" || span.stop > bytes.length", "");
         assert_pipeline_refuses(&unchecked, "requires contract for call read from probe");
+        let equality_only =
+            program.replace("span.stop > bytes.length", "span.stop == bytes.length");
+        assert_pipeline_refuses(&equality_only, "requires contract for call read from probe");
         let wrong_edge = program.replace(
             "-> 0,\n        _ -> read(bytes, span.stop)",
             "-> read(bytes, span.stop),\n        _ -> 0",
         );
         assert_pipeline_refuses(&wrong_edge, "requires contract for call read from probe");
     }
+
+    assert_pipeline_accepts(&extracted_subject_match);
+    assert_pipeline_accepts(&extracted_negated);
+
+    // Conjunction stored in an immutable Boolean local proves bounds on the true arm
+    // and refuses reading on the false arm or missing the upper-bound comparison.
+    let conjunction_local = extracted_local
+        .replace(
+            "let skip: bool8 = span.first >= span.start || span.start >= span.stop || span.stop > bytes.length;",
+            "let valid: bool8 = span.first < span.start && span.start < span.stop && span.stop <= bytes.length;",
+        )
+        .replace(
+            "skip -> 0,\n        _ -> read(bytes, span.stop)",
+            "valid -> read(bytes, span.stop),\n        _ -> 0",
+        );
+    assert_pipeline_accepts(&conjunction_local);
+    let conjunction_wrong_edge = conjunction_local.replace(
+        "valid -> read(bytes, span.stop),\n        _ -> 0",
+        "valid -> 0,\n        _ -> read(bytes, span.stop)",
+    );
+    assert_pipeline_refuses(
+        &conjunction_wrong_edge,
+        "requires contract for call read from probe",
+    );
+
+    // Mutating an unrelated field keeps the bound; mutating the observed field,
+    // overwriting the observed record, or mutating the record through a call
+    // between evaluating `skip` and branching must refuse.
+    let unrelated_field_write = extracted_local
+        .replace(
+            "let span: Span = spans[position.index];",
+            "mutable span: Span = spans[position.index];",
+        )
+        .replace(
+            "    let size: u64 = match {",
+            "    span.first = 0;\n    let size: u64 = match {",
+        );
+    assert_pipeline_accepts(&unrelated_field_write);
+
+    let mutated_observed_field = extracted_local
+        .replace(
+            "let span: Span = spans[position.index];",
+            "mutable span: Span = spans[position.index];",
+        )
+        .replace(
+            "    let size: u64 = match {",
+            "    span.stop = 999;\n    let size: u64 = match {",
+        );
+    assert_pipeline_refuses(
+        &mutated_observed_field,
+        "requires contract for call read from probe",
+    );
+
+    let overwritten_observed_record = extracted_local
+        .replace(
+            "requires position.index < spans.length",
+            "requires position.index < spans.length\n    requires 0 < spans.length",
+        )
+        .replace(
+            "let span: Span = spans[position.index];",
+            "mutable span: Span = spans[position.index];",
+        )
+        .replace(
+            "    let size: u64 = match {",
+            "    span = spans[0];\n    let size: u64 = match {",
+        );
+    assert_pipeline_refuses(
+        &overwritten_observed_record,
+        "requires contract for call read from probe",
+    );
+
+    let call_mutated_record = extracted_local
+        .replace(
+            "machine read(",
+            "machine clobber(target: @mutable Span) reaches none { target.stop = 999; }\n\nmachine read(",
+        )
+        .replace(
+            "let span: Span = spans[position.index];",
+            "mutable span: Span = spans[position.index];",
+        )
+        .replace(
+            "    let size: u64 = match {",
+            "    clobber(@mutable span);\n    let size: u64 = match {",
+        );
+    assert_pipeline_refuses(
+        &call_mutated_record,
+        "requires contract for call read from probe",
+    );
 }
 
 #[test]
