@@ -19,6 +19,13 @@ Package rows distinguish named and anonymous owners independently of Build selec
 
 External admissions cover the assumptions and authority the requested compilation needs, including build execution. Ordinary artifact production needs no ecosystem receiving policy and claims no execution permission; receiver admission stays a separate step under [service permission](permissions.md#artifact-production-versus-receiver-admission).
 
+For [external installation conditions](external_roots.md#external-installation-conditions),
+the compiler derives the conditional requirements from the selected boundary
+contracts. The receiver supplies its acceptance to the separate deployment
+compatibility check. Neither step needs an OCREQ admission kind. A request
+with zero admissions can produce a conditional artifact and conveys no
+acceptance of its launch conditions.
+
 When verifying a component, the receiver passes its accepted assumptions through those canonical external admissions. For lock-managed projects, the [version 4 lock](../packages/locks.md) carries the consuming project's decisions; staged builds take no plugin-approval input for ordinary artifact production. [Build attenuation](component_publication.md#consumer-acceptance-and-build-attenuation) can only tighten the product's accepted ceiling—never manufacture admissions or swap them for a source digest list—while keeping subject, profile, occurrence, purpose, and target identity intact. Accepting a product does not authorize running a component during Build.
 
 Discovery, fetching, ambient filesystem walks, and host defaults sit outside the standalone compiler. Compiler-injected build vocabulary is part of compiler identity rather than host-supplied source. The compiler derives providers, roots, generated source, subsystem, and optimizations by running the admitted build (or the default configuration when no build file is selected); the request cannot supply unvalidated conclusions instead. See [build execution](execution.md) for checkpoints, authority, and dependency handoff. Finished dependencies supply durable bundles and evidence rather than live half-compiled checkpoints.

@@ -4,6 +4,68 @@ An external root accepts calls with no Omega caller—such as program entry, int
 
 Callback and interrupt registration records pair the owning machine with its local operation. Any admitted environment assumption naming an entry and local installation operation must resolve to one exact checked installation in that entry's selected call closure. Matching operation numbers in different machines never share authority, and ambiguity rejects.
 
+## External installation conditions
+
+An installation can depend on facts outside the checked program, such as
+which processors can receive an external signal or whether another agent
+can write the installed table. Keep each such premise explicit from the
+provider contract through deployment.
+
+1. The platform package states the external condition in the contract of a
+   boundary requirement. Give it a precise predicate over the external
+   inputs, with its parameters and interval. A domain authorizes the
+   [issuance route](../resources/authority.md#external-roots-and-issuance).
+   Only the authorized invocation can introduce the qualified evidence.
+2. The root `build.omg` [selects the provider and grants trust](provider_selection.md#declaration-and-choice)
+   for that exact boundary using `Build::select_provider` and
+   `Build::accept_boundary` under the applicable grant policy. A dependency
+   cannot approve its own premises. Selection alone grants no trust.
+3. Omega derives the conditions used by each installation from those
+   invocations. Check the program for every external state allowed by
+   the conditions. Reject inconsistent premises, an unauthorized import or
+   a proof that requires a stronger condition. Preserve each dependency on
+   an external condition in the installation record and artifact report,
+   including the exact predicate and the provider invocation that imported it.
+4. At [receiver admission](permissions.md#artifact-production-versus-receiver-admission)
+   the receiver independently supplies its accepted conditions for the
+   actual deployment. Compare them with the recorded requirements before
+   the first dependent action, including entry if necessary.
+
+### Scope and replay
+
+The receiver supplies a set of records to the deployment compatibility
+check. Each record identifies the exact artifact and program, target,
+entry, owning machine and installation operation, selected requirement,
+domain and provider, and the condition with its arguments, interval and
+relevant configuration. Match these fields against the report and checked
+plan. Retain the readable statement, its source and the receiver's basis
+for accepting it for this launch. A name, provenance string or digest
+alone cannot establish a condition.
+
+Require one unambiguous acceptance per relied-on condition. Reject missing,
+duplicate, conflicting or mismatched records. Validate the actual launch
+against the accepted configuration and maintain each condition throughout
+its interval. Changes to the bound program, plan or deployment require
+renewed admission before use. A receiver that cannot maintain an exclusion
+must admit a plan covering the additional possibilities or refuse activation.
+
+| Interval | Required coverage |
+| --- | --- |
+| Bootstrap | From the specified entry through publication, including failure paths until a safe handoff or halt. |
+| Installed | From publication or first possible delivery, whichever comes first, through removal and quiescence of outstanding uses. |
+
+Cover both intervals if delivery can begin during publication. For example,
+an environment may exclude external nonmaskable signals during bootstrap
+and permit them immediately afterwards. Neither interval implies the other.
+
+Only external facts may enter this way. For example, a receiver can
+establish the initial controller state and exclude external writers.
+Omega must still account for subsequent program writes, delivery
+under the target's instruction rules, possible software faults, storage
+separation and outstanding obligations. Neither a condition nor a trust
+grant can confer call authority, discharge a linear value or hide
+[unsafe operations](../resources/native_borrows.md#build-admission-and-diagnostics).
+
 ## Admission and removal
 
 A reclaimable inbound stub requires a registration that owns the foreign-held edge and any code or component lease it depends on. The installed-root ledger records:
