@@ -1910,36 +1910,48 @@ fn check_prepared_machine(
     };
     // Pending proofs are hints only. Rebind all cited rows at the new point
     // and give each reuse its own verdict in the combined kernel batch.
-    let mut hints = arena::InlineProbeTable::<usize>::new();
+    let mut hints = arena::InlineProbeTable::new();
+    let mut hashes = Vec::new();
+    let hint_entry =
+        |position: usize, prior: &super::verification::PendingBatchProof, hashes: &mut Vec<u64>| {
+            let start = hashes.len();
+            hashes.extend(
+                prior
+                    .assumptions
+                    .iter()
+                    .chain(&prior.axioms)
+                    .map(|row| arena::BuildIndexHasher.hash_one(row) | 1),
+            );
+            (position, start)
+        };
     let can_reuse =
         committed < general_prover_queue.len() && general_prover_queue.len() > 1 && direct;
     if can_reuse {
         for (position, prior) in pending_proofs.iter().enumerate() {
-            hints.push_unchecked(arena::BuildIndexHasher.hash_one(&prior.goal), position);
+            hints.push_unchecked(
+                arena::BuildIndexHasher.hash_one(&prior.goal),
+                hint_entry(position, prior, &mut hashes),
+            );
         }
     }
     for item in general_prover_queue.into_iter().skip(committed) {
         let hash = can_reuse.then(|| arena::BuildIndexHasher.hash_one(&item.goal));
         let mut rebound = None;
         if let Some(hash) = hash {
-            hints.get(hash, |&position| {
+            hints.get(hash, |&(position, start)| {
                 let prior = &pending_proofs[position];
                 if prior.goal != item.goal {
                     return false;
                 }
-                let hashes = |rows: &[Proposition]| {
-                    rows.iter()
-                        .map(|row| arena::BuildIndexHasher.hash_one(row) | 1)
-                        .collect::<Vec<_>>()
-                };
+                let split = start + prior.assumptions.len();
                 let Ok(Some(selected)) = shared.verify_hint_directly(
                     graph,
                     tables,
                     item.point,
                     &prior.assumptions,
-                    &hashes(&prior.assumptions),
+                    &hashes[start..split],
                     &prior.axioms,
-                    &hashes(&prior.axioms),
+                    &hashes[split..split + prior.axioms.len()],
                 ) else {
                     return false;
                 };
@@ -1967,12 +1979,13 @@ fn check_prepared_machine(
             continue;
         }
         let result = check_deferred(item, &mut knowledge, activity, &mut counterexamples);
-        if let Some(hash) = hash
-            && matches!(&result.1, Ok(BatchedObligationOutcome::Deferred { .. }))
-        {
-            hints.push_unchecked(hash, pending_proofs.len());
-        }
+        let position = pending_proofs.len();
         record(result, &mut pending_proofs, &mut pending_meta);
+        if let Some(hash) = hash
+            && let Some(prior) = pending_proofs.get(position)
+        {
+            hints.push_unchecked(hash, hint_entry(position, prior, &mut hashes));
+        }
     }
     drop(shared);
     let join_batch_len = match &deferred_join_batch {
