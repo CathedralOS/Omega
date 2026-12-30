@@ -74,232 +74,113 @@ machine slice_contains_subject(
     }
 }
 
-machine hash_subject_slot(
-    subj: |fact_transport|::FactSubjectIdentity,
-    mask: u64
-) -> u64
-    reaches none
-    ensures result <= mask
+// Match the Rust ledger's small-set threshold on either side.
+const INLINE_MEMBER_THRESHOLD: u64 = 16u64;
+
+machine subject_hash(
+    subject: |fact_transport|::FactSubjectIdentity
+) -> u64 {
+    let key: u64 = match subject.kind {
+        1u8 -> subject.primary ^ (subject.secondary *% 11400714819323198485u64),
+        2u8 -> subject.primary ^ (subject.secondary *% 11400714819323198485u64),
+        5u8 -> ((subject.offset as u64) << 32u64) | (subject.count as u64),
+        _ -> subject.primary
+    };
+    let mixed: u64 = (key ^ (subject.kind as u64)) *% 11400714819323198485u64;
+    mixed ^ (mixed >> 32u64)
+}
+
+// Only the committed prefix holds diagnostics. Borrow a disjoint suffix for
+// the duration of one comparison, then return it to the diagnostic writer.
+// An encoded zero denotes an empty bucket. All other values are member index + 1.
+public machine members_subset_of(
+    workspace: @mutable [|fact_transport|::FactTransportValidationError],
+    committed: u64,
+    overflowed: @mutable bool8,
+    members: @[|fact_transport|::FactSubjectIdentity],
+    required_start: u64,
+    required_end: u64,
+    candidate_start: u64,
+    candidate_end: u64
+) -> bool8
+    requires required_start <= required_end && required_end <= members.length && candidate_start <= candidate_end && candidate_end <= members.length
 {
-    let first_parameter: u64 = subj.primary & 65535u64;
-    let second_parameter: u64 = (subj.primary >> 16u64) & 65535u64;
-    let p2: u64 = (subj.primary >> 32u64) & 65535u64;
-    let p3: u64 = (subj.primary >> 48u64) & 65535u64;
-    let s0: u64 = subj.secondary & 65535u64;
-    let s1: u64 = (subj.secondary >> 16u64) & 65535u64;
-    let o0: u64 = (subj.offset as u64) & 65535u64;
-    let c0: u64 = (subj.count as u64) & 65535u64;
-    let k0: u64 = subj.kind as u64;
-    let key_fold: u64 = match k0 == 0u64 {
-        true -> first_parameter + (second_parameter * 37u64) + (p2 * 131u64) + (p3 * 257u64),
+    let count: u64 = candidate_end - candidate_start;
+    let outcome: bool8 = match required_end - required_start <= INLINE_MEMBER_THRESHOLD || count <= INLINE_MEMBER_THRESHOLD {
+        true -> tiny_subset(members, required_start, required_end, candidate_start, candidate_end),
         false ->
-            match k0 == 1u64 {
-                true -> first_parameter + (second_parameter * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 17u64,
-                false ->
-                    match k0 == 2u64 {
-                        true -> first_parameter + (second_parameter * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 29u64,
-                        false ->
-                            match k0 == 3u64 {
-                                true -> first_parameter + (second_parameter * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 41u64,
-                                false ->
-                                    match k0 == 4u64 {
-                                        true -> first_parameter + (second_parameter * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 53u64,
-                                        false ->
-                                            match k0 == 5u64 {
-                                                true -> o0 + (c0 * 257u64) + 67u64,
-                                                false -> 0u64
-                                            }
-                                    }
-                            }
+            match committed <= workspace.length && count <= (workspace.length - committed) / 2u64 {
+                true -> {
+                    let capacity: u64 = count +| count;
+                    match capacity > 0u64 && capacity <= workspace.length - committed {
+                        true ->
+                            indexed_subset(
+                                members,
+                                required_start,
+                                required_end,
+                                candidate_start,
+                                candidate_end,
+                                @mutable workspace[committed..committed + capacity]
+                            ),
+                        false -> {
+                            $overflowed = true;
+                            false
+                        }
                     }
+                },
+                false -> {
+                    $overflowed = true;
+                    false
+                }
             }
     };
-    let folded: u64 = key_fold & 65535u64;
-    let mixed: u64 = folded * 40503u64;
-    (mixed ^ (mixed >> 16u64)) & mask
-}
+    outcome
 
-machine subject_probe_insert(
-    members: @[|fact_transport|::FactSubjectIdentity],
-    cand_start: u64,
-    cand_end: u64,
-    index: u64,
-    slots: @mutable [u16],
-    mask: u64
-)
-    requires cand_start <= index
-        && index < cand_end
-        && cand_end <= members.length
-        && cand_end - cand_start <= 2048u64
-        && slots.length > 0u64
-        && mask == slots.length - 1u64
-{
-    let subj: |fact_transport|::FactSubjectIdentity = members[index];
-    let start: u64 = hash_subject_slot(subj, mask);
-    step(members, cand_start, cand_end, index, subj, slots, mask, start, 0u64);
-
-    machine step(
+    machine tiny_subset(
         members: @[|fact_transport|::FactSubjectIdentity],
-        cand_start: u64,
-        cand_end: u64,
-        index: u64,
-        subj: |fact_transport|::FactSubjectIdentity,
-        slots: @mutable [u16],
-        mask: u64,
-        slot: u64,
-        probes: u64
-    )
-        requires cand_start <= index
-            && index < cand_end
-            && cand_end <= members.length
-            && cand_end - cand_start <= 2048u64
-            && slots.length > 0u64
-            && mask == slots.length - 1u64
-            && slot < slots.length
-            && probes <= slots.length
-        terminates by slots.length - probes
-    {
-        match probes < slots.length {
-            true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
-                    false -> {
-                        let rel: u64 = index - cand_start;
-                        match rel < 2048u64 {
-                            true -> {
-                                slots[slot] = (rel as u16) + 1u16;
-                            },
-                            false -> {}
-                        }
-                    },
-                    true -> {
-                        let stored_rel: u64 = (enc - 1u16) as u64;
-                        let max_rel: u64 = index - cand_start;
-                        match stored_rel < max_rel {
-                            true -> {
-                                let stored_index: u64 = index - (max_rel - stored_rel);
-                                match stored_index < members.length && |fact_transport|::subject_eq(members[stored_index], subj) {
-                                    true -> {},
-                                    false -> step(members, cand_start, cand_end, index, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
-                                }
-                            },
-                            false -> step(members, cand_start, cand_end, index, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
-                        }
-                    }
-                }
-            },
-            false -> {}
-        };
-    }
-}
-
-machine subject_probe_build(
-    members: @[|fact_transport|::FactSubjectIdentity],
-    cand_start: u64,
-    cand_end: u64,
-    index: u64,
-    slots: @mutable [u16],
-    mask: u64
-)
-    requires cand_start <= index
-        && index <= cand_end
-        && cand_end <= members.length
-        && cand_end - cand_start <= 2048u64
-        && slots.length > 0u64
-        && mask == slots.length - 1u64
-    terminates by cand_end - index
-{
-    match index < cand_end {
-        true -> {
-            subject_probe_insert(members, cand_start, cand_end, index, slots, mask);
-            subject_probe_build(members, cand_start, cand_end, index + 1u64, slots, mask)
-        },
-        false -> {}
-    };
-}
-
-machine subject_probe_contains(
-    members: @[|fact_transport|::FactSubjectIdentity],
-    cand_start: u64,
-    cand_end: u64,
-    slots: @[u16],
-    mask: u64,
-    needle: |fact_transport|::FactSubjectIdentity
-) -> bool8
-    requires cand_start <= cand_end && cand_end <= members.length && slots.length > 0u64 && mask == slots.length - 1u64
-{
-    let start: u64 = hash_subject_slot(needle, mask);
-    step(members, cand_start, cand_end, slots, mask, needle, start, 0u64)
-
-    machine step(
-        members: @[|fact_transport|::FactSubjectIdentity],
-        cand_start: u64,
-        cand_end: u64,
-        slots: @[u16],
-        mask: u64,
-        needle: |fact_transport|::FactSubjectIdentity,
-        slot: u64,
-        probes: u64
+        req_index: u64,
+        req_limit: u64,
+        cand_lo: u64,
+        cand_hi: u64
     ) -> bool8
-        requires cand_start <= cand_end
-            && cand_end <= members.length
-            && slots.length > 0u64
-            && mask == slots.length - 1u64
-            && slot < slots.length
-            && probes <= slots.length
-        terminates by slots.length - probes
+        requires req_index <= req_limit && req_limit <= members.length && cand_lo <= cand_hi && cand_hi <= members.length
+        terminates by req_limit - req_index
     {
-        let outcome: bool8 = match probes < slots.length {
-            true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
-                    false -> false,
-                    true -> {
-                        let stored_rel: u64 = (enc - 1u16) as u64;
-                        let span: u64 = cand_end - cand_start;
-                        match stored_rel < span {
-                            true -> {
-                                let stored_index: u64 = cand_end - (span - stored_rel);
-                                match stored_index < members.length && |fact_transport|::subject_eq(members[stored_index], needle) {
-                                    true -> true,
-                                    false -> step(members, cand_start, cand_end, slots, mask, needle, (slot + 1u64) & mask, probes + 1u64)
-                                }
-                            },
-                            false -> step(members, cand_start, cand_end, slots, mask, needle, (slot + 1u64) & mask, probes + 1u64)
-                        }
-                    }
-                }
-            },
-            false -> slice_contains_subject(members, cand_start, cand_end, needle)
+        let outcome: bool8 = match req_index < req_limit {
+            true ->
+                match slice_contains_subject(members, cand_lo, cand_hi, members[req_index]) {
+                    true -> tiny_subset(members, req_index + 1u64, req_limit, cand_lo, cand_hi),
+                    false -> false
+                },
+            false -> true
         };
         outcome
     }
 }
 
-public machine members_subset_with_caller_slots(
+machine indexed_subset(
     members: @[|fact_transport|::FactSubjectIdentity],
-    required_members_start: u64,
-    required_members_end: u64,
-    cand_start: u64,
-    cand_end: u64,
-    slots: @mutable [u16]
+    required_start: u64,
+    required_end: u64,
+    candidate_start: u64,
+    candidate_end: u64,
+    slots: @mutable [|fact_transport|::FactTransportValidationError]
 ) -> bool8
-    requires required_members_start <= required_members_end && required_members_end <= members.length && cand_start <= cand_end && cand_end <= members.length
+    requires required_start <= required_end
+        && required_end <= members.length
+        && candidate_start <= candidate_end
+        && candidate_end <= members.length
+        && slots.length > 0u64
 {
-    let candidate_length: u64 = cand_end - cand_start;
-    let outcome: bool8 = match slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && candidate_length <= 65534u64 && candidate_length <= slots.length {
-        true -> {
-            let mask: u64 = slots.length - 1u64;
-            clear_u16_slots(slots, 0u64);
-            subject_probe_build_unbounded(members, cand_start, cand_end, cand_start, slots, mask);
-            check_idx_unbounded(members, required_members_start, required_members_end, cand_start, cand_end, @slots[..], mask)
-        },
-        false -> scan_linear(members, required_members_start, required_members_end, cand_start, cand_end)
-    };
-    outcome
+    clear_slots(slots, 0u64);
+    let built: bool8 = visit(members, slots, candidate_start, candidate_end, true);
+    transition built {
+        true -> visit(members, slots, required_start, required_end, false),
+        false -> false
+    }
 
-    machine clear_u16_slots(
-        slots: @mutable [u16],
+    machine clear_slots(
+        slots: @mutable [|fact_transport|::FactTransportValidationError],
         index: u64
     )
         requires index <= slots.length
@@ -308,233 +189,86 @@ public machine members_subset_with_caller_slots(
         match index < slots.length {
             false -> {},
             true -> {
-                slots[index] = 0u16;
-                clear_u16_slots(slots, index + 1u64)
+                slots[index].auxiliary_u64 = 0u64;
+                clear_slots(slots, index + 1u64)
             }
         };
     }
 
-    machine subject_probe_build_unbounded(
+    machine visit(
         members: @[|fact_transport|::FactSubjectIdentity],
-        cand_lo: u64,
-        cand_hi: u64,
-        cursor: u64,
-        slots: @mutable [u16],
-        mask: u64
-    )
-        requires cand_lo <= cursor
-            && cursor <= cand_hi
-            && cand_hi <= members.length
-            && slots.length > 0u64
-            && mask == slots.length - 1u64
-            && cand_hi - cand_lo <= 65534u64
-        terminates by cand_hi - cursor
+        slots: @mutable [|fact_transport|::FactTransportValidationError],
+        index: u64,
+        limit: u64,
+        inserting: bool8
+    ) -> bool8
+        requires index <= limit && limit <= members.length && slots.length > 0u64
+        terminates by limit - index
     {
-        match cursor < cand_hi {
-            false -> {},
+        let accepted: bool8 = match index < limit {
+            false -> false,
             true -> {
-                let rel: u64 = cursor - cand_lo;
-                match rel <= 65534u64 {
-                    false -> {},
-                    true -> {
-                        let entry_tag: u16 = (rel as u16) + 1u16;
-                        let start: u64 = hash_subject_slot(members[cursor], mask);
-                        place_slot(slots, mask, start, entry_tag, 0u64);
-                        subject_probe_build_unbounded(members, cand_lo, cand_hi, cursor + 1u64, slots, mask)
-                    }
+                let start: u64 = subject_hash(members[index]) % slots.length;
+                let slot: u64 = probe(members, slots, members[index], start, slots.length);
+                match slot < slots.length {
+                    false -> false,
+                    true ->
+                        match slots[slot].auxiliary_u64 != 0u64 {
+                            true -> true,
+                            false ->
+                                match inserting {
+                                    true -> {
+                                        slots[slot].auxiliary_u64 = index + 1u64;
+                                        true
+                                    },
+                                    false -> false
+                                }
+                        }
                 }
             }
         };
-
-        machine place_slot(
-            slots: @mutable [u16],
-            mask: u64,
-            slot: u64,
-            tag: u16,
-            probes: u64
-        )
-            requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
-            terminates by slots.length - probes
-        {
-            match probes < slots.length {
-                false -> {},
-                true ->
-                    match slots[slot] == 0u16 {
-                        true -> {
-                            slots[slot] = tag;
-                        },
-                        false -> place_slot(slots, mask, (slot + 1u64) & mask, tag, probes + 1u64)
-                    }
-            };
+        transition index < limit && accepted {
+            true -> visit(members, slots, index + 1u64, limit, inserting),
+            false -> index == limit
         }
     }
 
-    machine check_idx_unbounded(
+    machine probe(
         members: @[|fact_transport|::FactSubjectIdentity],
-        req_index: u64,
-        req_limit: u64,
-        cand_lo: u64,
-        cand_hi: u64,
-        slots: @[u16],
-        mask: u64
-    ) -> bool8
-        requires req_index <= req_limit
-            && req_limit <= members.length
-            && cand_lo <= cand_hi
-            && cand_hi <= members.length
-            && slots.length > 0u64
-            && mask == slots.length - 1u64
-        terminates by req_limit - req_index
+        slots: @[|fact_transport|::FactTransportValidationError],
+        subject: |fact_transport|::FactSubjectIdentity,
+        slot: u64,
+        remaining: u64
+    ) -> u64
+        requires slots.length > 0u64
+        terminates by remaining
     {
-        let outcome: bool8 = match req_index < req_limit {
-            true ->
-                match subject_probe_contains(members, cand_lo, cand_hi, slots, mask, members[req_index]) {
-                    true -> check_idx_unbounded(members, req_index + 1u64, req_limit, cand_lo, cand_hi, slots, mask),
-                    false -> false
-                },
-            false -> true
-        };
-        outcome
-    }
-
-    machine scan_linear(
-        members: @[|fact_transport|::FactSubjectIdentity],
-        req_index: u64,
-        req_limit: u64,
-        cand_lo: u64,
-        cand_hi: u64
-    ) -> bool8
-        requires req_index <= req_limit && req_limit <= members.length && cand_lo <= cand_hi && cand_hi <= members.length
-        terminates by req_limit - req_index
-    {
-        let outcome: bool8 = match req_index < req_limit {
-            true ->
-                match slice_contains_subject(members, cand_lo, cand_hi, members[req_index]) {
-                    true -> scan_linear(members, req_index + 1u64, req_limit, cand_lo, cand_hi),
-                    false -> false
-                },
-            false -> true
-        };
-        outcome
-    }
-}
-
-machine members_subset_with_slots(
-    members: @[|fact_transport|::FactSubjectIdentity],
-    required_members_start: u64,
-    required_members_end: u64,
-    cand_start: u64,
-    cand_end: u64,
-    slots: @mutable [u16],
-    mask: u64
-) -> bool8
-    requires required_members_start <= required_members_end
-        && required_members_end <= members.length
-        && cand_start <= cand_end
-        && cand_end <= members.length
-        && cand_end - cand_start <= 2048u64
-        && slots.length > 0u64
-        && mask == slots.length - 1u64
-{
-    subject_probe_build(members, cand_start, cand_end, cand_start, slots, mask);
-    check_idx(members, required_members_start, required_members_end, cand_start, cand_end, @slots[..], mask)
-
-    machine check_idx(
-        members: @[|fact_transport|::FactSubjectIdentity],
-        req_index: u64,
-        req_limit: u64,
-        cand_lo: u64,
-        cand_hi: u64,
-        slots: @[u16],
-        mask: u64
-    ) -> bool8
-        requires req_index <= req_limit
-            && req_limit <= members.length
-            && cand_lo <= cand_hi
-            && cand_hi <= members.length
-            && slots.length > 0u64
-            && mask == slots.length - 1u64
-        terminates by req_limit - req_index
-    {
-        let outcome: bool8 = match req_index < req_limit {
-            true ->
-                match subject_probe_contains(members, cand_lo, cand_hi, slots, mask, members[req_index]) {
-                    true -> check_idx(members, req_index + 1u64, req_limit, cand_lo, cand_hi, slots, mask),
-                    false -> false
-                },
-            false -> true
-        };
-        outcome
-    }
-}
-
-machine members_subset_wide(
-    members: @[|fact_transport|::FactSubjectIdentity],
-    required_members_start: u64,
-    required_members_end: u64,
-    cand_start: u64,
-    cand_end: u64
-) -> bool8
-    requires required_members_start <= required_members_end
-        && required_members_end <= members.length
-        && cand_start <= cand_end
-        && cand_end <= members.length
-        && cand_end - cand_start <= 2048u64
-{
-    mutable slots: [u16; 4096];
-    members_subset_with_slots(members, required_members_start, required_members_end, cand_start, cand_end, @mutable slots[..], 4095u64)
-}
-
-machine members_subset_of(
-    subject_members: @[|fact_transport|::FactSubjectIdentity],
-    required_members_start: u64,
-    required_members_end: u64,
-    cand_start: u64,
-    cand_end: u64
-) -> bool8
-    requires required_members_start <= required_members_end
-        && required_members_end <= subject_members.length
-        && cand_start <= cand_end
-        && cand_end <= subject_members.length
-{
-    let required_members_length: u64 = required_members_end - required_members_start;
-    let candidate_length: u64 = cand_end - cand_start;
-    let outcome: bool8 = match required_members_length > 12u64 && candidate_length > 12u64 && candidate_length <= 256u64 {
-        true -> {
-            mutable slots: [u16; 512];
-            members_subset_with_slots(subject_members, required_members_start, required_members_end, cand_start, cand_end, @mutable slots[..], 511u64)
-        },
-        false ->
-            match required_members_length > 12u64 && candidate_length > 256u64 && candidate_length <= 2048u64 {
-                true -> members_subset_wide(subject_members, required_members_start, required_members_end, cand_start, cand_end),
-                false -> check_loop(subject_members, required_members_start, required_members_end, cand_start, cand_end)
+        let found: bool8 = match slot < slots.length {
+            false -> false,
+            true -> {
+                let encoded: u64 = slots[slot].auxiliary_u64;
+                encoded == 0u64 || (encoded > 0u64 && encoded <= members.length && |fact_transport|::subject_eq(members[encoded - 1u64], subject))
             }
-    };
-    outcome
-
-    machine check_loop(
-        members: @[|fact_transport|::FactSubjectIdentity],
-        req_index: u64,
-        req_limit: u64,
-        cand_lo: u64,
-        cand_hi: u64
-    ) -> bool8
-        requires req_index <= req_limit && req_limit <= members.length && cand_lo <= cand_hi && cand_hi <= members.length
-        terminates by req_limit - req_index
-    {
-        let outcome: bool8 = match req_index < req_limit {
-            true ->
-                match slice_contains_subject(members, cand_lo, cand_hi, members[req_index]) {
-                    true -> check_loop(members, req_index + 1u64, req_limit, cand_lo, cand_hi),
-                    false -> false
-                },
-            false -> true
         };
-        outcome
+        let next: u64 = match slot < slots.length && slot + 1u64 < slots.length {
+            true -> slot + 1u64,
+            false -> 0u64
+        };
+        let result_slot: u64 = match found {
+            true -> slot,
+            false -> slots.length
+        };
+        transition !found && remaining > 0u64 {
+            true -> probe(members, slots, subject, next, remaining - 1u64),
+            false -> result_slot
+        }
     }
 }
 
 machine subject_covers_multi_set(
+    workspace: @mutable [|fact_transport|::FactTransportValidationError],
+    committed: u64,
+    overflowed: @mutable bool8,
     subject_members: @[|fact_transport|::FactSubjectIdentity],
     candidate_subject: |fact_transport|::FactSubjectIdentity,
     required_set: |fact_transport|::MultiSubjectSet
@@ -552,7 +286,17 @@ machine subject_covers_multi_set(
             );
             match cand_range.ok && required_members_range.start <= required_members_range.end && required_members_range.end <= subject_members.length
                     && cand_range.start <= cand_range.end && cand_range.end <= subject_members.length {
-                true -> members_subset_of(subject_members, required_members_range.start, required_members_range.end, cand_range.start, cand_range.end),
+                true ->
+                    members_subset_of(
+                        workspace,
+                        committed,
+                        overflowed,
+                        subject_members,
+                        required_members_range.start,
+                        required_members_range.end,
+                        cand_range.start,
+                        cand_range.end
+                    ),
                 false -> false
             }
         }
@@ -561,6 +305,9 @@ machine subject_covers_multi_set(
 }
 
 machine many_to_one_preserves_leaves(
+    workspace: @mutable [|fact_transport|::FactTransportValidationError],
+    committed: u64,
+    overflowed: @mutable bool8,
     subject_members: @[|fact_transport|::FactSubjectIdentity],
     prior_subject: |fact_transport|::FactSubjectIdentity,
     merged_subject: |fact_transport|::FactSubjectIdentity
@@ -582,7 +329,17 @@ machine many_to_one_preserves_leaves(
                                 subject_members.length
                             );
                             match prior_range.ok && prior_range.start <= prior_range.end && prior_range.end <= subject_members.length {
-                                true -> members_subset_of(subject_members, prior_range.start, prior_range.end, merged_range.start, merged_range.end),
+                                true ->
+                                    members_subset_of(
+                                        workspace,
+                                        committed,
+                                        overflowed,
+                                        subject_members,
+                                        prior_range.start,
+                                        prior_range.end,
+                                        merged_range.start,
+                                        merged_range.end
+                                    ),
                                 false -> false
                             }
                         },
@@ -595,6 +352,9 @@ machine many_to_one_preserves_leaves(
 }
 
 machine subject_covers_subject(
+    workspace: @mutable [|fact_transport|::FactTransportValidationError],
+    committed: u64,
+    overflowed: @mutable bool8,
     subject_members: @[|fact_transport|::FactSubjectIdentity],
     container_subject: |fact_transport|::FactSubjectIdentity,
     required_subject: |fact_transport|::FactSubjectIdentity
@@ -605,6 +365,9 @@ machine subject_covers_subject(
             match required_subject.kind == |fact_transport|::SUBJECT_MULTI_SUBJECT {
                 true ->
                     subject_covers_multi_set(
+                        workspace,
+                        committed,
+                        overflowed,
                         subject_members,
                         container_subject,
                         |fact_transport|::MultiSubjectSet {
@@ -787,6 +550,9 @@ machine validate_subject_entry(
     }
 }
 
+// For multi-subject comparisons above the inline threshold, provision
+// errors_out with two spare rows per candidate in addition to live errors.
+// Retry with a larger slice if the result reports overflow.
 public machine analyze_boundary_ledger(
     compiler_implementation: u8,
     boundary: |fact_transport|::StageBoundary,
@@ -1297,11 +1063,12 @@ public machine analyze_boundary_ledger(
                         }
                     }
                 };
-                match fact.disposition.proof_rule == |fact_transport|::BASIS_MANY_TO_ONE_CARRIER_MERGE && !checked_fact_subject_merge && !many_to_one_preserves_leaves(
-                        all_members,
-                        fact.subject,
-                        fact.disposition.new_subject
-                    ) {
+                // A short workspace requires retry, not a substitution diagnostic.
+                mutable short_workspace: bool8 = false;
+                let loses_members: bool8 = fact.disposition.proof_rule == |fact_transport|::BASIS_MANY_TO_ONE_CARRIER_MERGE && !checked_fact_subject_merge
+                    && !many_to_one_preserves_leaves(errs, $err_cnt, @mutable short_workspace, all_members, fact.subject, fact.disposition.new_subject);
+                $ovf = $ovf || short_workspace;
+                match loses_members && !short_workspace {
                     true -> {
                         $cnt_silent = |fact_transport|::saturating_add_u64($cnt_silent, 1u64);
                         push_error(
@@ -1733,6 +1500,7 @@ public machine analyze_boundary_ledger(
         };
         match keeps_subject_alive {
             true -> {
+                mutable short_workspace: bool8 = false;
                 let step_loses_subjects: bool8 = match step.translation_basis == |fact_transport|::BASIS_MANY_TO_ONE_CARRIER_MERGE {
                     true -> {
                         match is_final_step && |fact_transport|::subject_eq(step.prior_subject, fact.subject) {
@@ -1741,12 +1509,15 @@ public machine analyze_boundary_ledger(
                             },
                             false -> {}
                         };
-                        !many_to_one_preserves_leaves(all_members, step.prior_subject, active_subject)
+                        !many_to_one_preserves_leaves(errs, $err_cnt, @mutable short_workspace, all_members, step.prior_subject, active_subject)
                     },
                     false ->
                         match step.prior_subject.kind == |fact_transport|::SUBJECT_MULTI_SUBJECT {
                             true ->
                                 !subject_covers_multi_set(
+                                    errs,
+                                    $err_cnt,
+                                    @mutable short_workspace,
                                     all_members,
                                     active_subject,
                                     |fact_transport|::MultiSubjectSet {
@@ -1757,7 +1528,19 @@ public machine analyze_boundary_ledger(
                             false -> false
                         }
                 };
-                match step_loses_subjects {
+                let loses_subjects: bool8 = step_loses_subjects || (fact.disposition.kind == |fact_transport|::DISPOSITION_PRESERVED && !|fact_transport|::subject_eq(
+                    step.prior_subject,
+                    fact.subject
+                )) || (fact.disposition.kind == |fact_transport|::DISPOSITION_RETAINED_AS_PROVENANCE && !subject_covers_subject(
+                    errs,
+                    $err_cnt,
+                    @mutable short_workspace,
+                    all_members,
+                    fact.subject,
+                    step.prior_subject
+                ));
+                $ovf = $ovf || short_workspace;
+                match loses_subjects && !short_workspace {
                     true -> {
                         $cnt_silent = |fact_transport|::saturating_add_u64($cnt_silent, 1u64);
                         push_error(
@@ -1774,33 +1557,7 @@ public machine analyze_boundary_ledger(
                             )
                         );
                     },
-                    false ->
-                        match (fact.disposition.kind == |fact_transport|::DISPOSITION_PRESERVED && !|fact_transport|::subject_eq(
-                                step.prior_subject,
-                                fact.subject
-                            )) || (fact.disposition.kind == |fact_transport|::DISPOSITION_RETAINED_AS_PROVENANCE && !subject_covers_subject(
-                                all_members,
-                                fact.subject,
-                                step.prior_subject
-                            )) {
-                            true -> {
-                                $cnt_silent = |fact_transport|::saturating_add_u64($cnt_silent, 1u64);
-                                push_error(
-                                    errs,
-                                    err_cnt,
-                                    ovf,
-                                    make_error(
-                                        |fact_transport|::ERR_SILENT_SUBJECT_SUBSTITUTION,
-                                        fact.fact_id,
-                                        step_index,
-                                        step.prior_subject.primary,
-                                        fact.subject.primary,
-                                        ledger_boundary
-                                    )
-                                );
-                            },
-                            false -> {}
-                        }
+                    false -> {}
                 }
             },
             false -> {}

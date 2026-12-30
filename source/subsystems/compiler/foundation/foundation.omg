@@ -160,13 +160,13 @@ public machine fe_hash_span_key(
 
 // 5. measurements/compile_timings.omg
 public machine fe_timings_init_disabled(
-    table: @mutable |compile_timings|::CompileTimings
+    table: @mutable |compile_timings|::CompileTimingsSliceState
 ) {
-    |compile_timings|::timings_init_disabled(table);
+    |compile_timings|::timings_slice_init(table, false);
 }
 
 public machine fe_timings_is_enabled(
-    target: @|compile_timings|::CompileTimings
+    target: @|compile_timings|::CompileTimingsSliceState
 ) -> bool8 {
     |compile_timings|::timings_is_enabled(target)
 }
@@ -357,14 +357,16 @@ public machine fe_float_format_eq(
 }
 
 // 27. numerics/integer_bounds.omg
-public machine fe_evaluate_integer_bounds(
+public machine fe_evaluate_integer_bounds_with_scratch(
     steps: @[|ibnd|::IntegerBoundStep],
     obs_present: @[bool8],
-    obs_values: @[i64]
+    obs_values: @[i64],
+    low: @mutable [i64],
+    high: @mutable [i64]
 ) -> |ibnd|::BoundsEvalResult
-    requires obs_present.length == obs_values.length
+    requires obs_present.length == obs_values.length && low.length == high.length
 {
-    |ibnd|::evaluate_integer_bounds(steps, obs_present, obs_values)
+    |ibnd|::evaluate_integer_bounds_with_scratch(steps, obs_present, obs_values, low, high)
 }
 
 // 29. semantic-records/proofs/float_meaning_clauses.omg
@@ -1044,41 +1046,36 @@ public machine fe_aarch64_feature_set_from_slice(
 }
 
 public machine fe_timings_add_phase_slice(
-    table: @mutable |compile_timings|::CompileTimings,
+    table: @mutable |compile_timings|::CompileTimingsSliceState,
+    phases: @mutable [|compile_timings|::PhaseTiming],
+    labels: @mutable [u8],
+    kinds: @mutable [u8],
     label: @[u8],
-    l_off: u64,
-    l_len: u64,
     microseconds: u64,
     measurements: u64,
     has_input: bool8,
-    in_units: u64,
-    in_kind: @[u8],
-    in_off: u64,
-    in_len: u64,
+    input_units: u64,
+    input_kind: @[u8],
     has_output: bool8,
-    out_units: u64,
-    out_kind: @[u8],
-    out_off: u64,
-    output_length: u64
-) {
-    |compile_timings|::timings_add_phase_slice(
+    output_units: u64,
+    output_kind: @[u8]
+) -> bool8 {
+    |compile_timings|::timings_slice_record_phase(
         table,
+        phases,
+        labels,
+        kinds,
+        |msrc|::STAGE_NONE,
         label,
-        l_off,
-        l_len,
         microseconds,
         measurements,
         has_input,
-        in_units,
-        in_kind,
-        in_off,
-        in_len,
+        input_units,
+        input_kind,
         has_output,
-        out_units,
-        out_kind,
-        out_off,
-        output_length
-    );
+        output_units,
+        output_kind
+    )
 }
 
 public machine fe_evaluate_predicate_nodes_with_scratch(
@@ -2712,9 +2709,10 @@ public machine fe_value_set_union_slice_into(
     target_ids: @mutable [u64],
     target_length: @mutable u64,
     other_ids: @[u64],
-    other_length: u64
+    other_length: u64,
+    slots: @mutable [u64]
 ) -> bool8 {
-    |vids|::value_set_union_slice_into(target_ids, target_length, other_ids, other_length)
+    |vids|::value_set_union_slice_into(target_ids, target_length, other_ids, other_length, slots)
 }
 
 public machine fe_remap_table_insert_into(

@@ -5,7 +5,6 @@
 
 public const WORKER_STACK_BYTES: u64 = 8388608u64;
 public const DEFAULT_MAX_WORKERS: u64 = 16u64;
-public const WORK_DEQUE_CAP: u64 = 64u64;
 
 public data PopTaskResult [copy] {
     found: bool8;
@@ -23,25 +22,18 @@ public machine deque_state_push_back(
     task_id: u64
 ) -> bool8 {
     let capacity: u64 = tasks.length;
-    let outcome: bool8 = match capacity > 0u64 &&
-    state.len < capacity && state.head < capacity {
+    let outcome: bool8 = match capacity > 0u64 && state.len < capacity && state.head < capacity {
         true -> {
-            let tail: u64 = match
-            state.len < capacity - state.head {
-                true -> state.head + state.len, false -> state.len - (capacity - state.head)
-            }
-            ;
-            match tail < tasks.length {
-                false -> false,
-                true -> {
-                    tasks[tail] = task_id;
-                    state.len = state.len + 1u64;
-                    true
-                }
-            }
-        }, false -> false
-    }
-    ;
+            let tail: u64 = match state.len < capacity - state.head {
+                true -> state.head + state.len,
+                false -> state.len - (capacity - state.head)
+            };
+            tasks[tail] = task_id;
+            state.len = state.len + 1u64;
+            true
+        },
+        false -> false
+    };
     outcome
 }
 
@@ -50,21 +42,19 @@ public machine deque_state_pop_front(
     tasks: @[u64]
 ) -> PopTaskResult {
     let capacity: u64 = tasks.length;
-    let outcome: PopTaskResult = match capacity > 0u64 &&
-    state.len > 0u64 && state.head < capacity {
+    let outcome: PopTaskResult = match capacity > 0u64 && state.len > 0u64 && state.len <= capacity && state.head < capacity {
         true -> {
             let id: u64 = tasks[state.head];
-            let next_head: u64 = match
-            state.head + 1u64 >= capacity {
-                true -> 0u64, false -> state.head + 1u64
-            }
-            ;
+            let next_head: u64 = match state.head + 1u64 >= capacity {
+                true -> 0u64,
+                false -> state.head + 1u64
+            };
             state.head = next_head;
             state.len = state.len - 1u64;
             PopTaskResult { found: true, task_id: id }
-        }, false -> PopTaskResult { found: false, task_id: 0u64 }
-    }
-    ;
+        },
+        false -> PopTaskResult { found: false, task_id: 0u64 }
+    };
     outcome
 }
 
@@ -99,18 +89,12 @@ public machine deque_state_pop_back(
     outcome
 }
 
-public data WorkDeque [copy] {
-    head: u64;
-    len: u64;
-    tasks: [u64; 64];
-}
-
 public data BudgetPoolState [copy] {
     workers: u64;
     shutdown: bool8;
     active_workers: u64;
     peak_workers: u64;
-    deque: WorkDeque;
+    deque: WorkDequeState;
 }
 
 public data BatchPlan [copy] {
@@ -168,73 +152,6 @@ public machine clamp_budget_workers(
     }
 }
 
-public machine deque_init(
-    depth: @mutable WorkDeque
-) {
-    depth.head = 0u64;
-    depth.len = 0u64;
-}
-
-public machine deque_push_back(
-    depth: @mutable WorkDeque,
-    task_id: u64
-) -> bool8 {
-    let outcome: bool8 = match depth.len < WORK_DEQUE_CAP && depth.head < WORK_DEQUE_CAP {
-        true -> {
-            let raw: u64 = depth.head + depth.len;
-            let tail: u64 = match raw >= WORK_DEQUE_CAP {
-                true -> raw - WORK_DEQUE_CAP,
-                false -> raw
-            };
-            depth.tasks[tail] = task_id;
-            depth.len = depth.len + 1u64;
-            true
-        },
-        false -> false
-    };
-    outcome
-}
-
-// FIFO pop used by idle workers waking on the pool queue.
-public machine deque_pop_front(
-    depth: @mutable WorkDeque
-) -> PopTaskResult {
-    let outcome: PopTaskResult = match depth.len > 0u64 && depth.head < WORK_DEQUE_CAP {
-        true -> {
-            let id: u64 = depth.tasks[depth.head];
-            let next_head: u64 = match depth.head + 1u64 >= WORK_DEQUE_CAP {
-                true -> 0u64,
-                false -> depth.head + 1u64
-            };
-            depth.head = next_head;
-            depth.len = depth.len - 1u64;
-            PopTaskResult { found: true, task_id: id }
-        },
-        false -> PopTaskResult { found: false, task_id: 0u64 }
-    };
-    outcome
-}
-
-// LIFO pop used for cooperative helping to keep nested work cache-local.
-public machine deque_pop_back(
-    depth: @mutable WorkDeque
-) -> PopTaskResult {
-    let outcome: PopTaskResult = match depth.len > 0u64 && depth.len <= WORK_DEQUE_CAP && depth.head < WORK_DEQUE_CAP {
-        true -> {
-            let raw: u64 = depth.head + (depth.len - 1u64);
-            let last: u64 = match raw >= WORK_DEQUE_CAP {
-                true -> raw - WORK_DEQUE_CAP,
-                false -> raw
-            };
-            let id: u64 = depth.tasks[last];
-            depth.len = depth.len - 1u64;
-            PopTaskResult { found: true, task_id: id }
-        },
-        false -> PopTaskResult { found: false, task_id: 0u64 }
-    };
-    outcome
-}
-
 public machine pool_init(
     pool: @mutable BudgetPoolState,
     requested_workers: u64
@@ -243,7 +160,7 @@ public machine pool_init(
     pool.shutdown = false;
     pool.active_workers = 0u64;
     pool.peak_workers = 0u64;
-    deque_init(@mutable pool.deque);
+    pool.deque = WorkDequeState { head: 0u64, len: 0u64 };
 }
 
 public machine pool_shutdown(
@@ -287,18 +204,20 @@ public machine pool_worker_leave(
 
 // Idle worker steals FIFO unless empty and shut down.
 public machine pool_pop_or_stop(
-    pool: @mutable BudgetPoolState
+    pool: @mutable BudgetPoolState,
+    tasks: @[u64]
 ) -> PopTaskResult {
-    deque_pop_front(@mutable pool.deque)
+    deque_state_pop_front(@mutable pool.deque, tasks)
 }
 
 // Cooperative helper checks queued count first (lock-free fast path) and pops LIFO.
 public machine pool_try_pop_help(
-    pool: @mutable BudgetPoolState
+    pool: @mutable BudgetPoolState,
+    tasks: @[u64]
 ) -> PopTaskResult {
     transition pool.deque.len == 0u64 {
         true -> PopTaskResult { found: false, task_id: 0u64 },
-        false -> deque_pop_back(@mutable pool.deque)
+        false -> deque_state_pop_back(@mutable pool.deque, tasks)
     }
 }
 
@@ -545,18 +464,17 @@ public machine batch_claim_next_chunk(
     state: @mutable BatchExecutionState
 ) -> ChunkClaim {
     let start_index: u64 = state.next_item_index;
-    let outcome: ChunkClaim = match start_index >=
-    state.item_count {
+    let outcome: ChunkClaim = match start_index >= state.item_count {
         true -> ChunkClaim {
-            has_work: false,
-            start: state.item_count,
-            end: state.item_count
-        }, false -> {
-            let effective_step: u64 = match
-            state.items_per_claim == 0u64 {
-                true -> 1u64, _ -> state.items_per_claim
-            }
-            ;
+                has_work: false,
+                start: state.item_count,
+                end: state.item_count
+            },
+        false -> {
+            let effective_step: u64 = match state.items_per_claim == 0u64 {
+                true -> 1u64,
+                _ -> state.items_per_claim
+            };
             let remaining_items: u64 = state.item_count - start_index;
             let take_count: u64 = match effective_step < remaining_items {
                 true -> effective_step,
@@ -566,8 +484,7 @@ public machine batch_claim_next_chunk(
             state.next_item_index = end_index;
             ChunkClaim { has_work: true, start: start_index, end: end_index }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -597,8 +514,7 @@ public machine batch_record_caller_panic(
 public machine batch_finish_helper(
     state: @mutable BatchExecutionState
 ) -> bool8 {
-    let outcome: bool8 = match
-    state.remaining_helpers > 0u64 {
+    let outcome: bool8 = match state.remaining_helpers > 0u64 {
         true -> {
             let next_remaining: u64 = state.remaining_helpers - 1u64;
             state.remaining_helpers = next_remaining;
@@ -609,45 +525,38 @@ public machine batch_finish_helper(
                 false -> {}
             };
             true
-        }, false -> false
-    }
-    ;
+        },
+        false -> false
+    };
     outcome
 }
 
 public machine batch_resolve_panic(
     state: @BatchExecutionState
 ) -> BatchPanicOutcome {
-    let outcome: BatchPanicOutcome = match
-    state.has_caller_panic {
+    let outcome: BatchPanicOutcome = match state.has_caller_panic {
         true -> BatchPanicOutcome {
-            panicked: true,
-            from_caller: true,
-            panic_code: state.caller_panic_code
-        }, false -> match
-        state.has_helper_panic {
-            true -> BatchPanicOutcome {
                 panicked: true,
-                from_caller: false,
-                panic_code: state.helper_panic_code
-            }, false -> BatchPanicOutcome { panicked: false, from_caller: false, panic_code: 0u32 }
-        }
-    }
-    ;
+                from_caller: true,
+                panic_code: state.caller_panic_code
+            },
+        false ->
+            match state.has_helper_panic {
+                true -> BatchPanicOutcome {
+                        panicked: true,
+                        from_caller: false,
+                        panic_code: state.helper_panic_code
+                    },
+                false -> BatchPanicOutcome { panicked: false, from_caller: false, panic_code: 0u32 }
+            }
+    };
     outcome
 }
-
-public const EVENT_TABLE_CAP: u64 = 64u64;
 
 public data EventCountRow [copy] {
     machine_id: u64;
     event_tag: u64;
     count: u64;
-}
-
-public data EventCountTable [copy] {
-    len: u64;
-    rows: [EventCountRow; 64];
 }
 
 public data EventLookup [copy] {
@@ -668,15 +577,9 @@ public data ExperimentSlotState [copy] {
 public data EventReportState [copy] {
     reporting: bool8;
     has_trial_capture: bool8;
-    events: EventCountTable;
-    trial_events: EventCountTable;
+    event_count: u64;
+    trial_count: u64;
     experiment: ExperimentSlotState;
-}
-
-public machine event_table_init(
-    table: @mutable EventCountTable
-) {
-    table.len = 0u64;
 }
 
 machine event_key_lt(
@@ -980,29 +883,6 @@ public machine event_table_merge_slices(
     }
 }
 
-public machine event_table_lookup(
-    table: @EventCountTable,
-    machine_id: u64,
-    event_tag: u64
-) -> EventLookup {
-    transition table.len <= EVENT_TABLE_CAP {
-        true -> event_table_lookup_slice(@table.rows[..], table.len, machine_id, event_tag),
-        false -> EventLookup { found: false, index: 0u64 }
-    }
-}
-
-public machine event_table_get_count(
-    table: @EventCountTable,
-    machine_id: u64,
-    event_tag: u64
-) -> u64 {
-    let hit: EventLookup = event_table_lookup(table, machine_id, event_tag);
-    transition hit.found && hit.index < EVENT_TABLE_CAP {
-        true -> table.rows[hit.index].count,
-        false -> 0u64
-    }
-}
-
 data CheckedAddU64 [copy] {
     ok: bool8;
     value: u64;
@@ -1019,103 +899,13 @@ machine checked_add_u64(
     }
 }
 
-public machine event_table_add(
-    table: @mutable EventCountTable,
-    machine_id: u64,
-    event_tag: u64,
-    delta: u64
-) -> bool8 {
-    mutable current_length: u64 = table.len;
-    let ok: bool8 = event_table_add_slice(@mutable table.rows[..], @mutable current_length, machine_id, event_tag, delta);
-    let outcome: bool8 = match ok {
-        true -> {
-            table.len = current_length;
-            true
-        },
-        false -> false
-    };
-    outcome
-}
-
-public machine event_table_merge(
-    destination: @mutable EventCountTable,
-    source: @EventCountTable
-) -> bool8 {
-    let outcome: bool8 = match destination.len <= EVENT_TABLE_CAP && source.len <= EVENT_TABLE_CAP {
-        false -> false,
-        true -> {
-            mutable merged: EventCountTable;
-            mutable merged_length: u64 = 0u64;
-            let ok: bool8 = event_table_merge_slices(
-                @destination.rows[..],
-                destination.len,
-                @source.rows[..],
-                source.len,
-                @mutable merged.rows[..],
-                @mutable merged_length
-            );
-            match ok && merged_length <= EVENT_TABLE_CAP {
-                false -> false,
-                true -> {
-                    merged.len = merged_length;
-                    event_table_copy(destination, @merged);
-                    true
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine event_table_copy_step(
-    destination: @mutable EventCountTable,
-    source: @EventCountTable,
-    index: u64
-)
-    requires index <= source.len && source.len <= EVENT_TABLE_CAP
-    terminates by source.len - index
-{
-    transition index == source.len {
-        true -> {},
-        false -> event_table_copy_step_advance(destination, source, index)
-    }
-
-    machine event_table_copy_step_advance(
-        destination: @mutable EventCountTable,
-        source: @EventCountTable,
-        index: u64
-    )
-        requires index <= source.len && source.len <= EVENT_TABLE_CAP
-        terminates by source.len - index
-        requires index != source.len
-    {
-        destination.rows[index] = source.rows[index];
-        event_table_copy_step(destination, source, index + 1u64)
-    }
-}
-
-public machine event_table_copy(
-    destination: @mutable EventCountTable,
-    source: @EventCountTable
-) {
-    match source.len <= EVENT_TABLE_CAP {
-        true -> {
-            event_table_copy_step(destination, source, 0u64);
-            destination.len = source.len;
-        },
-        false -> {
-            destination.len = 0u64;
-        }
-    };
-}
-
 public machine event_report_init(
     state: @mutable EventReportState
 ) {
     state.reporting = false;
     state.has_trial_capture = false;
-    event_table_init(@mutable state.events);
-    event_table_init(@mutable state.trial_events);
+    state.event_count = 0u64;
+    state.trial_count = 0u64;
     state.experiment.active = false;
     state.experiment.probing = false;
     state.experiment.primary_kind = 0u32;
@@ -1134,29 +924,29 @@ public machine event_report_enabled(
 public machine begin_event_report(
     state: @mutable EventReportState
 ) -> bool8 {
-    let outcome: bool8 = match
-    state.reporting {
-        true -> false, false -> {
+    let outcome: bool8 = match state.reporting {
+        true -> false,
+        false -> {
             state.reporting = true;
             true
         }
-    }
-    ;
+    };
     outcome
 }
 
+// The caller retains the drained prefix until the next write to its rows.
 public machine take_event_counts(
-    state: @mutable EventReportState,
-    output: @mutable EventCountTable
-) {
-    event_table_copy(output, @state.events);
-    event_table_init(@mutable state.events);
+    state: @mutable EventReportState
+) -> u64 {
+    let count: u64 = state.event_count;
+    state.event_count = 0u64;
+    count
 }
 
 public machine end_event_report(
     state: @mutable EventReportState
 ) {
-    event_table_init(@mutable state.events);
+    state.event_count = 0u64;
     state.reporting = false;
 }
 
@@ -1165,9 +955,9 @@ public machine begin_experiment(
     primary_kind: u32,
     primary_value: u64
 ) -> bool8 {
-    let outcome: bool8 = match
-    state.experiment.active {
-        true -> false, false -> {
+    let outcome: bool8 = match state.experiment.active {
+        true -> false,
+        false -> {
             state.experiment.active = true;
             state.experiment.probing = true;
             state.experiment.primary_kind = primary_kind;
@@ -1177,8 +967,7 @@ public machine begin_experiment(
             state.experiment.companion_value = 0u64;
             true
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1187,16 +976,15 @@ public machine attach_experiment_companion(
     companion_kind: u32,
     companion_value: u64
 ) -> bool8 {
-    let outcome: bool8 = match !
-    state.experiment.active || state.experiment.primary_kind == companion_kind || state.experiment.has_companion {
-        true -> false, false -> {
+    let outcome: bool8 = match !state.experiment.active || state.experiment.primary_kind == companion_kind || state.experiment.has_companion {
+        true -> false,
+        false -> {
             state.experiment.has_companion = true;
             state.experiment.companion_kind = companion_kind;
             state.experiment.companion_value = companion_value;
             true
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1204,68 +992,66 @@ public machine lookup_experiment_value(
     state: @EventReportState,
     kind: u32
 ) -> PopTaskResult {
-    let outcome: PopTaskResult = match !
-    state.experiment.active {
-        true -> PopTaskResult { found: false, task_id: 0u64 }, false -> match
-        state.experiment.primary_kind == kind {
-            true -> PopTaskResult { found: true, task_id: state.experiment.primary_value }, false -> match
-            state.experiment.has_companion && state.experiment.companion_kind == kind {
-                true -> PopTaskResult { found: true, task_id: state.experiment.companion_value }, false -> PopTaskResult { found: false, task_id: 0u64 }
+    let outcome: PopTaskResult = match !state.experiment.active {
+        true -> PopTaskResult { found: false, task_id: 0u64 },
+        false ->
+            match state.experiment.primary_kind == kind {
+                true -> PopTaskResult { found: true, task_id: state.experiment.primary_value },
+                false ->
+                    match state.experiment.has_companion && state.experiment.companion_kind == kind {
+                        true -> PopTaskResult { found: true, task_id: state.experiment.companion_value },
+                        false -> PopTaskResult { found: false, task_id: 0u64 }
+                    }
             }
-        }
-    }
-    ;
+    };
     outcome
 }
 
 public machine capture_events_begin(
     state: @mutable EventReportState
 ) -> bool8 {
-    let outcome: bool8 = match
-    state.reporting {
-        false -> false, true -> {
-            event_table_init(@mutable state.trial_events);
+    let outcome: bool8 = match state.reporting {
+        false -> false,
+        true -> {
+            state.trial_count = 0u64;
             state.has_trial_capture = true;
             true
         }
-    }
-    ;
+    };
     outcome
 }
 
 public machine capture_events_finish(
-    state: @mutable EventReportState,
-    output: @mutable EventCountTable
-) {
-    match state.has_trial_capture {
-        true -> {
-            event_table_copy(output, @state.trial_events);
-            event_table_init(@mutable state.trial_events);
-            state.has_trial_capture = false;
-        },
-        false -> {
-            event_table_init(output);
-        }
+    state: @mutable EventReportState
+) -> u64 {
+    let count: u64 = match state.has_trial_capture {
+        true -> state.trial_count,
+        false -> 0u64
     };
+    state.trial_count = 0u64;
+    state.has_trial_capture = false;
+    count
 }
 
 public machine record_event(
+    events: @mutable [EventCountRow],
+    trial: @mutable [EventCountRow],
     state: @mutable EventReportState,
     machine_id: u64,
     event_tag: u64
 ) -> bool8 {
-    let outcome: bool8 = match !
-    state.reporting {
-        true -> true, false -> match
-        state.experiment.probing {
-            true -> match
-            state.has_trial_capture {
-                true -> event_table_add(@mutable state.trial_events, machine_id, event_tag, 1u64), false -> true
+    let outcome: bool8 = match !state.reporting {
+        true -> true,
+        false ->
+            match state.experiment.probing {
+                true ->
+                    match state.has_trial_capture {
+                        true -> event_table_add_slice(trial, @mutable state.trial_count, machine_id, event_tag, 1u64),
+                        false -> true
+                    },
+                false -> event_table_add_slice(events, @mutable state.event_count, machine_id, event_tag, 1u64)
             }
-            , false -> event_table_add(@mutable state.events, machine_id, event_tag, 1u64)
-        }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1275,17 +1061,53 @@ public machine publish_experiment(
     state.experiment.probing = false;
 }
 
+// Commit only a complete merge. Overflow leaves the active report intact.
 public machine publish_events(
     state: @mutable EventReportState,
-    captured: @EventCountTable
+    events: @mutable [EventCountRow],
+    captured: @[EventCountRow],
+    captured_count: u64,
+    scratch: @mutable [EventCountRow]
 ) -> bool8 {
-    event_table_merge(@mutable state.events, captured)
+    mutable count: u64 = 0u64;
+    let current: u64 = state.event_count;
+    let merged: bool8 = match current <= events.length && captured_count <= captured.length {
+        true -> event_table_merge_slices(@events[..], current, captured, captured_count, scratch, @mutable count),
+        false -> false
+    };
+    let ok: bool8 = match merged && count <= events.length && count <= scratch.length {
+        false -> false,
+        true -> {
+            commit_rows(events, scratch, count, 0u64);
+            state.event_count = count;
+            true
+        }
+    };
+    ok
+
+    machine commit_rows(
+        events: @mutable [EventCountRow],
+        scratch: @[EventCountRow],
+        count: u64,
+        index: u64
+    )
+        requires index <= count && count <= events.length && count <= scratch.length
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                events[index] = scratch[index];
+                commit_rows(events, scratch, count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
 }
 
 public machine end_experiment(
     state: @mutable EventReportState
 ) {
-    event_table_init(@mutable state.trial_events);
+    state.trial_count = 0u64;
     state.has_trial_capture = false;
     state.experiment.probing = false;
     state.experiment.active = false;
@@ -1407,9 +1229,9 @@ public machine lineage_spawn_child_slice(
     parent_index: u64
 ) -> LineageSpawnResult {
     let parent_valid: bool8 = !has_parent || parent_index < state.len;
-    let outcome: LineageSpawnResult = match
-    state.len < nodes.length && state.next_id < 18446744073709551615u64 && parent_valid {
-        false -> LineageSpawnResult { ok: false, node_index: 0u64, lineage_id: 0u64 }, true -> {
+    let outcome: LineageSpawnResult = match state.len < nodes.length && state.next_id < 18446744073709551615u64 && parent_valid {
+        false -> LineageSpawnResult { ok: false, node_index: 0u64, lineage_id: 0u64 },
+        true -> {
             let index: u64 = state.len;
             let id: u64 = state.next_id;
             nodes[index] = LineageNode {
@@ -1424,8 +1246,7 @@ public machine lineage_spawn_child_slice(
             state.next_id = id + 1u64;
             LineageSpawnResult { ok: true, node_index: index, lineage_id: id }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1471,9 +1292,9 @@ public machine lineage_queue_push_one_slice(
     has_lineage: bool8,
     lineage_node_index: u64
 ) -> bool8 {
-    let outcome: bool8 = match
-    state.len < entries.length && state.push_epoch < 18446744073709551615u64 {
-        false -> false, true -> {
+    let outcome: bool8 = match state.len < entries.length && state.push_epoch < 18446744073709551615u64 {
+        false -> false,
+        true -> {
             entries[state.len] = LineageTaskEntry {
                 task_id: task_id,
                 has_lineage: has_lineage,
@@ -1483,8 +1304,7 @@ public machine lineage_queue_push_one_slice(
             state.push_epoch = state.push_epoch + 1u64;
             true
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1603,14 +1423,14 @@ public machine lineage_queue_pop_front_slice(
     state: @mutable LineageQueueState,
     entries: @mutable [LineageTaskEntry]
 ) -> PopLineageTaskResult {
-    let outcome: PopLineageTaskResult = match
-    state.len > 0u64 && state.len <= entries.length {
+    let outcome: PopLineageTaskResult = match state.len > 0u64 && state.len <= entries.length {
         false -> PopLineageTaskResult {
-            found: false,
-            task_id: 0u64,
-            has_lineage: false,
-            lineage_node_index: 0u64
-        }, true -> {
+                found: false,
+                task_id: 0u64,
+                has_lineage: false,
+                lineage_node_index: 0u64
+            },
+        true -> {
             let entry: LineageTaskEntry = entries[0u64];
             let last_index: u64 = state.len - 1u64;
             shift_lineage_slice_left(entries, 0u64, last_index);
@@ -1622,8 +1442,7 @@ public machine lineage_queue_pop_front_slice(
                 lineage_node_index: entry.lineage_node_index
             }
         }
-    }
-    ;
+    };
     outcome
 }
 
@@ -1671,50 +1490,51 @@ public machine lineage_queue_try_pop_descendant_of_slice(
     ancestor_id: u64,
     last_missed_epoch: u64
 ) -> DescendantPopResult {
-    let outcome: DescendantPopResult = match
-    state.len == 0u64 || state.len > entries.length || node_length > nodes.length {
+    let outcome: DescendantPopResult = match state.len == 0u64 || state.len > entries.length || node_length > nodes.length {
         true -> DescendantPopResult {
-            found: false,
-            task_id: 0u64,
-            lineage_node_index: 0u64,
-            next_missed_epoch: last_missed_epoch,
-            skipped_by_epoch: false
-        }, false -> match
-        state.push_epoch == last_missed_epoch {
-            true -> DescendantPopResult {
                 found: false,
                 task_id: 0u64,
                 lineage_node_index: 0u64,
                 next_missed_epoch: last_missed_epoch,
-                skipped_by_epoch: true
-            }, false -> {
-                let hit: EventLookup = find_lifo_descendant_slice_loop(@entries[..], nodes, node_length, ancestor_id, state.len);
-                match hit.found && hit.index < state.len {
-                    false ->
-                        DescendantPopResult {
-                            found: false,
-                            task_id: 0u64,
-                            lineage_node_index: 0u64,
-                            next_missed_epoch: state.push_epoch,
-                            skipped_by_epoch: false
-                        },
-                    true -> {
-                        let entry: LineageTaskEntry = entries[hit.index];
-                        let last_index: u64 = state.len - 1u64;
-                        shift_lineage_slice_left(entries, hit.index, last_index);
-                        state.len = last_index;
-                        DescendantPopResult {
-                            found: true,
-                            task_id: entry.task_id,
-                            lineage_node_index: entry.lineage_node_index,
-                            next_missed_epoch: last_missed_epoch,
-                            skipped_by_epoch: false
+                skipped_by_epoch: false
+            },
+        false ->
+            match state.push_epoch == last_missed_epoch {
+                true ->
+                    DescendantPopResult {
+                        found: false,
+                        task_id: 0u64,
+                        lineage_node_index: 0u64,
+                        next_missed_epoch: last_missed_epoch,
+                        skipped_by_epoch: true
+                    },
+                false -> {
+                    let hit: EventLookup = find_lifo_descendant_slice_loop(@entries[..], nodes, node_length, ancestor_id, state.len);
+                    match hit.found && hit.index < state.len {
+                        false ->
+                            DescendantPopResult {
+                                found: false,
+                                task_id: 0u64,
+                                lineage_node_index: 0u64,
+                                next_missed_epoch: state.push_epoch,
+                                skipped_by_epoch: false
+                            },
+                        true -> {
+                            let entry: LineageTaskEntry = entries[hit.index];
+                            let last_index: u64 = state.len - 1u64;
+                            shift_lineage_slice_left(entries, hit.index, last_index);
+                            state.len = last_index;
+                            DescendantPopResult {
+                                found: true,
+                                task_id: entry.task_id,
+                                lineage_node_index: entry.lineage_node_index,
+                                next_missed_epoch: last_missed_epoch,
+                                skipped_by_epoch: false
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-    ;
+    };
     outcome
 }

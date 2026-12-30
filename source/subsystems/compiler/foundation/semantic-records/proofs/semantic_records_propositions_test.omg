@@ -18,6 +18,8 @@ use semantic-records/scalars/value_operations.omg;
 use semantic-records/proofs/proof_terms_ops.omg;
 use semantic-records/proofs/propositions.omg as props_mod;
 use foundation.omg;
+use semantic-records/proofs/fact_transport.omg;
+use semantic-records/proofs/fact_transport/validation.omg;
 
 const TEST_MAX_SCALAR_NODES: u64 = 32u64;
 const TEST_MAX_SCALAR_PROJECTIONS: u64 = 32u64;
@@ -4275,11 +4277,12 @@ public machine test_value_ids_unbounded_slices(
     mutable vs_len: u64 = 0u64;
     require_true(|foundation|::fe_value_set_insert_into(@mutable vs_ids[..], @mutable vs_len, 10u64));
     require_true(|foundation|::fe_value_set_insert_into(@mutable vs_ids[..], @mutable vs_len, 20u64));
+    mutable slots: [u64; 8];
     let other_vs: [u64; 2] = [20u64, 30u64];
-    require_true(|foundation|::fe_value_set_union_slice_into(@mutable vs_ids[..], @mutable vs_len, @other_vs[..], 2u64) && vs_len == 3u64);
+    require_true(|foundation|::fe_value_set_union_slice_into(@mutable vs_ids[..], @mutable vs_len, @other_vs[..], 2u64, @mutable slots[..]) && vs_len == 3u64);
     require_true(!|foundation|::fe_value_set_insert_into(@mutable vs_ids[..], @mutable vs_len, 40u64));
     let other_ovf: [u64; 1] = [50u64];
-    require_true(!|foundation|::fe_value_set_union_slice_into(@mutable vs_ids[..], @mutable vs_len, @other_ovf[..], 1u64));
+    require_true(!|foundation|::fe_value_set_union_slice_into(@mutable vs_ids[..], @mutable vs_len, @other_ovf[..], 1u64, @mutable slots[..]));
 
     let try_hit: |value_ids|::RemapApplyResult = |foundation|::fe_remap_table_try_apply_slice(@rentries[..], rlen, false, 0u64, 1000u64);
     let try_miss: |value_ids|::RemapApplyResult = |foundation|::fe_remap_table_try_apply_slice(@rentries[..], rlen, false, 0u64, 99999u64);
@@ -6687,5 +6690,74 @@ public machine test_expression_ops_clone_and_normalize_slices(
             args[index] = index as u16;
             init_40_args(args, index + 1u64)
         }
+    }
+}
+
+public machine test_wide_union_indices(
+    _bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    mutable ids: [u64; 65536];
+    mutable slots: [u64; 131072];
+    mutable count: u64 = 65535u64;
+    populate(@mutable ids[..], 0u64);
+    let more: [u64; 3] = [65534u64, 18446744073709551615u64, 18446744073709551615u64];
+    require_true(!|foundation|::fe_value_set_union_slice_into(@mutable ids[..], @mutable count, @more[..], 3u64, @mutable slots[0u64..131071u64]));
+    require_true(count == 65535u64);
+    require_true(|foundation|::fe_value_set_union_slice_into(@mutable ids[..], @mutable count, @more[..], 3u64, @mutable slots[..]));
+    require_true(count == 65536u64 && ids[65535] == 18446744073709551615u64);
+
+    machine populate(
+        ids: @mutable [u64],
+        index: u64
+    )
+        requires index <= ids.length
+        terminates by ids.length - index
+    {
+        match index < ids.length {
+            true -> {
+                ids[index] = index;
+                populate(ids, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+public machine test_large_subject_subset(
+    _bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    mutable members: [|fact_transport|::FactSubjectIdentity; 2050];
+    mutable workspace: [|fact_transport|::FactTransportValidationError; 4099];
+    mutable overflowed: bool8 = false;
+    workspace[0].auxiliary_u64 = 92u64;
+    populate(@mutable members[..], 0u64);
+    require_true(|validation|::members_subset_of(@mutable workspace[..], 1u64, @mutable overflowed, @members[..], 1u64, 2050u64, 1u64, 2050u64));
+    require_true(!|validation|::members_subset_of(@mutable workspace[..], 1u64, @mutable overflowed, @members[..], 0u64, 17u64, 1u64, 2050u64));
+    require_true(workspace[0].auxiliary_u64 == 92u64 && !overflowed);
+    require_true(|validation|::members_subset_of(@mutable workspace[0u64..0u64], 0u64, @mutable overflowed, @members[..], 1u64, 17u64, 1u64, 2050u64));
+    require_true(!overflowed);
+    require_true(!|validation|::members_subset_of(@mutable workspace[..], 2u64, @mutable overflowed, @members[..], 1u64, 18u64, 1u64, 2050u64));
+    require_true(overflowed);
+
+    machine populate(
+        members: @mutable [|fact_transport|::FactSubjectIdentity],
+        index: u64
+    )
+        requires index <= members.length
+        terminates by members.length - index
+    {
+        match index < members.length {
+            true -> {
+                members[index] = |fact_transport|::subject_ssa_value(index);
+                populate(members, index + 1u64)
+            },
+            false -> {}
+        };
     }
 }

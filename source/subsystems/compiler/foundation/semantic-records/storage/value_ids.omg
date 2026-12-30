@@ -329,426 +329,169 @@ public machine value_set_insert_into(
     outcome
 }
 
-const VID_PROBE_LINEAR: u64 = 12u64;
-const VID_PROBE_SMALL_CAP: u64 = 256u64;
-const VID_PROBE_SMALL_MASK: u64 = 511u64;
-const VID_PROBE_WIDE_CAP: u64 = 2048u64;
-const VID_PROBE_WIDE_MASK: u64 = 4095u64;
-
-machine hash_vid_u64_slot(
-    value: u64,
-    mask: u64
-) -> u64
-    reaches none
-    ensures result <= mask
-{
-    let l0: u64 = value & 65535u64;
-    let l1: u64 = (value >> 16u64) & 65535u64;
-    let l2: u64 = (value >> 32u64) & 65535u64;
-    let l3: u64 = (value >> 48u64) & 65535u64;
-    let folded: u64 = (l0 + (l1 * 37u64) + (l2 * 131u64) + (l3 * 257u64)) & 65535u64;
-    let mixed: u64 = folded * 40503u64;
-    (mixed ^ (mixed >> 16u64)) & mask
-}
-
-machine vid_probe_contains(
-    ids: @[u64],
-    count: u64,
-    slots: @[u16],
-    mask: u64,
-    target: u64
-) -> bool8
-    requires count <= ids.length && slots.length > 0u64 && mask == slots.length - 1u64
-{
-    let start: u64 = hash_vid_u64_slot(target, mask);
-    step(ids, count, slots, mask, target, start, 0u64)
-
-    machine step(
-        ids: @[u64],
-        count: u64,
-        slots: @[u16],
-        mask: u64,
-        target: u64,
-        slot: u64,
-        probes: u64
-    ) -> bool8
-        requires count <= ids.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
-        terminates by slots.length - probes
-    {
-        let outcome: bool8 = match probes < slots.length {
-            true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
-                    false -> false,
-                    true -> {
-                        let stored: u64 = (enc - 1u16) as u64;
-                        match stored < count && ids[stored] == target {
-                            true -> true,
-                            false -> step(ids, count, slots, mask, target, (slot + 1u64) & mask, probes + 1u64)
-                        }
-                    }
-                }
-            },
-            false -> value_set_contains_slice(ids, count, target)
-        };
-        outcome
-    }
-}
-
-machine vid_probe_insert(
-    ids: @[u64],
-    index: u64,
-    value: u64,
-    slots: @mutable [u16],
-    mask: u64
-)
-    requires index < ids.length && index < VID_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-{
-    let start: u64 = hash_vid_u64_slot(value, mask);
-    step(ids, index, value, slots, mask, start, 0u64);
-
-    machine step(
-        ids: @[u64],
-        index: u64,
-        value: u64,
-        slots: @mutable [u16],
-        mask: u64,
-        slot: u64,
-        probes: u64
-    )
-        requires index < ids.length
-            && index < VID_PROBE_WIDE_CAP
-            && slots.length > 0u64
-            && mask == slots.length - 1u64
-            && slot < slots.length
-            && probes <= slots.length
-        terminates by slots.length - probes
-    {
-        match probes < slots.length {
-            true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
-                    false -> {
-                        slots[slot] = (index as u16) + 1u16;
-                    },
-                    true -> {
-                        let stored: u64 = (enc - 1u16) as u64;
-                        match stored < index && ids[stored] == value {
-                            true -> {},
-                            false -> step(ids, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
-                        }
-                    }
-                }
-            },
-            false -> {}
-        };
-    }
-}
-
-machine vid_probe_seed(
-    ids: @[u64],
-    count: u64,
-    index: u64,
-    slots: @mutable [u16],
-    mask: u64
-)
-    requires count <= ids.length && count <= VID_PROBE_WIDE_CAP && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by count - index
-{
-    match index < count {
-        true -> {
-            vid_probe_insert(ids, index, ids[index], slots, mask);
-            vid_probe_seed(ids, count, index + 1u64, slots, mask)
-        },
-        false -> {}
-    };
-}
-
-machine value_set_union_with_slots(
-    target_ids: @mutable [u64],
-    target_len: @mutable u64,
-    other_ids: @[u64],
-    other_length: u64,
-    slots: @mutable [u16],
-    mask: u64
-) -> bool8
-    requires $target_len <= target_ids.length
-        && target_ids.length <= VID_PROBE_WIDE_CAP
-        && other_length <= other_ids.length
-        && slots.length > 0u64
-        && mask == slots.length - 1u64
-{
-    vid_probe_seed(@target_ids[..], $target_len, 0u64, slots, mask);
-    step(target_ids, target_len, other_ids, 0u64, other_length, slots, mask)
-
-    machine step(
-        target_ids: @mutable [u64],
-        target_len: @mutable u64,
-        other_ids: @[u64],
-        entry_index: u64,
-        limit: u64,
-        slots: @mutable [u16],
-        mask: u64
-    ) -> bool8
-        requires entry_index <= limit
-            && limit <= other_ids.length
-            && target_ids.length <= VID_PROBE_WIDE_CAP
-            && slots.length > 0u64
-            && mask == slots.length - 1u64
-        terminates by limit - entry_index
-    {
-        let outcome: bool8 = match entry_index < limit {
-            false -> true,
-            true -> {
-                let current: u64 = $target_len;
-                match current > target_ids.length {
-                    true -> false,
-                    false -> {
-                        let candidate: u64 = other_ids[entry_index];
-                        match vid_probe_contains(@target_ids[..], current, @slots[..], mask, candidate) {
-                            true -> step(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask),
-                            false ->
-                                match current >= target_ids.length {
-                                    true -> false,
-                                    false -> {
-                                        target_ids[current] = candidate;
-                                        vid_probe_insert(@target_ids[..], current, candidate, slots, mask);
-                                        $target_len = current + 1u64;
-                                        step(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask)
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-}
-
-machine value_set_union_wide(
-    target_ids: @mutable [u64],
-    target_length: @mutable u64,
-    other_ids: @[u64],
-    other_length: u64
-) -> bool8
-    requires $target_length <= target_ids.length && target_ids.length <= VID_PROBE_WIDE_CAP && other_length <= other_ids.length
-{
-    mutable slots: [u16; 4096];
-    value_set_union_with_slots(target_ids, target_length, other_ids, other_length, @mutable slots[..], VID_PROBE_WIDE_MASK)
-}
-
-public machine value_set_union_slice_into_with_slots(
-    target_ids: @mutable [u64],
-    target_len: @mutable u64,
-    other_ids: @[u64],
-    other_length: u64,
-    slots: @mutable [u16]
-) -> bool8 {
-    let outcome: bool8 = match other_length > other_ids.length || $target_len > target_ids.length {
-        true -> false,
-        false ->
-            match slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && target_ids.length <= 65534u64 && target_ids.length <= slots.length {
-                true -> {
-                    let mask: u64 = slots.length - 1u64;
-                    clear_u16_slots(slots, 0u64);
-                    vid_probe_seed_unbounded(@target_ids[..], $target_len, 0u64, slots, mask);
-                    step_unbounded(target_ids, target_len, other_ids, 0u64, other_length, slots, mask)
-                },
-                false -> scan_unbounded(target_ids, target_len, other_ids, 0u64, other_length)
-            }
-    };
-    outcome
-
-    machine clear_u16_slots(
-        slots: @mutable [u16],
-        index: u64
-    )
-        requires index <= slots.length
-        terminates by slots.length - index
-    {
-        match index < slots.length {
-            false -> {},
-            true -> {
-                slots[index] = 0u16;
-                clear_u16_slots(slots, index + 1u64)
-            }
-        };
-    }
-
-    machine vid_probe_insert_unbounded(
-        ids: @[u64],
-        index: u64,
-        value: u64,
-        slots: @mutable [u16],
-        mask: u64
-    )
-        requires index < ids.length && index <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64
-    {
-        let start: u64 = hash_vid_u64_slot(value, mask);
-        place_step(ids, index, value, slots, mask, start, 0u64);
-
-        machine place_step(
-            ids: @[u64],
-            index: u64,
-            value: u64,
-            slots: @mutable [u16],
-            mask: u64,
-            slot: u64,
-            probes: u64
-        )
-            requires index < ids.length
-                && index <= 65534u64
-                && slots.length > 0u64
-                && mask == slots.length - 1u64
-                && slot < slots.length
-                && probes <= slots.length
-            terminates by slots.length - probes
-        {
-            match probes < slots.length {
-                false -> {},
-                true -> {
-                    let enc: u16 = slots[slot];
-                    match enc > 0u16 {
-                        false -> {
-                            slots[slot] = (index as u16) + 1u16;
-                        },
-                        true -> {
-                            let stored: u64 = (enc - 1u16) as u64;
-                            match stored < index && ids[stored] == value {
-                                true -> {},
-                                false -> place_step(ids, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
-                            }
-                        }
-                    }
-                }
-            };
-        }
-    }
-
-    machine vid_probe_seed_unbounded(
-        ids: @[u64],
-        byte_length: u64,
-        cursor: u64,
-        slots: @mutable [u16],
-        mask: u64
-    )
-        requires cursor <= byte_length && byte_length <= ids.length && byte_length <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64
-        terminates by byte_length - cursor
-    {
-        match cursor < byte_length {
-            false -> {},
-            true -> {
-                vid_probe_insert_unbounded(ids, cursor, ids[cursor], slots, mask);
-                vid_probe_seed_unbounded(ids, byte_length, cursor + 1u64, slots, mask)
-            }
-        };
-    }
-
-    machine step_unbounded(
-        target_ids: @mutable [u64],
-        target_len: @mutable u64,
-        other_ids: @[u64],
-        entry_index: u64,
-        limit: u64,
-        slots: @mutable [u16],
-        mask: u64
-    ) -> bool8
-        requires entry_index <= limit && limit <= other_ids.length && target_ids.length <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64
-        terminates by limit - entry_index
-    {
-        let outcome: bool8 = match entry_index < limit {
-            false -> true,
-            true -> {
-                let current: u64 = $target_len;
-                match current > target_ids.length {
-                    true -> false,
-                    false -> {
-                        let candidate: u64 = other_ids[entry_index];
-                        match vid_probe_contains(@target_ids[..], current, @slots[..], mask, candidate) {
-                            true -> step_unbounded(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask),
-                            false ->
-                                match current >= target_ids.length {
-                                    true -> false,
-                                    false -> {
-                                        target_ids[current] = candidate;
-                                        vid_probe_insert_unbounded(@target_ids[..], current, candidate, slots, mask);
-                                        $target_len = current + 1u64;
-                                        step_unbounded(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask)
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine scan_unbounded(
-        target_ids: @mutable [u64],
-        target_len: @mutable u64,
-        other_ids: @[u64],
-        entry_index: u64,
-        limit: u64
-    ) -> bool8
-        requires entry_index <= limit && limit <= other_ids.length
-        terminates by limit - entry_index
-    {
-        let outcome: bool8 = match entry_index < limit {
-            false -> true,
-            true ->
-                match value_set_insert_into(target_ids, target_len, other_ids[entry_index]) {
-                    true -> scan_unbounded(target_ids, target_len, other_ids, entry_index + 1u64, limit),
-                    false -> false
-                }
-        };
-        outcome
-    }
-}
-
+// Size only the active prefix, even if a worker retained a larger allocation.
+// Zero marks a vacant bucket, so every stored index is encoded as index + 1.
 public machine value_set_union_slice_into(
     target_ids: @mutable [u64],
     target_len: @mutable u64,
     other_ids: @[u64],
-    other_length: u64
+    other_length: u64,
+    slots: @mutable [u64]
 ) -> bool8 {
-    let outcome: bool8 = match other_length > other_ids.length || $target_len > target_ids.length {
-        true -> false,
-        false ->
-            match other_length > VID_PROBE_LINEAR && target_ids.length > VID_PROBE_LINEAR && target_ids.length <= VID_PROBE_SMALL_CAP {
-                true -> {
-                    mutable slots: [u16; 512];
-                    value_set_union_with_slots(target_ids, target_len, other_ids, other_length, @mutable slots[..], VID_PROBE_SMALL_MASK)
-                },
+    let current: u64 = $target_len;
+    let total: u64 = current +| other_length;
+    let bound: u64 = match total < target_ids.length {
+        true -> total,
+        false -> target_ids.length
+    };
+    let capacity: u64 = bound +| bound;
+    let outcome: bool8 = match current <= target_ids.length && other_length <= other_ids.length {
+        false -> false,
+        true ->
+            match other_length == 0u64 {
+                true -> true,
                 false ->
-                    match other_length > VID_PROBE_LINEAR && target_ids.length > VID_PROBE_SMALL_CAP && target_ids.length <= VID_PROBE_WIDE_CAP {
-                        true -> value_set_union_wide(target_ids, target_len, other_ids, other_length),
-                        false -> scan(target_ids, target_len, other_ids, 0u64, other_length)
+                    match capacity > bound && capacity <= slots.length {
+                        false -> false,
+                        true -> {
+                            clear_slots(slots, capacity);
+                            let seeded: bool8 = seed(target_ids, current, 0u64, @mutable slots[0u64..capacity]);
+                            match seeded {
+                                true -> append_unique(target_ids, target_len, other_ids, other_length, 0u64, @mutable slots[0u64..capacity]),
+                                false -> false
+                            }
+                        }
                     }
             }
     };
     outcome
 
-    machine scan(
-        target_ids: @mutable [u64],
-        target_len: @mutable u64,
-        other_ids: @[u64],
-        entry_index: u64,
-        limit: u64
-    ) -> bool8
-        requires entry_index <= limit && limit <= other_ids.length
-        terminates by limit - entry_index
+    machine clear_slots(
+        slots: @mutable [u64],
+        remaining: u64
+    )
+        requires remaining <= slots.length
+        terminates by remaining
     {
-        let outcome: bool8 = match entry_index < limit {
-            false -> true,
-            true ->
-                match value_set_insert_into(target_ids, target_len, other_ids[entry_index]) {
-                    true -> scan(target_ids, target_len, other_ids, entry_index + 1u64, limit),
+        match remaining > 0u64 {
+            true -> {
+                slots[remaining - 1u64] = 0u64;
+                clear_slots(slots, remaining - 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine seed(
+        ids: @[u64],
+        count: u64,
+        index: u64,
+        slots: @mutable [u64]
+    ) -> bool8
+        requires index <= count && count <= ids.length && slots.length > 0u64
+        terminates by count - index
+    {
+        let accepted: bool8 = match index < count {
+            false -> false,
+            true -> {
+                let slot: u64 = find_slot(ids, slots, ids[index]);
+                match slot < slots.length {
+                    true -> {
+                        slots[slot] = index + 1u64;
+                        true
+                    },
                     false -> false
                 }
+            }
         };
-        outcome
+        transition index < count && accepted {
+            true -> seed(ids, count, index + 1u64, slots),
+            false -> index == count
+        }
+    }
+
+    machine append_unique(
+        ids: @mutable [u64],
+        count: @mutable u64,
+        other: @[u64],
+        limit: u64,
+        index: u64,
+        slots: @mutable [u64]
+    ) -> bool8
+        requires index <= limit && limit <= other.length && slots.length > 0u64
+        terminates by limit - index
+    {
+        let accepted: bool8 = match index < limit {
+            false -> false,
+            true -> {
+                let candidate: u64 = other[index];
+                let slot: u64 = find_slot(ids, slots, candidate);
+                let current: u64 = $count;
+                match slot < slots.length {
+                    false -> false,
+                    true ->
+                        match slots[slot] != 0u64 {
+                            true -> true,
+                            false ->
+                                match current < ids.length {
+                                    false -> false,
+                                    true -> {
+                                        ids[current] = candidate;
+                                        slots[slot] = current + 1u64;
+                                        $count = current + 1u64;
+                                        true
+                                    }
+                                }
+                        }
+                }
+            }
+        };
+        transition index < limit && accepted {
+            true -> append_unique(ids, count, other, limit, index + 1u64, slots),
+            false -> index == limit
+        }
+    }
+
+    machine find_slot(
+        ids: @[u64],
+        slots: @[u64],
+        value: u64
+    ) -> u64
+        requires slots.length > 0u64
+    {
+        let mixed: u64 = value *% 11400714819323198485u64;
+        let start: u64 = (mixed ^ (mixed >> 32u64)) % slots.length;
+        probe(ids, slots, value, start, slots.length)
+    }
+
+    machine probe(
+        ids: @[u64],
+        slots: @[u64],
+        value: u64,
+        slot: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let found: bool8 = match slot < slots.length {
+            false -> false,
+            true -> {
+                let encoded: u64 = slots[slot];
+                encoded == 0u64 || (encoded > 0u64 && encoded <= ids.length && ids[encoded - 1u64] == value)
+            }
+        };
+        let next: u64 = match slot < slots.length && slot + 1u64 < slots.length {
+            true -> slot + 1u64,
+            false -> 0u64
+        };
+        let result_slot: u64 = match found {
+            true -> slot,
+            false -> slots.length
+        };
+        transition !found && remaining > 0u64 {
+            true -> probe(ids, slots, value, next, remaining - 1u64),
+            false -> result_slot
+        }
     }
 }
 
