@@ -23,14 +23,20 @@
 //   to fresh proof search.
 
 use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/codec_bytes.omg as codec;
 use {omega_arena}/csr_table.omg as csr;
 use {omega_arena}/epoch_marks.omg as epochs;
 use {wire}/proof_ledger_fields.omg as fields;
 use {compiler_psi}/proof_reuse.omg as reuse;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {stage06_proof_search}/translation.omg as graph;
 use goals.omg;
 use knowledge_index.omg as knowledge;
+use knowledge_index_direct.omg as kid;
+use knowledge_index_symbolic.omg as kis;
 use verification.omg;
 
 public const PROOF_LEDGER_REVISION: u32 = 4u32;
@@ -4358,5 +4364,1082 @@ public machine make_machine_key(
         abi_hash: abi_hash,
         content_sha256: content_sha256,
         identity_hash: identity_hash
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wave 2A Symbolic Pass-2 Reuse & Wave Lifetime Layer (`#30282`/`#30331`/`#30353`).
+//
+// Operates directly on `W1-1` `SymbolicPropArena` + `SymbolicKnowledgeIndex`
+// with flat growable `DynamicBuffer<T>` SoA tables (zero fixed caps).
+// Keeps ONLY ONE clean Pass-2 reuse rule per `P1-8A`:
+//   1. `RECHECK_NONE` -> skip (`PASS2_OUTCOME_SKIPPED_RECHECK_NONE`)
+//   2. `RECHECK_BODY` -> exact `ProofLedger` seal lookup, `evidence_identity`
+//      binding check, BLAKE3 goal + seal commitment integrity check, and
+//      live dominating premise check in `SymbolicKnowledgeIndex` (rejecting
+//      tampered seals, mismatched identities, invalidated CPU-supports rows,
+//      missing premises, or released wave inputs fail-closed).
+// Strictly NO 4-way candidate-prep clones and NO polarity grafting.
+// ---------------------------------------------------------------------------
+
+public const RECHECK_NONE: u8 = 0u8;
+public const RECHECK_BODY: u8 = 1u8;
+
+public const PASS2_OUTCOME_MISS: u8 = 0u8;
+public const PASS2_OUTCOME_SKIPPED_RECHECK_NONE: u8 = 1u8;
+public const PASS2_OUTCOME_REUSED_EXACT_SEAL: u8 = 2u8;
+public const PASS2_OUTCOME_REJECTED_TAMPERED: u8 = 3u8;
+public const PASS2_OUTCOME_REJECTED_IDENTITY: u8 = 4u8;
+public const PASS2_OUTCOME_REJECTED_PREMISE: u8 = 5u8;
+public const PASS2_OUTCOME_REJECTED_RELEASED: u8 = 6u8;
+
+public const RELEASE_INPUTS_OK: u8 = 0u8;
+public const RELEASE_INPUTS_INVALID_SLOT: u8 = 1u8;
+public const RELEASE_INPUTS_ACTIVE_READERS: u8 = 2u8;
+
+const SYM_LEDGER_HANDLE_LIMIT: u64 = 2147483646u64;
+
+public data SymbolicObligationSeal [copy] {
+    machine_id: u32;
+    obligation_id: u32;
+    evidence_identity: u32;
+    goal_prop_id: u32;
+    goal_digest: [u8; 32];
+    seal_digest: [u8; 32];
+    assumption_start: u32;
+    assumption_len: u32;
+    axiom_start: u32;
+    axiom_len: u32;
+    proof_root_id: u32;
+    origin_kind: u8;
+}
+
+public data SymbolicSealBuildOutcome [copy] {
+    ok: bool8;
+    seal: SymbolicObligationSeal;
+}
+
+public data SymbolicMachineMeta [copy] {
+    machine_id: u32;
+    recheck_kind: u8;
+    record_output: bool8;
+    prior_from_pass_one: bool8;
+    inputs_decoded: bool8;
+    active_readers: u32;
+    hits: u64;
+    dropped_collisions: u64;
+    prior_seal_start: u32;
+    prior_seal_len: u32;
+    output_seal_start: u32;
+    output_seal_len: u32;
+}
+
+public data SymbolicLedgerBatch [linear] {
+    machine_metas: |dynamic_buffer|::DynamicBuffer<SymbolicMachineMeta>;
+    prior_seals: |dynamic_buffer|::DynamicBuffer<SymbolicObligationSeal>;
+    prior_premise_props: |dynamic_buffer|::DynamicBuffer<u32>;
+    output_seals: |dynamic_buffer|::DynamicBuffer<SymbolicObligationSeal>;
+    output_premise_props: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data SymbolicLedgerBatchCreateOutcome {
+    case Ok(batch: SymbolicLedgerBatch);
+    case Failed;
+}
+
+public machine symbolic_obligation_seal_empty(
+) -> SymbolicObligationSeal
+    reaches none
+{
+    let zeros: [u8; 32] = zero_digest();
+    SymbolicObligationSeal {
+        machine_id: 0u32,
+        obligation_id: 0u32,
+        evidence_identity: 0u32,
+        goal_prop_id: |sa|::SYMBOLIC_NONE,
+        goal_digest: zeros,
+        seal_digest: zeros,
+        assumption_start: 0u32,
+        assumption_len: 0u32,
+        axiom_start: 0u32,
+        axiom_len: 0u32,
+        proof_root_id: 0u32,
+        origin_kind: 0u8
+    }
+}
+
+public machine symbolic_ledger_batch_create(
+) -> SymbolicLedgerBatchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicLedgerBatchCreateOutcome = match |dynamic_buffer|::allocate::<SymbolicMachineMeta>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SymbolicLedgerBatchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_metas } ->
+            match |dynamic_buffer|::allocate::<SymbolicObligationSeal>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<SymbolicMachineMeta>(move machine_metas);
+                    SymbolicLedgerBatchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as prior_seals } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<SymbolicObligationSeal>(move prior_seals);
+                            |dynamic_buffer|::release::<SymbolicMachineMeta>(move machine_metas);
+                            SymbolicLedgerBatchCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as prior_premise_props } ->
+                            match |dynamic_buffer|::allocate::<SymbolicObligationSeal>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move prior_premise_props);
+                                    |dynamic_buffer|::release::<SymbolicObligationSeal>(move prior_seals);
+                                    |dynamic_buffer|::release::<SymbolicMachineMeta>(move machine_metas);
+                                    SymbolicLedgerBatchCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as output_seals } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<SymbolicObligationSeal>(move output_seals);
+                                            |dynamic_buffer|::release::<u32>(move prior_premise_props);
+                                            |dynamic_buffer|::release::<SymbolicObligationSeal>(move prior_seals);
+                                            |dynamic_buffer|::release::<SymbolicMachineMeta>(move machine_metas);
+                                            SymbolicLedgerBatchCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as output_premise_props } ->
+                                            SymbolicLedgerBatchCreateOutcome::Ok {
+                                                batch: SymbolicLedgerBatch {
+                                                    machine_metas: move machine_metas,
+                                                    prior_seals: move prior_seals,
+                                                    prior_premise_props: move prior_premise_props,
+                                                    output_seals: move output_seals,
+                                                    output_premise_props: move output_premise_props
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_ledger_batch_release(
+    batch: SymbolicLedgerBatch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        machine_metas,
+        prior_seals,
+        prior_premise_props,
+        output_seals,
+        output_premise_props
+    } = move batch;
+    |dynamic_buffer|::release::<u32>(move output_premise_props);
+    |dynamic_buffer|::release::<SymbolicObligationSeal>(move output_seals);
+    |dynamic_buffer|::release::<u32>(move prior_premise_props);
+    |dynamic_buffer|::release::<SymbolicObligationSeal>(move prior_seals);
+    |dynamic_buffer|::release::<SymbolicMachineMeta>(move machine_metas);
+}
+
+// Canonical BLAKE3 commitment over an interned `SymbolicPropArena` goal node.
+// Returns `[0u8; 32]` on invalid `goal_prop_id`.
+public machine compute_symbolic_goal_digest(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32
+) -> [u8; 32]
+    reaches none
+{
+    let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let structural_hash: u64 = |kid|::prop_structural_hash(arena, goal_prop_id);
+    let outcome: [u8; 32] = match lookup.found && structural_hash != 0u64 {
+        false -> zero_digest(),
+        true -> {
+            let node: |sa|::PropositionNode = lookup.node;
+            mutable hasher: |blake3|::Hasher;
+            |blake3|::reset(@mutable hasher);
+            |blake3|::update_slice(@mutable hasher, "omega-psi-sym-goal-v1\0");
+            let hash_bytes: [u8; 8] = |codec|::u64_to_le_bytes(structural_hash);
+            |blake3|::update_slice(@mutable hasher, @hash_bytes[..]);
+            |blake3|::update_byte(@mutable hasher, node.kind);
+            |blake3|::update_byte(@mutable hasher, node.sub_kind);
+            let a_bytes: [u8; 4] = |codec|::u32_to_le_bytes(node.a);
+            let b_bytes: [u8; 4] = |codec|::u32_to_le_bytes(node.b);
+            let aux_bytes: [u8; 4] = |codec|::u32_to_le_bytes(node.aux);
+            let flags_bytes: [u8; 4] = |codec|::u32_to_le_bytes(node.flags as u32);
+            |blake3|::update_slice(@mutable hasher, @a_bytes[..]);
+            |blake3|::update_slice(@mutable hasher, @b_bytes[..]);
+            |blake3|::update_slice(@mutable hasher, @aux_bytes[..]);
+            |blake3|::update_slice(@mutable hasher, @flags_bytes[..]);
+            |blake3|::finalize(@hasher)
+        }
+    };
+    outcome
+}
+
+// Canonical BLAKE3 commitment over all seal fields, coordinates, goal digest,
+// and exact structural hashes of every cited assumption and axiom.
+public machine compute_symbolic_seal_digest(
+    arena: @|sa|::SymbolicPropArena,
+    machine_id: u32,
+    obligation_id: u32,
+    evidence_identity: u32,
+    goal_digest: @[u8; 32],
+    assumptions: @[u32],
+    axioms: @[u32],
+    proof_root_id: u32
+) -> [u8; 32]
+    reaches none
+{
+    let outcome: [u8; 32] = match machine_id == 0u32 || obligation_id == 0u32 || digest_is_zero(goal_digest) {
+        true -> zero_digest(),
+        false -> {
+            mutable hasher: |blake3|::Hasher;
+            |blake3|::reset(@mutable hasher);
+            |blake3|::update_slice(@mutable hasher, "omega-psi-sym-seal-v1\0");
+            let m_bytes: [u8; 4] = |codec|::u32_to_le_bytes(machine_id);
+            let o_bytes: [u8; 4] = |codec|::u32_to_le_bytes(obligation_id);
+            let e_bytes: [u8; 4] = |codec|::u32_to_le_bytes(evidence_identity);
+            let r_bytes: [u8; 4] = |codec|::u32_to_le_bytes(proof_root_id);
+            |blake3|::update_slice(@mutable hasher, @m_bytes[..]);
+            |blake3|::update_slice(@mutable hasher, @o_bytes[..]);
+            |blake3|::update_slice(@mutable hasher, @e_bytes[..]);
+            |blake3|::update_slice(@mutable hasher, @goal_digest[..]);
+            let a_len_bytes: [u8; 8] = |codec|::u64_to_le_bytes(assumptions.length);
+            |blake3|::update_slice(@mutable hasher, @a_len_bytes[..]);
+            let a_ok: bool8 = hash_premise_slice(arena, assumptions, 0u64, @mutable hasher);
+            let x_len_bytes: [u8; 8] = |codec|::u64_to_le_bytes(axioms.length);
+            |blake3|::update_slice(@mutable hasher, @x_len_bytes[..]);
+            let x_ok: bool8 = match a_ok {
+                true -> hash_premise_slice(arena, axioms, 0u64, @mutable hasher),
+                false -> false
+            };
+            |blake3|::update_slice(@mutable hasher, @r_bytes[..]);
+            match x_ok {
+                true -> |blake3|::finalize(@hasher),
+                false -> zero_digest()
+            }
+        }
+    };
+    outcome
+
+    machine hash_premise_slice(
+        arena: @|sa|::SymbolicPropArena,
+        props: @[u32],
+        entry_index: u64,
+        hasher: @mutable |blake3|::Hasher
+    ) -> bool8
+        requires entry_index <= props.length
+        reaches none
+        terminates by props.length - entry_index
+    {
+        let ok: bool8 = match entry_index < props.length {
+            false -> true,
+            true -> {
+                let p_hash: u64 = |kid|::prop_structural_hash(arena, props[entry_index]);
+                match p_hash == 0u64 {
+                    true -> false,
+                    false -> {
+                        let p_bytes: [u8; 8] = |codec|::u64_to_le_bytes(p_hash);
+                        |blake3|::update_slice(hasher, @p_bytes[..]);
+                        hash_premise_slice(arena, props, entry_index + 1u64, hasher)
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+public machine make_symbolic_obligation_seal(
+    arena: @|sa|::SymbolicPropArena,
+    machine_id: u32,
+    obligation_id: u32,
+    evidence_identity: u32,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32],
+    proof_root_id: u32,
+    origin_kind: u8,
+    premise_pool: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> SymbolicSealBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let g_digest: [u8; 32] = compute_symbolic_goal_digest(arena, goal_prop_id);
+    let s_digest: [u8; 32] = compute_symbolic_seal_digest(arena, machine_id, obligation_id, evidence_identity, @g_digest, assumptions, axioms, proof_root_id);
+    let mark: u64 = premise_pool.length;
+    let fits: bool8 = !digest_is_zero(@g_digest) && !digest_is_zero(@s_digest) && mark < SYM_LEDGER_HANDLE_LIMIT && assumptions.length < SYM_LEDGER_HANDLE_LIMIT - mark;
+    let outcome: SymbolicSealBuildOutcome = match fits {
+        false -> SymbolicSealBuildOutcome { ok: false, seal: symbolic_obligation_seal_empty() },
+        true -> {
+            let a_ok: bool8 = match assumptions.length == 0u64 {
+                true -> true,
+                false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(premise_pool, assumptions)
+            };
+            let x_start: u64 = premise_pool.length;
+            let x_fits: bool8 = a_ok && x_start < SYM_LEDGER_HANDLE_LIMIT && axioms.length < SYM_LEDGER_HANDLE_LIMIT - x_start;
+            let x_ok: bool8 = match x_fits {
+                false -> false,
+                true ->
+                    match axioms.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(premise_pool, axioms)
+                    }
+            };
+            match x_ok {
+                false -> {
+                    |dynamic_buffer|::truncate::<u32>(premise_pool, mark);
+                    SymbolicSealBuildOutcome { ok: false, seal: symbolic_obligation_seal_empty() }
+                },
+                true ->
+                    SymbolicSealBuildOutcome {
+                        ok: true,
+                        seal: SymbolicObligationSeal {
+                            machine_id: machine_id,
+                            obligation_id: obligation_id,
+                            evidence_identity: evidence_identity,
+                            goal_prop_id: goal_prop_id,
+                            goal_digest: g_digest,
+                            seal_digest: s_digest,
+                            assumption_start: mark as u32,
+                            assumption_len: assumptions.length as u32,
+                            axiom_start: x_start as u32,
+                            axiom_len: axioms.length as u32,
+                            proof_root_id: proof_root_id,
+                            origin_kind: origin_kind
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 port of Rust `retain_unique_obligation_seals` (`#30331`):
+// Sorts seals by `(machine_id, obligation_id, goal_digest, seal_digest)`,
+// deduplicates exact duplicates, and drops every `(machine_id, obligation_id)`
+// group that still carries multiple distinct goals fail-closed while preserving
+// all unique obligations. Returns the number of dropped colliding seals.
+public machine retain_unique_symbolic_seals(
+    seals: @mutable |dynamic_buffer|::DynamicBuffer<SymbolicObligationSeal>
+) -> u64
+    reaches none
+{
+    let initial_len: u64 = seals.length;
+    let outcome: u64 = match initial_len <= 1u64 {
+        true -> 0u64,
+        false -> {
+            heapsort_sym_seals(|dynamic_buffer|::as_mut_slice::<SymbolicObligationSeal>(seals));
+            let dedup_len: u64 = dedup_exact_seals(|dynamic_buffer|::as_mut_slice::<SymbolicObligationSeal>(seals), 1u64, 1u64);
+            |dynamic_buffer|::truncate::<SymbolicObligationSeal>(seals, dedup_len);
+            let unique_len: u64 = drop_colliding_obligations(|dynamic_buffer|::as_mut_slice::<SymbolicObligationSeal>(seals), 0u64, 0u64);
+            |dynamic_buffer|::truncate::<SymbolicObligationSeal>(seals, unique_len);
+            match dedup_len >= unique_len {
+                true -> dedup_len - unique_len,
+                false -> 0u64
+            }
+        }
+    };
+    outcome
+
+    machine sym_seal_gt(
+        left: SymbolicObligationSeal,
+        right: SymbolicObligationSeal
+    ) -> bool8
+        reaches none
+    {
+        let out: bool8 = match {
+            left.machine_id != right.machine_id -> left.machine_id > right.machine_id,
+            left.obligation_id != right.obligation_id -> left.obligation_id > right.obligation_id,
+            !digest_equal(@left.goal_digest, @right.goal_digest) -> digest_less(@right.goal_digest, @left.goal_digest),
+            _ -> digest_less(@right.seal_digest, @left.seal_digest)
+        };
+        out
+    }
+
+    machine sym_seal_exact_eq(
+        left: SymbolicObligationSeal,
+        right: SymbolicObligationSeal
+    ) -> bool8
+        reaches none
+    {
+        left.machine_id == right.machine_id && left.obligation_id == right.obligation_id && left.evidence_identity == right.evidence_identity
+            && digest_equal(@left.goal_digest, @right.goal_digest) && digest_equal(@left.seal_digest, @right.seal_digest)
+    }
+
+    machine heapsort_sym_seals(
+        slice: @mutable [SymbolicObligationSeal]
+    )
+        reaches none
+    {
+        match slice.length > 1u64 {
+            true -> {
+                build_heap_ss(slice, slice.length / 2u64);
+                drain_heap_ss(slice, slice.length);
+            },
+            false -> {}
+        };
+
+        machine sift_down_ss(
+            slice: @mutable [SymbolicObligationSeal],
+            root: u64,
+            heap_len: u64,
+            remaining: u64
+        )
+            requires root < heap_len && heap_len <= slice.length
+            reaches none
+            terminates by remaining
+        {
+            let has_left: bool8 = remaining > 0u64 && root < heap_len / 2u64;
+            let left: u64 = match has_left {
+                true -> (root *| 2u64) +| 1u64,
+                false -> root
+            };
+            let pick1: u64 = match has_left && left < heap_len && sym_seal_gt(slice[left], slice[root]) {
+                true -> left,
+                false -> root
+            };
+            let right: u64 = match has_left && left < heap_len - 1u64 {
+                true -> left + 1u64,
+                false -> pick1
+            };
+            let largest: u64 = match has_left && right < heap_len && sym_seal_gt(slice[right], slice[pick1]) {
+                true -> right,
+                false -> pick1
+            };
+            match has_left && largest != root && largest < heap_len {
+                false -> {},
+                true -> {
+                    let tmp: SymbolicObligationSeal = slice[root];
+                    slice[root] = slice[largest];
+                    slice[largest] = tmp;
+                    sift_down_ss(slice, largest, heap_len, remaining - 1u64)
+                }
+            };
+        }
+
+        machine build_heap_ss(
+            slice: @mutable [SymbolicObligationSeal],
+            remaining: u64
+        )
+            requires remaining <= slice.length
+            reaches none
+            terminates by remaining
+        {
+            match remaining > 0u64 && slice.length > 0u64 {
+                false -> {},
+                true -> {
+                    let root: u64 = remaining - 1u64;
+                    sift_down_ss(slice, root, slice.length, slice.length);
+                    build_heap_ss(slice, root)
+                }
+            };
+        }
+
+        machine drain_heap_ss(
+            slice: @mutable [SymbolicObligationSeal],
+            heap_len: u64
+        )
+            requires heap_len <= slice.length
+            reaches none
+            terminates by heap_len
+        {
+            match heap_len > 1u64 {
+                false -> {},
+                true -> {
+                    let last: u64 = heap_len - 1u64;
+                    let tmp: SymbolicObligationSeal = slice[0u64];
+                    slice[0u64] = slice[last];
+                    slice[last] = tmp;
+                    sift_down_ss(slice, 0u64, last, last);
+                    drain_heap_ss(slice, last)
+                }
+            };
+        }
+    }
+
+    machine dedup_exact_seals(
+        slice: @mutable [SymbolicObligationSeal],
+        read_pos: u64,
+        write_pos: u64
+    ) -> u64
+        requires write_pos >= 1u64 && write_pos <= read_pos && read_pos <= slice.length
+        reaches none
+        terminates by slice.length - read_pos
+    {
+        let out: u64 = match read_pos < slice.length {
+            false -> write_pos,
+            true -> {
+                let cur: SymbolicObligationSeal = slice[read_pos];
+                match sym_seal_exact_eq(cur, slice[write_pos - 1u64]) {
+                    true -> dedup_exact_seals(slice, read_pos + 1u64, write_pos),
+                    false -> {
+                        slice[write_pos] = cur;
+                        dedup_exact_seals(slice, read_pos + 1u64, write_pos + 1u64)
+                    }
+                }
+            }
+        };
+        out
+    }
+
+    machine advance_same_obligation(
+        slice: @[SymbolicObligationSeal],
+        machine_id: u32,
+        obligation_id: u32,
+        cursor: u64
+    ) -> u64
+        requires cursor <= slice.length
+        ensures result >= cursor && result <= slice.length
+        reaches none
+        terminates by slice.length - cursor
+    {
+        let out: u64 = match cursor < slice.length && slice[cursor].machine_id == machine_id && slice[cursor].obligation_id == obligation_id {
+            true -> advance_same_obligation(slice, machine_id, obligation_id, cursor + 1u64),
+            false -> cursor
+        };
+        out
+    }
+
+    machine drop_colliding_obligations(
+        slice: @mutable [SymbolicObligationSeal],
+        read_pos: u64,
+        write_pos: u64
+    ) -> u64
+        requires write_pos <= read_pos && read_pos <= slice.length
+        reaches none
+        terminates by slice.length - read_pos
+    {
+        let out: u64 = match read_pos < slice.length {
+            false -> write_pos,
+            true -> {
+                let cur: SymbolicObligationSeal = slice[read_pos];
+                let group_end: u64 = advance_same_obligation(@$slice, cur.machine_id, cur.obligation_id, read_pos + 1u64);
+                match group_end - read_pos == 1u64 {
+                    true -> {
+                        slice[write_pos] = cur;
+                        drop_colliding_obligations(slice, group_end, write_pos + 1u64)
+                    },
+                    false -> drop_colliding_obligations(slice, group_end, write_pos)
+                }
+            }
+        };
+        out
+    }
+}
+
+// Finds 0-based slot in `batch.machine_metas` for `machine_id`, or `batch.machine_metas.length`.
+machine find_machine_meta_slot(
+    metas: @[SymbolicMachineMeta],
+    machine_id: u32,
+    entry_index: u64
+) -> u64
+    requires entry_index <= metas.length
+    ensures result <= metas.length
+    reaches none
+    terminates by metas.length - entry_index
+{
+    let out: u64 = match entry_index < metas.length {
+        false -> metas.length,
+        true ->
+            match metas[entry_index].machine_id == machine_id {
+                true -> entry_index,
+                false -> find_machine_meta_slot(metas, machine_id, entry_index + 1u64)
+            }
+    };
+    out
+}
+
+// 1:1 port of `MachineProofs::from_pass_one_in_process_seals` (`#30282`/`#30353`):
+// Registers one machine's Pass-1 in-process seals into a Pass-2 batch
+// (`record_output = false`, `prior_from_pass_one = true`), stripping any
+// colliding obligations fail-closed via `retain_unique_symbolic_seals`.
+public machine from_pass_one_in_process_seals(
+    batch: @mutable SymbolicLedgerBatch,
+    machine_id: u32,
+    recheck_kind: u8,
+    raw_seals: @[SymbolicObligationSeal],
+    raw_premises: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid_inputs: bool8 = machine_id != 0u32 && (recheck_kind == RECHECK_NONE || recheck_kind == RECHECK_BODY) && find_machine_meta_slot(
+        |dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas),
+        machine_id,
+        0u64
+    ) == batch.machine_metas.length;
+    let outcome: bool8 = match valid_inputs {
+        false -> false,
+        true ->
+            match |dynamic_buffer|::allocate::<SymbolicObligationSeal>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_init } -> {
+                    mutable clean_seals: |dynamic_buffer|::DynamicBuffer<SymbolicObligationSeal> = move scratch_init;
+                    let copied: bool8 = match raw_seals.length == 0u64 {
+                        true -> true,
+                        false -> |dynamic_buffer|::extend_from_slice_in_place::<SymbolicObligationSeal>(@mutable clean_seals, raw_seals)
+                    };
+                    let dropped: u64 = match copied {
+                        true -> retain_unique_symbolic_seals(@mutable clean_seals),
+                        false -> 0u64
+                    };
+                    let seal_start: u64 = batch.prior_seals.length;
+                    let prem_mark: u64 = batch.prior_premise_props.length;
+                    let committed: bool8 = copied && seal_start < SYM_LEDGER_HANDLE_LIMIT && copy_seals_with_premises(
+                        |dynamic_buffer|::as_slice::<SymbolicObligationSeal>(@clean_seals),
+                        raw_premises,
+                        0u64,
+                        @mutable batch.prior_seals,
+                        @mutable batch.prior_premise_props
+                    );
+                    let seal_end: u64 = batch.prior_seals.length;
+                    let final_ok: bool8 = match committed && seal_start <= seal_end && seal_end - seal_start < SYM_LEDGER_HANDLE_LIMIT {
+                        false -> {
+                            |dynamic_buffer|::truncate::<SymbolicObligationSeal>(@mutable batch.prior_seals, seal_start);
+                            |dynamic_buffer|::truncate::<u32>(@mutable batch.prior_premise_props, prem_mark);
+                            false
+                        },
+                        true ->
+                            |dynamic_buffer|::push_in_place::<SymbolicMachineMeta>(
+                                @mutable batch.machine_metas,
+                                SymbolicMachineMeta {
+                                    machine_id: machine_id,
+                                    recheck_kind: recheck_kind,
+                                    record_output: false,
+                                    prior_from_pass_one: true,
+                                    inputs_decoded: true,
+                                    active_readers: 0u32,
+                                    hits: 0u64,
+                                    dropped_collisions: dropped,
+                                    prior_seal_start: seal_start as u32,
+                                    prior_seal_len: (seal_end - seal_start) as u32,
+                                    output_seal_start: 0u32,
+                                    output_seal_len: 0u32
+                                }
+                            )
+                    };
+                    |dynamic_buffer|::release::<SymbolicObligationSeal>(move clean_seals);
+                    final_ok
+                }
+            }
+    };
+    outcome
+
+    machine copy_seals_with_premises(
+        seals: @[SymbolicObligationSeal],
+        raw_premises: @[u32],
+        entry_index: u64,
+        dest_seals: @mutable |dynamic_buffer|::DynamicBuffer<SymbolicObligationSeal>,
+        dest_premises: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires entry_index <= seals.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by seals.length - entry_index
+    {
+        let ok: bool8 = match entry_index < seals.length {
+            false -> true,
+            true -> {
+                let s: SymbolicObligationSeal = seals[entry_index];
+                let as_u64: u64 = s.assumption_start as u64;
+                let al_u64: u64 = s.assumption_len as u64;
+                let xs_u64: u64 = s.axiom_start as u64;
+                let xl_u64: u64 = s.axiom_len as u64;
+                match as_u64 <= raw_premises.length && al_u64 <= raw_premises.length - as_u64 && xs_u64 <= raw_premises.length && xl_u64 <= raw_premises.length - xs_u64 {
+                    false -> false,
+                    true -> {
+                        let new_a_start: u64 = dest_premises.length;
+                        let a_copied: bool8 = new_a_start < SYM_LEDGER_HANDLE_LIMIT && (al_u64 == 0u64 || |dynamic_buffer|::extend_from_slice_in_place::<u32>(
+                            dest_premises,
+                            @raw_premises[as_u64..(as_u64 + al_u64)]
+                        ));
+                        let new_x_start: u64 = dest_premises.length;
+                        let x_copied: bool8 = a_copied && new_x_start < SYM_LEDGER_HANDLE_LIMIT && (xl_u64 == 0u64 || |dynamic_buffer|::extend_from_slice_in_place::<u32>(
+                            dest_premises,
+                            @raw_premises[xs_u64..(xs_u64 + xl_u64)]
+                        ));
+                        match x_copied {
+                            false -> false,
+                            true -> {
+                                let rebased: SymbolicObligationSeal = SymbolicObligationSeal {
+                                    machine_id: s.machine_id,
+                                    obligation_id: s.obligation_id,
+                                    evidence_identity: s.evidence_identity,
+                                    goal_prop_id: s.goal_prop_id,
+                                    goal_digest: s.goal_digest,
+                                    seal_digest: s.seal_digest,
+                                    assumption_start: new_a_start as u32,
+                                    assumption_len: s.assumption_len,
+                                    axiom_start: new_x_start as u32,
+                                    axiom_len: s.axiom_len,
+                                    proof_root_id: s.proof_root_id,
+                                    origin_kind: SEAL_ORIGIN_PASS1_MEMORY
+                                };
+                                match |dynamic_buffer|::push_in_place::<SymbolicObligationSeal>(dest_seals, rebased) {
+                                    false -> false,
+                                    true -> copy_seals_with_premises(seals, raw_premises, entry_index + 1u64, dest_seals, dest_premises)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// Appends a sealed output certificate for `machine_id` into `batch.output_seals`.
+// Output seals remain intact across `release_decoded_inputs` (`#30331`).
+public machine symbolic_ledger_record_output_seal(
+    batch: @mutable SymbolicLedgerBatch,
+    machine_id: u32,
+    seal: SymbolicObligationSeal,
+    raw_premises: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = find_machine_meta_slot(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), machine_id, 0u64);
+    let as_u64: u64 = seal.assumption_start as u64;
+    let al_u64: u64 = seal.assumption_len as u64;
+    let xs_u64: u64 = seal.axiom_start as u64;
+    let xl_u64: u64 = seal.axiom_len as u64;
+    let outcome: bool8 = match slot < batch.machine_metas.length && seal.machine_id == machine_id && as_u64 <= raw_premises.length && al_u64 <= raw_premises.length - as_u64
+            && xs_u64 <= raw_premises.length && xl_u64 <= raw_premises.length - xs_u64 {
+        false -> false,
+        true -> {
+            let new_a_start: u64 = batch.output_premise_props.length;
+            let a_ok: bool8 = new_a_start < SYM_LEDGER_HANDLE_LIMIT && (al_u64 == 0u64 || |dynamic_buffer|::extend_from_slice_in_place::<u32>(
+                @mutable batch.output_premise_props,
+                @raw_premises[as_u64..(as_u64 + al_u64)]
+            ));
+            let new_x_start: u64 = batch.output_premise_props.length;
+            let x_ok: bool8 = a_ok && new_x_start < SYM_LEDGER_HANDLE_LIMIT && (xl_u64 == 0u64 || |dynamic_buffer|::extend_from_slice_in_place::<u32>(
+                @mutable batch.output_premise_props,
+                @raw_premises[xs_u64..(xs_u64 + xl_u64)]
+            ));
+            let seal_pos: u64 = batch.output_seals.length;
+            match x_ok && seal_pos < SYM_LEDGER_HANDLE_LIMIT {
+                false -> false,
+                true -> {
+                    let stored: SymbolicObligationSeal = SymbolicObligationSeal {
+                        machine_id: seal.machine_id,
+                        obligation_id: seal.obligation_id,
+                        evidence_identity: seal.evidence_identity,
+                        goal_prop_id: seal.goal_prop_id,
+                        goal_digest: seal.goal_digest,
+                        seal_digest: seal.seal_digest,
+                        assumption_start: new_a_start as u32,
+                        assumption_len: seal.assumption_len,
+                        axiom_start: new_x_start as u32,
+                        axiom_len: seal.axiom_len,
+                        proof_root_id: seal.proof_root_id,
+                        origin_kind: seal.origin_kind
+                    };
+                    match |dynamic_buffer|::push_in_place::<SymbolicObligationSeal>(@mutable batch.output_seals, stored) {
+                        false -> false,
+                        true -> {
+                            let metas_m: @mutable [SymbolicMachineMeta] = |dynamic_buffer|::as_mut_slice::<SymbolicMachineMeta>(@mutable batch.machine_metas);
+                            match metas_m[slot].output_seal_len == 0u32 {
+                                true -> {
+                                    metas_m[slot].output_seal_start = seal_pos as u32;
+                                },
+                                false -> {}
+                            };
+                            metas_m[slot].output_seal_len = metas_m[slot].output_seal_len +| 1u32;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine symbolic_ledger_acquire_reader(
+    batch: @mutable SymbolicLedgerBatch,
+    machine_id: u32
+) -> bool8
+    reaches none
+{
+    let slot: u64 = find_machine_meta_slot(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), machine_id, 0u64);
+    let metas_m: @mutable [SymbolicMachineMeta] = |dynamic_buffer|::as_mut_slice::<SymbolicMachineMeta>(@mutable batch.machine_metas);
+    let outcome: bool8 = match slot < metas_m.length && metas_m[slot].active_readers < 4294967295u32 {
+        false -> false,
+        true -> {
+            metas_m[slot].active_readers = metas_m[slot].active_readers + 1u32;
+            true
+        }
+    };
+    outcome
+}
+
+public machine symbolic_ledger_release_reader(
+    batch: @mutable SymbolicLedgerBatch,
+    machine_id: u32
+) -> bool8
+    reaches none
+{
+    let slot: u64 = find_machine_meta_slot(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), machine_id, 0u64);
+    let metas_m: @mutable [SymbolicMachineMeta] = |dynamic_buffer|::as_mut_slice::<SymbolicMachineMeta>(@mutable batch.machine_metas);
+    let outcome: bool8 = match slot < metas_m.length && metas_m[slot].active_readers > 0u32 {
+        false -> false,
+        true -> {
+            metas_m[slot].active_readers = metas_m[slot].active_readers - 1u32;
+            true
+        }
+    };
+    outcome
+}
+
+// 1:1 port of `Batch::release_decoded_inputs` (`#30331`/`#30353`):
+// Releases decoded prior seals once a machine's discharge wave finishes and
+// all readers have dropped (`active_readers == 0`), keeping sealed outputs intact.
+// Fails closed with `RELEASE_INPUTS_ACTIVE_READERS` if any reader is still live.
+public machine release_decoded_inputs(
+    batch: @mutable SymbolicLedgerBatch,
+    machine_id: u32
+) -> u8
+    reaches none
+{
+    let slot: u64 = find_machine_meta_slot(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), machine_id, 0u64);
+    let outcome: u8 = mark_slot_released(|dynamic_buffer|::as_mut_slice::<SymbolicMachineMeta>(@mutable batch.machine_metas), slot);
+    match outcome == RELEASE_INPUTS_OK {
+        true -> {
+            let any_left: bool8 = any_inputs_still_decoded(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), 0u64);
+            match !any_left {
+                true -> {
+                    |dynamic_buffer|::clear::<SymbolicObligationSeal>(@mutable batch.prior_seals);
+                    |dynamic_buffer|::clear::<u32>(@mutable batch.prior_premise_props);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    outcome
+
+    machine mark_slot_released(
+        metas_m: @mutable [SymbolicMachineMeta],
+        slot: u64
+    ) -> u8
+        reaches none
+    {
+        let status: u8 = match slot < metas_m.length {
+            false -> RELEASE_INPUTS_INVALID_SLOT,
+            true ->
+                match metas_m[slot].active_readers != 0u32 {
+                    true -> RELEASE_INPUTS_ACTIVE_READERS,
+                    false -> {
+                        metas_m[slot].inputs_decoded = false;
+                        metas_m[slot].prior_seal_start = 0u32;
+                        metas_m[slot].prior_seal_len = 0u32;
+                        RELEASE_INPUTS_OK
+                    }
+                }
+        };
+        status
+    }
+
+    machine any_inputs_still_decoded(
+        metas: @[SymbolicMachineMeta],
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= metas.length
+        reaches none
+        terminates by metas.length - entry_index
+    {
+        let out: bool8 = match entry_index < metas.length {
+            false -> false,
+            true ->
+                match metas[entry_index].inputs_decoded {
+                    true -> true,
+                    false -> any_inputs_still_decoded(metas, entry_index + 1u64)
+                }
+        };
+        out
+    }
+}
+
+// THE SINGLE CLEAN PASS-2 REUSE RULE (`P1-8A`):
+// 1. If `recheck_kind == RECHECK_NONE`, skip cleanly (`PASS2_OUTCOME_SKIPPED_RECHECK_NONE`).
+// 2. Otherwise look up exact `(machine_id, obligation_id)` in `prior_seals`,
+//    verify `evidence_identity == obligation_id`, verify BLAKE3 `goal_digest`
+//    and `seal_digest` integrity, and verify every cited assumption & axiom
+//    dominates `point` and is not invalidated in `SymbolicKnowledgeIndex`!
+// Fails closed on released inputs, mismatched identity, tampered digest, or
+// missing/invalidated premise.
+public machine verify_pass_two_exact_symbolic(
+    batch: @mutable SymbolicLedgerBatch,
+    index: @|kis|::SymbolicKnowledgeIndex,
+    graph: @|kis|::SymbolicGraphDom,
+    arena: @|sa|::SymbolicPropArena,
+    machine_id: u32,
+    obligation_id: u32,
+    point: |lp_obl|::ProgramPoint,
+    goal_prop_id: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = find_machine_meta_slot(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), machine_id, 0u64);
+    let metas_s: @[SymbolicMachineMeta] = |dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas);
+    let outcome: u8 = match slot < metas_s.length {
+        false -> PASS2_OUTCOME_MISS,
+        true -> {
+            let meta: SymbolicMachineMeta = metas_s[slot];
+            match meta.recheck_kind == RECHECK_NONE {
+                true -> {
+                    let metas_m: @mutable [SymbolicMachineMeta] = |dynamic_buffer|::as_mut_slice::<SymbolicMachineMeta>(@mutable batch.machine_metas);
+                    metas_m[slot].hits = sat_inc_u64(metas_m[slot].hits);
+                    PASS2_OUTCOME_SKIPPED_RECHECK_NONE
+                },
+                false ->
+                    match !meta.inputs_decoded {
+                        true -> PASS2_OUTCOME_REJECTED_RELEASED,
+                        false -> {
+                            let s_start: u64 = meta.prior_seal_start as u64;
+                            let s_len: u64 = meta.prior_seal_len as u64;
+                            let seals_all: @[SymbolicObligationSeal] = |dynamic_buffer|::as_slice::<SymbolicObligationSeal>(@batch.prior_seals);
+                            match s_start <= seals_all.length && s_len <= seals_all.length - s_start {
+                                false -> PASS2_OUTCOME_MISS,
+                                true -> {
+                                    let win: @[SymbolicObligationSeal] = @seals_all[s_start..(s_start + s_len)];
+                                    let found_idx: u64 = bsearch_seal_obligation(win, obligation_id, 0u64, win.length);
+                                    match found_idx < win.length {
+                                        false -> PASS2_OUTCOME_MISS,
+                                        true -> {
+                                            let seal: SymbolicObligationSeal = win[found_idx];
+                                            let status: u8 = verify_exact_seal_body(
+                                                index,
+                                                graph,
+                                                arena,
+                                                machine_id,
+                                                obligation_id,
+                                                point,
+                                                goal_prop_id,
+                                                seal,
+                                                |dynamic_buffer|::as_slice::<u32>(@batch.prior_premise_props)
+                                            );
+                                            match status == PASS2_OUTCOME_REUSED_EXACT_SEAL {
+                                                true -> {
+                                                    let metas_m: @mutable [SymbolicMachineMeta] = |dynamic_buffer|::as_mut_slice::<SymbolicMachineMeta>(@mutable batch.machine_metas);
+                                                    metas_m[slot].hits = sat_inc_u64(metas_m[slot].hits);
+                                                },
+                                                false -> {}
+                                            };
+                                            status
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine bsearch_seal_obligation(
+        seals: @[SymbolicObligationSeal],
+        target_obligation: u32,
+        low: u64,
+        high: u64
+    ) -> u64
+        requires low <= high && high <= seals.length
+        ensures result <= seals.length
+        reaches none
+        terminates by high - low
+    {
+        let out: u64 = match low < high {
+            false -> seals.length,
+            true -> {
+                let mid: u64 = low + (high - low) / 2u64;
+                let cur: u32 = seals[mid].obligation_id;
+                match {
+                    cur == target_obligation -> mid,
+                    cur < target_obligation -> bsearch_seal_obligation(seals, target_obligation, mid + 1u64, high),
+                    _ -> bsearch_seal_obligation(seals, target_obligation, low, mid)
+                }
+            }
+        };
+        out
+    }
+
+    machine all_premises_dominate(
+        index: @|kis|::SymbolicKnowledgeIndex,
+        graph: @|kis|::SymbolicGraphDom,
+        arena: @|sa|::SymbolicPropArena,
+        point: |lp_obl|::ProgramPoint,
+        props: @[u32],
+        want_axiom: bool8,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= props.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by props.length - entry_index
+    {
+        let ok: bool8 = match entry_index < props.length {
+            false -> true,
+            true ->
+                match |kis|::symbolic_knowledge_find_dominating_row(index, graph, arena, point, props[entry_index], want_axiom) != |kis|::SYM_NO_DEF {
+                    false -> false,
+                    true -> all_premises_dominate(index, graph, arena, point, props, want_axiom, entry_index + 1u64)
+                }
+        };
+        ok
+    }
+
+    machine verify_exact_seal_body(
+        index: @|kis|::SymbolicKnowledgeIndex,
+        graph: @|kis|::SymbolicGraphDom,
+        arena: @|sa|::SymbolicPropArena,
+        machine_id: u32,
+        obligation_id: u32,
+        point: |lp_obl|::ProgramPoint,
+        goal_prop_id: u32,
+        seal: SymbolicObligationSeal,
+        premise_pool: @[u32]
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let as_u64: u64 = seal.assumption_start as u64;
+        let al_u64: u64 = seal.assumption_len as u64;
+        let xs_u64: u64 = seal.axiom_start as u64;
+        let xl_u64: u64 = seal.axiom_len as u64;
+        let out: u8 = match {
+            seal.machine_id != machine_id -> PASS2_OUTCOME_MISS,
+            seal.evidence_identity != obligation_id -> PASS2_OUTCOME_REJECTED_IDENTITY,
+            !(as_u64 <= premise_pool.length && al_u64 <= premise_pool.length - as_u64 && xs_u64 <= premise_pool.length && xl_u64 <= premise_pool.length - xs_u64) ->
+                PASS2_OUTCOME_REJECTED_TAMPERED,
+            _ -> {
+                let expected_goal: [u8; 32] = compute_symbolic_goal_digest(arena, goal_prop_id);
+                match digest_is_zero(@expected_goal) || !digest_equal(@expected_goal, @seal.goal_digest) {
+                    true -> PASS2_OUTCOME_MISS,
+                    false -> {
+                        let assump_slice: @[u32] = @premise_pool[as_u64..(as_u64 + al_u64)];
+                        let axiom_slice: @[u32] = @premise_pool[xs_u64..(xs_u64 + xl_u64)];
+                        let expected_seal: [u8; 32] = compute_symbolic_seal_digest(
+                            arena,
+                            seal.machine_id,
+                            seal.obligation_id,
+                            seal.evidence_identity,
+                            @expected_goal,
+                            assump_slice,
+                            axiom_slice,
+                            seal.proof_root_id
+                        );
+                        match digest_is_zero(@expected_seal) || !digest_equal(@expected_seal, @seal.seal_digest) {
+                            true -> PASS2_OUTCOME_REJECTED_TAMPERED,
+                            false ->
+                                match index.bad_rows.length == 0u64 && all_premises_dominate(index, graph, arena, point, assump_slice, false, 0u64)
+                                        && all_premises_dominate(index, graph, arena, point, axiom_slice, true, 0u64) {
+                                    true -> PASS2_OUTCOME_REUSED_EXACT_SEAL,
+                                    false -> PASS2_OUTCOME_REJECTED_PREMISE
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        out
     }
 }

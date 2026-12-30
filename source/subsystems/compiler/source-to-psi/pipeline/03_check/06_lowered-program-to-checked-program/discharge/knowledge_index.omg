@@ -6,6 +6,15 @@ use {stage06_proof_search}/fact_tables.omg as tables;
 // and stamped BFS connectedness filtering.
 // 1:1 port of `06_lowered-program-to-checked-program/src/discharge/knowledge_index.rs`
 // using flat CSR tables for block rows, edge-target rows, value->row, and row->value adjacency.
+//
+// Wave 2A companion modules on `W1-1` `SymbolicPropArena` + `WaveCheckTables`:
+// - `knowledge_index_direct.omg`: canonical `DirectPremiseIndex`, single
+//   `try_direct_proof`, and `extra_observation_axioms` / `formed_observation_axioms`.
+// - `knowledge_index_symbolic.omg`: `DominatorTreeCsr`, `SymbolicKnowledgeIndex`,
+//   case-subject narrowing, directed join cones, exhaustive byte-bool/sum-case
+//   joins, incremental block-entry push, `disconnected_from_last_narrow`,
+//   `find_dominating_proof_for_proposition`, and `verify_hint_directly`.
+// Legacy exports in this file remain intact until Wave 3A removes legacy callers.
 
 public const JUST_OTHER: u8 = 0u8;
 public const JUST_OP_SEMANTICS: u8 = 1u8;

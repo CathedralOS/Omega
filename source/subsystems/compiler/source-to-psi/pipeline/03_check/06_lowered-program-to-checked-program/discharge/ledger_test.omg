@@ -1,10 +1,21 @@
 use {omega}/language/core/cryptography/blake3.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/codec_bytes.omg;
 use {omega_arena}/csr_table.omg;
+use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/knowledge.omg as lp_know;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_search}/translation.omg;
 use {stage06_proof_search}/fact_tables.omg;
 use goals.omg;
 use knowledge_index.omg;
+use knowledge_index_symbolic.omg as kis;
 use substitution.omg;
 use verification.omg;
 use ledger.omg;
@@ -2090,4 +2101,735 @@ public machine test_mode_a_dependency_reuse_across_rosters_pass1_pass2_and_fail_
     let floor_pass_one: |ledger|::PassOneSession = |ledger|::proof_session_prepare_pass_one(@floor_session, 1u32, all_dirty, 1u32);
     let floor_pass_two: |ledger|::PassTwoSession = |ledger|::proof_session_prepare_pass_two(@floor_session, 1u32, 0u32, 0u32, false, 1u32);
     assert_true(!floor_pass_one.active && !floor_pass_two.active);
+}
+
+public trait SymbolicLedgerTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine assert_sym_ledger(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_make_u64_types(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> LedgerTypePair
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let int_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+        arena,
+        |sa|::IntTypeRow {
+            carrier: |scalars|::INT_CARRIER_FIXED,
+            sign: |int_carrier|::SIGN_UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let scalar_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |scalars|::SCALAR_TYPE_INTEGER,
+            int_carrier: |scalars|::INT_CARRIER_FIXED,
+            int_sign: |int_carrier|::SIGN_UNSIGNED,
+            float_format: 0u8,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    );
+    assert_sym_ledger(int_ty != |sa|::SYMBOLIC_NONE && scalar_ty != |sa|::SYMBOLIC_NONE);
+    LedgerTypePair { int_ty: int_ty, scalar_ty: scalar_ty }
+}
+
+data LedgerTypePair [copy] {
+    int_ty: u32;
+    scalar_ty: u32;
+}
+
+machine ledger_test_push_block_row(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    block_id: u64,
+    prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_prems: [u32; 0] = [];
+    let kid: u32 = |lp_know|::knowledge_table_push(
+        @mutable tables.knowledge,
+        prop_id,
+        |lp_obl|::ProgramPoint {
+            kind: |lp_obl|::PT_BLOCK_ENTRY,
+            primary_id: block_id,
+            action_ordinal: 0u32
+        },
+        |lp_val|::Justification {
+            kind: |lp_val|::JUST_BLOCK_INVARIANT,
+            primary_id: block_id,
+            clause_or_selected: 0u64,
+            holds: true
+        },
+        @empty_prems[..]
+    );
+    assert_sym_ledger(kid != 0u32);
+    kid
+}
+
+machine ledger_test_push_op_axiom(
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    op_id: u64,
+    prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_prems: [u32; 0] = [];
+    let kid: u32 = |lp_know|::knowledge_table_push(
+        @mutable tables.knowledge,
+        prop_id,
+        |lp_obl|::ProgramPoint {
+            kind: |lp_obl|::PT_AFTER_OPERATION,
+            primary_id: op_id,
+            action_ordinal: 0u32
+        },
+        |lp_val|::Justification {
+            kind: |lp_val|::JUST_OPERATION_SEMANTICS,
+            primary_id: op_id,
+            clause_or_selected: 0u64,
+            holds: true
+        },
+        @empty_prems[..]
+    );
+    assert_sym_ledger(kid != 0u32);
+    kid
+}
+
+public machine test_from_pass_one_in_process_seals_collision_drop_and_recheck_none()
+    satisfies SymbolicLedgerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |kis|::symbolic_graph_dom_create() {
+        |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+            assert_sym_ledger(false);
+        },
+        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as g_init } ->
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |kis|::symbolic_graph_dom_release(move g_init);
+                    assert_sym_ledger(false);
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as t_init } ->
+                    match |kis|::symbolic_knowledge_index_create() {
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move t_init);
+                            |kis|::symbolic_graph_dom_release(move g_init);
+                            assert_sym_ledger(false);
+                        },
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as i_init } ->
+                            match |ledger|::symbolic_ledger_batch_create() {
+                                |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> {
+                                    |kis|::symbolic_knowledge_index_release(move i_init);
+                                    |sym_tables|::wave_check_tables_release(move t_init);
+                                    |kis|::symbolic_graph_dom_release(move g_init);
+                                    assert_sym_ledger(false);
+                                },
+                                |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as b_init } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |ledger|::symbolic_ledger_batch_release(move b_init);
+                                            |kis|::symbolic_knowledge_index_release(move i_init);
+                                            |sym_tables|::wave_check_tables_release(move t_init);
+                                            |kis|::symbolic_graph_dom_release(move g_init);
+                                            assert_sym_ledger(false);
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
+                                            mutable graph: |kis|::SymbolicGraphDom = move g_init;
+                                            mutable tables: |sym_tables|::WaveCheckTables = move t_init;
+                                            mutable index: |kis|::SymbolicKnowledgeIndex = move i_init;
+                                            mutable batch: |ledger|::SymbolicLedgerBatch = move b_init;
+                                            mutable raw_prems: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
+
+                                            assert_sym_ledger(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 0u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                                            let tys: LedgerTypePair = test_make_u64_types(@mutable tables.body_props);
+                                            let v1_id: u32 = |sym_tables|::wave_tables_push_value(
+                                                @mutable tables,
+                                                |lp_val|::ValueRow {
+                                                    scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+                                                    origin: |lp_val|::ValueOrigin {
+                                                        kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                                                        primary_id: 0u64,
+                                                        secondary_id: 0u64,
+                                                        after_op: 0u64
+                                                    },
+                                                    is_rigid: false,
+                                                    rigid_param: 0u32
+                                                }
+                                            );
+                                            let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v1_id, tys.scalar_ty);
+                                            let c10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, tys.int_ty, 10u64, false);
+                                            let c42: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, tys.int_ty, 42u64, false);
+                                            let truth_p: u32 = |sa|::symbolic_arena_intern_truth(@mutable tables.body_props);
+                                            let false_p: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable tables.body_props);
+                                            let prem_lt10: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                @mutable tables.body_props,
+                                                |sa|::PROP_NODE_LESS_THAN,
+                                                v1,
+                                                c10
+                                            );
+                                            let goal_lt42: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                @mutable tables.body_props,
+                                                |sa|::PROP_NODE_LESS_THAN,
+                                                v1,
+                                                c42
+                                            );
+
+                                            _ = ledger_test_push_block_row(@mutable tables, 1u64, prem_lt10);
+                                            let empty_roots: [|kis|::RootPlaceEntry; 0] = [];
+                                            assert_sym_ledger(|kis|::symbolic_knowledge_index_build(@mutable index, @graph, @tables, @empty_roots[..]));
+
+                                            let empty_u32: [u32; 0] = [];
+                                            let assump_lt10: [u32; 1] = [prem_lt10];
+                                            let s1: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                1u32,
+                                                truth_p,
+                                                @empty_u32[..],
+                                                @empty_u32[..],
+                                                10u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            let s2a: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                1u32,
+                                                2u32,
+                                                2u32,
+                                                truth_p,
+                                                @empty_u32[..],
+                                                @empty_u32[..],
+                                                11u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            let s2b: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                1u32,
+                                                2u32,
+                                                2u32,
+                                                false_p,
+                                                @empty_u32[..],
+                                                @empty_u32[..],
+                                                12u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            let s3: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                1u32,
+                                                3u32,
+                                                3u32,
+                                                goal_lt42,
+                                                @assump_lt10[..],
+                                                @empty_u32[..],
+                                                13u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            assert_sym_ledger(s1.ok && s2a.ok && s2b.ok && s3.ok);
+
+                                            // Include exact duplicate of s3 + colliding pair (s2a, s2b) on obl 2.
+                                            let m1_seals: [|ledger|::SymbolicObligationSeal; 5] = [s3.seal, s2a.seal, s1.seal, s2b.seal, s3.seal];
+                                            assert_sym_ledger(|ledger|::from_pass_one_in_process_seals(
+                                                @mutable batch,
+                                                1u32,
+                                                |ledger|::RECHECK_BODY,
+                                                @m1_seals[..],
+                                                |dynamic_buffer|::as_slice::<u32>(@raw_prems)
+                                            ));
+                                            let empty_seals: [|ledger|::SymbolicObligationSeal; 0] = [];
+                                            assert_sym_ledger(|ledger|::from_pass_one_in_process_seals(
+                                                @mutable batch,
+                                                2u32,
+                                                |ledger|::RECHECK_NONE,
+                                                @empty_seals[..],
+                                                @empty_u32[..]
+                                            ));
+
+                                            let metas: @[|ledger|::SymbolicMachineMeta] = |dynamic_buffer|::as_slice::<|ledger|::SymbolicMachineMeta>(@batch.machine_metas);
+                                            assert_sym_ledger(metas.length == 2u64 && !metas[0u64].record_output && metas[0u64].prior_from_pass_one
+                                                && metas[0u64].dropped_collisions == 2u64 && metas[0u64].prior_seal_len == 2u32);
+
+                                            let pt_entry: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                                primary_id: 1u64,
+                                                action_ordinal: 0u32
+                                            };
+                                            // Unique obl 1 & obl 3 reuse exact seals; colliding obl 2 was dropped fail-closed (MISS)!
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                pt_entry,
+                                                truth_p
+                                            ) == |ledger|::PASS2_OUTCOME_REUSED_EXACT_SEAL);
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                3u32,
+                                                pt_entry,
+                                                goal_lt42
+                                            ) == |ledger|::PASS2_OUTCOME_REUSED_EXACT_SEAL);
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                2u32,
+                                                pt_entry,
+                                                truth_p
+                                            ) == |ledger|::PASS2_OUTCOME_MISS);
+                                            // Machine 2 with RECHECK_NONE skips cleanly!
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                2u32,
+                                                99u32,
+                                                pt_entry,
+                                                truth_p
+                                            ) == |ledger|::PASS2_OUTCOME_SKIPPED_RECHECK_NONE);
+
+                                            let metas_after: @[|ledger|::SymbolicMachineMeta] = |dynamic_buffer|::as_slice::<|ledger|::SymbolicMachineMeta>(@batch.machine_metas);
+                                            assert_sym_ledger(metas_after.length == 2u64 && metas_after[0u64].hits == 2u64 && metas_after[1u64].hits == 1u64);
+
+                                            |dynamic_buffer|::release::<u32>(move raw_prems);
+                                            |ledger|::symbolic_ledger_batch_release(move batch);
+                                            |kis|::symbolic_knowledge_index_release(move index);
+                                            |sym_tables|::wave_check_tables_release(move tables);
+                                            |kis|::symbolic_graph_dom_release(move graph);
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+}
+
+public machine test_pass_two_exact_seal_tamper_identity_premise_and_cpu_twins()
+    satisfies SymbolicLedgerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |kis|::symbolic_graph_dom_create() {
+        |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+            assert_sym_ledger(false);
+        },
+        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as g_init } ->
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |kis|::symbolic_graph_dom_release(move g_init);
+                    assert_sym_ledger(false);
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as t_init } ->
+                    match |kis|::symbolic_knowledge_index_create() {
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move t_init);
+                            |kis|::symbolic_graph_dom_release(move g_init);
+                            assert_sym_ledger(false);
+                        },
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as i_init } ->
+                            match |ledger|::symbolic_ledger_batch_create() {
+                                |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> {
+                                    |kis|::symbolic_knowledge_index_release(move i_init);
+                                    |sym_tables|::wave_check_tables_release(move t_init);
+                                    |kis|::symbolic_graph_dom_release(move g_init);
+                                    assert_sym_ledger(false);
+                                },
+                                |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as b_init } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |ledger|::symbolic_ledger_batch_release(move b_init);
+                                            |kis|::symbolic_knowledge_index_release(move i_init);
+                                            |sym_tables|::wave_check_tables_release(move t_init);
+                                            |kis|::symbolic_graph_dom_release(move g_init);
+                                            assert_sym_ledger(false);
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
+                                            mutable graph: |kis|::SymbolicGraphDom = move g_init;
+                                            mutable tables: |sym_tables|::WaveCheckTables = move t_init;
+                                            mutable index: |kis|::SymbolicKnowledgeIndex = move i_init;
+                                            mutable batch: |ledger|::SymbolicLedgerBatch = move b_init;
+                                            mutable raw_prems: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
+
+                                            // 2-block chain: block 1 (slot 0) -> block 2 (slot 1); op 1 at (slot 0, pos 1).
+                                            assert_sym_ledger(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 1u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                                            assert_sym_ledger(|kis|::symbolic_graph_dom_push_block(@mutable graph, 1u32, 1u32, 0u32, false) == 2u32);
+                                            assert_sym_ledger(|kis|::symbolic_graph_dom_push_op(@mutable graph, 0u32, 1u32) == 1u32);
+                                            let cfg_off: [u32; 3] = [0u32, 1u32, 1u32];
+                                            let cfg_tgt: [u32; 1] = [1u32];
+                                            assert_sym_ledger(|kis|::symbolic_graph_dom_set_cfg_succs(@mutable graph, @cfg_off[..], @cfg_tgt[..]));
+
+                                            let tys: LedgerTypePair = test_make_u64_types(@mutable tables.body_props);
+                                            let v1_id: u32 = |sym_tables|::wave_tables_push_value(
+                                                @mutable tables,
+                                                |lp_val|::ValueRow {
+                                                    scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+                                                    origin: |lp_val|::ValueOrigin {
+                                                        kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                                                        primary_id: 0u64,
+                                                        secondary_id: 0u64,
+                                                        after_op: 0u64
+                                                    },
+                                                    is_rigid: false,
+                                                    rigid_param: 0u32
+                                                }
+                                            );
+                                            let v2_id: u32 = |sym_tables|::wave_tables_push_value(
+                                                @mutable tables,
+                                                |lp_val|::ValueRow {
+                                                    scalar_type: |scalars|::SCALAR_TYPE_INTEGER,
+                                                    origin: |lp_val|::ValueOrigin {
+                                                        kind: |lp_val|::ORIGIN_OPERATION,
+                                                        primary_id: 1u64,
+                                                        secondary_id: 0u64,
+                                                        after_op: 0u64
+                                                    },
+                                                    is_rigid: false,
+                                                    rigid_param: 0u32
+                                                }
+                                            );
+                                            let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v1_id, tys.scalar_ty);
+                                            let v2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable tables.body_props, v2_id, tys.scalar_ty);
+                                            let c1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, tys.int_ty, 1u64, false);
+                                            let c10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, tys.int_ty, 10u64, false);
+                                            let c99: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable tables.body_props, tys.int_ty, 99u64, false);
+
+                                            let assump_b2: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                @mutable tables.body_props,
+                                                |sa|::PROP_NODE_LESS_THAN,
+                                                v1,
+                                                c10
+                                            );
+                                            let add_t: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                                                @mutable tables.body_props,
+                                                |st|::SCALAR_KIND_WRAPPING_ADD,
+                                                v1,
+                                                c1,
+                                                tys.int_ty
+                                            );
+                                            let axiom_op1: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                @mutable tables.body_props,
+                                                |sa|::PROP_NODE_EQUAL,
+                                                v2,
+                                                add_t
+                                            );
+                                            let cpu_p: u32 = |sa|::symbolic_arena_intern_cpu_supports(@mutable tables.body_props, 5u32);
+                                            let goal_ok: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                @mutable tables.body_props,
+                                                |sa|::PROP_NODE_LESS_THAN,
+                                                v2,
+                                                c10
+                                            );
+                                            let goal_other: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                @mutable tables.body_props,
+                                                |sa|::PROP_NODE_LESS_THAN,
+                                                v2,
+                                                c99
+                                            );
+
+                                            _ = ledger_test_push_block_row(@mutable tables, 1u64, cpu_p);
+                                            _ = ledger_test_push_op_axiom(@mutable tables, 1u64, axiom_op1);
+                                            _ = ledger_test_push_block_row(@mutable tables, 2u64, assump_b2);
+                                            let empty_roots: [|kis|::RootPlaceEntry; 0] = [];
+                                            assert_sym_ledger(|kis|::symbolic_knowledge_index_build(@mutable index, @graph, @tables, @empty_roots[..]));
+
+                                            let assumps: [u32; 2] = [cpu_p, assump_b2];
+                                            let axioms: [u32; 1] = [axiom_op1];
+                                            let empty_u32: [u32; 0] = [];
+                                            let good_s: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                1u32,
+                                                goal_ok,
+                                                @assumps[..],
+                                                @axioms[..],
+                                                7u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            let bad_id_s: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                1u32,
+                                                2u32,
+                                                99u32,
+                                                goal_ok,
+                                                @empty_u32[..],
+                                                @empty_u32[..],
+                                                8u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            let tamper_base: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                1u32,
+                                                3u32,
+                                                3u32,
+                                                goal_ok,
+                                                @assumps[..],
+                                                @axioms[..],
+                                                9u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            assert_sym_ledger(good_s.ok && bad_id_s.ok && tamper_base.ok);
+                                            mutable tampered: |ledger|::SymbolicObligationSeal = tamper_base.seal;
+                                            tampered.seal_digest[0u64] = tampered.seal_digest[0u64] ^ 1u8;
+
+                                            let seals: [|ledger|::SymbolicObligationSeal; 3] = [good_s.seal, bad_id_s.seal, tampered];
+                                            assert_sym_ledger(|ledger|::from_pass_one_in_process_seals(
+                                                @mutable batch,
+                                                1u32,
+                                                |ledger|::RECHECK_BODY,
+                                                @seals[..],
+                                                |dynamic_buffer|::as_slice::<u32>(@raw_prems)
+                                            ));
+
+                                            let pt_b1: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                                primary_id: 1u64,
+                                                action_ordinal: 0u32
+                                            };
+                                            let pt_b2: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                                primary_id: 2u64,
+                                                action_ordinal: 0u32
+                                            };
+
+                                            // Positive: exact seal + all dominating premises (including CPU supports) -> REUSED!
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                pt_b2,
+                                                goal_ok
+                                            ) == |ledger|::PASS2_OUTCOME_REUSED_EXACT_SEAL);
+                                            // Negative twin 1: mismatched evidence_identity -> REJECTED_IDENTITY!
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                2u32,
+                                                pt_b2,
+                                                goal_ok
+                                            ) == |ledger|::PASS2_OUTCOME_REJECTED_IDENTITY);
+                                            // Negative twin 2: tampered seal_digest -> REJECTED_TAMPERED!
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                3u32,
+                                                pt_b2,
+                                                goal_ok
+                                            ) == |ledger|::PASS2_OUTCOME_REJECTED_TAMPERED);
+                                            // Negative twin 3: different goal proposition -> MISS!
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                pt_b2,
+                                                goal_other
+                                            ) == |ledger|::PASS2_OUTCOME_MISS);
+                                            // Negative twin 4: non-dominating premise at block 1 entry -> REJECTED_PREMISE!
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                pt_b1,
+                                                goal_ok
+                                            ) == |ledger|::PASS2_OUTCOME_REJECTED_PREMISE);
+                                            // Negative twin 5: vector control write in block 0 (pos 2) invalidates `cpu_p` -> REJECTED_PREMISE!
+                                            assert_sym_ledger(|kis|::symbolic_graph_dom_push_vector_write(@mutable graph, 0u32, 2u32));
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                pt_b2,
+                                                goal_ok
+                                            ) == |ledger|::PASS2_OUTCOME_REJECTED_PREMISE);
+
+                                            |dynamic_buffer|::release::<u32>(move raw_prems);
+                                            |ledger|::symbolic_ledger_batch_release(move batch);
+                                            |kis|::symbolic_knowledge_index_release(move index);
+                                            |sym_tables|::wave_check_tables_release(move tables);
+                                            |kis|::symbolic_graph_dom_release(move graph);
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+}
+
+public machine test_release_decoded_inputs_active_readers_and_output_preservation()
+    satisfies SymbolicLedgerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |kis|::symbolic_graph_dom_create() {
+        |kis|::SymbolicGraphDomCreateOutcome::Failed -> {
+            assert_sym_ledger(false);
+        },
+        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as g_init } ->
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |kis|::symbolic_graph_dom_release(move g_init);
+                    assert_sym_ledger(false);
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as t_init } ->
+                    match |kis|::symbolic_knowledge_index_create() {
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move t_init);
+                            |kis|::symbolic_graph_dom_release(move g_init);
+                            assert_sym_ledger(false);
+                        },
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as i_init } ->
+                            match |ledger|::symbolic_ledger_batch_create() {
+                                |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> {
+                                    |kis|::symbolic_knowledge_index_release(move i_init);
+                                    |sym_tables|::wave_check_tables_release(move t_init);
+                                    |kis|::symbolic_graph_dom_release(move g_init);
+                                    assert_sym_ledger(false);
+                                },
+                                |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as b_init } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |ledger|::symbolic_ledger_batch_release(move b_init);
+                                            |kis|::symbolic_knowledge_index_release(move i_init);
+                                            |sym_tables|::wave_check_tables_release(move t_init);
+                                            |kis|::symbolic_graph_dom_release(move g_init);
+                                            assert_sym_ledger(false);
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
+                                            mutable graph: |kis|::SymbolicGraphDom = move g_init;
+                                            mutable tables: |sym_tables|::WaveCheckTables = move t_init;
+                                            mutable index: |kis|::SymbolicKnowledgeIndex = move i_init;
+                                            mutable batch: |ledger|::SymbolicLedgerBatch = move b_init;
+                                            mutable raw_prems: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
+
+                                            assert_sym_ledger(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 0u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                                            let truth_p: u32 = |sa|::symbolic_arena_intern_truth(@mutable tables.body_props);
+                                            let empty_roots: [|kis|::RootPlaceEntry; 0] = [];
+                                            assert_sym_ledger(|kis|::symbolic_knowledge_index_build(@mutable index, @graph, @tables, @empty_roots[..]));
+
+                                            let empty_u32: [u32; 0] = [];
+                                            let s1: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                1u32,
+                                                truth_p,
+                                                @empty_u32[..],
+                                                @empty_u32[..],
+                                                1u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            assert_sym_ledger(s1.ok);
+                                            let seals: [|ledger|::SymbolicObligationSeal; 1] = [s1.seal];
+                                            assert_sym_ledger(|ledger|::from_pass_one_in_process_seals(
+                                                @mutable batch,
+                                                1u32,
+                                                |ledger|::RECHECK_BODY,
+                                                @seals[..],
+                                                |dynamic_buffer|::as_slice::<u32>(@raw_prems)
+                                            ));
+                                            assert_sym_ledger(|ledger|::symbolic_ledger_record_output_seal(
+                                                @mutable batch,
+                                                1u32,
+                                                s1.seal,
+                                                |dynamic_buffer|::as_slice::<u32>(@raw_prems)
+                                            ));
+
+                                            // Acquire worker reader -> release_decoded_inputs MUST fail closed with ACTIVE_READERS!
+                                            assert_sym_ledger(|ledger|::symbolic_ledger_acquire_reader(@mutable batch, 1u32));
+                                            assert_sym_ledger(|ledger|::release_decoded_inputs(@mutable batch, 1u32) == |ledger|::RELEASE_INPUTS_ACTIVE_READERS);
+                                            assert_sym_ledger(|ledger|::release_decoded_inputs(@mutable batch, 99u32) == |ledger|::RELEASE_INPUTS_INVALID_SLOT);
+                                            let m_before: @[|ledger|::SymbolicMachineMeta] = |dynamic_buffer|::as_slice::<|ledger|::SymbolicMachineMeta>(@batch.machine_metas);
+                                            assert_sym_ledger(m_before.length == 1u64 && m_before[0u64].inputs_decoded && batch.prior_seals.length == 1u64);
+
+                                            // Drop reader -> release_decoded_inputs succeeds, clears prior_seals, keeps output_seals!
+                                            assert_sym_ledger(|ledger|::symbolic_ledger_release_reader(@mutable batch, 1u32));
+                                            assert_sym_ledger(|ledger|::release_decoded_inputs(@mutable batch, 1u32) == |ledger|::RELEASE_INPUTS_OK);
+                                            let m_after: @[|ledger|::SymbolicMachineMeta] = |dynamic_buffer|::as_slice::<|ledger|::SymbolicMachineMeta>(@batch.machine_metas);
+                                            assert_sym_ledger(m_after.length == 1u64 && !m_after[0u64].inputs_decoded && batch.prior_seals.length == 0u64
+                                                && batch.prior_premise_props.length == 0u64 && batch.output_seals.length == 1u64 && m_after[0u64].output_seal_len == 1u32);
+
+                                            // Post-release Pass-2 lookup fails closed with PASS2_OUTCOME_REJECTED_RELEASED!
+                                            let pt_entry: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                                primary_id: 1u64,
+                                                action_ordinal: 0u32
+                                            };
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                pt_entry,
+                                                truth_p
+                                            ) == |ledger|::PASS2_OUTCOME_REJECTED_RELEASED);
+
+                                            |dynamic_buffer|::release::<u32>(move raw_prems);
+                                            |ledger|::symbolic_ledger_batch_release(move batch);
+                                            |kis|::symbolic_knowledge_index_release(move index);
+                                            |sym_tables|::wave_check_tables_release(move tables);
+                                            |kis|::symbolic_graph_dom_release(move graph);
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
 }
