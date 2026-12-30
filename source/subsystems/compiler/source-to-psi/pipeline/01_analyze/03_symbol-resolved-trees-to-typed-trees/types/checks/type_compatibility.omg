@@ -71,28 +71,78 @@ machine is_value_parameter_arg(
         || kind == |typed_syntax_side_table|::TY_KIND_UNTYPED_INT
 }
 
-// Distinct runtime value-parameter expressions inside dependent types (e.g.
-// `EachAt<..., local_stride, 0u64, count>` vs `EachAt<..., run.stride, 0u64, run.count>`)
-// match in Stage 03 when their underlying scalar carrier types are compatible,
-// deferring exact value equality to Stage 06 proof discharge. Two distinct
-// concrete const integers still fail closed.
+machine value_parameter_generic_carrier(
+    symbol_kinds: @[u8],
+    parameter_roles: @[u8],
+    sym_types: @[u32],
+    pool: @|typed_syntax_side_table|::TypePool,
+    type_id: u32
+) -> u32 {
+    let outcome: u32 = match |typed_syntax_side_table|::type_kind(pool, type_id) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM {
+        false -> |typed_syntax_side_table|::TYPE_NONE,
+        true -> {
+            let binder: u64 = |typed_syntax_side_table|::type_data_a(pool, type_id) as u64;
+            match binder == 0u64 || binder > symbol_kinds.length || binder > parameter_roles.length || binder > sym_types.length {
+                true -> |typed_syntax_side_table|::TYPE_NONE,
+                false -> {
+                    let kind: u8 = symbol_kinds[binder - 1u64];
+                    let role: u8 = parameter_roles[binder - 1u64];
+                    let carrier: u32 = sym_types[binder - 1u64];
+                    match kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM && role == |resolved_syntax_side_table|::PARAMETER_VALUE && carrier != |typed_syntax_side_table|::TYPE_NONE
+                            && |typed_syntax_side_table|::type_kind(pool, carrier) != |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM {
+                        true -> carrier,
+                        false -> |typed_syntax_side_table|::TYPE_NONE
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Distinct runtime value-parameter expressions and `PARAMETER_VALUE` generic
+// binders inside dependent types (e.g. `Region<..., runtime_base, runtime_length>`
+// vs `Region<..., base, length>`) match in Stage 03 when their underlying scalar
+// carrier types are compatible, deferring exact value equality to Stage 06 proof
+// discharge. Distinct concrete const integers, type parameters, and mismatched
+// carriers still fail closed.
 machine compatible_value_parameter_arg(
+    symbol_kinds: @[u8],
+    parameter_roles: @[u8],
+    sym_types: @[u32],
     pool: @|typed_syntax_side_table|::TypePool,
     left: u32,
     right: u32
 ) -> bool8 {
     let left_kind: u8 = |typed_syntax_side_table|::type_kind(pool, left);
     let right_kind: u8 = |typed_syntax_side_table|::type_kind(pool, right);
+    let left_generic_carrier: u32 = value_parameter_generic_carrier(symbol_kinds, parameter_roles, sym_types, pool, left);
+    let right_generic_carrier: u32 = value_parameter_generic_carrier(symbol_kinds, parameter_roles, sym_types, pool, right);
+    let left_is_value_generic: bool8 = left_generic_carrier != |typed_syntax_side_table|::TYPE_NONE;
+    let right_is_value_generic: bool8 = right_generic_carrier != |typed_syntax_side_table|::TYPE_NONE;
+    let left_symbolic_or_const: bool8 = left_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || left_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER
+        || left_is_value_generic;
+    let right_symbolic_or_const: bool8 = right_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || right_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER
+        || right_is_value_generic;
     let has_input_index: bool8 = left_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || right_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX;
-    let outcome: bool8 = match !has_input_index || !is_value_parameter_arg(pool, left) || !is_value_parameter_arg(pool, right) {
+    let has_value_generic: bool8 = left_is_value_generic || right_is_value_generic;
+    let pair_admitted: bool8 = (has_input_index && (is_value_parameter_arg(pool, left) || left_is_value_generic) && (is_value_parameter_arg(pool, right)
+        || right_is_value_generic)) || (has_value_generic && left_symbolic_or_const && right_symbolic_or_const);
+    let outcome: bool8 = match !pair_admitted {
         true -> false,
         false -> {
-            let left_carrier: u32 = value_parameter_carrier(pool, left);
-            let right_carrier: u32 = value_parameter_carrier(pool, right);
+            let left_carrier: u32 = match left_is_value_generic {
+                true -> left_generic_carrier,
+                false -> value_parameter_carrier(pool, left)
+            };
+            let right_carrier: u32 = match right_is_value_generic {
+                true -> right_generic_carrier,
+                false -> value_parameter_carrier(pool, right)
+            };
             match left_carrier != |typed_syntax_side_table|::TYPE_NONE && right_carrier != |typed_syntax_side_table|::TYPE_NONE {
                 true -> |typed_syntax_side_table|::types_compatible(pool, left_carrier, right_carrier),
                 false ->
-                    (left_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || left_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER)
+                    !has_value_generic && (left_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || left_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER)
                         && (right_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || right_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER)
             }
         }
@@ -109,6 +159,38 @@ machine compatible_application(
     expected: u32,
     actual: u32
 ) -> bool8 {
+    let empty_u8: [u8; 1] = [0u8];
+    let empty_u32: [u32; 1] = [0u32];
+    compatible_application_slices(pool, @empty_u8[..0], @empty_u8[..0], @empty_u32[..0], infer, expected, actual)
+}
+
+machine compatible_application_with_binders(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    infer: bool8,
+    expected: u32,
+    actual: u32
+) -> bool8 {
+    compatible_application_slices(
+        @typed.pool,
+        |resolved_syntax_side_table|::symbol_kind_slice(resolved),
+        |resolved_syntax_side_table|::parameter_role_slice(resolved),
+        |typed_syntax_side_table|::sym_types_slice(typed),
+        infer,
+        expected,
+        actual
+    )
+}
+
+machine compatible_application_slices(
+    pool: @|typed_syntax_side_table|::TypePool,
+    symbol_kinds: @[u8],
+    parameter_roles: @[u8],
+    sym_types: @[u32],
+    infer: bool8,
+    expected: u32,
+    actual: u32
+) -> bool8 {
     let owner: u32 = |typed_syntax_side_table|::type_data_a(pool, expected);
     let outcome: bool8 = match {
         owner == 0 || owner != |typed_syntax_side_table|::type_data_a(pool, actual) -> false,
@@ -118,10 +200,10 @@ machine compatible_application(
             let fuel_budget: u64 = (pool.count as u64) +| (pool.args_count as u64) +| 1u64;
             mutable pending: [ArgumentPair; INLINE_APPLICATION_PAIRS];
             pending[0] = ArgumentPair { left: expected, right: actual };
-            match walk(pool, infer, @mutable pending[..], 1, fuel_budget) {
+            match walk(pool, symbol_kinds, parameter_roles, sym_types, infer, @mutable pending[..], 1, fuel_budget) {
                 ApplicationMatch::Equal -> true,
                 ApplicationMatch::Different -> false,
-                ApplicationMatch::TableFull -> compare_dynamic(pool, infer, expected, actual, fuel_budget)
+                ApplicationMatch::TableFull -> compare_dynamic(pool, symbol_kinds, parameter_roles, sym_types, infer, expected, actual, fuel_budget)
             }
         }
     };
@@ -129,6 +211,9 @@ machine compatible_application(
 
     machine compare_dynamic(
         pool: @|typed_syntax_side_table|::TypePool,
+        symbol_kinds: @[u8],
+        parameter_roles: @[u8],
+        sym_types: @[u32],
         infer: bool8,
         expected: u32,
         actual: u32,
@@ -140,7 +225,17 @@ machine compatible_application(
             |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_init } -> {
                 mutable pending: |dynamic_buffer|::DynamicBuffer<ArgumentPair> = move pending_init;
                 let view: @mutable [ArgumentPair] = |dynamic_buffer|::as_mut_slice::<ArgumentPair>(@mutable pending);
-                let check_result: bool8 = view.length > 0u64 && walk_seeded(pool, infer, view, expected, actual, fuel_budget);
+                let check_result: bool8 = view.length > 0u64 && walk_seeded(
+                    pool,
+                    symbol_kinds,
+                    parameter_roles,
+                    sym_types,
+                    infer,
+                    view,
+                    expected,
+                    actual,
+                    fuel_budget
+                );
                 |dynamic_buffer|::release::<ArgumentPair>(move pending);
                 check_result
             }
@@ -150,6 +245,9 @@ machine compatible_application(
 
     machine walk_seeded(
         pool: @|typed_syntax_side_table|::TypePool,
+        symbol_kinds: @[u8],
+        parameter_roles: @[u8],
+        sym_types: @[u32],
         infer: bool8,
         pending: @mutable [ArgumentPair],
         expected: u32,
@@ -159,11 +257,14 @@ machine compatible_application(
         requires pending.length > 0u64
     {
         pending[0] = ArgumentPair { left: expected, right: actual };
-        walk(pool, infer, pending, 1, fuel_budget) in ApplicationMatch::Equal
+        walk(pool, symbol_kinds, parameter_roles, sym_types, infer, pending, 1, fuel_budget) in ApplicationMatch::Equal
     }
 
     machine walk(
         pool: @|typed_syntax_side_table|::TypePool,
+        symbol_kinds: @[u8],
+        parameter_roles: @[u8],
+        sym_types: @[u32],
         infer: bool8,
         pending: @mutable [ArgumentPair],
         count: u64,
@@ -183,22 +284,23 @@ machine compatible_application(
                 let second_value: u32 = |typed_syntax_side_table|::type_data_a(pool, pair.right);
                 match {
                     first_byte == 0 || byte == 0 -> ApplicationMatch::Different,
-                    pair.left == pair.right || (infer && (first_byte == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || byte == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM)) || compatible_value_parameter_arg(pool, pair.left, pair.right) ->
-                        walk(pool, infer, pending, top, fuel - 1),
+                    pair.left == pair.right || (infer && (first_byte == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || byte == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM)) || compatible_value_parameter_arg(symbol_kinds, parameter_roles, sym_types, pool, pair.left, pair.right) ->
+                        walk(pool, symbol_kinds, parameter_roles, sym_types, infer, pending, top, fuel - 1),
                     first_byte != byte -> ApplicationMatch::Different,
                     first_byte == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && first_value == second_value -> {
                         let total_count: u64 = |typed_syntax_side_table|::type_data_c(pool, pair.left) as u64;
                         match {
                             total_count == 0 || total_count != |typed_syntax_side_table|::type_data_c(pool, pair.right) as u64 -> ApplicationMatch::Different,
                             total_count > pending.length - top -> ApplicationMatch::TableFull,
-                            append(pool, pair, pending, top, 0, total_count) -> walk(pool, infer, pending, top +| total_count, fuel - 1),
+                            append(pool, pair, pending, top, 0, total_count) ->
+                                walk(pool, symbol_kinds, parameter_roles, sym_types, infer, pending, top +| total_count, fuel - 1),
                             _ -> ApplicationMatch::Different
                         }
                     },
                     // Access and fixed length are invariant inside an application.
                     (first_byte == |typed_syntax_side_table|::TY_KIND_REFERENCE || first_byte == |typed_syntax_side_table|::TY_KIND_ARRAY || first_byte == |typed_syntax_side_table|::TY_KIND_SLICE) && |typed_syntax_side_table|::type_data_b(pool, pair.left) == |typed_syntax_side_table|::type_data_b(pool, pair.right) -> {
                         pending[top] = ArgumentPair { left: first_value, right: second_value };
-                        walk(pool, infer, pending, count, fuel - 1)
+                        walk(pool, symbol_kinds, parameter_roles, sym_types, infer, pending, count, fuel - 1)
                     },
                     _ -> ApplicationMatch::Different
                 }

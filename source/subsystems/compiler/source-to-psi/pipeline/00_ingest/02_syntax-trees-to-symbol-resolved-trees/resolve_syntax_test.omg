@@ -6423,3 +6423,169 @@ public machine test_nested_domain_constraint_and_imported_domain_twins()
 
     release_resolve_tables(move tables, move resolved);
 }
+
+public machine test_direct_call_explicit_lifetime_arguments_twins()
+    satisfies NestedGenericStateResolveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // "establish borrow_only plain 'lifetime 'other"
+    //  0..9      10..21      22..27 28..37   38..44
+    let source: @[u8] = "establish borrow_only plain 'lifetime 'other";
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = create_resolved_raw();
+    |resolver|::init_side_table(@mutable resolved);
+    |resolved_syntax_side_table|::begin_page(@mutable resolved, 256u64, |resolved_syntax_side_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |resolved_syntax_side_table|::ensure_symbol_len(@mutable resolved, 64u64);
+
+    let establish_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "establish");
+    let borrow_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "borrow_only");
+    let plain_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "plain");
+
+    let establish_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolver|::ROOT_SYMBOL,
+        establish_name,
+        true,
+        0u32,
+        0u64,
+        9u64
+    );
+    let borrow_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolver|::ROOT_SYMBOL,
+        borrow_name,
+        true,
+        1u32,
+        10u64,
+        21u64
+    );
+    let plain_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_MACHINE,
+        |resolver|::ROOT_SYMBOL,
+        plain_name,
+        true,
+        2u32,
+        22u64,
+        27u64
+    );
+    require_ok(establish_sym != 0u32 && borrow_sym != 0u32 && plain_sym != 0u32);
+
+    // establish<'lifetime, T> (1 lifetime, 1 plain type param); borrow_only<'lifetime> (1 lifetime, 0 types); plain (0 lifetimes, 0 types).
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (establish_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { lifetimes: 1u32, plain_types: true, .. }
+    );
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (establish_sym -| 1u32) as u64, make_span(0u64, 1u64));
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (borrow_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { lifetimes: 1u32, plain_types: true, .. }
+    );
+    |resolved_syntax_side_table|::generic_binders_set(
+        @mutable resolved,
+        (plain_sym -| 1u32) as u64,
+        |resolved_syntax_side_table|::GenericBinders { lifetimes: 0u32, plain_types: true, .. }
+    );
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 0u64, make_ident(0u64, 9u64));
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 1u64, make_ident(10u64, 21u64));
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 2u64, make_ident(22u64, 27u64));
+    tables.expressions.path_count = 3u32;
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Name { members: make_span(0u64, 1u64), extra: 0u32 });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 1u64, |exprs|::ExpressionNode::Name { members: make_span(1u64, 1u64), extra: 0u32 });
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 2u64, |exprs|::ExpressionNode::Name { members: make_span(2u64, 1u64), extra: 0u32 });
+    tables.expressions.count = 3u64;
+    |exprs|::expr_lifetimes_set(@mutable tables.expressions, 0u64, make_ident(28u64, 37u64));
+    |exprs|::expr_lifetimes_set(@mutable tables.expressions, 1u64, make_ident(38u64, 44u64));
+    tables.expressions.lifetime_count = 2u32;
+    tables.expressions.static_count = 1u32;
+
+    mutable stack: |work_primitives|::WorkStack = create_test_work_stack();
+
+    // Positive 1: `establish::<'lifetime, T>(...)` resolves via direct_call_group and enqueues type arguments.
+    let call_generic_lt: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        target: make_ident(0u64, 9u64),
+        lifetime_arguments: make_span(0u64, 1u64),
+        machine_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    let found_generic: |calls|::Candidate = |calls|::direct_call_group(source, @tables, call_generic_lt, |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(found_generic.symbol == establish_sym);
+    |calls|::resolve_call_types(@tables, call_generic_lt, found_generic.symbol, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+    require_ok(|resolved_syntax_side_table|::expr_syms_get(@resolved, 0u64) == establish_sym && stack.len == 1u64);
+
+    // Positive 2: `borrow_only::<'lifetime>(...)` with lifetime-only arguments resolves and binds callee symbol.
+    |work_primitives|::work_stack_clear(@mutable stack);
+    let call_lt_only: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(1u64),
+        target: make_ident(10u64, 21u64),
+        lifetime_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    let found_lt_only: |calls|::Candidate = |calls|::direct_call_group(source, @tables, call_lt_only, |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(found_lt_only.symbol == borrow_sym);
+    |calls|::resolve_call_types(@tables, call_lt_only, found_lt_only.symbol, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+    require_ok(|resolved_syntax_side_table|::expr_syms_get(@resolved, 1u64) == borrow_sym && stack.len == 0u64);
+
+    // Negative 1: stale lifetime argument generation refuses REFUSAL_INVALID_HANDLE.
+    let call_stale_lt: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        target: make_ident(0u64, 9u64),
+        lifetime_arguments: |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: 1u32, generation: 99u32 },
+            count: 1u32
+        },
+        machine_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    |calls|::resolve_call_types(@tables, call_stale_lt, establish_sym, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+
+    // Negative 2: explicit lifetime on 0-lifetime machine `plain::<'lifetime>(...)` refuses REFUSAL_INVALID_CONSTRUCTOR_APPLICATION.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    let call_zero_lt: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(2u64),
+        target: make_ident(22u64, 27u64),
+        lifetime_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    let found_plain: |calls|::Candidate = |calls|::direct_call_group(source, @tables, call_zero_lt, |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(found_plain.symbol == plain_sym);
+    |calls|::resolve_call_types(@tables, call_zero_lt, found_plain.symbol, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION);
+
+    // Negative 3: wrong lifetime arity (`establish::<'lifetime, 'other, T>(...)`, 2 != 1) refuses REFUSAL_INVALID_CONSTRUCTOR_APPLICATION.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    let call_wrong_arity: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        target: make_ident(0u64, 9u64),
+        lifetime_arguments: make_span(0u64, 2u64),
+        machine_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    |calls|::resolve_call_types(@tables, call_wrong_arity, establish_sym, 1u32, |resolver|::ROOT_SYMBOL, @mutable stack, @mutable resolved);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION);
+
+    // Negative 4: evidence arguments still stay outside direct_call_group.
+    resolved.refusal = |resolved_syntax_side_table|::ResolveRefusal { .. };
+    let call_with_evidence: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        target: make_ident(0u64, 9u64),
+        lifetime_arguments: make_span(0u64, 1u64),
+        evidence_arguments: make_span(0u64, 1u64),
+        ..
+    };
+    let found_evidence: |calls|::Candidate = |calls|::direct_call_group(source, @tables, call_with_evidence, |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(found_evidence.symbol == |resolver|::SYMBOL_NONE);
+
+    |work_primitives|::work_stack_release(move stack);
+    release_resolve_tables(move tables, move resolved);
+}

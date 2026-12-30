@@ -1264,6 +1264,33 @@ machine is_trait_receiver_call(
     outcome
 }
 
+machine overload_accepts_lifetimes(
+    resolved: @|primitives|::ResolvedSyntaxSideTable,
+    group: u32,
+    member: u32,
+    lifetime_arity: u32,
+    type_arity: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let index: u64 = member as u64;
+    let outcome: bool8 = match {
+        member == 0u32 || remaining == 0u64 || index > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> false,
+        _ -> {
+            let next: u32 = |resolved_syntax_side_table|::next_parent_name_symbol(resolved, member);
+            let same_group: bool8 = |resolved_syntax_side_table|::machine_overloads_get(resolved, index - 1u64).group == group;
+            let lifetimes_ok: bool8 = |resolved_syntax_side_table|::generic_binders_get(resolved, index - 1u64).lifetimes == lifetime_arity;
+            let types_ok: bool8 = type_arity == 0u32 || |resolved_syntax_side_table|::type_parameters_get(resolved, index - 1u64).count == type_arity;
+            match same_group && lifetimes_ok && types_ok {
+                true -> true,
+                false -> overload_accepts_lifetimes(resolved, group, next, lifetime_arity, type_arity, remaining - 1u64)
+            }
+        }
+    };
+    outcome
+}
+
 // Static type operands belong to the caller's lexical scope, including
 // when the selected declaration belongs to another source page.
 public machine resolve_call_types(
@@ -1276,6 +1303,58 @@ public machine resolve_call_types(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     let callee: u64 = call.callee.arena_index as u64;
+    let call_lifetime_count: u64 = call.lifetime_arguments.count as u64;
+    match call_lifetime_count > 0u64 {
+        false -> {},
+        true -> {
+            let call_lifetime_start: u64 = call.lifetime_arguments.start.arena_index as u64;
+            let call_lifetime_used: u64 = tables.expressions.lifetime_count as u64;
+            let call_lifetime_base: u64 = match call_lifetime_start > 0u64 {
+                true -> call_lifetime_start - 1u64,
+                false -> 0u64
+            };
+            let call_lifetimes_handle_invalid: bool8 = call_lifetime_start == 0u64 || call.lifetime_arguments.start.generation != generation || call_lifetime_used > tables.expressions.lifetimes.length
+                || call_lifetime_base > call_lifetime_used || call_lifetime_count > call_lifetime_used - call_lifetime_base;
+            match {
+                callee == 0u64 || callee > |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT || call.callee.generation != generation || call_lifetimes_handle_invalid || symbol == 0u32 || (symbol as u64) > |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
+                    |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                |resolved_syntax_side_table|::overloaded(resolved, symbol) -> {
+                    let group: u32 = |resolved_syntax_side_table|::machine_overloads_get(resolved, (symbol - 1u32) as u64).group;
+                    match overload_accepts_lifetimes(
+                            resolved,
+                            group,
+                            group,
+                            call.lifetime_arguments.count,
+                            call.machine_arguments.count,
+                            |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT
+                        ) {
+                        true -> {},
+                        false ->
+                            |primitives|::record_refusal(
+                                resolved,
+                                |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
+                                call.target.source_span.span.start as u64,
+                                call.target.source_span.span.end as u64,
+                                group,
+                                0
+                            )
+                    }
+                },
+                |resolved_syntax_side_table|::generic_binders_get(resolved, (symbol - 1u32) as u64).lifetimes != call.lifetime_arguments.count ->
+                    |primitives|::record_refusal(
+                        resolved,
+                        |resolved_syntax_side_table|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
+                        call.target.source_span.span.start as u64,
+                        call.target.source_span.span.end as u64,
+                        symbol,
+                        0
+                    ),
+                _ -> {
+                    |resolved_syntax_side_table|::expr_syms_set(resolved, callee - 1u64, symbol);
+                }
+            };
+        }
+    };
     let plain_types: bool8 = has_plain_call_types(resolved, symbol) || |resolved_syntax_side_table|::layout_builtin(resolved, symbol);
     let explicit_trait_receiver: bool8 = is_trait_receiver_call(resolved, symbol, call.machine_arguments.count);
     let is_quotient_builtin_fn: bool8 = symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && (symbol as u64) <= (resolved.symbol_count as u64)
@@ -1284,7 +1363,7 @@ public machine resolve_call_types(
     let non_plain_arguments: bool8 = !plain_types && (has_non_plain_call_args(resolved, symbol) || explicit_trait_receiver || is_quotient_builtin_fn
         || |resolved_syntax_side_table|::root_builtin_named(resolved, symbol, "code_layout"));
     match {
-        call.machine_arguments.count == 0 -> {},
+        !|primitives|::is_ok(resolved) || call.machine_arguments.count == 0 -> {},
         callee == 0 || callee > |resolved_syntax_side_table|::EXPRESSION_SLOT_LIMIT || call.callee.generation != generation || call.machine_arguments.start.generation != generation ->
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         |resolved_syntax_side_table|::overloaded(resolved, symbol) && symbol > 0 && (symbol as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT -> {
@@ -1328,7 +1407,7 @@ public machine direct_call_group(
 ) -> Candidate {
     let index: u64 = call.callee.arena_index as u64;
     let outcome: Candidate = match {
-        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || (call.receiver.arena_index != 0 && !call.target_is_static) || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || (call.receiver.arena_index != 0 && !call.target_is_static) || call.evidence_arguments.count != 0 ->
             Candidate { .. },
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
@@ -1384,6 +1463,19 @@ public machine direct_call_group(
                                             false -> Candidate { .. }
                                         }
                                 },
+                            call.lifetime_arguments.count != 0 && (fast_member as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
+                                match |resolved_syntax_side_table|::overloaded(resolved, fast_member) {
+                                    true ->
+                                        Candidate {
+                                            symbol: |resolved_syntax_side_table|::machine_overloads_get(resolved, (fast_member - 1u32) as u64).group,
+                                            public_only: false
+                                        },
+                                    false ->
+                                        match is_generic_callable_symbol(resolved, fast_member as u64) {
+                                            true -> Candidate { symbol: fast_member, public_only: false },
+                                            false -> Candidate { .. }
+                                        }
+                                },
                             (fast_member as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
                                 Candidate {
                                     symbol: |resolved_syntax_side_table|::machine_overloads_get(resolved, (fast_member - 1u32) as u64).group,
@@ -1402,7 +1494,7 @@ public machine direct_call_group(
                                 Candidate { .. },
                             // Select a proof declaration even when the written
                             // application is invalid. Stage 03 checks its arguments.
-                            member == |primitives|::SYMBOL_NONE && name_id != 0 && scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
+                            member == |primitives|::SYMBOL_NONE && call.lifetime_arguments.count == 0 && name_id != 0 && scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
                                 Candidate {
                                     symbol: proof_target(resolved, scope, name_id, name.source_span.span),
                                     ..
@@ -1416,6 +1508,19 @@ public machine direct_call_group(
                                         },
                                     false ->
                                         match has_plain_call_types(resolved, member) || has_non_plain_call_args(resolved, member) {
+                                            true -> selected,
+                                            false -> Candidate { .. }
+                                        }
+                                },
+                            call.lifetime_arguments.count != 0 && member > 0u32 && (member as u64) <= |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT ->
+                                match |resolved_syntax_side_table|::overloaded(resolved, member) {
+                                    true ->
+                                        Candidate {
+                                            symbol: |resolved_syntax_side_table|::machine_overloads_get(resolved, (member - 1u32) as u64).group,
+                                            public_only: selected.public_only
+                                        },
+                                    false ->
+                                        match is_generic_callable_symbol(resolved, member as u64) {
                                             true -> selected,
                                             false -> Candidate { .. }
                                         }
