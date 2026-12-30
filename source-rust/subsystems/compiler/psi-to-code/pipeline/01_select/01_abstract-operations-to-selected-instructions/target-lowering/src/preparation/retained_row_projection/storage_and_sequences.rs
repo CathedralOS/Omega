@@ -362,6 +362,7 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
     for scalar in [
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
         ScalarType::Boolean,
+        ScalarType::boolean_storage_type(16).unwrap(),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
     ] {
         let mut names = TerminalIdentityTableBuilder::default();
@@ -458,8 +459,9 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
                         scalar_type,
                         expression: read!(TargetIntegerExpression::ElementViewRead),
                     },
-                    ScalarType::BooleanBits(_) => TargetScalarExpression::Boolean(read!(
-                        TargetBooleanExpression::ElementViewRead
+                    ScalarType::BooleanBits(width) => TargetScalarExpression::Boolean(read!(
+                        TargetBooleanExpression::ElementViewRead,
+                        width
                     )),
                     ScalarType::IeeeFloat(format) => {
                         read!(TargetScalarExpression::IeeeFloatElementViewRead, format)
@@ -503,6 +505,14 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
         );
         assert!(project_element_view_read(machine(), &[], op(3), &retained).is_err());
         assert!(project_element_view_read(machine(), facts, op(4), &retained).is_err());
+        if matches!(scalar, ScalarType::BooleanBits(_)) {
+            let mut mismatched = retained.clone();
+            let TargetUnitOperation::ScalarDefinition { result_home, .. } = &mut mismatched else {
+                unreachable!()
+            };
+            result_home.scalar_type = ScalarType::boolean_storage_type(32).unwrap();
+            assert!(project_element_view_read(machine(), facts, op(3), &mismatched).is_err());
+        }
         let dynamic_path = vec![StructuralPathSegment::RuntimeIndex {
             index: val(1),
             obligation: bound,

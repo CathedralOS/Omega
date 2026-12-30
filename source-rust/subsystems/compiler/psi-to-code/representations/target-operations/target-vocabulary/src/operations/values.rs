@@ -461,6 +461,9 @@ impl TargetScalarExpression {
         match self {
             Self::Source(source) => source.scalar_type(),
             Self::IeeeFloatElementViewRead { format, .. } => ScalarType::IeeeFloat(*format),
+            Self::Boolean(TargetBooleanExpression::ElementViewRead { width, .. }) => {
+                ScalarType::BooleanBits(*width)
+            }
             Self::Boolean(_) => ScalarType::Boolean,
             Self::Integer { scalar_type, .. } => ScalarType::Integer(*scalar_type),
         }
@@ -587,6 +590,7 @@ pub enum TargetBooleanExpression {
         location: ScalarParameterLocation,
     },
     ElementViewRead {
+        width: semantic_vocabulary::BooleanWidth,
         psi_operation: OperationId,
         source_value: ValueId,
         source: terminal_psi::StructuralArgument,
