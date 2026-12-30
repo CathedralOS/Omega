@@ -1077,6 +1077,12 @@ machine record_conservation_domains_from_fact_text(
         (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
     }
 
+    machine matches_projection_tail(
+        tail: @[u8]
+    ) -> bool8 {
+        bytes_equal(tail, "::content(", 0u64) || bytes_equal(tail, "::measure(", 0u64) || bytes_equal(tail, "::project(", 0u64)
+    }
+
     machine find_domain_content_call(
         raw: @[u8],
         leaf: @[u8],
@@ -1091,7 +1097,7 @@ machine record_conservation_domains_from_fact_text(
         let after_tail: u64 = after_leaf +| tail_len;
         let outcome: bool8 = match {
             leaf.length == 0u64 || cursor == raw.length || remaining < tail_len || remaining - tail_len < leaf.length -> false,
-            bytes_equal(safe_subslice(raw, cursor, after_leaf), leaf, 0u64) && (cursor == 0u64 || !is_ident_byte(raw[cursor - 1u64])) && bytes_equal(safe_subslice(raw, after_leaf, after_tail), "::content(", 0u64) ->
+            bytes_equal(safe_subslice(raw, cursor, after_leaf), leaf, 0u64) && (cursor == 0u64 || !is_ident_byte(raw[cursor - 1u64])) && matches_projection_tail(safe_subslice(raw, after_leaf, after_tail)) ->
                 true,
             _ -> find_domain_content_call(raw, leaf, cursor + 1u64)
         };
@@ -1137,11 +1143,12 @@ machine scan_ensures_domain_facts(
                             match fact_span.span.end > fact_span.span.start {
                                 true -> {
                                     let raw: @[u8] = |spelling_pool|::spelling(@tables.spellings, fact_span.span.start as u64, fact_span.span.end as u64);
-                                    match find_bytes_subslice(raw, "Identity", 0u64) && find_bytes_subslice(raw, "::content(", 0u64) && find_bytes_subslice(
-                                            raw,
-                                            "old(",
-                                            0u64
-                                        ) {
+                                    let has_projection_call: bool8 = find_bytes_subslice(raw, "::content(", 0u64) || find_bytes_subslice(
+                                        raw,
+                                        "::measure(",
+                                        0u64
+                                    ) || find_bytes_subslice(raw, "::project(", 0u64);
+                                    match find_bytes_subslice(raw, "Identity", 0u64) && has_projection_call && find_bytes_subslice(raw, "old(", 0u64) {
                                         true -> record_conservation_domains_from_fact_text(resolved, machine_sym, raw, 0u64, resolved.domain_count, prepared),
                                         false -> {}
                                     };
