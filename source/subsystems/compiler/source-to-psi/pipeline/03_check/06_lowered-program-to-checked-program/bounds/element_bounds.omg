@@ -1,4 +1,6 @@
 use proofs/bounds/ordering/value_origins.omg;
+use engine/check_workspace.omg;
+use proofs/bounds/structural/projection_bounds.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -129,9 +131,9 @@ machine array_element_interval_at(
                             false -> |cverdict|::Interval { .. }
                         }
                     },
-                    instruction.op == |lowered_program|::OP_CALL || instruction.op == |lowered_program|::OP_BOUNDARY_CALL || instruction.op == |lowered_program|::OP_INDIRECT_CALL || instruction.op == |lowered_program|::OP_ATOMIC_OP || instruction.op == |lowered_program|::OP_BYTE_WORD_WRITE ->
-                        |cverdict|::Interval { .. },
-                    _ -> scan_local_elem(program, start, cursor - 1u64, local_id, elem_idx, verdict, fuel - 1u64)
+                    |projection_bounds|::preserves_element(program, instruction, local_id, elem_idx) ->
+                        scan_local_elem(program, start, cursor - 1u64, local_id, elem_idx, verdict, fuel - 1u64),
+                    _ -> |cverdict|::Interval { .. }
                 }
             }
         };
@@ -141,6 +143,9 @@ machine array_element_interval_at(
 
 machine establishes_domain_element_bounds(
     program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    block_local_slot: u64,
     block_idx: u32,
     inst_id: u32,
     domain_sym: u32,
@@ -151,10 +156,13 @@ machine establishes_domain_element_bounds(
         true -> program.domain_element_bound_count,
         false -> program.domain_element_bounds.length
     };
-    scan(program, block_idx, inst_id, domain_sym, arr_val, verdict, 0u64, limit)
+    scan(program, facts, workspace, block_local_slot, block_idx, inst_id, domain_sym, arr_val, verdict, 0u64, limit)
 
     machine scan(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_local_slot: u64,
         block_idx: u32,
         inst_id: u32,
         domain_sym: u32,
@@ -171,11 +179,29 @@ machine establishes_domain_element_bounds(
             false -> {
                 let row: |lowered_program|::DomainElementBound = |lowered_program|::domain_element_bounds_at(program, index);
                 match row.domain_symbol == domain_sym {
-                    false -> scan(program, block_idx, inst_id, domain_sym, arr_val, verdict, index + 1u64, limit),
+                    false -> scan(program, facts, workspace, block_local_slot, block_idx, inst_id, domain_sym, arr_val, verdict, index + 1u64, limit),
                     true -> {
-                        let actual: |cverdict|::Interval = array_element_interval_at(program, block_idx, inst_id, arr_val, row.element_index, verdict);
+                        let stored: |cverdict|::Interval = array_element_interval_at(program, block_idx, inst_id, arr_val, row.element_index, verdict);
+                        let actual: |cverdict|::Interval = match domain_element_bound_holds(row, stored) || block_local_slot >= workspace.dominators.length {
+                            true -> stored,
+                            false -> {
+                                let dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
+                                |projection_bounds|::interval(
+                                    program,
+                                    facts,
+                                    @workspace.history,
+                                    verdict,
+                                    arr_val,
+                                    |projection_bounds|::Observation::Element { index: row.element_index },
+                                    |check_workspace|::branches_slice(workspace),
+                                    @dominators.positive,
+                                    @dominators.negative,
+                                    stored
+                                )
+                            }
+                        };
                         match domain_element_bound_holds(row, actual) {
-                            true -> scan(program, block_idx, inst_id, domain_sym, arr_val, verdict, index + 1u64, limit),
+                            true -> scan(program, facts, workspace, block_local_slot, block_idx, inst_id, domain_sym, arr_val, verdict, index + 1u64, limit),
                             false -> false
                         }
                     }
