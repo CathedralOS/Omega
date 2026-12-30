@@ -135,73 +135,114 @@ impl LivenessScratch {
     }
 }
 
-/// Instruction IDs survive layout changes. Keep oversized spans exact without
-/// imposing a u16 limit on assembly or a u32 limit on aggregate offsets.
+const EMIT_INLINE_UNPOPULATED: u16 = u16::MAX;
+const EMIT_INLINE_SPILLED: u16 = u16::MAX - 1;
+const EMIT_INLINE_WIDE: u16 = u16::MAX - 2;
+
+/// Instruction IDs survive layout changes. Store spans up to 8 bytes inline
+/// (100% of AArch64 4-byte rows and ~90% of x86-64 rows) without touching
+/// `post_pgo_bytes`, spilling only rows > 8 bytes while keeping oversized
+/// spans exact without a u16 span limit or u32 aggregate offset limit.
 #[derive(Default)]
 pub struct EmitScratch {
     post_pgo_bytes: Vec<u8>,
-    post_pgo_span_ranges: Vec<(u32, u16)>,
+    post_pgo_span_inline: Vec<([u8; 8], u16)>,
     wide: Vec<(usize, usize, usize)>,
 }
 
 impl EmitScratch {
     pub fn retained_bytes(&self) -> usize {
         self.post_pgo_bytes.capacity()
-            + self.post_pgo_span_ranges.capacity() * size_of::<(u32, u16)>()
+            + self.post_pgo_span_inline.capacity() * size_of::<([u8; 8], u16)>()
             + self.wide.capacity() * size_of::<(usize, usize, usize)>()
     }
 
     pub fn clear(&mut self) {
         self.post_pgo_bytes.clear();
-        self.post_pgo_span_ranges.clear();
+        self.post_pgo_span_inline.clear();
         self.wide.clear();
     }
+
     pub(crate) fn snapshot(&mut self, fragment: &FunctionFragment) {
         self.clear();
-        for span in fragment.blocks.iter().flat_map(|block| &block.instructions) {
-            let slot = span.instruction.0 as usize;
-            let start = self.post_pgo_bytes.len();
-            let length = span.bytes.len();
-            if slot >= self.post_pgo_span_ranges.len() {
-                self.post_pgo_span_ranges.resize(slot + 1, (u32::MAX, 0));
+        let mut max_slot = 0usize;
+        let mut any_span = false;
+        for block in &fragment.blocks {
+            for span in &block.instructions {
+                any_span = true;
+                let slot = span.instruction.0 as usize;
+                if slot > max_slot {
+                    max_slot = slot;
+                }
             }
-            if let (Ok(offset), Ok(count)) = (u32::try_from(start), u16::try_from(length))
-                && offset != u32::MAX
-            {
-                self.post_pgo_span_ranges[slot] = (offset, count);
-            } else {
-                self.wide.push((slot, start, length));
+        }
+        if !any_span {
+            return;
+        }
+        self.post_pgo_span_inline
+            .resize(max_slot + 1, ([0u8; 8], EMIT_INLINE_UNPOPULATED));
+        for block in &fragment.blocks {
+            for span in &block.instructions {
+                let slot = span.instruction.0 as usize;
+                let bytes = span.bytes.as_slice();
+                let length = bytes.len();
+                if length <= 8 {
+                    let mut inline = [0u8; 8];
+                    inline[..length].copy_from_slice(bytes);
+                    self.post_pgo_span_inline[slot] = (inline, length as u16);
+                } else {
+                    let start = self.post_pgo_bytes.len();
+                    if let (Ok(offset), Ok(count)) = (u32::try_from(start), u32::try_from(length)) {
+                        let mut packed = [0u8; 8];
+                        packed[..4].copy_from_slice(&offset.to_ne_bytes());
+                        packed[4..8].copy_from_slice(&count.to_ne_bytes());
+                        self.post_pgo_span_inline[slot] = (packed, EMIT_INLINE_SPILLED);
+                    } else {
+                        self.post_pgo_span_inline[slot] = ([0u8; 8], EMIT_INLINE_WIDE);
+                        self.wide.push((slot, start, length));
+                    }
+                    self.post_pgo_bytes.extend_from_slice(bytes);
+                }
             }
-            self.post_pgo_bytes.extend_from_slice(span.bytes.as_slice());
         }
     }
 
     pub(crate) fn compare(&self, fragment: &FunctionFragment, rewritten: &mut Vec<bool>) {
         rewritten.clear();
-        rewritten.resize(self.post_pgo_span_ranges.len(), false);
-        for span in fragment.blocks.iter().flat_map(|block| &block.instructions) {
-            let slot = span.instruction.0 as usize;
-            // Loop hoisting creates fresh reload IDs above the input roster.
-            // They have no original operands to certify, even if their bytes
-            // happen to equal another instruction's snapshot.
-            let Some(&(offset, count)) = self.post_pgo_span_ranges.get(slot) else {
-                if rewritten.len() <= slot {
-                    rewritten.resize(slot + 1, true);
+        rewritten.resize(self.post_pgo_span_inline.len(), false);
+        for block in &fragment.blocks {
+            for span in &block.instructions {
+                let slot = span.instruction.0 as usize;
+                // Loop hoisting creates fresh reload IDs above the input roster.
+                // They have no original operands to certify, even if their bytes
+                // happen to equal another instruction's snapshot.
+                let Some(&(data, tag)) = self.post_pgo_span_inline.get(slot) else {
+                    if rewritten.len() <= slot {
+                        rewritten.resize(slot + 1, true);
+                    }
+                    continue;
+                };
+                if tag == EMIT_INLINE_UNPOPULATED {
+                    rewritten[slot] = true;
+                    continue;
                 }
-                continue;
-            };
-            let (start, length) = if offset == u32::MAX {
-                let &(_, start, length) = self
-                    .wide
-                    .iter()
-                    .find(|row| row.0 == slot)
-                    .expect("optimizer preserves span identities");
-                (start, length)
-            } else {
-                (offset as usize, usize::from(count))
-            };
-            let end = start + length;
-            rewritten[slot] = span.bytes.as_slice() != &self.post_pgo_bytes[start..end];
+                let bytes = span.bytes.as_slice();
+                rewritten[slot] = if tag <= 8 {
+                    bytes != &data[..usize::from(tag)]
+                } else if tag == EMIT_INLINE_SPILLED {
+                    let start = u32::from_ne_bytes([data[0], data[1], data[2], data[3]]) as usize;
+                    let length = u32::from_ne_bytes([data[4], data[5], data[6], data[7]]) as usize;
+                    bytes != &self.post_pgo_bytes[start..start + length]
+                } else {
+                    debug_assert_eq!(tag, EMIT_INLINE_WIDE);
+                    let &(_, start, length) = self
+                        .wide
+                        .iter()
+                        .find(|row| row.0 == slot)
+                        .expect("optimizer preserves span identities");
+                    bytes != &self.post_pgo_bytes[start..start + length]
+                };
+            }
         }
     }
 }

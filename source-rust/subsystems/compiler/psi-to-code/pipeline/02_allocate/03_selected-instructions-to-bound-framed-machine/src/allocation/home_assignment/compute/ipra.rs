@@ -944,6 +944,105 @@ impl IpraClobberTable {
     }
 }
 
+/// Incremental IPRA clobber accumulator driven by the fused Stage-06 sweep,
+/// reusing the caller's dense `home_of` table and precomputed preserved units.
+pub(crate) struct StreamedIpraClobberAcc<'a> {
+    table: &'a IpraClobberTable,
+    physical: &'a ValidatedPhysicalRegisterModel,
+    context: &'a IpraContext,
+    preserved: Option<&'a UnitBitSet>,
+    clobbered: UnitBitSet,
+    failed: bool,
+}
+
+impl<'a> StreamedIpraClobberAcc<'a> {
+    pub(crate) fn begin(
+        table: &'a IpraClobberTable,
+        physical: &'a ValidatedPhysicalRegisterModel,
+        context: &'a IpraContext,
+        private_windows_x64: bool,
+        private_x64_saved: Option<&'a UnitBitSet>,
+    ) -> Self {
+        let preserved = if private_windows_x64 {
+            private_x64_saved
+        } else {
+            Some(&context.callee_saved)
+        };
+        Self {
+            table,
+            physical,
+            context,
+            preserved,
+            clobbered: UnitBitSet::default(),
+            failed: preserved.is_none(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn visit_instruction(
+        &mut self,
+        instruction: &selected_instructions::SelectedInstruction,
+        home_of: &[Option<(register_model::RegisterClassId, RegisterViewId)>],
+    ) {
+        if self.failed {
+            return;
+        }
+        let model = self.physical.model();
+        for operand in &instruction.operands {
+            if !matches!(
+                operand.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) {
+                continue;
+            }
+            let assigned_view = home_of
+                .get(operand.virtual_register.0 as usize)
+                .copied()
+                .flatten()
+                .and_then(|(_, view_id)| model.views.get(usize::from(view_id.0)));
+            let fixed_view = operand
+                .fixed_view
+                .and_then(|view_id| model.views.get(usize::from(view_id.0)));
+            if assigned_view.is_none() && fixed_view.is_none() {
+                self.failed = true;
+                return;
+            }
+            if let Some(view) = assigned_view {
+                self.clobbered.extend_slice(&view.units);
+                self.clobbered.extend_slice(&view.write_units);
+            }
+            if let Some(view) = fixed_view {
+                self.clobbered.extend_slice(&view.units);
+                self.clobbered.extend_slice(&view.write_units);
+            }
+        }
+        self.clobbered.extend_slice(&instruction.implicit_defs);
+        if let Some(callee_id) = instruction.kind.machine_callee()
+            && let Some(callee_clobbers) = self.table.get(callee_id)
+        {
+            self.clobbered.extend_slice(callee_clobbers);
+            extended_argument_writes(&mut self.clobbered, instruction, self.physical);
+            for &unit in &instruction.clobbers {
+                if !self.context.is_allocatable_unit(unit) {
+                    self.clobbered.insert(unit);
+                }
+            }
+        } else {
+            self.clobbered.extend_slice(&instruction.clobbers);
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Option<Vec<RegisterUnitId>> {
+        if self.failed {
+            return None;
+        }
+        let preserved = self.preserved?;
+        self.clobbered.union_with(&self.context.frame_scratch_units);
+        self.clobbered.subtract(preserved);
+        Some(self.clobbered.to_sorted_vec())
+    }
+}
+
 /// Argument setup can overwrite a private input even when the callee never reads it.
 fn extended_argument_writes(
     clobbers: &mut UnitBitSet,

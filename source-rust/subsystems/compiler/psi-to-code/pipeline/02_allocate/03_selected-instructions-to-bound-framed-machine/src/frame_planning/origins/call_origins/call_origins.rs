@@ -59,18 +59,52 @@ pub(crate) fn capture_function(
     }
 }
 
+pub(crate) fn from_resolved_occurrences(
+    function: &selected_instructions::SelectedFunction,
+    occurrences: Vec<Option<PhysicalCallInstructionOrigin>>,
+) -> PhysicalFunctionCallOrigins {
+    PhysicalFunctionCallOrigins {
+        machine: function.machine,
+        structural_types: function
+            .structural
+            .as_ref()
+            .map(|contract| contract.structural_types.clone()),
+        calls: function
+            .calls
+            .iter()
+            .zip(occurrences)
+            .map(|(record, occurrence)| PhysicalInternalCallOrigin {
+                owner: record.owner,
+                instruction: record.instruction,
+                call: record.call.clone(),
+                inline_path: record.inline_path.clone(),
+                effect: record.effect,
+                ownership: record.ownership.clone(),
+                occurrence,
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn instruction_origin_from_row(
+    block: selected_instructions::SelectedBlockId,
+    row: &selected_instructions::SelectedInstruction,
+) -> PhysicalCallInstructionOrigin {
+    PhysicalCallInstructionOrigin {
+        target: row.kind.call_target(),
+        block,
+        callee: row.kind.machine_callee(),
+        operations: row.provenance.operations_slice().to_vec(),
+        edges: row.provenance.edges_slice().to_vec(),
+    }
+}
+
 fn instruction_origin(
     roster: &SelectedInstructionRoster<'_>,
     instruction: SelectedInstructionId,
 ) -> Option<PhysicalCallInstructionOrigin> {
     let (block, row) = roster.unique(instruction)?;
-    Some(PhysicalCallInstructionOrigin {
-        target: row.kind.call_target(),
-        block: block.id,
-        callee: row.kind.machine_callee(),
-        operations: row.provenance.operations.clone(),
-        edges: row.provenance.edges.clone(),
-    })
+    Some(instruction_origin_from_row(block.id, row))
 }
 
 #[cfg(test)]

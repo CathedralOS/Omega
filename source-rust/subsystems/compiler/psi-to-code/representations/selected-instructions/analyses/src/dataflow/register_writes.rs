@@ -18,7 +18,7 @@ use register_homes::{
     AllocatedCalleeSavedUnitRequirement, CalleeSavedModificationWitness,
     FunctionAllocatedCalleeSavedRequirements,
 };
-pub use state::{DirectTraversal, FunctionWriteWalk};
+pub use state::{DirectTraversal, FunctionWriteWalk, StreamedWriteWalk};
 pub use work::{extent, usage};
 
 pub(crate) mod state;

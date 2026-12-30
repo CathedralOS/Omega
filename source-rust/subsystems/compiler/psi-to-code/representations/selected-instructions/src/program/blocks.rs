@@ -1479,6 +1479,31 @@ impl SelectedBlocks {
         ))
     }
 
+    /// Returns virtual uses/kills, inline unit masks, high-unit flag, and
+    /// maximum referenced virtual-register word count from one `BlockLookup`
+    /// probe instead of three separate `OnceLock` loads per block.
+    pub fn block_flow_transfer(
+        &self,
+        block_index: usize,
+    ) -> Option<(
+        &[(u32, u64)],
+        &[(u32, u64)],
+        RegisterMask,
+        RegisterMask,
+        bool,
+        usize,
+    )> {
+        let lookup = self.0.get(block_index)?.lookup();
+        Some((
+            lookup.upward_virtual_uses_bits.words(),
+            lookup.virtual_kills_bits.words(),
+            lookup.upward_unit_uses_mask,
+            lookup.unit_kills_mask,
+            lookup.has_high_units,
+            lookup.referenced_register_bits.max_word_count(),
+        ))
+    }
+
     pub fn block_has_constraint_operands(&self, block_index: usize) -> bool {
         self.0
             .get(block_index)

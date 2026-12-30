@@ -1280,13 +1280,13 @@ fn x86_entry_hint_stops_at_ipra_avoidance_call_clobbers_and_interference() {
     };
     let homes = place(&legality, &ranges, view_bit(incoming), &mut scratch);
     assert_eq!(homes[0].view, incoming);
-    assert!((0..4).all(|domain| scratch.affinities.entry_view(domain).is_none()));
+    assert!((0..4).all(|domain| scratch.entry_view(domain).is_none()));
 
     set_candidate_views(&mut legality, &mut ranges, physical, 2, &[saved]);
     let homes = place(&legality, &ranges, RegisterMask::EMPTY, &mut scratch);
     assert_eq!(homes[2].view, saved);
-    assert_eq!(scratch.affinities.entry_view(1), Some(incoming));
-    assert_eq!(scratch.affinities.entry_view(3), None);
+    assert_eq!(scratch.entry_view(1), Some(incoming));
+    assert_eq!(scratch.entry_view(3), None);
 
     set_candidate_views(
         &mut legality,
@@ -1302,7 +1302,7 @@ fn x86_entry_hint_stops_at_ipra_avoidance_call_clobbers_and_interference() {
     let homes = place(&legality, &ranges, RegisterMask::EMPTY, &mut scratch);
     assert_ne!(homes[1].view, homes[2].view);
     assert_eq!(homes[2].view, r10);
-    assert_eq!(scratch.affinities.entry_view(3), None);
+    assert_eq!(scratch.entry_view(3), None);
 }
 
 #[test]
@@ -1738,12 +1738,18 @@ fn x86_two_address_shift_left_immediate_only_ties_shift_four_or_more() {
 }
 
 #[test]
-fn tree_scan_rejects_nonuniform_fixed_directional_and_edge_constraints_to_mrv() {
+fn widened_pre_conflict_tree_scan_handles_fixed_tied_edge_usedef_and_defers_pressure_and_early_clobber()
+ {
+    use crate::allocation::invariants::verify_function_register_homes;
+    use register_model::RegisterOperandAccess;
     use selected_instructions::{
-        BlockPointDomain, EarlyClobberConstraint, EarlyClobberUse, EdgeRegisterTransfer,
-        LiveRangeSlice, LivenessPosition, SelectedInstructionKind, VirtualFixedConstraint,
-        VirtualFixedConstraintSite, VirtualOccurrence,
+        BlockPointDomain, DistinctUseDefTie, EarlyClobberConstraint, EarlyClobberUse,
+        EdgeRegisterTransfer, LiveRangeSlice, LivenessPosition, SelectedInstructionKind,
+        VirtualFixedConstraint, VirtualFixedConstraintSite, VirtualOccurrence, VirtualRegister,
+        VirtualRegisterOrigin,
     };
+    use semantic_vocabulary::{ScalarType, ValueId};
+
     let environment = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
     let physical = environment.physical();
     let (mut legality, mut ranges) = build_synthetic_function(&environment, 1, 2, 2, 2);
@@ -1755,11 +1761,32 @@ fn tree_scan_rejects_nonuniform_fixed_directional_and_edge_constraints_to_mrv() 
     for register in 0..2 {
         set_candidate_views(&mut legality, &mut ranges, physical, register, &views);
     }
-    let function = synthetic_selected_function(
+    let mut function = synthetic_selected_function(
         (0..2)
             .map(|id| synthetic_inst(id, SelectedInstructionKind::ReturnUnit, class, &[], id))
             .collect(),
     );
+    std::sync::Arc::make_mut(&mut function.contracts).virtual_registers = (0..2)
+        .map(|id| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: ScalarType::boolean_storage_type(64).unwrap(),
+            class,
+            origin: if id == 0 {
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                }
+            } else {
+                VirtualRegisterOrigin::BlockParameter {
+                    block: SelectedBlockId(0),
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 0,
+                }
+            },
+            definition_site: None,
+            entry_fixed_view: (id == 0).then_some(views[0]),
+        })
+        .collect();
     ranges.block_domains.push(BlockPointDomain {
         block: SelectedBlockId(0),
         source_block: semantic_vocabulary::BlockId::new(1).unwrap(),
@@ -1772,54 +1799,94 @@ fn tree_scan_rejects_nonuniform_fixed_directional_and_edge_constraints_to_mrv() 
             point: LiveRangePoint(id * 2 + 1),
             instruction: SelectedInstructionId(id),
             operand: 0,
-            access: register_model::RegisterOperandAccess::Def,
+            access: RegisterOperandAccess::Def,
         })
         .collect();
     for (index, register) in ranges.virtual_registers.iter_mut().enumerate() {
         register.occurrences = LiveRangeSlice::from_parts(index, 1);
     }
     let mut scratch = PlacementScratch::default();
-    let mut run =
-        |legality: &FunctionAllocationLegality, ranges: &FunctionLiveRanges, tree: bool| {
-            let result = place_function(
-                PlacementInputs {
-                    function: 0,
-                    legality,
-                    ranges,
-                    selected: Some(&function),
-                    physical,
-                    callee_saved: None,
-                    avoid_mask: RegisterMask::EMPTY,
-                    avoid_views: &[],
-                },
-                None,
-                &mut scratch,
-            )
-            .unwrap();
-            assert_eq!(scratch.used_tree, tree);
-            assert_eq!(result.assignments.len(), 2);
-            result.assignments
-        };
-    run(&legality, &ranges, true);
+    let mut run = |func: &SelectedFunction,
+                   legality: &FunctionAllocationLegality,
+                   ranges: &FunctionLiveRanges,
+                   tree: bool| {
+        let result = place_function(
+            PlacementInputs {
+                function: 0,
+                legality,
+                ranges,
+                selected: Some(func),
+                physical,
+                callee_saved: None,
+                avoid_mask: RegisterMask::EMPTY,
+                avoid_views: &[],
+            },
+            None,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!(scratch.used_tree, tree);
+        verify_function_register_homes(func, ranges, &result, &environment).unwrap();
+        result.assignments
+    };
+
+    // 1. Entry parameter + block parameter without extra constraints -> handled by TreeScan.
+    let homes = run(&function, &legality, &ranges, true);
+    assert_ne!(homes[0].view, homes[1].view);
+
+    // 2. Non-uniform singleton fixed view (`fixed_view` / `entry_fixed_view`): v1 fixed to x0,
+    //    v0 gets x1 in TreeScan directly via precolored root propagation.
     let mut narrow = legality.clone();
     set_candidate_views(&mut narrow, &mut ranges, physical, 1, &views[..1]);
-    let homes = run(&narrow, &ranges, false);
-    assert_eq!(homes[1].view, views[0]);
-    assert_eq!(homes[0].view, views[1]);
-    let mut over_pressure = ranges.clone();
-    over_pressure.interference = interfering(&[]);
-    set_candidate_views(&mut narrow, &mut over_pressure, physical, 0, &views[..1]);
-    run(&narrow, &over_pressure, false);
-    let mut multiple = ranges.clone();
-    multiple.virtual_registers[0].occurrences = LiveRangeSlice::from_parts(0, 2);
-    run(&legality, &multiple, false);
     let mut fixed = ranges.clone();
     fixed.virtual_fixed_constraints = Box::new([VirtualFixedConstraint {
         site: VirtualFixedConstraintSite::Entry,
         view: views[0],
     }]);
-    fixed.virtual_registers[0].fixed_constraints = LiveRangeSlice::from_parts(0, 1);
-    run(&legality, &fixed, false);
+    fixed.virtual_registers[1].fixed_constraints = LiveRangeSlice::from_parts(0, 1);
+    let homes = run(&function, &narrow, &fixed, true);
+    assert_eq!(homes[1].view, views[0]);
+    assert_eq!(homes[0].view, views[1]);
+
+    // 3. UseDef occurrence -> handled cleanly by widened TreeScan.
+    let mut usedef_ranges = ranges.clone();
+    usedef_ranges.virtual_occurrences[0].access = RegisterOperandAccess::UseDef;
+    let homes = run(&function, &legality, &usedef_ranges, true);
+    assert_ne!(homes[0].view, homes[1].view);
+
+    // 4. `tied_pairs` -> collapsed into one AllocationDomain and colored cleanly by TreeScan.
+    let mut tied = ranges.clone();
+    tied.interference = interfering(&[]);
+    tied.tied_pairs.push(DistinctUseDefTie {
+        block: SelectedBlockId(0),
+        position: LivenessPosition(1),
+        instruction: SelectedInstructionId(1),
+        use_operand: 0,
+        use_virtual_register: VirtualRegisterId(0),
+        use_point: LiveRangePoint(2),
+        def_operand: 1,
+        def_virtual_register: VirtualRegisterId(1),
+        def_point: LiveRangePoint(3),
+        class,
+    });
+    let homes = run(&function, &legality, &tied, true);
+    assert_eq!(homes[0].view, homes[1].view);
+
+    // 5. `BlockParameter` + `edge_transfers` -> collapsed and colored cleanly by TreeScan.
+    let mut edge = ranges.clone();
+    edge.interference = interfering(&[]);
+    edge.edge_transfers.push(EdgeRegisterTransfer {
+        source: SelectedBlockId(0),
+        target: SelectedBlockId(0),
+        psi_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+        argument: VirtualRegisterId(0),
+        parameter: VirtualRegisterId(1),
+        class,
+    });
+    let homes = run(&function, &legality, &edge, true);
+    assert_eq!(homes[0].view, homes[1].view);
+
+    // 6. Directional `early_clobbers` -> defers cleanly to MRV.
     let mut directional = ranges.clone();
     directional.interference = interfering(&[]);
     directional.early_clobbers.push(EarlyClobberConstraint {
@@ -1837,19 +1904,58 @@ fn tree_scan_rejects_nonuniform_fixed_directional_and_edge_constraints_to_mrv() 
             class,
         }],
     });
-    let homes = run(&legality, &directional, false);
+    let homes = run(&function, &legality, &directional, false);
     assert_ne!(homes[0].view, homes[1].view);
-    let mut edge = ranges.clone();
-    edge.interference = interfering(&[]);
-    edge.edge_transfers.push(EdgeRegisterTransfer {
-        source: SelectedBlockId(0),
-        target: SelectedBlockId(0),
-        psi_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
-        argument: VirtualRegisterId(0),
-        parameter: VirtualRegisterId(1),
-        class,
-    });
-    let homes = run(&legality, &edge, false);
-    assert_eq!(homes[0].view, homes[1].view);
-    run(&legality, &ranges, true);
+
+    // 7. Register-pressure overflow (3-clique with only 2 candidate views) ->
+    //    TreeScan rejects cleanly and defers to MRV, which reports recoverable pressure.
+    let (mut pressure_legality, mut pressure_ranges) =
+        build_synthetic_function(&environment, 1, 3, 2, 2);
+    for register in 0..3 {
+        set_candidate_views(
+            &mut pressure_legality,
+            &mut pressure_ranges,
+            physical,
+            register,
+            &views,
+        );
+    }
+    pressure_ranges.interference = interfering(&[(0, 1), (0, 2), (1, 2)]);
+    let mut pressure_errors = Vec::new();
+    let overflow = place_function(
+        PlacementInputs {
+            function: 0,
+            legality: &pressure_legality,
+            ranges: &pressure_ranges,
+            selected: Some(&function),
+            physical,
+            callee_saved: None,
+            avoid_mask: RegisterMask::EMPTY,
+            avoid_views: &[],
+        },
+        Some(&mut pressure_errors),
+        &mut scratch,
+    );
+    assert!(!scratch.used_tree);
+    assert!(overflow.is_err());
+    assert!(!pressure_errors.is_empty());
+
+    // 8. TreeScan scratch resets cleanly and succeeds on the next valid function.
+    let reset_homes = place_function(
+        PlacementInputs {
+            function: 0,
+            legality: &legality,
+            ranges: &ranges,
+            selected: Some(&function),
+            physical,
+            callee_saved: None,
+            avoid_mask: RegisterMask::EMPTY,
+            avoid_views: &[],
+        },
+        None,
+        &mut scratch,
+    )
+    .expect("TreeScan must succeed again after pressure deferral");
+    assert!(scratch.used_tree);
+    assert_eq!(reset_homes.assignments.len(), 2);
 }

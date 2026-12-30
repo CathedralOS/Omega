@@ -46,7 +46,9 @@ mod callee_save_storage;
 mod scalar;
 mod storage;
 
-pub(crate) use allocated_facts::{bind_allocated_facts, verify_allocated_facts};
+pub(crate) use allocated_facts::{
+    StreamedAllocatedFactsAcc, bind_allocated_facts, verify_allocated_facts,
+};
 pub(crate) use callee_save_storage::{
     derive_storage_function, stage_non_authoritative_callee_save_storage,
 };
@@ -239,6 +241,12 @@ pub(crate) struct TargetFrameConstants {
     stack_pointer: register_model::RegisterViewId,
     link_register: Option<register_model::RegisterViewId>,
     red_zone_capacity: u64,
+}
+
+impl TargetFrameConstants {
+    pub(crate) const fn stack_pointer(self) -> register_model::RegisterViewId {
+        self.stack_pointer
+    }
 }
 
 pub(crate) fn resolve_target_frame_constants(

@@ -4062,3 +4062,75 @@ fn pcc_excludes_new_hoisted_reloads_without_shifting_original_slots() {
     snapshot.compare(&fragment, &mut rewritten);
     assert_eq!(rewritten, [false, false, false]);
 }
+
+#[test]
+fn emit_scratch_inline_8b_and_spilled_spans_match_exact_bytes() {
+    // 1. All spans <= 8 bytes stay inline without touching `post_pgo_bytes`.
+    let mut inline_frag = FragmentBuilder::new(1);
+    inline_frag.block(0, |block| {
+        block.insn(&[]); // 0B (id 0)
+        block.insn(&[0x90]); // 1B (id 1)
+        block.insn(&[0x1f, 0x20, 0x03, 0xd5]); // 4B AArch64 nop (id 2)
+        block.insn(&[0x48, 0x8b, 0x84, 0x24, 0x10, 0x01, 0x00, 0x00]); // 8B exact boundary (id 3)
+    });
+    let mut fragment = inline_frag.finish();
+    // Make instruction IDs sparse (0, 1, 2, 7) to test unpopulated gap slots.
+    fragment.blocks[0].instructions[3].instruction =
+        selected_instructions::SelectedInstructionId(7);
+
+    let mut scratch = super::EmitScratch::default();
+    scratch.snapshot(&fragment);
+    assert!(
+        scratch.post_pgo_bytes.is_empty(),
+        "spans <= 8 bytes must never spill into post_pgo_bytes"
+    );
+
+    let mut rewritten = Vec::new();
+    scratch.compare(&fragment, &mut rewritten);
+    assert_eq!(
+        rewritten,
+        [false, false, false, false, false, false, false, false]
+    );
+
+    // Mutate id 2 (4B -> 0B, matching AArch64 adjacent-tail elision) and id 7 (8B -> 8B diff byte).
+    fragment.blocks[0].instructions[2].bytes = machine_code::InstructionBytes::empty();
+    fragment.blocks[0].instructions[3].bytes = machine_code::InstructionBytes::from_slice(&[
+        0x48, 0x8b, 0x84, 0x24, 0x10, 0x01, 0x00, 0x01,
+    ]);
+    scratch.compare(&fragment, &mut rewritten);
+    assert_eq!(
+        rewritten,
+        [false, false, true, false, false, false, false, true]
+    );
+
+    // 2. Mixed <= 8B inline and > 8B spilled spans (9B and 14B), plus fresh hoisted ID 9.
+    let nine_bytes: [u8; 9] = [0x48, 0xb8, 1, 2, 3, 4, 5, 6, 7];
+    let fourteen_bytes: [u8; 14] = [0x49, 0xba, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+    let mut mixed_builder = FragmentBuilder::new(2);
+    mixed_builder.block(0, |block| {
+        block.insn(&[0x48, 0x89, 0xc7]); // 3B inline (id 0)
+        block.insn(&nine_bytes); // 9B spilled (id 1)
+        block.insn(&[1, 2, 3, 4, 5, 6, 7, 8]); // 8B inline (id 2)
+        block.insn(&fourteen_bytes); // 14B spilled (id 3)
+    });
+    let mut mixed = mixed_builder.finish();
+    scratch.snapshot(&mixed);
+    assert_eq!(scratch.post_pgo_bytes.len(), 9 + 14);
+
+    scratch.compare(&mixed, &mut rewritten);
+    assert_eq!(rewritten, [false, false, false, false]);
+
+    // Change 1 byte in 9B spilled span (id 1), keep 14B spilled span (id 3) intact,
+    // expand 3B inline span (id 0) to 10B, and add hoisted id 5.
+    mixed.blocks[0].instructions[0].bytes =
+        machine_code::InstructionBytes::from_slice(&[0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let mut nine_mod = nine_bytes;
+    nine_mod[8] ^= 0xff;
+    mixed.blocks[0].instructions[1].bytes = machine_code::InstructionBytes::from_slice(&nine_mod);
+    let mut hoisted = mixed.blocks[0].instructions[2].clone();
+    hoisted.instruction = selected_instructions::SelectedInstructionId(5);
+    mixed.blocks[0].instructions.push(hoisted);
+
+    scratch.compare(&mixed, &mut rewritten);
+    assert_eq!(rewritten, [true, true, false, false, true, true]);
+}
