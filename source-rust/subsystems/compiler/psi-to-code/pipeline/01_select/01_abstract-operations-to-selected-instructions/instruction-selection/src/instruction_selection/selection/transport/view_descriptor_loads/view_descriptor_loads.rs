@@ -159,7 +159,6 @@ fn effective_callee_saved_fp_registers(
 /// so multi-thousand-function builds avoid reallocating index vectors per function.
 #[derive(Default)]
 pub(crate) struct CleanupScratch {
-    pub(crate) emission:legalized_operations::native_geometry::EmissionScratch,
     pub(crate) values: crate::instruction_selection::selection::scalar_graph::DefinitionScratch,
     pub(crate) blocks: super::super::block_order::BlockScratch,
     shared_indexes: Option<SharedCleanupIndexes>,
@@ -1649,7 +1648,8 @@ impl RegisterUsage {
     fn has_use_def(&self, virtual_register_id: VirtualRegisterId) -> bool {
         self.regs
             .get(virtual_register_id.0 as usize)
-            .is_none_or(|slot| slot.flags & REG_USAGE_USE_DEF != 0)
+            .map(|slot| slot.flags & REG_USAGE_USE_DEF != 0)
+            .unwrap_or(true)
     }
 
     fn has_tied_use(&self, virtual_register_id: VirtualRegisterId) -> bool {
@@ -1661,14 +1661,16 @@ impl RegisterUsage {
     fn has_fixed_operand(&self, virtual_register_id: VirtualRegisterId) -> bool {
         self.regs
             .get(virtual_register_id.0 as usize)
-            .is_none_or(|slot| slot.flags & REG_USAGE_FIXED_OPERAND != 0)
+            .map(|slot| slot.flags & REG_USAGE_FIXED_OPERAND != 0)
+            .unwrap_or(true)
     }
 
     #[inline]
     pub(super) fn is_non_return_fixed(&self, virtual_register_id: VirtualRegisterId) -> bool {
         self.regs
             .get(virtual_register_id.0 as usize)
-            .is_none_or(|slot| slot.flags & REG_USAGE_NON_RETURN_FIXED != 0)
+            .map(|slot| slot.flags & REG_USAGE_NON_RETURN_FIXED != 0)
+            .unwrap_or(true)
     }
 
     #[inline]

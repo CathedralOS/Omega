@@ -1,23 +1,22 @@
 // Instruction selection for direct calls returning a single scalar, including native float-register bridging.
 
 use super::super::{
-    Builder, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    SelectedInstructionProvenance, VirtualRegisterId,
+    Builder, SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegisterId,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::row;
 use crate::instruction_selection::selection::scalar_call_abi::incoming_float_transfer;
-use legalized_operations::LegalizedScalarInstruction;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn emit(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     builder: &mut Builder<'_>,
 ) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
-    let LegalizedScalarInstructionKind::Call(call) = &operation.kind else {
+    let Some(call) = operation.call_ref() else {
         return Err(invalid());
     };
     let result = operation.result.ok_or_else(invalid)?;
@@ -63,7 +62,11 @@ pub(crate) fn emit(
     super::super::call_arguments::emit_call(
         builder,
         target_vocabulary::CallSiteOwner::Operation(operation.operation),
-        std::sync::Arc::clone(call),
+        std::sync::Arc::clone(
+            operation
+                .call_contract()
+                .ok_or_else(SelectedInstructionError::custody)?,
+        ),
         operation.effect,
         operation.ownership.to_vec(),
         SelectedInstructionKind::CallScalar {

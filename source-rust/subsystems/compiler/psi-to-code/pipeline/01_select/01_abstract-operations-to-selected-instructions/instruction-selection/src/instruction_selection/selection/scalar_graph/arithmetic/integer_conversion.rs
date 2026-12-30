@@ -3,7 +3,7 @@
 use super::super::{Builder, LegalizedScalarInstructionKind, VirtualRegisterId};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
-use legalized_operations::LegalizedScalarInstruction;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use semantic_vocabulary::ValueId;
 
 const ALIAS_SAME_TYPE_BIT: u8 = 1;
@@ -101,34 +101,37 @@ impl ConversionAliasPlan {
                 let Some(result) = row.result else {
                     continue;
                 };
+                let Some(kind) = row.structural() else {
+                    continue;
+                };
                 let is_field_read_candidate = matches!(
-                    &*row.kind(),
+                    kind,
                     LegalizedScalarInstructionKind::StructuralScalarFieldRead {
                         source,
                         case: None,
                         ..
                     } if source.path.is_empty()
                 ) || matches!(
-                    &*row.kind(),
+                    kind,
                     LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. }
                         if indices.is_empty()
                 );
                 let is_direct_alias_candidate = is_field_read_candidate
                     || matches!(
-                        &*row.kind(),
+                        kind,
                         LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
                             | LegalizedScalarInstructionKind::ElementViewLength { source, .. }
                             if source.path.is_empty()
                     );
                 if !is_direct_alias_candidate {
                     if !matches!(
-                        *row.kind(),
+                        kind,
                         LegalizedScalarInstructionKind::IntegerWiden { .. }
                             | LegalizedScalarInstructionKind::IntegerExactCast { .. }
                     ) {
                         continue;
                     }
-                    if super::conversion_policy::normalization(&row.kind(), result.scalar_type)
+                    if super::conversion_policy::normalization(kind, result.scalar_type)
                         != Some(selected_instructions::SelectedInstructionKind::CopyI64)
                     {
                         continue;
@@ -310,7 +313,7 @@ impl ConversionAliasPlan {
 }
 
 pub(crate) fn emit(
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     function: usize,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -322,7 +325,7 @@ pub(crate) fn emit(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (operand, source_type) = match &operation.kind {
+    let (operand, source_type) = match operation.payload() {
         LegalizedScalarInstructionKind::IntegerWiden {
             operand,
             source_type,
@@ -345,7 +348,7 @@ pub(crate) fn emit(
     if actual_type != source_type {
         return Err(invalid());
     }
-    let normalization = super::conversion_policy::normalization(&operation.kind, scalar_type)
+    let normalization = super::conversion_policy::normalization(operation.payload(), scalar_type)
         .ok_or_else(invalid)?;
     // Both signed and unsigned bytes are already extended to word registers.
     // Comparing that word with zero tests the byte without changing its bits.
@@ -432,9 +435,13 @@ mod tests {
                                 semantic_vocabulary::BooleanWidth::BYTE,
                             ),
                         }),
-                        ..row.clone()
+                        operation: row.operation,
+                        effect: row.effect,
+                        ownership: row.ownership.into(),
+                        work: row.work.into(),
                     };
-                    let output = super::emit(&operation, builder, 0).unwrap();
+                    let output =
+                        super::emit(&super::EmissionRow::fixture(&operation), builder, 0).unwrap();
                     assert_ne!(input, output);
                     let instructions = &builder.instructions;
                     assert_eq!(instructions.len(), 2);

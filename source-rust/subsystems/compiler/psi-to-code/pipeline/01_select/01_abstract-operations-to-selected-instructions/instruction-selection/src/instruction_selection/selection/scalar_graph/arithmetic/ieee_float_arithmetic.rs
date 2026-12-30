@@ -451,28 +451,20 @@ pub(crate) fn is_float_vec_barrier<'row>(
     instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
 ) -> bool {
     let instruction = instruction.into();
+    // Every inline arithmetic tag preserves vector residency. Both call
+    // columns are barriers, even when no structural payload is present.
+    let Some(kind) = instruction.structural() else {
+        return instruction.is_call() || instruction.foreign_call().is_some();
+    };
     !matches!(
-        *instruction.kind(),
-        LegalizedScalarInstructionKind::Constant(_)
-            | LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
-            | LegalizedScalarInstructionKind::BooleanNot { .. }
-            | LegalizedScalarInstructionKind::Compare { .. }
+        kind,
+        LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
             | LegalizedScalarInstructionKind::IntegerWiden { .. }
             | LegalizedScalarInstructionKind::IntegerExactCast { .. }
             | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
             | LegalizedScalarInstructionKind::SaturatingBinary { .. }
-            | LegalizedScalarInstructionKind::WrappingAdd { .. }
-            | LegalizedScalarInstructionKind::WrappingSubtract { .. }
-            | LegalizedScalarInstructionKind::WrappingMultiply { .. }
-            | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
-            | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
             | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
             | LegalizedScalarInstructionKind::ExactShiftRight { .. }
-            | LegalizedScalarInstructionKind::ExactBinary { .. }
-            | LegalizedScalarInstructionKind::BitwiseAnd { .. }
-            | LegalizedScalarInstructionKind::BitwiseOr { .. }
-            | LegalizedScalarInstructionKind::BitwiseXor { .. }
-            | LegalizedScalarInstructionKind::BitwiseNot { .. }
             | LegalizedScalarInstructionKind::BitOp { .. }
     )
 }
@@ -605,19 +597,22 @@ impl ScalarFloatPlan {
                 }
                 flat_instruction_index += 1;
                 let is_fp_candidate = matches!(
-                    classify_supported_float_op(&instruction.kind(), target),
+                    instruction
+                        .structural()
+                        .and_then(|kind| classify_supported_float_op(kind, target)),
                     Some(SupportedFloatOp::Binary | SupportedFloatOp::Unary)
                 );
                 let is_call_candidate = matches!(
-                    &*instruction.kind(),
-                    LegalizedScalarInstructionKind::Call(call)
+                    instruction.call_ref(),
+                    Some(call)
                         if call.structural_result.is_none()
                             && call
                                 .result_placement
                                 .as_ref()
                                 .is_some_and(is_register_float_placement)
                 );
-                let is_const_candidate = reg_keys.materialize_imm_key.is_some()
+                let is_const_candidate = instruction.is_constant()
+                    && reg_keys.materialize_imm_key.is_some()
                     && encodable_float_constant(
                         &instruction.kind(),
                         instruction.result,
@@ -780,8 +775,10 @@ impl ScalarFloatPlan {
                     continue;
                 }
                 let inst_u32 = index as u32;
-                let is_supported_fp_consumer =
-                    classify_supported_float_op(&instruction.kind(), target).is_some();
+                let is_supported_fp_consumer = instruction
+                    .structural()
+                    .and_then(|kind| classify_supported_float_op(kind, target))
+                    .is_some();
                 let seg = if has_instruction_barriers {
                     instruction_segments[block_seg_base + index]
                 } else {

@@ -1,6 +1,7 @@
 // Emits runtime compatibility and base-congruence checks matching a `ValidatedPlacement` against a validated `ResourceProfile`.
 
 use super::*;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use access_admission::ValidatedPlacement;
 use access_vocabulary::AtomicPermissions;
 use access_vocabulary::BoundaryReach;
@@ -575,7 +576,7 @@ pub(in super::super) fn assess(
     declarations: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
     profile_type: semantic_vocabulary::StructuralTypeId,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     profile: ImageHome,
     scratch: ImageHome,
     available: VirtualRegisterId,

@@ -1,14 +1,15 @@
 // Lowers byte-sequence and element-view subslices into register-tracked view homes, spilling a 16-byte descriptor only when required.
 
 use super::super::{
-    Builder, IntegerSign, IntegerType, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    ScalarType, SelectedInstructionKind, SelectedInstructionProvenance, obligation_provenance,
+    Builder, IntegerSign, IntegerType, LegalizedScalarInstructionKind, ScalarType,
+    SelectedInstructionKind, SelectedInstructionProvenance, obligation_provenance,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     ByteViewHomes, invalid, scale_by_stride_lazy, transport_register,
 };
 use crate::instruction_selection::selection::element_view_homes::ElementViewHomes;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 /// Select a byte-sequence or element-view subslice `source[start..end]`.
 /// Both views keep a backing pointer, a byte offset into it and a length;
@@ -16,7 +17,7 @@ use crate::instruction_selection::selection::element_view_homes::ElementViewHome
 pub(crate) fn create(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let (LegalizedScalarInstructionKind::ByteSequenceSubslice {
         result,
@@ -37,12 +38,12 @@ pub(crate) fn create(
         length,
         obligation,
         accepted_fact,
-    }) = &row.kind
+    }) = row.payload()
     else {
         return Err(invalid());
     };
     let elements = matches!(
-        row.kind,
+        *row.payload(),
         LegalizedScalarInstructionKind::ElementViewSubslice { .. }
     );
     let element_type = if elements {

@@ -1,14 +1,15 @@
 // Validates `EstablishStructuralLocal` rows as vacant structural locals whose
 // declared shape matches `NativeGeometry`.
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use calling_conventions::ValueShape;
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 
 pub(crate) fn storage<'a>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &'a LegalizedScalarInstruction,
+    row: &'a EmissionRow<'a>,
 ) -> Result<(&'a terminal_psi::StructuralOperationResult, ValueShape), &'static str> {
-    let LegalizedScalarInstructionKind::EstablishStructuralLocal { result, shape } = &row.kind
+    let LegalizedScalarInstructionKind::EstablishStructuralLocal { result, shape } = row.payload()
     else {
         return Err("structural local input has another operation kind");
     };

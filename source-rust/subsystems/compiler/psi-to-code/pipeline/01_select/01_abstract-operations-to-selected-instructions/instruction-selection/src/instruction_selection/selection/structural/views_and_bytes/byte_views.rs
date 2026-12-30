@@ -6,19 +6,20 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, IntegerSign, IntegerType, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    PlaceId, ScalarType, SelectedInstructionKind, SelectedMemoryAccessRole, ValueId,
-    VirtualRegisterId, memory, obligation_provenance,
+    Builder, IntegerSign, IntegerType, LegalizedScalarInstructionKind, PlaceId, ScalarType,
+    SelectedInstructionKind, SelectedMemoryAccessRole, ValueId, VirtualRegisterId, memory,
+    obligation_provenance,
 };
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     byte_concatenation, byte_field_store,
 };
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use terminal_psi::control_flow::ByteSequenceOperand;
 
 pub(crate) fn write(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     immediate_constants: &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::ImmediateConstants<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ByteSequenceWrite {
@@ -29,7 +30,7 @@ pub(crate) fn write(
         length,
         obligation,
         accepted_fact,
-    } = row.kind
+    } = *row.payload()
     else {
         return Err(invalid());
     };
@@ -165,14 +166,14 @@ pub(crate) fn write(
 pub(crate) fn byte_observation(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     immediate_constants: &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::ImmediateConstants<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &row.kind {
+    match row.payload() {
         LegalizedScalarInstructionKind::ByteSequenceRead { .. } => {
             byte_sequence_read(function, builder, row, immediate_constants)
         }
@@ -241,7 +242,7 @@ pub(crate) fn byte_observation(
 fn byte_sequence_read(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     immediate_constants: &crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::ImmediateConstants<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ByteSequenceRead {
@@ -251,7 +252,7 @@ fn byte_sequence_read(
         length,
         obligation,
         accepted_fact,
-    } = row.kind
+    } = *row.payload()
     else {
         return Err(invalid());
     };
@@ -428,7 +429,7 @@ fn byte_sequence_read(
 pub(crate) fn charge_backing_roots(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     length: ValueId,
     span: impl Fn(ValueId) -> SelectedMemoryAccessRole,
@@ -478,7 +479,7 @@ pub(crate) fn unsliced_payload_offset(
 
 fn backing_index_for_view<'a>(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     place: PlaceId,
     view: crate::instruction_selection::selection::byte_view_homes::ByteViewHomes,
     index_register: Option<VirtualRegisterId>,
@@ -499,7 +500,7 @@ fn backing_index_for_view<'a>(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (index, length, obligation, accepted_fact) = match row.kind {
+    let (index, length, obligation, accepted_fact) = match *row.payload() {
         LegalizedScalarInstructionKind::ByteSequenceRead {
             index,
             length,
@@ -583,7 +584,7 @@ fn backing_pointer_without_active_view(
 pub(crate) fn start_pointer(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     source: PlaceId,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let Some(view) = builder.transport.view(source).copied() else {
@@ -613,7 +614,7 @@ pub(crate) fn backing_pointer(
 
 fn byte_sequence_length_from_view(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     view: crate::instruction_selection::selection::byte_view_homes::ByteViewHomes,
     length_byte_offset: u32,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -662,9 +663,10 @@ fn byte_sequence_length_from_view(
 pub(crate) fn byte_predicate(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::ByteSequencePredicate { operand, predicate } = &row.kind
+    let LegalizedScalarInstructionKind::ByteSequencePredicate { operand, predicate } =
+        row.payload()
     else {
         return Err(invalid());
     };
@@ -702,9 +704,9 @@ pub(crate) fn byte_predicate(
 pub(crate) fn byte_equal(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::ByteSequenceEqual { left, right } = &row.kind else {
+    let LegalizedScalarInstructionKind::ByteSequenceEqual { left, right } = row.payload() else {
         return Err(invalid());
     };
     let result = row.result.ok_or_else(|| invalid())?;
@@ -755,7 +757,7 @@ pub(crate) fn byte_equal(
 fn measured_span_reads(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     operand: &ByteSequenceOperand,
 ) -> Result<(), SelectedInstructionError> {
     let (offset, roots) = crate::instruction_selection::selection::construction::scalar_graph::structural::byte_concatenation::operand_span(function, builder, operand)?;
@@ -912,7 +914,7 @@ mod tests {
                 let out_type = ClosedScalarType::Integer(
                     ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
                 );
-                let row = LegalizedScalarInstruction {
+                let row = legalized_operations::LegalizedScalarInstruction {
                     operation,
                     result: Some(LegalizedValueDefinition {
                         value: result_val,
@@ -961,7 +963,13 @@ mod tests {
                     ));
                     builder.transport.pointers.push((place, pointer_register));
 
-                    byte_observation(&source, builder, &row, &immediate_constants).unwrap();
+                    byte_observation(
+                        &source,
+                        builder,
+                        &EmissionRow::fixture(&row),
+                        &immediate_constants,
+                    )
+                    .unwrap();
 
                     let read_accesses: Vec<_> = builder
                         .transport

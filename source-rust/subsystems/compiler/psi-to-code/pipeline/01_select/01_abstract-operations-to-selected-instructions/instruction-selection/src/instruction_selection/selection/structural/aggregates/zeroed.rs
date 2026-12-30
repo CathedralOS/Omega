@@ -1,22 +1,23 @@
 // Zeroed structural local (`EstablishZeroedStructural`) lowering: elides deferred or overwritten-before-read
 // locals, coalesces contiguous leaf stores into wide vector/scalar chunks, and falls back to `whole_home`.
 
-use super::super::{Builder, LegalizedScalarInstruction, SelectedMemoryAccessRole};
+use super::super::{Builder, SelectedMemoryAccessRole};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
 use crate::instruction_selection::selection::extent_copy;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 const INLINE_MAX_LEAF_STORES: usize = 8;
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let (established, shape) =
         crate::instruction_selection::selection::zeroed_structural_input::home(
             source,
-            Some(&row.kind),
+            Some(row.payload()),
             row.result,
         )
         .ok_or(SelectedInstructionError::custody())?;
@@ -117,7 +118,7 @@ pub(crate) fn establish(
 
 fn zero_home(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     established: &terminal_psi::StructuralOperationResult,
     destination: semantic_vocabulary::PlaceId,
@@ -398,7 +399,7 @@ mod tests {
             let (declaration, inputs) = fixture.header().native_layout_inputs();
             let source =
                 NativeFunction::new(&fixture, geometries.get(declaration, inputs).unwrap());
-            establish(&source, &row, builder).unwrap();
+            establish(&source, &super::EmissionRow::fixture(&row), builder).unwrap();
             kinds = builder.instructions.iter().map(|ins| ins.kind).collect();
         });
         kinds
@@ -847,13 +848,20 @@ mod tests {
                 .transport
                 .pointers
                 .push((parameter_place, parameter_pointer));
-            establish(&source, &establish_row, builder).unwrap();
+            establish(
+                &source,
+                &super::EmissionRow::fixture(&establish_row),
+                builder,
+            )
+            .unwrap();
             assert!(
                 builder.transport.local_slots.is_empty(),
                 "direct zero store must not allocate a temporary stack slot"
             );
             crate::instruction_selection::selection::structural::leaf_copy::reseat(
-                &source, &store_row, builder,
+                &source,
+                &super::EmissionRow::fixture(&store_row),
+                builder,
             )
             .unwrap();
             assert!(

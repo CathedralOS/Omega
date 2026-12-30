@@ -2,14 +2,15 @@
 // normalizing the observed carrier and storing both payload and discriminant tag.
 
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    SelectedMemoryAccessRole, VirtualRegisterId, invalid, memory, provenance, transport_register,
+    Builder, LegalizedScalarInstructionKind, SelectedInstructionKind, SelectedMemoryAccessRole,
+    VirtualRegisterId, invalid, memory, provenance, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
     observed: VirtualRegisterId,
     tag: VirtualRegisterId,
@@ -19,7 +20,7 @@ pub(crate) fn establish(
         outcome: Some((result, layout)),
         event,
         ..
-    } = &row.kind
+    } = row.payload()
     else {
         return Err(invalid());
     };

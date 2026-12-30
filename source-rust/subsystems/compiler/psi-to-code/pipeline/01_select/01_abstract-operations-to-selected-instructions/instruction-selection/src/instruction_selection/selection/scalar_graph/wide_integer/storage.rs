@@ -8,7 +8,7 @@ use crate::instruction_selection::selection::construction::scalar_graph::{
 };
 use crate::instruction_selection::selection::primitive_local_input::read_geometry_parts;
 use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
-use legalized_operations::LegalizedScalarInstruction;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use semantic_vocabulary::ClosedIntegerType;
 
 // Load strictly `ceil(W / 8)` bytes from `mem_ptr + base_byte_offset` into
@@ -16,7 +16,7 @@ use semantic_vocabulary::ClosedIntegerType;
 // are never read out-of-bounds), then canonicalize the top 64-bit limb.
 pub(crate) fn load_wide_from_memory(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     destination_slot: LocalStorageSlotId,
     integer: ClosedIntegerType,
     memory_pointer: VirtualRegisterId,
@@ -97,7 +97,7 @@ pub(crate) fn load_wide_from_memory(
 // using 4/2/1-byte tail stores so adjacent fields or array elements are never clobbered.
 pub(crate) fn store_wide_to_memory(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     source_slot: LocalStorageSlotId,
     integer: ClosedIntegerType,
     memory_pointer: VirtualRegisterId,
@@ -158,14 +158,14 @@ pub(crate) fn store_wide_to_memory(
 /// Emit a `PrimitiveScalarRead` or `StructuralScalarFieldRead` whose result is a wide integer.
 pub(crate) fn emit_wide_read(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     integer: ClosedIntegerType,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = SelectedInstructionError::custody;
     let definition = row.result.ok_or_else(invalid)?;
     let (place, byte_offset, pointer_slots) =
-        read_geometry_parts(source, &row.kind, row.result).ok_or_else(invalid)?;
+        read_geometry_parts(source, row.payload(), row.result).ok_or_else(invalid)?;
     let (pointer, pointer_slots) = structural::runtime_address::projection_origin(
         source,
         builder,
@@ -176,7 +176,7 @@ pub(crate) fn emit_wide_read(
     )?;
     let pointer = pointer.ok_or_else(invalid)?;
     let pointer = if matches!(
-        &row.kind,
+        row.payload(),
         LegalizedScalarInstructionKind::StructuralScalarFieldRead { source, .. }
             if matches!(source.path.first(), Some(terminal_psi::StructuralPathSegment::Referent))
     ) {
@@ -188,7 +188,7 @@ pub(crate) fn emit_wide_read(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let indices: &[legalized_operations::LegalizedRuntimeIndexOperand] = match &row.kind {
+    let indices: &[legalized_operations::LegalizedRuntimeIndexOperand] = match row.payload() {
         LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. } => indices,
         _ => &[],
     };
@@ -216,7 +216,7 @@ pub(crate) fn emit_wide_read(
 /// Emit an `ElementViewRead` whose result is a wide integer (`65..=4096`-bit).
 pub(crate) fn emit_wide_element_read(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     integer: ClosedIntegerType,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {

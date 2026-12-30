@@ -1,9 +1,10 @@
 // Validates an `AtomicAccess` row's custody, logical scalar type, and natural-alignment geometry, returning its `AtomicForm`, cell geometry, and closed logical type.
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     PrimitiveAccessGeometry, atomic_cell_geometry, runtime_indices_match,
 };
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use selected_instructions::AtomicForm;
 use semantic_vocabulary::{ClosedScalarType, ScalarType};
 use terminal_psi::StructuralAccess;
@@ -11,7 +12,7 @@ use terminal_psi::StructuralAccess;
 /// The access form, the cell's geometry and its closed logical type.
 pub(crate) fn form(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Option<(AtomicForm, PrimitiveAccessGeometry, ClosedScalarType)> {
     let LegalizedScalarInstructionKind::AtomicAccess {
         location,
@@ -20,7 +21,7 @@ pub(crate) fn form(
         field_byte_offset,
         event,
         outcome,
-    } = &row.kind
+    } = row.payload()
     else {
         return None;
     };

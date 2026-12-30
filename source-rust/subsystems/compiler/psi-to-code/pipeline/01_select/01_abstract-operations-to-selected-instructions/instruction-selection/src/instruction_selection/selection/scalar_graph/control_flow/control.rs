@@ -1276,13 +1276,10 @@ pub(crate) fn plan_branch_with_uses<'a>(
                 {
                     (None, None, false)
                 }
-                LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
+                kind @ LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
                     if float_branch_target.is_some_and(|target| {
-                        super::super::ieee_float_arithmetic::fusable_branch_compare(
-                            &row.kind(),
-                            target,
-                        )
-                        .is_some()
+                        super::super::ieee_float_arithmetic::fusable_branch_compare(kind, target)
+                            .is_some()
                     }) =>
                 {
                     (None, None, false)
@@ -1357,6 +1354,9 @@ fn materialized_branch_compare_index(
                 is_required,
             ) && !absorbed_constants.contains(&row.operation)
         })?;
+    if !row.is_compare() {
+        return None;
+    }
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"

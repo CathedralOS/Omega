@@ -343,7 +343,7 @@ fn run(
     registers[result.0 as usize] == 1
 }
 
-fn profile_home(builder: &mut Builder<'_>, row: &LegalizedScalarInstruction) -> ImageHome<'static> {
+fn profile_home(builder: &mut Builder<'_>, row: &EmissionRow<'_>) -> ImageHome<'static> {
     builder.open_block = Some(operation_control::OpenBlock {
         id: SelectedBlockId(0),
         origin: SelectedBlockOrigin::Source(BlockId::new(7).unwrap()),

@@ -10,7 +10,7 @@
 //      a wave directly into Stage 05 and drops its `LegalizedSlab`
 //      before returning.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::input::{BoundExecutionPlan, SelectionInput};
 use crate::instruction_selection::SelectedInstructionError;
@@ -76,20 +76,80 @@ enum SelectionPlanStorage {
     },
 }
 
+/// Pass 0 observers consume a function by value. Keep the unmodified
+/// selection for the wave, including the ranges before caller refinement.
+pub struct SelectionSeed {
+    bundle: scalar_graph::fact_transport::SelectedFunctionBundle,
+    deferred: ContractDeferral,
+}
+
+impl SelectionSeed {
+    fn restore(
+        &mut self,
+        provenance: target_vocabulary::TerminalPsiProvenance,
+        structural: Option<target_vocabulary::LegalizedStructuralContract>,
+    ) {
+        if self.deferred.provenance {
+            self.bundle.function.provenance = provenance;
+        }
+        if self.deferred.structural {
+            self.bundle.function.structural = structural;
+        }
+        self.deferred = ContractDeferral::default();
+    }
+}
+
+// Allocate slots only in groups that contain observed functions. Parallel
+// observers publish once. Wave extraction has exclusive access and moves out.
+const SEED_GROUP: usize = 32;
+#[derive(Default)]
+struct SeedTable {
+    groups: Box<[OnceLock<Box<[OnceLock<SelectionSeed>]>>]>,
+}
+
+impl SeedTable {
+    fn new(count: usize) -> Self {
+        Self {
+            groups: (0..count.div_ceil(SEED_GROUP))
+                .map(|_| OnceLock::new())
+                .collect(),
+        }
+    }
+
+    fn publish(&self, index: usize, seed: SelectionSeed) {
+        let group = self.groups[index / SEED_GROUP]
+            .get_or_init(|| (0..SEED_GROUP).map(|_| OnceLock::new()).collect());
+        group[index % SEED_GROUP].get_or_init(|| seed);
+    }
+
+    fn take(&mut self, index: usize) -> Option<SelectionSeed> {
+        self.groups.get_mut(index / SEED_GROUP)?.get_mut()?[index % SEED_GROUP].take()
+    }
+}
+
 /// Detach the owned slots once. Selection workers can then borrow the session's
 /// immutable type catalogs across every wave. Audits keep the original plan.
 pub struct WaveSources {
+    seeds: SeedTable,
     owned: Option<Box<[Option<LegalizedSlab>]>>,
 }
 
 impl WaveSources {
     pub fn take(&mut self, index: usize) -> WaveFunctionSource {
-        match &mut self.owned {
-            Some(slots) => WaveFunctionSource::Owned(
-                slots[index]
-                    .take()
-                    .expect("each function is selected in exactly one wave"),
-            ),
+        let body = self.owned.as_mut().map(|slots| {
+            slots[index]
+                .take()
+                .expect("each function is selected in exactly one wave")
+        });
+        if let Some(mut seed) = self.seeds.take(index) {
+            if let Some(body) = body {
+                let header = body.into_header().expect("validated seed");
+                seed.restore(header.provenance, header.structural);
+            }
+            return WaveFunctionSource::Selected(seed);
+        }
+        match body {
+            Some(body) => WaveFunctionSource::Owned(body),
             None => WaveFunctionSource::Retained(index),
         }
     }
@@ -98,6 +158,7 @@ impl WaveSources {
 /// Owned or retained function source handed to one wave worker.
 /// Dropping `WaveFunctionSource::Owned` releases the `LegalizedSlab` immediately.
 pub enum WaveFunctionSource {
+    Selected(SelectionSeed),
     Owned(LegalizedSlab),
     Retained(usize), // Canonical sorted index into `PreparedSelectionSession`.
 }
@@ -163,7 +224,7 @@ pub struct SelectedFunctionOutput {
 
 /// Recycled scratch owned by one streaming worker across all waves.
 pub struct SelectionWorkerScratch<'session> {
-    geometries: &'session NativeGeometries,
+    geometries: legalized_operations::native_geometry::NativeGeometries<'session>,
     cleanup: CleanupScratch,
     instructions: Vec<SelectedInstruction>,
 }
@@ -176,6 +237,7 @@ pub struct SelectionPublication {
 
 pub struct PreparedSelectionSession<Publication = SelectionPublication> {
     storage: SelectionPlanStorage,
+    seeds: SeedTable,
     publication: Publication,
     installation_facts: Arc<crate::input::BoundInstallations>,
     crypto_rounds: Vec<(MachineId, terminal_psi::CheckedCryptoRound)>,
@@ -299,12 +361,18 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             budget_per_pass,
         } = program;
         // Sorting and the installation prepass read headers before wave selection.
-        for (index, slab) in plan.scalar_slabs().iter().enumerate() {
-            if slab.checked_header().is_none() {
-                return Err(OptimizedSelectionPipelineError::Selection(
-                    scalar_graph::invalid_slab(index),
-                ));
-            }
+        let slabs = plan.scalar_slabs();
+        if let Some(invalid) = map_selection_ranges::<Workers, _>(
+            slabs.iter().map(|slab| slab.ops.len().max(1)),
+            |mut range| range.find(|&index| slabs[index].checked_header().is_none()),
+        )
+        .into_iter()
+        .flatten()
+        .next()
+        {
+            return Err(OptimizedSelectionPipelineError::Selection(
+                scalar_graph::invalid_slab(invalid),
+            ));
         }
         let (storage, can_defer_contracts) = match Arc::try_unwrap(plan) {
             Ok(prepared) => {
@@ -476,10 +544,13 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             .map(|(_, catalog)| catalog)
             .collect();
 
-        let layouts = NativeGeometries::new(catalog_inputs(&unique_catalogs), target.target)
-            .map_err(|_| {
-                OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
-            })?;
+        let layouts = NativeGeometries::new_parallel::<Workers>(
+            catalog_inputs(&unique_catalogs),
+            target.target,
+        )
+        .map_err(|_| {
+            OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
+        })?;
         let streaming_facts = scan_plan_streaming_facts_in::<Workers>(&bound, &slabs);
         let backings_index = ForeignScalarBackingsIndex::new_in::<Workers>(
             target,
@@ -586,6 +657,7 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
 
         let mut session = Self {
             storage,
+            seeds: SeedTable::new(function_count),
             publication,
             installation_facts,
             crypto_rounds,
@@ -803,7 +875,12 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
     pub fn new_worker_scratch(
         &self,
     ) -> Result<SelectionWorkerScratch<'_>, OptimizedSelectionPipelineError> {
-        let geometries = &self.layouts;
+        let geometries = self
+            .layouts
+            .worker(catalog_inputs(&self.unique_catalogs))
+            .ok_or_else(|| {
+                OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
+            })?;
         Ok(SelectionWorkerScratch {
             geometries,
             cleanup: CleanupScratch::new(),
@@ -993,7 +1070,6 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
                         let slab = self.slab(sorted_index);
                         let source = slab.header();
                         let backings = ForeignScalarBackings(&proofs[sorted_index]);
-                        let (declarations, inputs) = source.native_layout_inputs();
                         let wide_features = proved.map(|(entries, local)| WideFeatures {
                             entry: entries[sorted_index],
                             blocks: local[sorted_index].as_deref().unwrap_or(&[]),
@@ -1005,17 +1081,14 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
                         let is_wide_seed = proved.is_some()
                             || prescan.has_x86_probe[sorted_index]
                             || (deployment_has_avx && prescan.has_wide_candidate[sorted_index]);
-                        let bundle = scalar_graph::build_from_slab(
+                        let mut bundle = scalar_graph::build_from_slab(
                             sorted_index,
                             slab,
-                            &scratch
-                                .geometries
-                                .get(declarations, inputs)
-                                .ok_or_else(|| {
-                                    Ok(OptimizedSelectionPipelineError::Selection(
-                                        SelectedInstructionError::custody(),
-                                    ))
-                                })?,
+                            scratch.geometries.for_selection(slab).ok_or_else(|| {
+                                Ok(OptimizedSelectionPipelineError::Selection(
+                                    SelectedInstructionError::custody(),
+                                ))
+                            })?,
                             SelectionContext {
                                 constraints,
                                 environment,
@@ -1050,8 +1123,8 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
                             observe_function(
                                 state,
                                 sorted_index,
-                                bundle.function,
-                                bundle.transport.selected_value_ranges,
+                                bundle.function.clone(),
+                                bundle.transport.selected_value_ranges.clone(),
                                 is_wide_seed,
                                 entry_features,
                             )
@@ -1068,7 +1141,16 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
                             }
                             other => other,
                         };
-                        rows.push((sorted_index, guards, bundle.local_wide_features, observed));
+                        let features = std::mem::take(&mut bundle.local_wide_features);
+                        let seed = SelectionSeed {
+                            bundle,
+                            deferred: if is_wide_seed {
+                                ContractDeferral::default()
+                            } else {
+                                pass0_defer
+                            },
+                        };
+                        rows.push((sorted_index, guards, features, observed, seed));
                     }
                     Ok::<_, Result<OptimizedSelectionPipelineError, E>>(rows)
                 },
@@ -1091,8 +1173,10 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             Vec::new()
         };
 
+        let mut seeds = SeedTable::new(function_count);
         for part in select(seed_indices, None) {
-            for (index, guards, features, observed) in part? {
+            for (index, guards, features, observed, seed) in part? {
+                seeds.publish(index, seed);
                 if let Some(guards) = guards {
                     dispatch_summaries[index] = Some(guards);
                     local_features[index] = Some(features);
@@ -1142,7 +1226,9 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
                         }));
                 let needs_pass0_wide_observe =
                     run_observer && proof_gains_avx && prescan.has_wide_candidate[index];
+                // Only a changed dispatch proof invalidates the original selection.
                 if needed {
+                    seeds.take(index);
                     if local_features[index].is_none() {
                         local_features[index] = Some(Vec::new());
                     }
@@ -1168,7 +1254,8 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             }
             if !reselect_indices.is_empty() && run_observer {
                 for part in select(&reselect_indices, Some((&entries, &local_features))) {
-                    for (index, _, _, observed) in part? {
+                    for (index, _, _, observed, seed) in part? {
+                        seeds.publish(index, seed);
                         if let Some(obs) = observed {
                             observed_by_index[index] = Some(obs);
                         }
@@ -1179,6 +1266,7 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             self.local_wide_features = local_features;
         }
 
+        self.seeds = seeds;
         let mut results = Vec::new();
         for (index, observed) in observed_by_index.into_iter().enumerate() {
             if let Some(obs) = observed {
@@ -1213,12 +1301,23 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             promote,
             init_worker,
             |worker, index, bundle| {
-                observe_function(
+                let summary = observe_function(
                     worker,
                     index,
-                    bundle.function,
-                    bundle.transport.selected_value_ranges,
-                )
+                    bundle.function.clone(),
+                    bundle.transport.selected_value_ranges.clone(),
+                )?;
+                self.seeds.publish(
+                    index,
+                    SelectionSeed {
+                        bundle,
+                        deferred: ContractDeferral {
+                            provenance: !promote,
+                            structural: !promote && !self.defer_loops,
+                        },
+                    },
+                );
+                Ok(summary)
             },
         )
     }
@@ -1260,7 +1359,6 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
                     let slab = self.slab(sorted_index);
                     let source = slab.header();
                     let backings = ForeignScalarBackings(&proofs[sorted_index]);
-                    let (declarations, inputs) = source.native_layout_inputs();
                     let wide_features = if self.dispatch {
                         self.local_wide_features
                             .get(sorted_index)
@@ -1275,14 +1373,11 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
                     let bundle = scalar_graph::build_from_slab(
                         sorted_index,
                         slab,
-                        &scratch
-                            .geometries
-                            .get(declarations, inputs)
-                            .ok_or_else(|| {
-                                Ok(OptimizedSelectionPipelineError::Selection(
-                                    SelectedInstructionError::custody(),
-                                ))
-                            })?,
+                        scratch.geometries.for_selection(slab).ok_or_else(|| {
+                            Ok(OptimizedSelectionPipelineError::Selection(
+                                SelectedInstructionError::custody(),
+                            ))
+                        })?,
                         SelectionContext {
                             constraints,
                             environment,
@@ -1319,7 +1414,10 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
             SelectionPlanStorage::Owned { functions, .. } => Some(std::mem::take(functions)),
             SelectionPlanStorage::Retained { .. } => None,
         };
-        WaveSources { owned }
+        WaveSources {
+            owned,
+            seeds: std::mem::take(&mut self.seeds),
+        }
     }
 
     /// Runs Stage 04 for one function in a wave, applies resolved interprocedural
@@ -1333,73 +1431,77 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
         selected: &mut selected_instructions::SelSlab,
     ) -> Result<SelectedFunctionOutput, OptimizedSelectionPipelineError> {
         let bound = self.bound_plan();
-        let mut selection = bound;
-        selection.allow_auto_vectorize &= !self.defer_loops;
-        let defer_contracts = ContractDeferral {
-            provenance: self.can_defer_contracts,
-            structural: self.can_defer_contracts && !self.defer_loops,
-        };
-        let slab = match &source {
-            WaveFunctionSource::Owned(body) => body,
-            WaveFunctionSource::Retained(index) => self.slab(*index),
-        };
-        let source_ref = slab.header();
         let target_op_count = self.operation_counts[sorted_index] as u64;
-        let wide_features = if self.dispatch {
-            self.local_wide_features[sorted_index]
-                .as_deref()
-                .map(|blocks| WideFeatures {
-                    entry: self.dispatch_entries[sorted_index],
-                    blocks,
-                })
-        } else {
-            None
-        };
         let constraints = self.register_environment.selected_keys_ref();
-        let backings = ForeignScalarBackings(&self.proofs[sorted_index]);
-        let (declarations, inputs) = source_ref.native_layout_inputs();
-        let geometry = scratch
-            .geometries
-            .get(declarations, inputs)
-            .ok_or_else(|| {
+        let mut select = |slab: &LegalizedSlab| {
+            let mut selection = bound;
+            selection.allow_auto_vectorize &= !self.defer_loops;
+            let defer_contracts = ContractDeferral {
+                provenance: self.can_defer_contracts,
+                structural: self.can_defer_contracts && !self.defer_loops,
+            };
+
+            let source_ref = slab.header();
+            let wide_features = if self.dispatch {
+                self.local_wide_features[sorted_index]
+                    .as_deref()
+                    .map(|blocks| WideFeatures {
+                        entry: self.dispatch_entries[sorted_index],
+                        blocks,
+                    })
+            } else {
+                None
+            };
+            let backings = ForeignScalarBackings(&self.proofs[sorted_index]);
+            let geometry = scratch.geometries.for_selection(slab).ok_or_else(|| {
                 OptimizedSelectionPipelineError::Selection(SelectedInstructionError::custody())
             })?;
-        let context = SelectionContext {
-            constraints,
-            environment: &self.register_environment,
-            call_key_index: &self.call_key_index,
-            backings: &backings,
-            input: &selection,
-            wide_features,
-            normalize_entry_integers: self
-                .base_contracts
-                .requires_entry_integer_normalization(source_ref.machine),
-            defer_contracts,
-            target_facts: self.target_facts,
+            let context = SelectionContext {
+                constraints,
+                environment: &self.register_environment,
+                call_key_index: &self.call_key_index,
+                backings: &backings,
+                input: &selection,
+                wide_features,
+                normalize_entry_integers: self
+                    .base_contracts
+                    .requires_entry_integer_normalization(source_ref.machine),
+                defer_contracts,
+                target_facts: self.target_facts,
+            };
+            scalar_graph::build_from_slab(
+                sorted_index,
+                slab,
+                geometry,
+                context,
+                &mut scratch.cleanup,
+                &mut scratch.instructions,
+            )
+            .map_err(OptimizedSelectionPipelineError::Selection)
+            .map(|bundle| SelectionSeed {
+                bundle,
+                deferred: defer_contracts,
+            })
         };
-        let mut bundle = scalar_graph::build_from_slab(
-            sorted_index,
-            slab,
-            &geometry,
-            context,
-            &mut scratch.cleanup,
-            &mut scratch.instructions,
-        )
-        .map_err(OptimizedSelectionPipelineError::Selection)?;
-        if let WaveFunctionSource::Owned(body) = source {
-            let header = body.into_header().ok_or_else(|| {
-                OptimizedSelectionPipelineError::Selection(scalar_graph::invalid_slab(sorted_index))
-            })?;
-            let contracts = Arc::get_mut(&mut bundle.function.contracts)
-                .expect("freshly selected function contracts must be unique");
-            if defer_contracts.provenance {
-                contracts.provenance = header.provenance;
+        let mut seed = match source {
+            WaveFunctionSource::Selected(seed) => seed,
+            WaveFunctionSource::Retained(index) => select(self.slab(index))?,
+            WaveFunctionSource::Owned(body) => {
+                let mut seed = select(&body)?;
+                let header = body.into_header().ok_or_else(|| {
+                    OptimizedSelectionPipelineError::Selection(scalar_graph::invalid_slab(
+                        sorted_index,
+                    ))
+                })?;
+                seed.restore(header.provenance, header.structural);
+                seed
             }
-            if defer_contracts.structural {
-                contracts.structural = header.structural;
-            }
+        };
+        if seed.deferred.provenance || seed.deferred.structural {
+            let header = self.slab(sorted_index).header();
+            seed.restore(header.provenance.clone(), header.structural.clone());
         }
-
+        let mut bundle = seed.bundle;
         self.caller_updates.apply(&mut bundle);
 
         if self.defer_loops {
@@ -1766,10 +1868,12 @@ fn prescan_one_legalized_function(
         // Only structural homes or parameters of `>= 32` bytes can emit 256/512-bit
         // vector copies, zero-fills, or `halves::Copies` 64-byte ZMM promotions.
         let type_is_wide = |ty: semantic_vocabulary::StructuralTypeId| -> bool {
-            geometry_opt.is_none_or(|geometry| match geometry.shape(ty) {
-                Ok(shape) => shape.byte_size >= 32,
-                Err(_) => true,
-            })
+            geometry_opt
+                .map(|geometry| match geometry.shape(ty) {
+                    Ok(shape) => shape.byte_size >= 32,
+                    Err(_) => true,
+                })
+                .unwrap_or(true)
         };
         if signature
             .parameters
@@ -2459,33 +2563,136 @@ mod pass0_prescan_tests {
             target,
         )
         .unwrap();
-        let select = |body: &LegalizedSlab| {
-            let (types, inputs) = slab.header().native_layout_inputs();
-            scalar_graph::build_from_slab(
-                0,
-                body,
-                &layouts.get(types, inputs).unwrap(),
-                context,
-                &mut CleanupScratch::new(),
-                &mut Vec::new(),
-            )
-            .map(|bundle| bundle.function)
-        };
-        let expected = select(slab).unwrap();
+        let select =
+            |body: &LegalizedSlab, scratch: &mut CleanupScratch, instructions: &mut Vec<_>| {
+                let (types, inputs) = body.header().native_layout_inputs();
+                scalar_graph::build_from_slab(
+                    0,
+                    body,
+                    &layouts.get(types, inputs).unwrap(),
+                    context,
+                    scratch,
+                    instructions,
+                )
+                .unwrap()
+                .function
+            };
+        let mut other = slab.clone();
+        other.header_mut().machine = MachineId::new(2).unwrap();
+        other.ops[0].payload_or_imm = 17;
+        assert!(other.checked_header().is_some());
+        let expected = select(slab, &mut CleanupScratch::new(), &mut Vec::new());
+        let alternate = select(&other, &mut CleanupScratch::new(), &mut Vec::new());
+        assert_ne!(expected, alternate);
         for workers in [1, 4, 16] {
             std::thread::scope(|scope| {
-                let jobs: Vec<_> = (0..workers).map(|_| scope.spawn(|| select(slab))).collect();
-                for job in jobs {
-                    assert_eq!(job.join().unwrap().unwrap(), expected);
+                for _ in 0..workers {
+                    scope.spawn(|| {
+                        let mut scratch = CleanupScratch::new();
+                        let mut instructions = Vec::new();
+                        for (body, reference) in
+                            [(slab, &expected), (&other, &alternate), (slab, &expected)]
+                        {
+                            assert_eq!(&select(body, &mut scratch, &mut instructions), reference);
+                        }
+                    });
                 }
             });
         }
+
+        let session = || {
+            let mut input = prepared.plan().clone();
+            let call_plan = slab.header().call_plan.clone();
+            input.function_abis = Arc::from([target_vocabulary::LegalizedFunctionAbi {
+                machine: entry,
+                ordinary_entry: None,
+                assembly_return: None,
+                assembly_register_versions: Arc::from([]),
+                assembly_hardware_entry: None,
+                assembly_verbatim: false,
+                entry_scalar_codecs: Arc::from([]),
+                scalar_parameters: Arc::from([]),
+                structural_parameters: Arc::from([]),
+                mixed_structural_scalar: None,
+                call_plan: call_plan.clone(),
+                scalar: Some(target_vocabulary::ScalarFunctionAbi {
+                    parameters: Vec::new(),
+                    result: Some(target_vocabulary::ScalarAbiValue {
+                        value: ValueId::new(2).unwrap(),
+                        scalar_type: scalar_type.as_checking(),
+                        placement: call_plan.result.clone().unwrap(),
+                    }),
+                    call_plan,
+                }),
+            }]);
+            input.publication = target_vocabulary::NativePublicationFacts::seal(
+                vec![target_vocabulary::NativeFunctionPublication {
+                    machine: entry,
+                    operation_count: 3,
+                    sites: Vec::new(),
+                    byte_literals: Vec::new(),
+                    call_targets: Vec::new(),
+                }],
+                Default::default(),
+            )
+            .unwrap();
+            let plan =
+                PreparedExecutionPlan::seal_with_slabs(input, prepared.receipt().validator())
+                    .unwrap();
+            PreparedSelectionSession::prepare::<crate::test_support::SingleRange>(
+                crate::test_support::FixtureInput(
+                    plan,
+                    crate::input::BoundInstallations::empty(roots.psi),
+                ),
+            )
+            .unwrap()
+        };
+        let wave = |mut session: PreparedSelectionSession<()>, cached| {
+            let source = session.take_wave_sources().take(0);
+            assert_eq!(matches!(source, WaveFunctionSource::Selected(_)), cached);
+            let mut scratch = session.new_worker_scratch().unwrap();
+            session
+                .select_wave_function(0, source, &mut scratch, &mut Default::default())
+                .unwrap()
+                .function
+        };
+        let direct = wave(session(), false);
+        let observed = session();
+        observed
+            .select_sparse_observer_indices::<crate::test_support::SingleRange, _, _, ()>(
+                &[0],
+                false,
+                || Ok(()),
+                |(), _, _, _| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(wave(observed, true), direct);
+
+        let mut seeded = session();
+        let prescan = seeded
+            .prescan_sparse_pass0::<crate::test_support::SingleRange>(true, true)
+            .unwrap();
+        seeded
+            .run_sparse_prepass::<crate::test_support::SingleRange, _, _, ()>(
+                &[0],
+                &prescan,
+                true,
+                || Ok(()),
+                |(), _, mut function, _, _, _| {
+                    // Observer mutations must stay private to the observer.
+                    function.entry_block = selected_instructions::SelectedBlockId(99);
+                    Ok(function.entry_block)
+                },
+            )
+            .unwrap();
+        assert_eq!(wave(seeded, true), direct);
+
         let mut bad_block = slab.clone();
         bad_block.block_ranges[0].end = u32::MAX;
         let mut bad_operand = slab.clone();
         bad_operand.ops[1].args_start = u32::MAX;
         for bad in [bad_block, bad_operand, LegalizedSlab::default()] {
-            assert_eq!(select(&bad).unwrap_err(), scalar_graph::invalid_slab(0));
+            assert!(bad.checked_header().is_none());
             // A missing header must fail before the session sorts the roster.
             let mut malformed = prepared.plan().clone();
             malformed.scalar_slabs[0] = bad;

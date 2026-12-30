@@ -1,11 +1,12 @@
 // Establishes aggregate local storage slots, honoring deferred allocation and skipping zero-fill when overwritten before read.
 
-use super::super::{Builder, LegalizedScalarInstruction};
+use super::super::Builder;
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let (established, shape) =

@@ -1,14 +1,14 @@
 // Emits branchless placement outcome decisions (range, alignment congruence, and supply compatibility) and writes typed rejection payloads.
 
 use super::{
-    Builder, ImageHome, LegalizedScalarInstruction, PlaceId, SelectedInstructionKind,
-    VirtualRegisterId, fragmented_scalar,
+    Builder, ImageHome, PlaceId, SelectedInstructionKind, VirtualRegisterId, fragmented_scalar,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn write_word(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     home: ImageHome,
     byte_offset: u32,
     width: u32,
@@ -25,7 +25,7 @@ pub(crate) struct PlacementDecision {
 
 pub(crate) fn decide(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     owner: PlaceId,
     base: VirtualRegisterId,
     available: VirtualRegisterId,
@@ -99,7 +99,7 @@ pub(crate) fn decide(
 
 pub(crate) fn compare(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     owner: PlaceId,
     left: VirtualRegisterId,
     right: VirtualRegisterId,
@@ -129,7 +129,7 @@ pub(crate) fn compare(
 
 pub(crate) fn write_failure(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     home: ImageHome,
     layout: &super::result_layout::ResultLayout,
     decision: &PlacementDecision,

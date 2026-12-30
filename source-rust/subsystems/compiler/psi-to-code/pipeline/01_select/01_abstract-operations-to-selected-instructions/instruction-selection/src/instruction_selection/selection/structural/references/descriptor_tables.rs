@@ -3,15 +3,16 @@
 
 use super::super::primitive_locals::borrowed_storage_address;
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    SelectedMemoryAccessRole, VirtualRegisterId, invalid, memory, provenance, transport_register,
+    Builder, LegalizedScalarInstructionKind, SelectedInstructionKind, SelectedMemoryAccessRole,
+    VirtualRegisterId, invalid, memory, provenance, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn emit(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<bool, SelectedInstructionError> {
     let placeholder = VirtualRegisterId(0);
     let mut operands = [placeholder; 6];
@@ -19,7 +20,7 @@ pub(crate) fn emit(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let Some((operation, key, operand_count)) = (match &row.kind {
+    let Some((operation, key, operand_count)) = (match row.payload() {
         LegalizedScalarInstructionKind::ActivateTaskRegister {
             entries,
             gdt,

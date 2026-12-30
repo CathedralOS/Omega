@@ -1,16 +1,18 @@
 // Validates that `EstablishNativeCodeLayout` targets the fixed 24-byte packed
 // layout (`u64` address followed by a 16-byte shared `ElementView<(address, u64)>`).
 
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input as geometry;
 use calling_conventions::ValueShape;
-use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use legalized_operations::LegalizedScalarInstructionKind;
 use terminal_psi::{StructuralFieldType, StructuralRecordStorage, StructuralTypeShape};
 
 pub(crate) fn valid(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> bool {
-    let LegalizedScalarInstructionKind::EstablishNativeCodeLayout { result, shape, .. } = &row.kind
+    let LegalizedScalarInstructionKind::EstablishNativeCodeLayout { result, shape, .. } =
+        row.payload()
     else {
         return false;
     };

@@ -5,14 +5,14 @@ use super::super::{
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
-use legalized_operations::LegalizedScalarInstruction;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use selected_instructions::{
     LocalStorageSlotId, SelectedBoundarySettlement, SelectedBoundarySettlementPayload,
     SelectedLocalStorageSlot,
 };
 
 pub(crate) fn emit(
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     block: SelectedBlockId,
     block_start: usize,
     builder: &mut Builder<'_>,
@@ -21,7 +21,7 @@ pub(crate) fn emit(
         boundary,
         execution,
         source,
-    } = row.kind
+    } = *row.payload()
     else {
         return Ok(false);
     };
@@ -29,7 +29,7 @@ pub(crate) fn emit(
         .resolve(source)
         .ok_or_else(|| SelectedInstructionError::custody())?;
     if row.result.is_some()
-        || !matches!(row.ownership.as_ref(), [operation_evidence::provenance::OwnershipEvent::ClaimCompletion(claims)] if claims.is_empty())
+        || !matches!(row.ownership, [operation_evidence::provenance::OwnershipEvent::ClaimCompletion(claims)] if claims.is_empty())
         || !matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
             if integer.bits() == 32 && integer.sign() == IntegerSign::Signed)
     {

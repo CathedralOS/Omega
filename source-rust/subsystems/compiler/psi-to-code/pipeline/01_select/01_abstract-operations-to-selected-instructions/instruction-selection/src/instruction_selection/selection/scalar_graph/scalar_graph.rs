@@ -267,6 +267,91 @@ struct BodyFacts {
     packed_op: bool,
 }
 
+/// Metadata and evidence stay in the slab. Only inline scalar operands need
+/// temporary storage. Calls have their own typed columns.
+pub(crate) struct EmissionRow<'a> {
+    pub(crate) operation: semantic_vocabulary::OperationId,
+    pub(crate) result: Option<legalized_operations::LegalizedValueDefinition>,
+    pub(crate) effect: operation_evidence::provenance::EffectLink,
+    pub(crate) work: &'a [operation_evidence::provenance::WorkSettlement],
+    pub(crate) ownership: &'a [operation_evidence::provenance::OwnershipEvent],
+    kind: EmissionKind<'a>,
+}
+
+enum EmissionKind<'a> {
+    Instruction(&'a LegalizedScalarInstructionKind),
+    Call(&'a std::sync::Arc<legalized_operations::LegalizedScalarCall>),
+    Foreign(&'a legalized_operations::LegalizedNormalizedForeignCall),
+}
+
+impl<'a> EmissionRow<'a> {
+    fn new(
+        row: legalized_operations::native_geometry::NativeRow<'a>,
+        kind: EmissionKind<'a>,
+    ) -> Self {
+        Self {
+            operation: row.operation,
+            result: row.result,
+            effect: row.effect,
+            work: row.work,
+            ownership: row.ownership,
+            kind,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture(row: &'a legalized_operations::LegalizedScalarInstruction) -> Self {
+        Self {
+            operation: row.operation,
+            result: row.result,
+            effect: row.effect,
+            work: &row.work,
+            ownership: &row.ownership,
+            kind: EmissionKind::Instruction(&row.kind),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_kind<'row>(
+        &'row self,
+        kind: &'row LegalizedScalarInstructionKind,
+    ) -> EmissionRow<'row> {
+        EmissionRow {
+            kind: EmissionKind::Instruction(kind),
+            ..*self
+        }
+    }
+
+    pub(crate) fn payload(&self) -> &'a LegalizedScalarInstructionKind {
+        let EmissionKind::Instruction(kind) = self.kind else {
+            unreachable!("call dispatched through its typed column")
+        };
+        kind
+    }
+
+    pub(crate) fn call_ref(&self) -> Option<&'a legalized_operations::LegalizedScalarCall> {
+        self.call_contract().map(AsRef::as_ref)
+    }
+
+    fn call_contract(
+        &self,
+    ) -> Option<&'a std::sync::Arc<legalized_operations::LegalizedScalarCall>> {
+        let EmissionKind::Call(call) = self.kind else {
+            return None;
+        };
+        Some(call)
+    }
+
+    pub(crate) fn foreign_call(
+        &self,
+    ) -> Option<&'a legalized_operations::LegalizedNormalizedForeignCall> {
+        let EmissionKind::Foreign(call) = self.kind else {
+            return None;
+        };
+        Some(call)
+    }
+}
+
 pub(crate) fn invalid_slab(function: usize) -> SelectedInstructionError {
     SelectedInstructionError::unsupported_shape(function)
 }
@@ -279,9 +364,7 @@ pub(crate) fn build_from_slab(
     cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
     instructions: &mut Vec<SelectedInstruction>,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
-    if slab.checked_header().is_none() {
-        return Err(invalid_slab(function));
-    }
+    // The session validates every slab before sorting or exposing wave sources.
     let facts = BodyFacts {
         call: !slab.cold_calls.is_empty()
             || !slab.cold_foreign_calls.is_empty()
@@ -368,24 +451,24 @@ fn select_function(
     )?;
     let catalog = environment.constraints();
     let class = target_facts.materialize_class;
-    let assembly_values: Vec<ValueId> = input
-        .plan()
-        .function_abi(source.machine)
-        .map(|abi| {
+    let mut assembly_values = std::mem::take(&mut cleanup_scratch.values.assembly_values);
+    if let Some(abi) = input.plan().function_abi(source.machine) {
+        assembly_values.extend(
             abi.assembly_register_versions
                 .iter()
-                .map(|version| version.value)
-                .collect()
-        })
-        .unwrap_or_default();
+                .map(|version| version.value),
+        );
+    }
     let publication = input.plan().publication.function(source.machine);
     let place_facts = input.plan().place_facts_for(source.machine);
     let has_non_escaping_vector_places = place_facts
         .iter()
         .any(|fact| !fact.escapes_address && fact.reg_class.is_vector());
-    let place_aliasing = structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze(
+    let place_aliasing = structural::aggregates::place_aliasing::PlaceAliasingFacts::analyze_in(
         source,
         has_non_escaping_vector_places,
+        &mut cleanup_scratch.values.mutations,
+        &mut cleanup_scratch.values.homes,
     );
     let mut byte_slice_aliases =
         structural::aggregates::scalar_array::ByteSliceArrayAliasPlan::analyze(
@@ -428,7 +511,7 @@ fn select_function(
         Some(proved_ranges),
         &mut cleanup_scratch.scoped_ranges,
     );
-    let required_values = value_transport::required_values(
+    let required_values = value_transport::analyze_demand(
         source,
         &assembly_values,
         value_transport::DemandInputs {
@@ -437,6 +520,8 @@ fn select_function(
             ranges: Some(&scoped_ranges),
             allow_scalar_cleanup: input.target_scalar_cleanup,
         },
+        &mut cleanup_scratch.values.demand,
+        &mut cleanup_scratch.values.incoming,
     );
     let mut total_inst_and_term = 0usize;
     let mut has_any_scalar_float = target_facts.float_reg_keys.is_some()
@@ -481,8 +566,10 @@ fn select_function(
         }
     }
     let call_tables = if has_call_or_invoke {
-        crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::new(
+        crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::build(
             source,
+            &mut cleanup_scratch.values.call_types,
+            &mut cleanup_scratch.values.call_cuts,
         )
     } else {
         crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::empty()
@@ -513,9 +600,7 @@ fn select_function(
             let mut masks: Vec<_> = source
                 .instructions()
                 .filter_map(|row| {
-                    let LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(divisor)) =
-                        *row.kind()
-                    else {
+                    let Some(IntegerValue::Unsigned(divisor)) = row.constant() else {
                         return None;
                     };
                     let divisor = u64::try_from(divisor).ok()?;
@@ -543,13 +628,13 @@ fn select_function(
         catalog,
         registers: Vec::with_capacity(total_inst_and_term.saturating_mul(2)),
         activation_owner: None,
-        pending_result_origins: Vec::new(),
+        pending_result_origins: std::mem::take(&mut cleanup_scratch.values.pending_origins),
         instructions: std::mem::take(instructions),
         pending_blocks: &mut cleanup_scratch.values.pending_blocks,
         open_block: None,
         next_block: source.blocks.len().try_into().map_err(|_| invalid())?,
         block_body_end: None,
-        edge_work: Vec::with_capacity(source.blocks.len()),
+        edge_work: std::mem::take(&mut cleanup_scratch.values.edge_work),
         definitions: std::mem::take(&mut cleanup_scratch.values.definitions),
         float64_definitions: std::mem::take(&mut cleanup_scratch.values.float64_definitions),
         wide_definitions: std::mem::take(&mut cleanup_scratch.values.wide_definitions),
@@ -608,26 +693,25 @@ fn select_function(
     } else {
         cleanup_scratch.branch_uses.clear();
     }
-    let mut absorbed_branch_constants = Vec::new();
-    let branch_plans: Vec<_> = source
-        .blocks
-        .iter()
-        .map(|block| {
-            control::plan_branch_with_uses(
-                &scoped_ranges.boolean_guards,
-                &cleanup_scratch.branch_uses,
-                block,
-                float_branch_target,
-                |value| builder.required_values.contains(&value),
-                &mut absorbed_branch_constants,
-            )
-        })
-        .collect();
+    let mut absorbed_branch_constants = std::mem::take(&mut cleanup_scratch.values.absorbed);
+    let mut branch_plans: Vec<control::BranchPlan<'_>> =
+        std::mem::take(&mut cleanup_scratch.values.branches);
+    branch_plans.extend(source.blocks.iter().map(|block| {
+        control::plan_branch_with_uses(
+            &scoped_ranges.boolean_guards,
+            &cleanup_scratch.branch_uses,
+            block,
+            float_branch_target,
+            |value| builder.required_values.contains(&value),
+            &mut absorbed_branch_constants,
+        )
+    }));
     if !absorbed_branch_constants.is_sorted() {
         absorbed_branch_constants.sort_unstable();
     }
     absorbed_branch_constants.dedup();
-    let branch_suffix_starts: Vec<_> = branch_plans.iter().map(|plan| plan.start).collect();
+    let branch_suffix_starts = &mut cleanup_scratch.values.suffix_starts;
+    branch_suffix_starts.extend(branch_plans.iter().map(|plan| plan.start));
     let immediate_capabilities = target_facts.immediate_capabilities;
     let immediate_policy = integer_arithmetic::ImmediateFoldingPolicy {
         signed_power_of_two_remainder: input.signed_power_of_two_remainder,
@@ -635,10 +719,10 @@ fn select_function(
         static_compare: input.target_scalar_cleanup,
     };
     let immediate_constants = if facts.constants {
-        integer_arithmetic::ImmediateConstants::analyze_with_scoped_ranges(
+        integer_arithmetic::ImmediateConstants::analyze_in(
             source,
             immediate_capabilities,
-            &branch_suffix_starts,
+            branch_suffix_starts,
             &assembly_values,
             &builder.required_values,
             publication,
@@ -646,6 +730,7 @@ fn select_function(
             &absorbed_branch_constants,
             scoped_ranges,
             immediate_policy,
+            std::mem::take(&mut cleanup_scratch.values.immediates),
         )
     } else {
         integer_arithmetic::ImmediateConstants::empty_with_scoped_ranges(
@@ -764,9 +849,10 @@ fn select_function(
                 return Err(invalid());
             };
             if calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type)
-                .is_none_or(|carrier| {
+                .map(|carrier| {
                     carrier.byte_size != *byte_size || carrier != parameter.placement.shape
                 })
+                .unwrap_or(true)
             {
                 return Err(invalid());
             }
@@ -975,19 +1061,18 @@ fn select_function(
                 | selected_instructions::SelectedBlockOrigin::CaseDispatch { .. }
                 | selected_instructions::SelectedBlockOrigin::EdgeTransfer { .. } => None,
             };
-            if operation.call().is_none() && ieee_float_arithmetic::is_float_vec_barrier(operation)
-            {
+            if !operation.is_call() && ieee_float_arithmetic::is_float_vec_barrier(operation) {
                 builder.live_float_registers.on_barrier();
             }
-            if matches!(
-                operation.structural(),
-                Some(LegalizedScalarInstructionKind::HostedWriteByteI32 { .. })
-            ) && byte_output::emit(
-                &operation.instruction(&cleanup_scratch.emission),
-                open.id,
-                open.start,
-                &mut builder,
-            )? {
+            if let Some(kind @ LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }) =
+                operation.structural()
+                && byte_output::emit(
+                    &EmissionRow::new(operation, EmissionKind::Instruction(kind)),
+                    open.id,
+                    open.start,
+                    &mut builder,
+                )?
+            {
                 continue;
             }
             if value_transport::is_dead_elidable_scalar(operation, &builder.required_values)
@@ -1002,14 +1087,14 @@ fn select_function(
                 // Saturating division and remainder still own their checked
                 // nonzero obligations when no machine arithmetic is needed.
                 use legalized_operations::LegalizedSaturatingOperator;
-                if let LegalizedScalarInstructionKind::SaturatingBinary {
+                if let Some(LegalizedScalarInstructionKind::SaturatingBinary {
                     operator:
                         LegalizedSaturatingOperator::Divide { obligation, .. }
                         | LegalizedSaturatingOperator::Remainder { obligation, .. },
                     ..
-                } = *operation.kind()
+                }) = operation.structural()
                 {
-                    builder.pending_provenance.extend_obligations([obligation]);
+                    builder.pending_provenance.extend_obligations([*obligation]);
                 }
                 builder
                     .pending_provenance
@@ -1023,23 +1108,27 @@ fn select_function(
                 && let Some(result) = operation.result
                 && !builder.required_values.contains(&result.value)
             {
-                if let LegalizedScalarInstructionKind::ByteSequenceRead { obligation, .. } =
-                    *operation.kind()
+                let structural = operation.structural();
+                if let Some(LegalizedScalarInstructionKind::ByteSequenceRead {
+                    obligation, ..
+                }) = structural
                 {
                     builder
                         .pending_provenance
                         .extend_operations([operation.operation]);
                     builder.pending_provenance.extend_values([result.value]);
-                    builder.pending_provenance.extend_obligations([obligation]);
+                    builder.pending_provenance.extend_obligations([*obligation]);
                     builder
                         .pending_provenance
                         .extend_work(operation.work.iter().copied());
                     continue;
                 }
                 if matches!(
-                    *operation.kind(),
-                    LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
-                        | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+                    structural,
+                    Some(
+                        LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
+                            | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+                    )
                 ) {
                     builder
                         .pending_provenance
@@ -1054,13 +1143,46 @@ fn select_function(
             if immediate_constants.is_folded_constant(operation) {
                 continue;
             }
-            let operation_storage = input_row.instruction(&cleanup_scratch.emission);
-            let operation = &operation_storage;
+            if let Some(contract) = input_row.call_contract() {
+                let call = EmissionRow::new(input_row, EmissionKind::Call(contract));
+                if let Some(result) = input_row.result {
+                    let scalar_type = result.scalar_type;
+                    if let Some(integer) = wide_integer::is_wide_integer(scalar_type) {
+                        wide_integer::abi::emit_wide_call(
+                            function,
+                            source,
+                            &call,
+                            integer,
+                            environment,
+                            &mut builder,
+                        )?;
+                    } else if let Some(output) =
+                        scalar_call::emit(function, source, &call, environment, &mut builder)?
+                    {
+                        builder.definitions.push((
+                            result.value,
+                            output,
+                            result.definition_site,
+                            scalar_type,
+                        ));
+                    }
+                } else {
+                    unit_call::emit(function, source, &call, environment, &mut builder)?;
+                }
+                continue;
+            }
+            if let Some(foreign) = input_row.foreign_call() {
+                let call = EmissionRow::new(input_row, EmissionKind::Foreign(foreign));
+                normalized_foreign::emit(function, source, &call, environment, &mut builder)?;
+                continue;
+            }
+            let kind = input_row.kind();
+            let operation = &EmissionRow::new(input_row, EmissionKind::Instruction(&kind));
             if let LegalizedScalarInstructionKind::PortWrite {
                 service,
                 port,
                 value,
-            } = operation.kind
+            } = *operation.payload()
             {
                 if operation.result.is_some() {
                     return Err(invalid());
@@ -1079,7 +1201,7 @@ fn select_function(
                 )?;
                 continue;
             }
-            if let LegalizedScalarInstructionKind::AtomicFence { .. } = operation.kind {
+            if let LegalizedScalarInstructionKind::AtomicFence { .. } = *operation.payload() {
                 if operation.result.is_some() {
                     return Err(invalid());
                 }
@@ -1088,7 +1210,7 @@ fn select_function(
                 builder.emit(SelectedInstructionKind::AtomicFence, key, &[], provenance)?;
                 continue;
             }
-            match &operation.kind {
+            match operation.payload() {
                 LegalizedScalarInstructionKind::ActivateTaskRegister { .. }
                 | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
                 | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
@@ -1226,7 +1348,7 @@ fn select_function(
                 | LegalizedScalarInstructionKind::BitOp { .. }
                 | LegalizedScalarInstructionKind::Compare { .. } => {}
             }
-            if wide_integer::try_emit(function, source, operation, environment, &mut builder)? {
+            if wide_integer::try_emit(function, source, operation, &mut builder)? {
                 continue;
             }
             if structural::operation(
@@ -1235,7 +1357,6 @@ fn select_function(
                 open.id,
                 open.start,
                 operation,
-                environment,
                 &immediate_constants,
                 &mut builder,
             )? {
@@ -1244,7 +1365,7 @@ fn select_function(
             let result = operation.result.ok_or_else(invalid)?;
             let scalar_type = result.scalar_type;
             let output = if matches!(
-                operation.kind,
+                *operation.payload(),
                 LegalizedScalarInstructionKind::Compare { .. }
                     | LegalizedScalarInstructionKind::BooleanNot { .. }
             ) && operation_index < branch_suffix
@@ -1257,10 +1378,10 @@ fn select_function(
                     prefer_less_than_flags,
                 )?
             } else {
-                match &operation.kind {
+                match operation.payload() {
                     LegalizedScalarInstructionKind::ProgramImageAddress { .. }
                     | LegalizedScalarInstructionKind::SelectMachine { .. } => {
-                        let (reference, expected_type) = match &operation.kind {
+                        let (reference, expected_type) = match operation.payload() {
                             LegalizedScalarInstructionKind::ProgramImageAddress { .. } => (
                                 selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart,
                                 semantic_vocabulary::ScalarType::Integer(
@@ -1615,18 +1736,7 @@ fn select_function(
                     | LegalizedScalarInstructionKind::ElementViewSubslice { .. } => {
                         return Err(invalid());
                     }
-                    LegalizedScalarInstructionKind::Call(_) => {
-                        match scalar_call::emit(
-                            function,
-                            source,
-                            operation,
-                            environment,
-                            &mut builder,
-                        )? {
-                            Some(output) => output,
-                            None => continue,
-                        }
-                    }
+                    LegalizedScalarInstructionKind::Call(_) => return Err(invalid()),
                 }
             };
             builder
@@ -1816,10 +1926,25 @@ fn select_function(
         &mut selected,
         constraints,
         environment,
-        builder.edge_work,
+        &mut builder.edge_work,
         builder.allow_vector128_copy,
         builder.x86_deployment_features,
     )?;
+    cleanup_scratch.values.assembly_values = assembly_values;
+    cleanup_scratch.values.pending_origins = builder.pending_result_origins;
+    cleanup_scratch.values.edge_work = builder.edge_work;
+    cleanup_scratch.values.absorbed = absorbed_branch_constants;
+    cleanup_scratch.values.demand.required = builder.required_values;
+    (
+        cleanup_scratch.values.mutations,
+        cleanup_scratch.values.homes,
+    ) = builder.transport.place_aliasing.recycle();
+    call_tables.recycle(
+        &mut cleanup_scratch.values.call_types,
+        &mut cleanup_scratch.values.call_cuts,
+    );
+    // No slab references survive selection. Recycle only empty allocations.
+    cleanup_scratch.values.branches = reuse_empty(branch_plans);
     if let Some(dissolved) = dissolved {
         crate::instruction_selection::selection::shared_parameters::drop_copies(
             &mut selected,
@@ -1834,7 +1959,7 @@ fn select_function(
             block
                 .instructions
                 .iter()
-                .any(|row| wide_x86_feature(&row.kind()).is_some())
+                .any(|row| row.structural().and_then(wide_x86_feature).is_some())
         }) {
         wide_features::local_features(&selected, selected_positions, input.x86_deployment_features)
     } else {
@@ -1972,6 +2097,9 @@ fn select_function(
             })?;
     }
 
+    if facts.constants {
+        cleanup_scratch.values.immediates = reuse_empty(immediate_constants.into_entries());
+    }
     Ok(fact_transport::SelectedFunctionBundle {
         function: selected,
         local_wide_features,
@@ -2259,6 +2387,21 @@ type WideDefinitions = ValueDefinitionTable<(
 
 #[derive(Default)]
 pub(crate) struct DefinitionScratch {
+    demand: value_transport::Worklist,
+    assembly_values: Vec<ValueId>,
+    incoming: Vec<(ValueId, ValueId)>,
+    pending_origins: Vec<VirtualRegisterId>,
+    edge_work: Vec<crate::instruction_selection::selection::edge_transfers::EdgeWork>,
+    branches: Vec<control::BranchPlan<'static>>,
+    suffix_starts: Vec<usize>,
+    absorbed: Vec<semantic_vocabulary::OperationId>,
+    immediates: Vec<integer_arithmetic::ConstantEntry<'static>>,
+    mutations: Vec<semantic_vocabulary::PlaceId>,
+    homes: Vec<semantic_vocabulary::PlaceId>,
+    call_types: Vec<Option<semantic_vocabulary::ClosedScalarType>>,
+    call_cuts:
+        Vec<crate::instruction_selection::selection::call_abi::function_tables::OperationCut>,
+
     definitions: RegisterDefinitions,
     float64_definitions: RegisterDefinitions,
     wide_pairs: ValueDefinitionTable<wide_integer::RegisterPair>, // Block-local 128-bit register pairs; only valid in their defining block.
@@ -2266,13 +2409,39 @@ pub(crate) struct DefinitionScratch {
     pending_blocks: Vec<operation_control::PendingBlock>,
 }
 
+// Drop borrowed rows before changing the lifetime of the empty buffer.
+// Vec's in-place collect reuses storage for these identical layouts.
+fn reuse_empty<Row, Empty>(mut rows: Vec<Row>) -> Vec<Empty> {
+    rows.clear();
+    rows.into_iter()
+        .map(|_| unreachable!("cleared rows"))
+        .collect()
+}
+
 impl DefinitionScratch {
     fn reset(&mut self) -> usize {
+        fn clear<T>(rows: &mut Vec<T>) -> usize {
+            rows.clear();
+            rows.capacity() * size_of::<T>()
+        }
         self.pending_blocks.clear();
         self.definitions.reset()
             + self.float64_definitions.reset()
             + self.wide_pairs.reset()
             + self.wide_definitions.reset()
+            + self.demand.reset()
+            + clear(&mut self.assembly_values)
+            + clear(&mut self.incoming)
+            + clear(&mut self.pending_origins)
+            + clear(&mut self.edge_work)
+            + clear(&mut self.branches)
+            + clear(&mut self.suffix_starts)
+            + clear(&mut self.absorbed)
+            + clear(&mut self.immediates)
+            + clear(&mut self.mutations)
+            + clear(&mut self.homes)
+            + clear(&mut self.call_types)
+            + clear(&mut self.call_cuts)
             + self.pending_blocks.capacity() * size_of::<operation_control::PendingBlock>()
     }
 }
@@ -2409,7 +2578,7 @@ impl Builder<'_> {
     #[inline]
     pub(crate) fn operation_value_provenance(
         &mut self,
-        row: &legalized_operations::LegalizedScalarInstruction,
+        row: &EmissionRow<'_>,
         value: Option<ValueId>,
     ) -> SelectedInstructionProvenance {
         if row.work.is_empty() {

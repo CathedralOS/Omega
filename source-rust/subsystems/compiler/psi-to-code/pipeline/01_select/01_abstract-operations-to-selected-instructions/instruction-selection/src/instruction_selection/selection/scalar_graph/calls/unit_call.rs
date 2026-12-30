@@ -1,20 +1,19 @@
 // Instruction selection for unit- and aggregate-returning direct calls and post-call aggregate result capture.
 
 use super::super::{
-    Builder, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    SelectedInstructionProvenance, ValueLocation,
+    Builder, SelectedInstructionKind, SelectedInstructionProvenance, ValueLocation,
 };
 use crate::instruction_selection::SelectedInstructionError;
-use legalized_operations::LegalizedScalarInstruction;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 
 pub(crate) fn emit(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::Call(call) = &operation.kind else {
+    let Some(call) = operation.call_ref() else {
         return Err(SelectedInstructionError::custody());
     };
     if operation.result.is_some()
@@ -22,7 +21,7 @@ pub(crate) fn emit(
     {
         return Err(SelectedInstructionError::custody());
     }
-    call.validate_source(&operation.ownership)
+    call.validate_source(operation.ownership)
         .map_err(|reason| {
             SelectedInstructionError::custody_because(match reason {
                 legalized_operations::LegalizedCallSourceError::ProviderIdentityMismatch => {
@@ -157,7 +156,11 @@ pub(crate) fn emit(
     super::super::call_arguments::emit_call(
         builder,
         target_vocabulary::CallSiteOwner::Operation(operation.operation),
-        std::sync::Arc::clone(call),
+        std::sync::Arc::clone(
+            operation
+                .call_contract()
+                .ok_or_else(SelectedInstructionError::custody)?,
+        ),
         operation.effect,
         operation.ownership.to_vec(),
         kind,
@@ -203,7 +206,7 @@ pub(crate) fn emit(
 
 pub(crate) fn retain_result(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    operation: &LegalizedScalarInstruction,
+    operation: &EmissionRow<'_>,
     result_registers: &[selected_instructions::VirtualRegisterId],
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
@@ -217,8 +220,8 @@ pub(crate) fn retain_result(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let reference = match &operation.kind {
-            LegalizedScalarInstructionKind::NormalizedForeignCall(call) => match &call.result {
+        let reference = match operation.foreign_call() {
+            Some(call) => match &call.result {
                 target_vocabulary::TargetBoundaryResult::ScalarReference { home, codec } => Some((
                     home.layout.shape(),
                     runtime_abi::ScalarStorageCodec::decode(*codec)
@@ -228,7 +231,7 @@ pub(crate) fn retain_result(
                 | target_vocabulary::TargetBoundaryResult::Structural(_)
                 | target_vocabulary::TargetBoundaryResult::Scalar(_) => None,
             },
-            _ => None,
+            None => None,
         };
         let is_vector128 = placement.shape.class == calling_conventions::ValueClass::Vector128;
         if reference.is_none()
@@ -342,10 +345,7 @@ pub(crate) fn retain_result(
         // Foreign result custody requires separate emitted spans for the capture.
         // Preserve the invocation owner so native peepholes keep those rows intact.
         let operation_provenance = super::super::structural::provenance_for(builder, operation);
-        let capture_provenance = if matches!(
-            operation.kind,
-            LegalizedScalarInstructionKind::NormalizedForeignCall(_)
-        ) {
+        let capture_provenance = if operation.foreign_call().is_some() {
             operation_provenance.clone()
         } else {
             Default::default()

@@ -1,9 +1,10 @@
 // Lowers structural scalar field stores and write-only primitive stores into direct, encoded, wide-integer, or bit-fragmented memory writes.
 
-use super::super::{Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind};
+use super::super::{Builder, LegalizedScalarInstructionKind};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use crate::instruction_selection::structural_inputs::structural_reference_input::runtime_indices_match;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     field_store_geometry, primitive_store, projected_scalar_codec, scalar_field_codec,
@@ -106,7 +107,7 @@ fn try_direct_float_store(
 
 pub(crate) fn emit(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     #[allow(
@@ -122,7 +123,7 @@ pub(crate) fn emit(
         indices,
         reference_destination,
         pointer_slots,
-    ) = match &row.kind {
+    ) = match row.payload() {
         LegalizedScalarInstructionKind::StructuralScalarFieldStore {
             destination,
             path,
@@ -243,7 +244,7 @@ pub(crate) fn emit(
     let pointer = pointer.ok_or_else(invalid)?;
     if pointer_slots
         .last()
-        .is_none_or(|slot| !slot.scalar_descriptor)
+        .map(|slot| !slot.scalar_descriptor).unwrap_or(true)
         && byte_offset == 0
         && let Some(codec) = crate::instruction_selection::selection::reference_input::uniform_block_parameter_scalar_codec(
             source,
@@ -369,7 +370,7 @@ pub(crate) fn emit(
     source.structural.as_ref().ok_or_else(|| invalid())?;
     let declarations = source.geometry();
     if let LegalizedScalarInstructionKind::StructuralScalarFieldStore { path, field, .. } =
-        &row.kind
+        row.payload()
         && let Some(fragments) =
             scalar_field_fragments(destination.structural_type(), path, *field, declarations)
     {
@@ -406,7 +407,7 @@ pub(crate) fn emit(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let codec = match &row.kind {
+    let codec = match row.payload() {
         LegalizedScalarInstructionKind::StructuralScalarFieldStore { path, field, .. } => {
             scalar_field_codec(destination.structural_type(), path, *field, declarations)
         }

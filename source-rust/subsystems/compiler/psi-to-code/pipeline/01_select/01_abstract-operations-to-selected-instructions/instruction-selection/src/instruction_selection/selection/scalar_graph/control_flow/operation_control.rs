@@ -4,7 +4,7 @@ use super::super::{
     Builder, SelectedBlock, SelectedBlockId, SelectedInstructionKind, VirtualRegisterId,
 };
 use crate::instruction_selection::SelectedInstructionError;
-use legalized_operations::LegalizedScalarInstruction;
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use selected_instructions::{
     SelectedBlockOrigin, SelectedBlocks, SelectedInstruction, SelectedSuccessor,
     SelectedSuccessorRole, SelectedTerminator,
@@ -179,7 +179,7 @@ fn finish(
 
 fn jump(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     source: BlockId,
     destination: SelectedBlockId,
 ) -> Result<(), SelectedInstructionError> {
@@ -201,7 +201,7 @@ fn jump(
 
 fn branch_on_nonzero(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     source: BlockId,
     predicate: VirtualRegisterId,
     when_nonzero: SelectedBlockId,
@@ -232,7 +232,7 @@ fn branch_on_nonzero(
 
 pub(crate) fn when_nonzero(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     predicate: VirtualRegisterId,
     body: impl FnOnce(&mut Builder<'_>) -> Result<(), SelectedInstructionError>,
 ) -> Result<(), SelectedInstructionError> {
@@ -241,7 +241,7 @@ pub(crate) fn when_nonzero(
 
 pub(crate) fn require_nonzero(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     predicate: VirtualRegisterId,
 ) -> Result<(), SelectedInstructionError> {
     conditional_body(builder, row, predicate, false, |builder| {
@@ -260,7 +260,7 @@ pub(crate) fn require_nonzero(
 
 fn conditional_body(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     predicate: VirtualRegisterId,
     on_nonzero: bool,
     body: impl FnOnce(&mut Builder<'_>) -> Result<(), SelectedInstructionError>,
@@ -299,7 +299,7 @@ fn conditional_body(
 
 pub(crate) fn while_nonzero(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     condition: impl FnOnce(&mut Builder<'_>) -> Result<VirtualRegisterId, SelectedInstructionError>,
     body: impl FnOnce(&mut Builder<'_>) -> Result<(), SelectedInstructionError>,
 ) -> Result<(), SelectedInstructionError> {
@@ -336,7 +336,7 @@ pub(crate) fn while_nonzero(
 
 pub(crate) fn finish_installation_work(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let instruction = builder.instructions.last().cloned().ok_or_else(failure)?;
     if !matches!(
@@ -362,7 +362,7 @@ pub(crate) struct RefusalRegion {
 
 pub(crate) fn begin_refusal_region(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
 ) -> Result<RefusalRegion, SelectedInstructionError> {
     Ok(RefusalRegion {
         source: open_source_block(builder)?,
@@ -373,7 +373,7 @@ pub(crate) fn begin_refusal_region(
 
 pub(crate) fn refuse_unless(
     builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     region: &RefusalRegion,
     predicate: VirtualRegisterId,
 ) -> Result<(), SelectedInstructionError> {

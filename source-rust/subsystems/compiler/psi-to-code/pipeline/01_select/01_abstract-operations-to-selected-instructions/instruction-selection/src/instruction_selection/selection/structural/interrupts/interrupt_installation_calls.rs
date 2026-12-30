@@ -3,13 +3,14 @@
 
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
-    Builder, LegalizedScalarInstruction, VirtualRegisterId,
+    Builder, VirtualRegisterId,
 };
+use crate::instruction_selection::selection::scalar_graph::EmissionRow;
 use legalized_operations::LegalizedScalarCall;
 use target_vocabulary::{CallSiteOwner, InstallationCallRole};
 
 struct Invocation<'a> {
-    row: &'a LegalizedScalarInstruction, // Enclosing `InstallStaticInterrupt` instruction owning the call site.
+    row: &'a EmissionRow<'a>, // Enclosing `InstallStaticInterrupt` instruction owning the call site.
     call: &'a LegalizedScalarCall, // Admitted helper call (`Validate` or `Work`) being marshaled.
 }
 impl crate::instruction_selection::selection::construction::scalar_graph::call_arguments::InvocationArgumentSource
@@ -43,7 +44,7 @@ impl crate::instruction_selection::selection::construction::scalar_graph::call_a
 pub(crate) fn emit(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    row: &LegalizedScalarInstruction,
+    row: &EmissionRow<'_>,
     role: InstallationCallRole,
     call: &LegalizedScalarCall,
     builder: &mut Builder<'_>,
