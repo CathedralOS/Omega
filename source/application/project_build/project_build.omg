@@ -65,6 +65,7 @@ use project_build/planning/bound_product.omg as bound;
 use {build_entry}/product/declarations/provider_declarations.omg as declarations;
 use project_build/planning/provider_declarations.omg as provider_decls;
 use project_build/planning/calling_policy_check.omg as calling_policies;
+use project_build/planning/layout_policy_check.omg as layout_policies;
 use {build_entry}/product/product_imports.omg as product_paths;
 use project_build/planning/child_selections.omg;
 use {build_entry}/product/local_product.omg as local;
@@ -7805,7 +7806,31 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
                 @mutable policy_reason[..]
             );
             match policy_outcome.status == |calling_policies|::POLICY_CHECK_OK {
-                true -> sync_checked,
+                true -> {
+                    let layout_outcome: |layout_policies|::LayoutPolicyCheckOutcome = |layout_policies|::verify_bound_layout_policies(product_checked, target);
+                    match layout_outcome.status == |layout_policies|::LAYOUT_CHECK_OK {
+                        true -> sync_checked,
+                        false -> {
+                            mutable layout_diag: [u8; 512];
+                            let layout_diag_len: u64 = |layout_policies|::format_layout_policy_check_error(
+                                layout_outcome,
+                                target,
+                                @product_checked.resolved,
+                                @mutable layout_diag[..]
+                            );
+                            match layout_diag_len > 0u64 {
+                                true -> {
+                                    |stderr|::ErrorConsole::write_line(@layout_diag[..layout_diag_len]);
+                                    |bound|::Preparation::Reported
+                                },
+                                false -> {
+                                    |stderr|::ErrorConsole::write_line("layout policy verification failed");
+                                    |bound|::Preparation::Reported
+                                }
+                            }
+                        }
+                    }
+                },
                 false -> {
                     mutable diag: [u8; 512];
                     let diag_len: u64 = |calling_policies|::format_calling_policy_check_error(

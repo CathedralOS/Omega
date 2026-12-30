@@ -764,7 +764,8 @@ data EntryParameter [copy] {
 machine entry_parameter(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    index: u32
+    index: u32,
+    allow_affine: bool8
 ) -> EntryParameter {
     let place: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let position: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
@@ -772,9 +773,10 @@ machine entry_parameter(
     let mult: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
     let access: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
     let absent: EntryParameter = EntryParameter { .. };
+    let mult_ok: bool8 = mult.status == |codec|::CODEC_OK && (mult.value == |tags|::MULTIPLICITY_UNRESTRICTED || (allow_affine && mult.value == |tags|::MULTIPLICITY_AFFINE));
     let outcome: EntryParameter = match {
         place.status != |codec|::CODEC_OK || place.value == 0 || position.status != |codec|::CODEC_OK || position.value != index -> absent,
-        formal.status != |codec|::CODEC_OK || formal.value == 0 || mult.status != |codec|::CODEC_OK || mult.value != |tags|::MULTIPLICITY_UNRESTRICTED -> absent,
+        formal.status != |codec|::CODEC_OK || formal.value == 0 || !mult_ok -> absent,
         access.status != |codec|::CODEC_OK || !empty_qualifications(reader, semantic) -> absent,
         _ -> EntryParameter {
                 place: place.value,
@@ -828,8 +830,8 @@ machine bind_owned_parameters(
         entry.contract.erased_scalar_formal_count != 0 || entry.contract.erased_proof_formal_count != 0 -> false,
         access_inputs(inputs, entry.body.machine_id, 0, 0) != 0 -> false,
         _ -> {
-            let argument: EntryParameter = entry_parameter(@mutable reader, semantic, 0);
-            let context: EntryParameter = entry_parameter(@mutable reader, semantic, 1);
+            let argument: EntryParameter = entry_parameter(@mutable reader, semantic, 0, from_signature);
+            let context: EntryParameter = entry_parameter(@mutable reader, semantic, 1, from_signature);
             match {
                 argument.access != |tags|::ACCESS_OWNED || context.access != |tags|::ACCESS_OWNED -> false,
                 argument.place == 0 || context.place == 0 || argument.place == context.place -> false,
@@ -855,7 +857,7 @@ machine linux_cli_element(
 ) -> u64 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.structural_parameters_start };
     let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
-    let parameter: EntryParameter = entry_parameter(@mutable reader, semantic, 0);
+    let parameter: EntryParameter = entry_parameter(@mutable reader, semantic, 0, false);
     let outcome: u64 = match {
         count.status != |codec|::CODEC_OK || count.value != 1 || parameter.place == 0 -> 0,
         entry.contract.erased_scalar_formal_count != 0 || entry.contract.erased_proof_formal_count != 0 -> 0,
@@ -3843,7 +3845,7 @@ machine bind_single_owned_parameter(
         entry.contract.erased_scalar_formal_count != 0u64 || entry.contract.erased_proof_formal_count != 0u64 -> false,
         access_inputs(inputs, entry.body.machine_id, 0u64, 0u64) != 0u64 -> false,
         _ -> {
-            let argument: EntryParameter = entry_parameter(@mutable reader, semantic, 0u32);
+            let argument: EntryParameter = entry_parameter(@mutable reader, semantic, 0u32, false);
             mutable order: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.parameter_order_start };
             let order_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable order, semantic);
             let order_kind: |wire|::ReadU8Result = match order_count.status == |codec|::CODEC_OK && order_count.value == 1u32 {

@@ -47,8 +47,11 @@ use {checked_program_to_psi}/production/stored_views.omg;
 
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
+use {omega}/language/core/types/option.omg as core_option;
+use {compiler_compile_time_fixed_layouts_validation}/policy_argument.omg as layout_policy_arg;
 use {compiler_compile_time_fixed_layouts_validation}/record_plans.omg;
 use {compiler_compile_time_fixed_layouts_validation}/validation.omg as layout_validation;
+use {compiler_compile_time_fixed_layouts_tagged}/tagged.omg as fixed_tagged;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 
 public data CompanionNamePools = |build_requests|::CompanionNamePools;
@@ -630,6 +633,1727 @@ public machine prepare_record_result(
         }
     };
     outcome
+}
+
+public const FIXED_TAGGED_ERR_NONE: u8 = |fixed_tagged|::FIXED_TAGGED_ERR_NONE;
+public const FIXED_TAGGED_ERR_CAPACITY: u8 = |fixed_tagged|::FIXED_TAGGED_ERR_CAPACITY;
+public data TaggedSumOutcome = |fixed_tagged|::TaggedSumOutcome;
+
+public data LayoutRecordOutcome [copy] {
+    status: u8;
+    error: u8;
+    first_key: u64;
+    second_key: u64;
+}
+
+public data LayoutTaggedOutcome [copy] {
+    error: u8;
+    offending_key: u64;
+    common_count: u64;
+    case_count: u64;
+    payload_count: u64;
+}
+
+public machine empty_layout_schema(
+) -> |layout|::Schema {
+    |layout_policy_arg|::empty_schema()
+}
+
+public machine build_layout_policy_argument(
+    schema: @ScalarRecordSchema
+) -> |core_option|::Optional<|layout|::Schema> {
+    |layout_policy_arg|::policy_argument(schema)
+}
+
+public machine is_tagged_sum_data(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    subject: u32
+) -> bool8 {
+    let owner: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, subject) as u64;
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, subject);
+    let outcome: bool8 = match {
+        !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) -> false,
+        owner == 0u64 || owner >(resolved.symbol_count as u64) || owner > resolved.symbol_kind.length -> false,
+        kind != |typed_syntax_side_table|::TY_KIND_DATA && !|typed_syntax_side_table|::valid_data_application(typed, subject) -> false,
+        |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1u64) != |resolved_syntax_side_table|::KIND_DATA -> false,
+        _ -> {
+            let first: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, owner as u32);
+            has_variant_child(resolved, first, resolved.symbol_count as u64)
+        }
+    };
+    outcome
+
+    machine has_variant_child(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        child: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let outcome: bool8 = match {
+            child_id == 0u64 || remaining == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length -> false,
+            |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64) == |resolved_syntax_side_table|::KIND_VARIANT -> true,
+            _ -> has_variant_child(resolved, |resolved_syntax_side_table|::next_sibling_symbol(resolved, child), remaining - 1u64)
+        };
+        outcome
+    }
+}
+
+// Reflect a plain scalar record directly from `resolved` and `typed` without
+// re-opening released syntax pages. Fails closed on tagged sums or non-scalar
+// field types.
+public machine reflect_scalar_record_resolved(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    subject: u32,
+    target: |record_layouts|::Target,
+    output: @mutable ScalarRecordSchema
+) -> bool8 {
+    |record_plans|::begin_schema(output);
+    let owner: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, subject) as u64;
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, subject);
+    let outcome: bool8 = match {
+        !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) -> false,
+        owner == 0u64 || owner >(resolved.symbol_count as u64) || owner > resolved.symbol_kind.length -> false,
+        kind != |typed_syntax_side_table|::TY_KIND_DATA && !|typed_syntax_side_table|::valid_data_application(typed, subject) -> false,
+        |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1u64) != |resolved_syntax_side_table|::KIND_DATA -> false,
+        target.name == 0u32 || target.name > resolved.names.count || target.pointer_size == 0u64 || target.pointer_alignment == 0u64 -> false,
+        _ -> {
+            mutable members: |record_plans|::ScalarMembers;
+            let first: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, owner as u32);
+            let empty_retired: [u64; 0] = [];
+            match {
+                !collect_resolved_fields(resolved, typed, subject, target, first, resolved.symbol_count as u64, @mutable members, output) -> false,
+                members.count > members.rows.length -> false,
+                _ -> |record_plans|::finish_schema(subject, target, @mutable members.rows[..members.count], @empty_retired[..], output)
+            }
+        }
+    };
+    outcome
+
+    machine collect_resolved_fields(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        subject: u32,
+        target: |record_layouts|::Target,
+        child: u32,
+        remaining: u64,
+        members: @mutable |record_plans|::ScalarMembers,
+        output: @mutable ScalarRecordSchema
+    ) -> bool8
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let outcome: bool8 = match {
+            child_id == 0u64 -> true,
+            remaining == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length || child_id > resolved.erased_field.length ->
+                false,
+            _ -> {
+                let sym_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+                let next: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, child);
+                match sym_kind {
+                    |resolved_syntax_side_table|::KIND_VARIANT -> false,
+                    |resolved_syntax_side_table|::KIND_FIELD -> {
+                        let is_erased: bool8 = |resolved_syntax_side_table|::erased_field_get(resolved, child_id - 1u64);
+                        let field_ty: u32 = match is_erased {
+                            true -> |typed_syntax_side_table|::TYPE_NONE,
+                            false -> |typed_syntax_side_table|::applied_field_type(typed, subject, child)
+                        };
+                        let accepted: bool8 = is_erased || |record_plans|::append_scalar(
+                            target,
+                            scalar_row(@typed.pool, field_ty),
+                            false,
+                            0u64,
+                            members,
+                            output
+                        );
+                        match accepted {
+                            true -> collect_resolved_fields(resolved, typed, subject, target, next, remaining - 1u64, members, output),
+                            false -> false
+                        }
+                    },
+                    _ -> collect_resolved_fields(resolved, typed, subject, target, next, remaining - 1u64, members, output)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data TaggedSumReflected [linear] {
+    subject: u32;
+    target: |record_layouts|::Target;
+    common_count: u64;
+    case_count: u64;
+    payload_count: u64;
+    common_fields: |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaFieldSpec>;
+    cases: |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaCaseSpec>;
+    case_payload_fields: |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaFieldSpec>;
+}
+
+public data TaggedSumReflectOutcome {
+    case Ok(reflected: TaggedSumReflected);
+    case Failed;
+}
+
+public machine tagged_sum_reflected_release(
+    reflected: TaggedSumReflected
+)
+    reaches |vmem|::OsPageMemory
+{
+    let { common_fields, cases, case_payload_fields, .. } = move reflected;
+    |dynamic_buffer|::release::<|fixed_tagged|::SchemaFieldSpec>(move common_fields);
+    |dynamic_buffer|::release::<|fixed_tagged|::SchemaCaseSpec>(move cases);
+    |dynamic_buffer|::release::<|fixed_tagged|::SchemaFieldSpec>(move case_payload_fields);
+}
+
+data TaggedReflectState [copy] {
+    ok: bool8;
+    next_key: u64;
+    common_count: u64;
+    case_count: u64;
+    payload_count: u64;
+}
+
+machine tagged_sum_reflected_create(
+    subject: u32,
+    target: |record_layouts|::Target
+) -> TaggedSumReflectOutcome
+    reaches |vmem|::OsPageMemory
+{
+    let alloc_res: |dynamic_buffer|::CreateOutcome<|fixed_tagged|::SchemaFieldSpec> = |dynamic_buffer|::allocate_zeroed::<|fixed_tagged|::SchemaFieldSpec>(8u64);
+    let outcome: TaggedSumReflectOutcome = match alloc_res {
+        |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::SchemaFieldSpec>::Failed -> TaggedSumReflectOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::SchemaFieldSpec>::Ok { buffer as owned_common } ->
+            create_cases_and_payloads(subject, target, move owned_common)
+    };
+    outcome
+
+    machine create_cases_and_payloads(
+        subject: u32,
+        target: |record_layouts|::Target,
+        common_buf: |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaFieldSpec>
+    ) -> TaggedSumReflectOutcome
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|fixed_tagged|::SchemaCaseSpec> = |dynamic_buffer|::allocate_zeroed::<|fixed_tagged|::SchemaCaseSpec>(8u64);
+        let outcome: TaggedSumReflectOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::SchemaCaseSpec>::Failed -> {
+                |dynamic_buffer|::release::<|fixed_tagged|::SchemaFieldSpec>(move common_buf);
+                TaggedSumReflectOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::SchemaCaseSpec>::Ok { buffer as owned_cases } ->
+                create_payloads(subject, target, move common_buf, move owned_cases)
+        };
+        outcome
+    }
+
+    machine create_payloads(
+        subject: u32,
+        target: |record_layouts|::Target,
+        common_buf: |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaFieldSpec>,
+        cases_buf: |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaCaseSpec>
+    ) -> TaggedSumReflectOutcome
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|fixed_tagged|::SchemaFieldSpec> = |dynamic_buffer|::allocate_zeroed::<|fixed_tagged|::SchemaFieldSpec>(8u64);
+        let outcome: TaggedSumReflectOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::SchemaFieldSpec>::Failed -> {
+                |dynamic_buffer|::release::<|fixed_tagged|::SchemaCaseSpec>(move cases_buf);
+                |dynamic_buffer|::release::<|fixed_tagged|::SchemaFieldSpec>(move common_buf);
+                TaggedSumReflectOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::SchemaFieldSpec>::Ok { buffer as owned_payloads } ->
+                TaggedSumReflectOutcome::Ok {
+                    reflected: TaggedSumReflected {
+                        subject: subject,
+                        target: target,
+                        common_count: 0u64,
+                        case_count: 0u64,
+                        payload_count: 0u64,
+                        common_fields: move common_buf,
+                        cases: move cases_buf,
+                        case_payload_fields: move owned_payloads
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// Reflect a tagged sum (`KIND_FIELD` common fields + `KIND_VARIANT` cases and
+// their `KIND_FIELD` payload fields) directly from `resolved` and `typed`.
+// Populates both the unbounded compiler-owned reflection buffers and the
+// `core::memory::layout::Schema` passed into `Layout.plan`.
+public machine reflect_tagged_sum_resolved(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    subject: u32,
+    target: |record_layouts|::Target,
+    out_schema: @mutable |layout|::Schema
+) -> TaggedSumReflectOutcome
+    reaches |vmem|::OsPageMemory
+{
+    let owner: u64 = |typed_syntax_side_table|::type_data_a(@typed.pool, subject) as u64;
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, subject);
+    let valid_head: bool8 = |resolved_syntax_side_table|::is_ok(resolved) && |typed_syntax_side_table|::is_ok(typed) && owner != 0u64 && owner <= (resolved.symbol_count as u64)
+        && owner <= resolved.symbol_kind.length && (kind == |typed_syntax_side_table|::TY_KIND_DATA || |typed_syntax_side_table|::valid_data_application(
+        typed,
+        subject
+    )) && |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1u64) == |resolved_syntax_side_table|::KIND_DATA && target.name != 0u32
+        && target.name <= resolved.names.count && target.pointer_size != 0u64 && target.pointer_alignment != 0u64;
+    transition valid_head {
+        false -> TaggedSumReflectOutcome::Failed,
+        true -> run_reflect_tagged_sum_resolved(resolved, typed, subject, owner as u32, target, out_schema)
+    }
+
+    machine run_reflect_tagged_sum_resolved(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        subject: u32,
+        owner: u32,
+        target: |record_layouts|::Target,
+        out_schema: @mutable |layout|::Schema
+    ) -> TaggedSumReflectOutcome
+        reaches |vmem|::OsPageMemory
+    {
+        let created: TaggedSumReflectOutcome = tagged_sum_reflected_create(subject, target);
+        transition created {
+            TaggedSumReflectOutcome::Failed -> TaggedSumReflectOutcome::Failed,
+            TaggedSumReflectOutcome::Ok { reflected as owned_ref } ->
+                finish_reflect_tagged_sum_resolved(move owned_ref, resolved, typed, subject, owner, target, out_schema)
+        }
+    }
+
+    machine finish_reflect_tagged_sum_resolved(
+        owned_ref: TaggedSumReflected,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        subject: u32,
+        owner: u32,
+        target: |record_layouts|::Target,
+        out_schema: @mutable |layout|::Schema
+    ) -> TaggedSumReflectOutcome
+        reaches |vmem|::OsPageMemory
+    {
+        mutable reflected: TaggedSumReflected = move owned_ref;
+        let empty_base: |layout|::Schema = |layout_policy_arg|::empty_schema();
+        mutable schema_fields: [|layout|::SchemaField; 64] = empty_base.fields;
+        mutable schema_order: [u64; 64];
+        mutable schema_cases: [|layout|::SchemaCase; 32] = empty_base.cases;
+        mutable state: TaggedReflectState = TaggedReflectState {
+            ok: true,
+            next_key: 1u64,
+            common_count: 0u64,
+            case_count: 0u64,
+            payload_count: 0u64
+        };
+        let first: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, owner);
+        _ = walk_tagged_children(
+            resolved,
+            typed,
+            subject,
+            target,
+            first,
+            resolved.symbol_count as u64,
+            @mutable reflected.common_fields,
+            @mutable reflected.cases,
+            @mutable reflected.case_payload_fields,
+            @mutable schema_fields[..],
+            @mutable schema_order[..],
+            @mutable schema_cases[..],
+            @mutable state
+        );
+        let outcome: TaggedSumReflectOutcome = match state.ok && state.case_count > 0u64 && state.common_count <= 64u64 && state.case_count <= 32u64 {
+            false -> {
+                tagged_sum_reflected_release(move reflected);
+                $out_schema = |layout_policy_arg|::empty_schema();
+                TaggedSumReflectOutcome::Failed
+            },
+            true -> {
+                mutable retired_fields: [u64; 64];
+                mutable retired_cases: [u64; 32];
+                $out_schema = |layout|::Schema {
+                    fields: schema_fields,
+                    field_declaration_order: schema_order,
+                    field_count: state.common_count,
+                    retired_field_identities: retired_fields,
+                    retired_field_identity_count: 0u64,
+                    cases: schema_cases,
+                    case_count: state.case_count,
+                    retired_case_identities: retired_cases,
+                    retired_case_identity_count: 0u64
+                };
+                reflected.common_count = state.common_count;
+                reflected.case_count = state.case_count;
+                reflected.payload_count = state.payload_count;
+                TaggedSumReflectOutcome::Ok { reflected: move reflected }
+            }
+        };
+        outcome
+    }
+
+    machine walk_tagged_children(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        subject: u32,
+        target: |record_layouts|::Target,
+        child: u32,
+        remaining: u64,
+        common_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaFieldSpec>,
+        cases_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaCaseSpec>,
+        payload_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaFieldSpec>,
+        schema_fields: @mutable [|layout|::SchemaField],
+        schema_order: @mutable [u64],
+        schema_cases: @mutable [|layout|::SchemaCase],
+        state: @mutable TaggedReflectState
+    ) -> bool8
+        reaches |vmem|::OsPageMemory
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let done: bool8 = match {
+            !state.ok -> false,
+            child_id == 0u64 -> true,
+            remaining == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length || child_id > resolved.erased_field.length -> {
+                state.ok = false;
+                false
+            },
+            _ -> {
+                let sym_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+                let next: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, child);
+                match sym_kind {
+                    |resolved_syntax_side_table|::KIND_FIELD -> {
+                        let is_erased: bool8 = |resolved_syntax_side_table|::erased_field_get(resolved, child_id - 1u64);
+                        match is_erased {
+                            true ->
+                                walk_tagged_children(
+                                    resolved,
+                                    typed,
+                                    subject,
+                                    target,
+                                    next,
+                                    remaining - 1u64,
+                                    common_buf,
+                                    cases_buf,
+                                    payload_buf,
+                                    schema_fields,
+                                    schema_order,
+                                    schema_cases,
+                                    state
+                                ),
+                            false -> {
+                                let field_ty: u32 = |typed_syntax_side_table|::applied_field_type(typed, subject, child);
+                                let geom: |record_plans|::ScalarFieldGeometry = |record_plans|::scalar_field_geometry(scalar_row(@typed.pool, field_ty), target);
+                                let slot: u64 = state.common_count;
+                                let key: u64 = state.next_key;
+                                match !geom.valid || slot >= schema_fields.length || slot >= schema_order.length || geom.byte_alignment < 1u64
+                                        || geom.byte_alignment > 16u64 {
+                                    true -> {
+                                        state.ok = false;
+                                        false
+                                    },
+                                    false ->
+                                        match |dynamic_buffer|::ensure_len_zeroed_in_place::<|fixed_tagged|::SchemaFieldSpec>(common_buf, slot + 1u64) {
+                                            false -> {
+                                                state.ok = false;
+                                                false
+                                            },
+                                            true -> {
+                                                let common_slice: @mutable [|fixed_tagged|::SchemaFieldSpec] = |dynamic_buffer|::as_mut_slice::<|fixed_tagged|::SchemaFieldSpec>(common_buf);
+                                                common_slice[slot] = |fixed_tagged|::schema_field_spec(key, slot, geom.byte_size, geom.byte_alignment);
+                                                schema_fields[slot] = |layout|::SchemaField {
+                                                    key: key,
+                                                    size: geom.byte_size,
+                                                    align: geom.byte_alignment,
+                                                    identity: |core_option|::Optional::<u64>::None,
+                                                    kind: |layout|::FieldKind::Scalar,
+                                                    layout_source: |layout|::FieldLayoutSource::Scalar
+                                                };
+                                                schema_order[slot] = slot;
+                                                state.common_count = slot + 1u64;
+                                                state.next_key = key +| 1u64;
+                                                walk_tagged_children(
+                                                    resolved,
+                                                    typed,
+                                                    subject,
+                                                    target,
+                                                    next,
+                                                    remaining - 1u64,
+                                                    common_buf,
+                                                    cases_buf,
+                                                    payload_buf,
+                                                    schema_fields,
+                                                    schema_order,
+                                                    schema_cases,
+                                                    state
+                                                )
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    |resolved_syntax_side_table|::KIND_VARIANT -> {
+                        let case_slot: u64 = state.case_count;
+                        let case_key: u64 = state.next_key;
+                        match case_slot >= schema_cases.length {
+                            true -> {
+                                state.ok = false;
+                                false
+                            },
+                            false -> {
+                                state.next_key = case_key +| 1u64;
+                                let payload_start: u64 = state.payload_count;
+                                let first_payload: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, child);
+                                mutable payload_fields_arr: [|layout|::SchemaField; 32] = |layout_policy_arg|::unused_schema_case().payload_fields;
+                                let payload_ok: bool8 = walk_variant_payloads(
+                                    resolved,
+                                    typed,
+                                    subject,
+                                    target,
+                                    first_payload,
+                                    0u64,
+                                    resolved.symbol_count as u64,
+                                    payload_buf,
+                                    @mutable payload_fields_arr[..],
+                                    state
+                                );
+                                let case_payload_len: u64 = state.payload_count -| payload_start;
+                                match !payload_ok || !state.ok || case_payload_len > 32u64 {
+                                    true -> {
+                                        state.ok = false;
+                                        false
+                                    },
+                                    false ->
+                                        match |dynamic_buffer|::ensure_len_zeroed_in_place::<|fixed_tagged|::SchemaCaseSpec>(cases_buf, case_slot + 1u64) {
+                                            false -> {
+                                                state.ok = false;
+                                                false
+                                            },
+                                            true -> {
+                                                let cases_slice: @mutable [|fixed_tagged|::SchemaCaseSpec] = |dynamic_buffer|::as_mut_slice::<|fixed_tagged|::SchemaCaseSpec>(cases_buf);
+                                                cases_slice[case_slot] = |fixed_tagged|::schema_case_spec(case_key, case_slot, payload_start, case_payload_len);
+                                                mutable retired_payloads: [u64; 32];
+                                                schema_cases[case_slot] = |layout|::SchemaCase {
+                                                    key: case_key,
+                                                    identity: |core_option|::Optional::<u64>::None,
+                                                    payload_fields: payload_fields_arr,
+                                                    payload_field_count: case_payload_len,
+                                                    retired_payload_identities: retired_payloads,
+                                                    retired_payload_identity_count: 0u64
+                                                };
+                                                state.case_count = case_slot + 1u64;
+                                                walk_tagged_children(
+                                                    resolved,
+                                                    typed,
+                                                    subject,
+                                                    target,
+                                                    next,
+                                                    remaining - 1u64,
+                                                    common_buf,
+                                                    cases_buf,
+                                                    payload_buf,
+                                                    schema_fields,
+                                                    schema_order,
+                                                    schema_cases,
+                                                    state
+                                                )
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ ->
+                        walk_tagged_children(
+                            resolved,
+                            typed,
+                            subject,
+                            target,
+                            next,
+                            remaining - 1u64,
+                            common_buf,
+                            cases_buf,
+                            payload_buf,
+                            schema_fields,
+                            schema_order,
+                            schema_cases,
+                            state
+                        )
+                }
+            }
+        };
+        done
+    }
+
+    machine walk_variant_payloads(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        subject: u32,
+        target: |record_layouts|::Target,
+        child: u32,
+        local_pos: u64,
+        remaining: u64,
+        payload_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::SchemaFieldSpec>,
+        payload_fields_arr: @mutable [|layout|::SchemaField],
+        state: @mutable TaggedReflectState
+    ) -> bool8
+        reaches |vmem|::OsPageMemory
+        terminates by remaining
+    {
+        let child_id: u64 = child as u64;
+        let done: bool8 = match {
+            !state.ok -> false,
+            child_id == 0u64 -> true,
+            remaining == 0u64 || child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length || child_id > resolved.erased_field.length -> {
+                state.ok = false;
+                false
+            },
+            _ -> {
+                let sym_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+                let next: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, child);
+                match sym_kind == |resolved_syntax_side_table|::KIND_FIELD {
+                    false -> walk_variant_payloads(resolved, typed, subject, target, next, local_pos, remaining - 1u64, payload_buf, payload_fields_arr, state),
+                    true -> {
+                        let is_erased: bool8 = |resolved_syntax_side_table|::erased_field_get(resolved, child_id - 1u64);
+                        match is_erased {
+                            true ->
+                                walk_variant_payloads(
+                                    resolved,
+                                    typed,
+                                    subject,
+                                    target,
+                                    next,
+                                    local_pos,
+                                    remaining - 1u64,
+                                    payload_buf,
+                                    payload_fields_arr,
+                                    state
+                                ),
+                            false -> {
+                                let field_ty: u32 = |typed_syntax_side_table|::applied_field_type(typed, subject, child);
+                                let geom: |record_plans|::ScalarFieldGeometry = |record_plans|::scalar_field_geometry(scalar_row(@typed.pool, field_ty), target);
+                                let global_slot: u64 = state.payload_count;
+                                let key: u64 = state.next_key;
+                                match !geom.valid || local_pos >= payload_fields_arr.length || global_slot >= 0xffff_ffff_ffff_fffeu64 || geom.byte_alignment < 1u64
+                                        || geom.byte_alignment > 16u64 {
+                                    true -> {
+                                        state.ok = false;
+                                        false
+                                    },
+                                    false ->
+                                        match |dynamic_buffer|::ensure_len_zeroed_in_place::<|fixed_tagged|::SchemaFieldSpec>(payload_buf, global_slot + 1u64) {
+                                            false -> {
+                                                state.ok = false;
+                                                false
+                                            },
+                                            true -> {
+                                                let payload_slice: @mutable [|fixed_tagged|::SchemaFieldSpec] = |dynamic_buffer|::as_mut_slice::<|fixed_tagged|::SchemaFieldSpec>(payload_buf);
+                                                payload_slice[global_slot] = |fixed_tagged|::schema_field_spec(
+                                                    key,
+                                                    local_pos,
+                                                    geom.byte_size,
+                                                    geom.byte_alignment
+                                                );
+                                                payload_fields_arr[local_pos] = |layout|::SchemaField {
+                                                    key: key,
+                                                    size: geom.byte_size,
+                                                    align: geom.byte_alignment,
+                                                    identity: |core_option|::Optional::<u64>::None,
+                                                    kind: |layout|::FieldKind::Scalar,
+                                                    layout_source: |layout|::FieldLayoutSource::Scalar
+                                                };
+                                                state.payload_count = global_slot + 1u64;
+                                                state.next_key = key +| 1u64;
+                                                walk_variant_payloads(
+                                                    resolved,
+                                                    typed,
+                                                    subject,
+                                                    target,
+                                                    next,
+                                                    local_pos + 1u64,
+                                                    remaining - 1u64,
+                                                    payload_buf,
+                                                    payload_fields_arr,
+                                                    state
+                                                )
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        done
+    }
+}
+
+machine layout_nonzero_cap(
+    count: u64
+) -> u64 {
+    transition count == 0u64 {
+        true -> 1u64,
+        false -> count
+    }
+}
+
+machine layout_max_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+// Dynamically allocated plain-record validation and retention with zero fixed-capacity
+// local scratch arrays. Used by live `Layout.plan` execution in `project_build`.
+public machine prepare_record_result_dynamic(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    application: |record_layouts|::Application,
+    schema: @ScalarRecordSchema,
+    returned: @ReturnedRecordLayout,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> LayoutRecordOutcome
+    reaches |vmem|::OsPageMemory
+{
+    let count: u64 = schema.count;
+    let retired: u64 = schema.retired_count;
+    let active: u64 = returned.entry_count;
+    let entry_cap: u64 = returned.entries.length;
+    let valid_input: bool8 = |resolved_syntax_side_table|::is_ok(resolved) && |typed_syntax_side_table|::is_ok(typed) && |prepared_syntax_side_table|::is_ok(prepared)
+        && schema.subject == application.schema_type && |typed_syntax_side_table|::bound_record_layout(resolved, @typed.pool, application, schema.target.name)
+        && count <= schema.fields.length && count <= schema.positions.length && count <= schema.declarations.length && retired <= schema.retired.length
+        && active <= entry_cap;
+    transition valid_input {
+        false -> LayoutRecordOutcome { status: LAYOUT_INVALID, .. },
+        true -> step_entries(application, schema, returned, count, retired, active, entry_cap, prepared)
+    }
+
+    machine step_entries(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entry_cap
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|layout_validation|::ReturnedRecordEntry> = |dynamic_buffer|::allocate_zeroed::<|layout_validation|::ReturnedRecordEntry>(entry_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|layout_validation|::ReturnedRecordEntry>::Failed ->
+                LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<|layout_validation|::ReturnedRecordEntry>::Ok { buffer as owned_entries } -> {
+                mutable entries_buf: |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry> = move owned_entries;
+                let res: LayoutRecordOutcome = step_fields(application, schema, returned, count, retired, active, entry_cap, @mutable entries_buf, prepared);
+                |dynamic_buffer|::release::<|layout_validation|::ReturnedRecordEntry>(move entries_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_fields(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        entries_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entries_buf.length
+        reaches |vmem|::OsPageMemory
+    {
+        let field_cap: u64 = layout_nonzero_cap(count);
+        let scratch_cap: u64 = layout_max_u64(field_cap, layout_nonzero_cap(entry_cap));
+        let span_cap: u64 = layout_nonzero_cap(count +| active);
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|layout_validation|::RecordSchemaField> = |dynamic_buffer|::allocate_zeroed::<|layout_validation|::RecordSchemaField>(field_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|layout_validation|::RecordSchemaField>::Failed ->
+                LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<|layout_validation|::RecordSchemaField>::Ok { buffer as owned_fields } -> {
+                mutable fields_buf: |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField> = move owned_fields;
+                let res: LayoutRecordOutcome = step_index(
+                    application,
+                    schema,
+                    returned,
+                    count,
+                    retired,
+                    active,
+                    entry_cap,
+                    scratch_cap,
+                    span_cap,
+                    entries_buf,
+                    @mutable fields_buf,
+                    prepared
+                );
+                |dynamic_buffer|::release::<|layout_validation|::RecordSchemaField>(move fields_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_index(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        scratch_cap: u64,
+        span_cap: u64,
+        entries_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+        fields_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField>,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entries_buf.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|layout_validation|::KeyIndex> = |dynamic_buffer|::allocate_zeroed::<|layout_validation|::KeyIndex>(scratch_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|layout_validation|::KeyIndex>::Failed ->
+                LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<|layout_validation|::KeyIndex>::Ok { buffer as owned_index } -> {
+                mutable index_buf: |dynamic_buffer|::DynamicBuffer<|layout_validation|::KeyIndex> = move owned_index;
+                let res: LayoutRecordOutcome = step_grouped(
+                    application,
+                    schema,
+                    returned,
+                    count,
+                    retired,
+                    active,
+                    entry_cap,
+                    scratch_cap,
+                    span_cap,
+                    entries_buf,
+                    fields_buf,
+                    @mutable index_buf,
+                    prepared
+                );
+                |dynamic_buffer|::release::<|layout_validation|::KeyIndex>(move index_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_grouped(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        scratch_cap: u64,
+        span_cap: u64,
+        entries_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+        fields_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField>,
+        index_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::KeyIndex>,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entries_buf.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(scratch_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_grouped } -> {
+                mutable grouped_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_grouped;
+                let res: LayoutRecordOutcome = step_groups(
+                    application,
+                    schema,
+                    returned,
+                    count,
+                    retired,
+                    active,
+                    entry_cap,
+                    scratch_cap,
+                    span_cap,
+                    entries_buf,
+                    fields_buf,
+                    index_buf,
+                    @mutable grouped_buf,
+                    prepared
+                );
+                |dynamic_buffer|::release::<bool8>(move grouped_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_groups(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        scratch_cap: u64,
+        span_cap: u64,
+        entries_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+        fields_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField>,
+        index_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::KeyIndex>,
+        grouped_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entries_buf.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(scratch_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_groups } -> {
+                mutable groups_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_groups;
+                let res: LayoutRecordOutcome = step_placements(
+                    application,
+                    schema,
+                    returned,
+                    count,
+                    retired,
+                    active,
+                    entry_cap,
+                    scratch_cap,
+                    span_cap,
+                    entries_buf,
+                    fields_buf,
+                    index_buf,
+                    grouped_buf,
+                    @mutable groups_buf,
+                    prepared
+                );
+                |dynamic_buffer|::release::<u64>(move groups_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_placements(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        scratch_cap: u64,
+        span_cap: u64,
+        entries_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+        fields_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField>,
+        index_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::KeyIndex>,
+        grouped_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        groups_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entries_buf.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|layout_validation|::FieldEntryRow> = |dynamic_buffer|::allocate_zeroed::<|layout_validation|::FieldEntryRow>(scratch_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|layout_validation|::FieldEntryRow>::Failed ->
+                LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<|layout_validation|::FieldEntryRow>::Ok { buffer as owned_placements } -> {
+                mutable placements_buf: |dynamic_buffer|::DynamicBuffer<|layout_validation|::FieldEntryRow> = move owned_placements;
+                let res: LayoutRecordOutcome = step_spans(
+                    application,
+                    schema,
+                    returned,
+                    count,
+                    retired,
+                    active,
+                    entry_cap,
+                    scratch_cap,
+                    span_cap,
+                    entries_buf,
+                    fields_buf,
+                    index_buf,
+                    grouped_buf,
+                    groups_buf,
+                    @mutable placements_buf,
+                    prepared
+                );
+                |dynamic_buffer|::release::<|layout_validation|::FieldEntryRow>(move placements_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_spans(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        scratch_cap: u64,
+        span_cap: u64,
+        entries_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+        fields_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField>,
+        index_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::KeyIndex>,
+        grouped_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        groups_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        placements_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::FieldEntryRow>,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entries_buf.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<LayoutBitSpan> = |dynamic_buffer|::allocate_zeroed::<LayoutBitSpan>(span_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<LayoutBitSpan>::Failed ->
+                LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<LayoutBitSpan>::Ok { buffer as owned_spans } -> {
+                mutable spans_buf: |dynamic_buffer|::DynamicBuffer<LayoutBitSpan> = move owned_spans;
+                let res: LayoutRecordOutcome = step_offsets(
+                    application,
+                    schema,
+                    returned,
+                    count,
+                    retired,
+                    active,
+                    entry_cap,
+                    scratch_cap,
+                    entries_buf,
+                    fields_buf,
+                    index_buf,
+                    grouped_buf,
+                    groups_buf,
+                    placements_buf,
+                    @mutable spans_buf,
+                    prepared
+                );
+                |dynamic_buffer|::release::<LayoutBitSpan>(move spans_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_offsets(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        scratch_cap: u64,
+        entries_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+        fields_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField>,
+        index_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::KeyIndex>,
+        grouped_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        groups_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        placements_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::FieldEntryRow>,
+        spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<LayoutBitSpan>,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entries_buf.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(scratch_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_offsets } -> {
+                mutable offsets_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_offsets;
+                let res: LayoutRecordOutcome = step_keys(
+                    application,
+                    schema,
+                    returned,
+                    count,
+                    retired,
+                    active,
+                    entry_cap,
+                    scratch_cap,
+                    entries_buf,
+                    fields_buf,
+                    index_buf,
+                    grouped_buf,
+                    groups_buf,
+                    placements_buf,
+                    spans_buf,
+                    @mutable offsets_buf,
+                    prepared
+                );
+                |dynamic_buffer|::release::<u64>(move offsets_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_keys(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        scratch_cap: u64,
+        entries_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+        fields_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField>,
+        index_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::KeyIndex>,
+        grouped_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        groups_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        placements_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::FieldEntryRow>,
+        spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<LayoutBitSpan>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entries_buf.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(scratch_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_keys } -> {
+                mutable keys_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_keys;
+                let res: LayoutRecordOutcome = step_overlays(
+                    application,
+                    schema,
+                    returned,
+                    count,
+                    retired,
+                    active,
+                    entry_cap,
+                    scratch_cap,
+                    entries_buf,
+                    fields_buf,
+                    index_buf,
+                    grouped_buf,
+                    groups_buf,
+                    placements_buf,
+                    spans_buf,
+                    offsets_buf,
+                    @mutable keys_buf,
+                    prepared
+                );
+                |dynamic_buffer|::release::<u64>(move keys_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_overlays(
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        active: u64,
+        entry_cap: u64,
+        scratch_cap: u64,
+        entries_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+        fields_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField>,
+        index_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::KeyIndex>,
+        grouped_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        groups_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        placements_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::FieldEntryRow>,
+        spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<LayoutBitSpan>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        keys_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+    ) -> LayoutRecordOutcome
+        requires count <= schema.fields.length
+            && count <= schema.positions.length
+            && count <= schema.declarations.length
+            && retired <= schema.retired.length
+            && active <= returned.entries.length
+            && active <= entries_buf.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(scratch_cap);
+        let outcome: LayoutRecordOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> LayoutRecordOutcome {
+                    status: LAYOUT_FULL,
+                    error: |layout_validation|::VAL_ERR_CAPACITY,
+                    ..
+                },
+            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_overlays } -> {
+                mutable overlays_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_overlays;
+                decode_placements(returned, active, |dynamic_buffer|::as_mut_slice::<|layout_validation|::ReturnedRecordEntry>(entries_buf), 0u64);
+                let inner: RecordLayoutOutcome = |record_plans|::validate_and_retain_with_scratch(
+                    @mutable prepared.record_plans,
+                    application,
+                    schema.target,
+                    |layout_validation|::ReturnedRecordHeader {
+                        size: returned.size_fixed,
+                        align: returned.align,
+                        entry_count: returned.entry_count
+                    },
+                    returned.size_is_dynamic,
+                    entry_cap,
+                    |dynamic_buffer|::as_slice::<|layout_validation|::ReturnedRecordEntry>(entries_buf),
+                    @schema.fields[..count],
+                    @schema.positions[..count],
+                    @schema.declarations[..count],
+                    @schema.retired[..retired],
+                    |dynamic_buffer|::as_mut_slice::<|layout_validation|::RecordSchemaField>(fields_buf),
+                    |dynamic_buffer|::as_mut_slice::<|layout_validation|::KeyIndex>(index_buf),
+                    |dynamic_buffer|::as_mut_slice::<bool8>(grouped_buf),
+                    |dynamic_buffer|::as_mut_slice::<u64>(groups_buf),
+                    |dynamic_buffer|::as_mut_slice::<|layout_validation|::FieldEntryRow>(placements_buf),
+                    |dynamic_buffer|::as_mut_slice::<LayoutBitSpan>(spans_buf),
+                    |dynamic_buffer|::as_mut_slice::<u64>(offsets_buf),
+                    |dynamic_buffer|::as_mut_slice::<u64>(keys_buf),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable overlays_buf)
+                );
+                |dynamic_buffer|::release::<u64>(move overlays_buf);
+                LayoutRecordOutcome {
+                    status: inner.status,
+                    error: inner.error,
+                    first_key: inner.first_key,
+                    second_key: inner.second_key
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Validate a live `Layout.plan` return for a tagged sum using unbounded
+// `DynamicBuffer` scratch slices over `fixed_layouts/tagged`.
+public machine validate_tagged_sum_result(
+    reflected: @TaggedSumReflected,
+    returned: @ReturnedRecordLayout
+) -> LayoutTaggedOutcome
+    reaches |vmem|::OsPageMemory
+{
+    let cap_fail: LayoutTaggedOutcome = LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. };
+    let bad_fail: LayoutTaggedOutcome = LayoutTaggedOutcome {
+        error: |fixed_tagged|::FIXED_TAGGED_ERR_INVALID_REPRESENTATION,
+        ..
+    };
+    transition {
+        returned.size_is_dynamic -> bad_fail,
+        returned.entry_count > returned.entries.length -> cap_fail,
+        reflected.common_count > reflected.common_fields.length || reflected.case_count > reflected.cases.length || reflected.payload_count > reflected.case_payload_fields.length ->
+            cap_fail,
+        _ -> step_tags(reflected, returned)
+    }
+
+    machine step_tags(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let entry_cap: u64 = layout_nonzero_cap(returned.entry_count);
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|fixed_tagged|::KeyValuePair> = |dynamic_buffer|::allocate_zeroed::<|fixed_tagged|::KeyValuePair>(entry_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::KeyValuePair>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::KeyValuePair>::Ok { buffer as owned_tags } -> {
+                mutable tags_buf: |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair> = move owned_tags;
+                let res: LayoutTaggedOutcome = step_offsets(reflected, returned, entry_cap, @mutable tags_buf);
+                |dynamic_buffer|::release::<|fixed_tagged|::KeyValuePair>(move tags_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_offsets(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        entry_cap: u64,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|fixed_tagged|::KeyValuePair> = |dynamic_buffer|::allocate_zeroed::<|fixed_tagged|::KeyValuePair>(entry_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::KeyValuePair>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<|fixed_tagged|::KeyValuePair>::Ok { buffer as owned_offsets } -> {
+                mutable offsets_buf: |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair> = move owned_offsets;
+                let res: LayoutTaggedOutcome = step_used_tags(reflected, returned, entry_cap, tags_buf, @mutable offsets_buf);
+                |dynamic_buffer|::release::<|fixed_tagged|::KeyValuePair>(move offsets_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_used_tags(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        entry_cap: u64,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(entry_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_used_tags } -> {
+                mutable used_tags_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_used_tags;
+                let res: LayoutTaggedOutcome = step_used_offsets(reflected, returned, entry_cap, tags_buf, offsets_buf, @mutable used_tags_buf);
+                |dynamic_buffer|::release::<bool8>(move used_tags_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_used_offsets(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        entry_cap: u64,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        used_tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(entry_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as owned_used_offsets } -> {
+                mutable used_offsets_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_used_offsets;
+                let res: LayoutTaggedOutcome = step_field_order(reflected, returned, tags_buf, offsets_buf, used_tags_buf, @mutable used_offsets_buf);
+                |dynamic_buffer|::release::<bool8>(move used_offsets_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_field_order(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        used_tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        used_offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let common_cap: u64 = layout_nonzero_cap(reflected.common_count);
+        let payload_cap: u64 = layout_nonzero_cap(reflected.payload_count);
+        let field_order_cap: u64 = layout_max_u64(common_cap, payload_cap);
+        let alloc_res: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(field_order_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_field_order } -> {
+                mutable field_order_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_field_order;
+                let res: LayoutTaggedOutcome = step_case_order(
+                    reflected,
+                    returned,
+                    tags_buf,
+                    offsets_buf,
+                    used_tags_buf,
+                    used_offsets_buf,
+                    @mutable field_order_buf
+                );
+                |dynamic_buffer|::release::<u64>(move field_order_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_case_order(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        used_tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        used_offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        field_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let case_cap: u64 = layout_nonzero_cap(reflected.case_count);
+        let alloc_res: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(case_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_case_order } -> {
+                mutable case_order_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_case_order;
+                let res: LayoutTaggedOutcome = step_live(
+                    reflected,
+                    returned,
+                    case_cap,
+                    tags_buf,
+                    offsets_buf,
+                    used_tags_buf,
+                    used_offsets_buf,
+                    field_order_buf,
+                    @mutable case_order_buf
+                );
+                |dynamic_buffer|::release::<u64>(move case_order_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_live(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        case_cap: u64,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        used_tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        used_offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        field_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        case_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let live_cap: u64 = 1u64 +| reflected.common_count +| reflected.payload_count;
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|record_plans|::TaggedByteRange> = |dynamic_buffer|::allocate_zeroed::<|record_plans|::TaggedByteRange>(live_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|record_plans|::TaggedByteRange>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<|record_plans|::TaggedByteRange>::Ok { buffer as owned_live } -> {
+                mutable live_buf: |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedByteRange> = move owned_live;
+                let res: LayoutTaggedOutcome = step_tag_scratch(
+                    reflected,
+                    returned,
+                    case_cap,
+                    tags_buf,
+                    offsets_buf,
+                    used_tags_buf,
+                    used_offsets_buf,
+                    field_order_buf,
+                    case_order_buf,
+                    @mutable live_buf
+                );
+                |dynamic_buffer|::release::<|record_plans|::TaggedByteRange>(move live_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_tag_scratch(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        case_cap: u64,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        used_tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        used_offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        field_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        case_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        live_buf: @mutable |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedByteRange>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(case_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<u64>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_tag_scratch } -> {
+                mutable tag_scratch_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_tag_scratch;
+                let res: LayoutTaggedOutcome = step_out_common(
+                    reflected,
+                    returned,
+                    case_cap,
+                    tags_buf,
+                    offsets_buf,
+                    used_tags_buf,
+                    used_offsets_buf,
+                    field_order_buf,
+                    case_order_buf,
+                    live_buf,
+                    @mutable tag_scratch_buf
+                );
+                |dynamic_buffer|::release::<u64>(move tag_scratch_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_out_common(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        case_cap: u64,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        used_tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        used_offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        field_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        case_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        live_buf: @mutable |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedByteRange>,
+        tag_scratch_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let common_cap: u64 = layout_nonzero_cap(reflected.common_count);
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|record_plans|::TaggedFieldRegion> = |dynamic_buffer|::allocate_zeroed::<|record_plans|::TaggedFieldRegion>(common_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|record_plans|::TaggedFieldRegion>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<|record_plans|::TaggedFieldRegion>::Ok { buffer as owned_out_common } -> {
+                mutable out_common_buf: |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedFieldRegion> = move owned_out_common;
+                let res: LayoutTaggedOutcome = step_out_cases(
+                    reflected,
+                    returned,
+                    case_cap,
+                    tags_buf,
+                    offsets_buf,
+                    used_tags_buf,
+                    used_offsets_buf,
+                    field_order_buf,
+                    case_order_buf,
+                    live_buf,
+                    tag_scratch_buf,
+                    @mutable out_common_buf
+                );
+                |dynamic_buffer|::release::<|record_plans|::TaggedFieldRegion>(move out_common_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_out_cases(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        case_cap: u64,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        used_tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        used_offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        field_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        case_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        live_buf: @mutable |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedByteRange>,
+        tag_scratch_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        out_common_buf: @mutable |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedFieldRegion>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|record_plans|::TaggedCaseLayoutSlice> = |dynamic_buffer|::allocate_zeroed::<|record_plans|::TaggedCaseLayoutSlice>(case_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|record_plans|::TaggedCaseLayoutSlice>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<|record_plans|::TaggedCaseLayoutSlice>::Ok { buffer as owned_out_cases } -> {
+                mutable out_cases_buf: |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedCaseLayoutSlice> = move owned_out_cases;
+                let res: LayoutTaggedOutcome = step_out_payloads(
+                    reflected,
+                    returned,
+                    tags_buf,
+                    offsets_buf,
+                    used_tags_buf,
+                    used_offsets_buf,
+                    field_order_buf,
+                    case_order_buf,
+                    live_buf,
+                    tag_scratch_buf,
+                    out_common_buf,
+                    @mutable out_cases_buf
+                );
+                |dynamic_buffer|::release::<|record_plans|::TaggedCaseLayoutSlice>(move out_cases_buf);
+                res
+            }
+        };
+        outcome
+    }
+
+    machine step_out_payloads(
+        reflected: @TaggedSumReflected,
+        returned: @ReturnedRecordLayout,
+        tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<|fixed_tagged|::KeyValuePair>,
+        used_tags_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        used_offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        field_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        case_order_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        live_buf: @mutable |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedByteRange>,
+        tag_scratch_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        out_common_buf: @mutable |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedFieldRegion>,
+        out_cases_buf: @mutable |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedCaseLayoutSlice>
+    ) -> LayoutTaggedOutcome
+        requires returned.entry_count <= returned.entries.length
+            && reflected.common_count <= reflected.common_fields.length
+            && reflected.case_count <= reflected.cases.length
+            && reflected.payload_count <= reflected.case_payload_fields.length
+        reaches |vmem|::OsPageMemory
+    {
+        let payload_cap: u64 = layout_nonzero_cap(reflected.payload_count);
+        let alloc_res: |dynamic_buffer|::CreateOutcome<|record_plans|::TaggedFieldRegion> = |dynamic_buffer|::allocate_zeroed::<|record_plans|::TaggedFieldRegion>(payload_cap);
+        let outcome: LayoutTaggedOutcome = match alloc_res {
+            |dynamic_buffer|::CreateOutcome::<|record_plans|::TaggedFieldRegion>::Failed -> LayoutTaggedOutcome { error: FIXED_TAGGED_ERR_CAPACITY, .. },
+            |dynamic_buffer|::CreateOutcome::<|record_plans|::TaggedFieldRegion>::Ok { buffer as owned_out_payloads } -> {
+                mutable out_payloads_buf: |dynamic_buffer|::DynamicBuffer<|record_plans|::TaggedFieldRegion> = move owned_out_payloads;
+                let common_all: @[|fixed_tagged|::SchemaFieldSpec] = |dynamic_buffer|::as_slice::<|fixed_tagged|::SchemaFieldSpec>(@reflected.common_fields);
+                let cases_all: @[|fixed_tagged|::SchemaCaseSpec] = |dynamic_buffer|::as_slice::<|fixed_tagged|::SchemaCaseSpec>(@reflected.cases);
+                let payloads_all: @[|fixed_tagged|::SchemaFieldSpec] = |dynamic_buffer|::as_slice::<|fixed_tagged|::SchemaFieldSpec>(@reflected.case_payload_fields);
+                let resolved_res: TaggedSumOutcome = |fixed_tagged|::resolve_tagged_sum_layout_slice(
+                    |fixed_tagged|::ReturnedPlanHeader {
+                        size: returned.size_fixed,
+                        align: returned.align,
+                        entry_count: returned.entry_count
+                    },
+                    @returned.entries[..returned.entry_count],
+                    @common_all[..reflected.common_count],
+                    @cases_all[..reflected.case_count],
+                    @payloads_all[..reflected.payload_count],
+                    |dynamic_buffer|::as_mut_slice::<|fixed_tagged|::KeyValuePair>(tags_buf),
+                    |dynamic_buffer|::as_mut_slice::<|fixed_tagged|::KeyValuePair>(offsets_buf),
+                    |dynamic_buffer|::as_mut_slice::<bool8>(used_tags_buf),
+                    |dynamic_buffer|::as_mut_slice::<bool8>(used_offsets_buf),
+                    |dynamic_buffer|::as_mut_slice::<u64>(field_order_buf),
+                    |dynamic_buffer|::as_mut_slice::<u64>(case_order_buf),
+                    |dynamic_buffer|::as_mut_slice::<|record_plans|::TaggedByteRange>(live_buf),
+                    |dynamic_buffer|::as_mut_slice::<u64>(tag_scratch_buf),
+                    |dynamic_buffer|::as_mut_slice::<|record_plans|::TaggedFieldRegion>(out_common_buf),
+                    |dynamic_buffer|::as_mut_slice::<|record_plans|::TaggedCaseLayoutSlice>(out_cases_buf),
+                    |dynamic_buffer|::as_mut_slice::<|record_plans|::TaggedFieldRegion>(@mutable out_payloads_buf)
+                );
+                |dynamic_buffer|::release::<|record_plans|::TaggedFieldRegion>(move out_payloads_buf);
+                LayoutTaggedOutcome {
+                    error: resolved_res.error,
+                    offending_key: resolved_res.offending_key,
+                    common_count: resolved_res.common_count,
+                    case_count: resolved_res.case_count,
+                    payload_count: resolved_res.payload_count
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public data Stage04ConstValue = |prepared_syntax_side_table|::ConstValue;
@@ -4342,6 +6066,95 @@ machine publish_callable(
         entry_machine_id: published.result.entry_machine_id,
         fingerprint: published.fingerprint
     }
+}
+
+public data LayoutPolicyPublishOutcome [copy] {
+    ok: bool8;
+    needs_more_buffer: bool8;
+    error_code: u8;
+    written: u64;
+    entry_machine_id: u64;
+    fingerprint: [u8; 32];
+}
+
+// Publish the selected `Layout<T>::plan` machine for a `LayoutStorage<T, Policy>`
+// type via `CallablePurpose::Module` so live compile-time evaluation can grow its
+// artifact buffer and execute without unrelated application boundary admissions.
+public machine publish_selected_layout_callable(
+    record: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> LayoutPolicyPublishOutcome
+    reaches |vmem|::OsPageMemory
+{
+    |stage07_canonical|::clear_application_request(@mutable publish_workspace.publication);
+    let selection: |typed_syntax_side_table|::RecordLayoutSelection = |typed_syntax_side_table|::select_record_layout(
+        @workspace.resolved,
+        @workspace.typed.pool,
+        record
+    );
+    let symbol: u32 = selection.plan_symbol;
+    let spec: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+    let machine_id: u32 = |lowered_program|::find_machine_by_spec(@workspace.lowered, spec);
+    let index: u64 = (machine_id as u64) -| 1u64;
+    let failed: LayoutPolicyPublishOutcome = LayoutPolicyPublishOutcome {
+        ok: false,
+        needs_more_buffer: false,
+        error_code: |stage07_canonical|::CANONICAL_PUB_INVALID_ENTRY,
+        written: 0u64,
+        entry_machine_id: 0u64,
+        ..
+    };
+    let outcome: LayoutPolicyPublishOutcome = match {
+        target == 0u8 || symbol == |resolved_syntax_side_table|::SYMBOL_NONE || spec == |prepared_syntax_side_table|::SPEC_NONE -> failed,
+        machine_id == |lowered_program|::MACHINE_NONE || machine_id > workspace.lowered.machine_count || index >= workspace.lowered.machines.length -> failed,
+        _ -> {
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@workspace.lowered, index);
+            let context: u64 = (row.param_start as u64) +| 1u64;
+            match {
+                row.sym_id != symbol || row.spec_id != spec || row.param_count != 2u32 -> failed,
+                context >= (workspace.lowered.local_count as u64) || context >= workspace.lowered.locals.length -> failed,
+                _ -> {
+                    let type_id: u32 = |lowered_program|::locals_at(@workspace.lowered, context).type_id as u32;
+                    let owner: u32 = |typed_syntax_side_table|::type_data_a(@workspace.typed.pool, type_id);
+                    match |typed_syntax_side_table|::type_kind(@workspace.typed.pool, type_id) == |typed_syntax_side_table|::TY_KIND_DATA && |lowered_program|::record_for(
+                            @workspace.lowered,
+                            owner
+                        ) in |lowered_program|::SourceRecord::Opaque {
+                        false -> failed,
+                        true -> {
+                            let columns_ready: bool8 = has_product_columns(workspace);
+                            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_layout_policy_callable(
+                                @workspace.lowered,
+                                @workspace.verdict,
+                                target,
+                                machine_id,
+                                symbol,
+                                match columns_ready {
+                                    true -> @workspace.product,
+                                    false -> @workspace.absent_product
+                                },
+                                @mutable publish_workspace.publication,
+                                output
+                            );
+                            let too_small: bool8 = !published.result.ok && published.result.error_code == |stage07_canonical|::CANONICAL_PUB_BUFFER_TOO_SMALL;
+                            LayoutPolicyPublishOutcome {
+                                ok: published.result.ok && published.result.entry_machine_id == (machine_id as u64),
+                                needs_more_buffer: too_small,
+                                error_code: published.result.error_code,
+                                written: published.result.written,
+                                entry_machine_id: published.result.entry_machine_id,
+                                fingerprint: published.fingerprint
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 // A bound Linux CLI entry has one process argument. Resolve the original

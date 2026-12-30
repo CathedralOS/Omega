@@ -257,3 +257,33 @@ machine unused_case(
         retired_payload_identity_count: 0
     }
 }
+
+// Canonical zero-count `core::memory::layout::Schema` with valid default
+// alignment (`1`) on every inactive field and case slot.
+public machine empty_schema(
+) -> |layout|::Schema {
+    mutable order: [u64; 64];
+    mutable retired: [u64; 64];
+    mutable retired_cases: [u64; 32];
+    |layout|::Schema {
+        fields: unused_fields(),
+        field_declaration_order: order,
+        field_count: 0u64,
+        retired_field_identities: retired,
+        retired_field_identity_count: 0u64,
+        cases: unused_cases(),
+        case_count: 0u64,
+        retired_case_identities: retired_cases,
+        retired_case_identity_count: 0u64
+    }
+}
+
+public machine unused_schema_field(
+) -> |layout|::SchemaField {
+    unused_field()
+}
+
+public machine unused_schema_case(
+) -> |layout|::SchemaCase {
+    unused_case()
+}

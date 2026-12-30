@@ -27,6 +27,7 @@ use {source_admission}/custody.omg;
 use {build_entry}/activation/returned_providers.omg;
 use project_build/planning/provider_declarations.omg as providers;
 use project_build/planning/calling_policy_check.omg as calling_policies;
+use project_build/planning/layout_policy_check.omg as layout_policies;
 use {build_entry}/activation/calling_policy.omg as calling_policy_exec;
 use arguments/build_arguments.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -1585,7 +1586,16 @@ machine lower_pages<'children, 'pkgs>(
                         @mutable frontend_workspace.typed,
                         @mutable frontend_workspace.prepared
                     );
-                    let child_plan_status: u8 = match policy_plan_status == |calling_policies|::POLICY_CHECK_OK {
+                    let layout_plan_status: u8 = match policy_plan_status == |calling_policies|::POLICY_CHECK_OK {
+                        false -> |layout_policies|::LAYOUT_CHECK_OK,
+                        true ->
+                            |layout_policies|::plan_layout_policy_specs(
+                                @frontend_workspace.resolved,
+                                @frontend_workspace.typed,
+                                @mutable frontend_workspace.prepared
+                            )
+                    };
+                    let child_plan_status: u8 = match policy_plan_status == |calling_policies|::POLICY_CHECK_OK && layout_plan_status == |layout_policies|::LAYOUT_CHECK_OK {
                         false -> |child_selections|::BIND_OK,
                         true ->
                             match retained_children {
@@ -1607,7 +1617,8 @@ machine lower_pages<'children, 'pkgs>(
                                     }
                             }
                     };
-                    match policy_plan_status != |calling_policies|::POLICY_CHECK_OK || child_plan_status != |child_selections|::BIND_OK {
+                    match policy_plan_status != |calling_policies|::POLICY_CHECK_OK || layout_plan_status != |layout_policies|::LAYOUT_CHECK_OK
+                            || child_plan_status != |child_selections|::BIND_OK {
                         true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
                         false -> {
                             let lowered: |lowering|::ModuleResult = |lowering|::summarize_with_scratch(
