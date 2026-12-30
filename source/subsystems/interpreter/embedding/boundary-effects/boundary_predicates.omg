@@ -1,3 +1,5 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Boundary input requirement and output guarantee predicate evaluation, scalar
 // binding/literal rules, UndeterminedNaN IEEE/roundtrip meaning closure, and
 // Entry vs Completion structural argument observation rules.
@@ -730,29 +732,185 @@ machine evaluate_single_proposition_node(
     outcome
 }
 
-machine run_proposition_sweep(
-    nodes: @[PropositionNode],
-    node_count: u64,
-    sweep_index: u64,
-    truth_table: @mutable [u8],
-    bound_entries: @[BoundScalarEntry],
-    bound_count: u64,
-    returned_aggregate: ReturnedAggregateObservation
+// Each child links to the parents that depend on it. Each operand owns one
+// link, including when both operands refer to the same node.
+data ParentLink [copy] {
+    encoded: u64;
+    second: bool8;
+}
+
+data PropositionWork [copy] {
+    parents: ParentLink;
+    next_first: ParentLink;
+    next_second: ParentLink;
+    pending: u8;
+    queued_node: u64;
+    queued_depth: u64;
+}
+
+machine link_parent(
+    work: @mutable [PropositionWork],
+    child: u64,
+    parent: u64,
+    second: bool8
 )
-    requires node_count <= nodes.length
-    requires node_count <= truth_table.length
-    requires sweep_index <= node_count
-    requires bound_count <= bound_entries.length
-    terminates by node_count - sweep_index
+    requires parent < work.length
 {
-    match sweep_index < node_count {
+    match child < work.length {
         true -> {
-            let evaluated: u8 = evaluate_single_proposition_node(nodes[sweep_index], truth_table, node_count, bound_entries, bound_count, returned_aggregate);
-            truth_table[sweep_index] = evaluated;
-            run_proposition_sweep(nodes, node_count, sweep_index + 1u64, truth_table, bound_entries, bound_count, returned_aggregate)
+            let previous: ParentLink = work[child].parents;
+            match second {
+                true -> {
+                    work[parent].next_second = previous;
+                },
+                false -> {
+                    work[parent].next_first = previous;
+                }
+            };
+            work[child].parents = ParentLink { encoded: parent + 1u64, second: second };
         },
         false -> {}
     };
+}
+
+// Queue each determined truth once. Publish it only on dequeue, so children
+// at depth d can establish a parent at d + 1 regardless of row order.
+machine enqueue_truth(
+    work: @mutable [PropositionWork],
+    index: u64,
+    value: u8,
+    depth: u64,
+    tail: u64
+) -> u64
+    requires index < work.length && tail <= work.length
+    ensures result >= tail && result <= work.length
+{
+    let outcome: u64 = match value != TRUTH_UNKNOWN && work[index].pending == TRUTH_UNKNOWN && tail < work.length {
+        false -> tail,
+        true -> {
+            work[index].pending = value;
+            work[tail].queued_node = index;
+            work[tail].queued_depth = depth;
+            tail + 1u64
+        }
+    };
+    outcome
+}
+
+machine seed_truths(
+    nodes: @[PropositionNode],
+    truths: @[u8],
+    entries: @[BoundScalarEntry],
+    count: u64,
+    aggregate: ReturnedAggregateObservation,
+    work: @mutable [PropositionWork],
+    index: u64,
+    tail: u64
+) -> u64
+    requires index <= nodes.length && nodes.length == work.length && nodes.length <= truths.length
+    requires count <= entries.length && tail <= work.length
+    ensures result <= work.length
+    terminates by nodes.length - index
+{
+    let outcome: u64 = match index == nodes.length {
+        true -> tail,
+        false -> {
+            let node: PropositionNode = nodes[index];
+            let binary: bool8 = node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION;
+            let next_tail: u64 = match binary || node.kind == PROP_NEGATION {
+                true -> {
+                    link_parent(work, node.first_child, index, false);
+                    match binary {
+                        true -> link_parent(work, node.second_child, index, true),
+                        false -> {}
+                    };
+                    tail
+                },
+                false -> {
+                    let value: u8 = evaluate_single_proposition_node(node, truths, nodes.length, entries, count, aggregate);
+                    enqueue_truth(work, index, value, 1u64, tail)
+                }
+            };
+            seed_truths(nodes, truths, entries, count, aggregate, work, index + 1u64, next_tail)
+        }
+    };
+    outcome
+}
+
+machine notify_parents(
+    nodes: @[PropositionNode],
+    truths: @[u8],
+    entries: @[BoundScalarEntry],
+    count: u64,
+    aggregate: ReturnedAggregateObservation,
+    work: @mutable [PropositionWork],
+    link: ParentLink,
+    depth: u64,
+    tail: u64,
+    fuel: u64
+) -> u64
+    requires nodes.length == work.length && nodes.length <= truths.length
+    requires count <= entries.length && tail <= work.length
+    ensures result >= tail && result <= work.length
+    terminates by fuel
+{
+    let outcome: u64 = match link.encoded == 0u64 || link.encoded > nodes.length || fuel == 0u64 {
+        true -> tail,
+        false -> {
+            let parent: u64 = link.encoded - 1u64;
+            let next: ParentLink = match link.second {
+                true -> work[parent].next_second,
+                false -> work[parent].next_first
+            };
+            let value: u8 = evaluate_single_proposition_node(nodes[parent], truths, nodes.length, entries, count, aggregate);
+            let next_tail: u64 = enqueue_truth(work, parent, value, depth, tail);
+            notify_parents(nodes, truths, entries, count, aggregate, work, next, depth, next_tail, fuel - 1u64)
+        }
+    };
+    outcome
+}
+
+machine propagate_truths(
+    nodes: @[PropositionNode],
+    truths: @mutable [u8],
+    entries: @[BoundScalarEntry],
+    count: u64,
+    aggregate: ReturnedAggregateObservation,
+    work: @mutable [PropositionWork],
+    head: u64,
+    tail: u64,
+    budget: u64,
+    root: u64
+) -> u8
+    requires nodes.length == work.length && nodes.length <= truths.length && nodes.length <= 9223372036854775807u64
+    requires count <= entries.length && head <= tail && tail <= work.length
+    terminates by work.length - head
+{
+    let outcome: u8 = match head == tail {
+        true -> TRUTH_UNKNOWN,
+        false -> {
+            let index: u64 = work[head].queued_node;
+            let depth: u64 = work[head].queued_depth;
+            match index >= nodes.length || depth > budget {
+                true -> TRUTH_UNKNOWN,
+                false -> {
+                    truths[index] = work[index].pending;
+                    match index == root {
+                        true -> truths[index],
+                        false -> {
+                            let parents: ParentLink = work[index].parents;
+                            let next_tail: u64 = match depth < budget {
+                                true -> notify_parents(nodes, @truths[..], entries, count, aggregate, work, parents, depth + 1u64, tail, nodes.length * 2u64),
+                                false -> tail
+                            };
+                            propagate_truths(nodes, truths, entries, count, aggregate, work, head + 1u64, next_tail, budget, root)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 machine clear_truth_table_loop(
@@ -785,365 +943,47 @@ public machine evaluate_closed_proposition_with_scratch(
 ) -> u8
     requires node_index < nodes.length
     requires bound_count <= bound_entries.length
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u8 = match remaining_depth == 0u64 || nodes.length > truth_table.length {
+    let outcome: u8 = match remaining_depth == 0u64 || nodes.length > truth_table.length || nodes.length > 9223372036854775807u64 {
         true -> TRUTH_UNKNOWN,
-        false -> {
-            clear_truth_table_loop(truth_table, nodes.length, 0u64);
-            let pass_limit: u64 = match remaining_depth < nodes.length {
-                true -> remaining_depth,
-                false -> nodes.length
-            };
-            match nodes.length <= PROP_INLINE_NODES && pass_limit >= nodes.length {
-                true -> eval_dag_postorder(nodes, nodes.length, node_index, truth_table, bound_entries, bound_count, returned_aggregate),
-                false -> converge_loop(nodes, nodes.length, node_index, pass_limit, truth_table, bound_entries, bound_count, returned_aggregate)
-            }
-        }
-    };
-    outcome
-
-    machine eval_dag_postorder(
-        prop_nodes: @[PropositionNode],
-        total_nodes: u64,
-        root_index: u64,
-        truths: @mutable [u8],
-        entries: @[BoundScalarEntry],
-        entry_count: u64,
-        aggregate: ReturnedAggregateObservation
-    ) -> u8
-        requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_INLINE_NODES
-        requires root_index < total_nodes && entry_count <= entries.length
-    {
-        mutable stack_nodes: [u16; PROP_INLINE_NODES];
-        mutable stack_expanded: [bool8; PROP_INLINE_NODES];
-        mutable state: [u8; PROP_INLINE_NODES];
-        stack_nodes[0u64] = root_index as u16;
-        stack_expanded[0u64] = false;
-        let ok: bool8 = eval_dag_dfs_loop(
-            prop_nodes,
-            total_nodes,
-            truths,
-            entries,
-            entry_count,
-            aggregate,
-            @mutable stack_nodes[..],
-            @mutable stack_expanded[..],
-            @mutable state[..],
-            1u64,
-            total_nodes * 4u64
-        );
-        let outcome: u8 = match ok {
-            true -> truths[root_index],
-            false -> {
-                clear_truth_table_loop(truths, total_nodes, 0u64);
-                converge_loop(prop_nodes, total_nodes, root_index, total_nodes, truths, entries, entry_count, aggregate)
-            }
-        };
-        outcome
-    }
-
-    machine dfs_expand_ok(
-        next_sp: u64
-    ) -> DfsExpandResult
-        ensures result.ok && result.next_sp == next_sp
-    {
-        DfsExpandResult { ok: true, next_sp: next_sp }
-    }
-
-    machine dfs_expand_fail(
-    ) -> DfsExpandResult
-        ensures !result.ok && result.next_sp == 0u64
-    {
-        DfsExpandResult { ok: false, next_sp: 0u64 }
-    }
-
-    machine push_dfs_child(
-        child_index: u64,
-        total_nodes: u64,
-        stack_nodes: @mutable [u16],
-        stack_expanded: @mutable [bool8],
-        state: @[u8],
-        sp: u64
-    ) -> DfsExpandResult
-        requires total_nodes <= PROP_INLINE_NODES && total_nodes <= state.length
-        requires sp <= stack_nodes.length && sp <= stack_expanded.length
-        ensures result.next_sp <= stack_nodes.length && result.next_sp <= stack_expanded.length
-    {
-        let outcome: DfsExpandResult = match {
-            child_index >= total_nodes -> dfs_expand_fail(),
-            state[child_index] == 2u8 -> dfs_expand_ok(sp),
-            sp >= stack_nodes.length || sp >= stack_expanded.length -> dfs_expand_fail(),
-            _ -> {
-                stack_nodes[sp] = child_index as u16;
-                stack_expanded[sp] = false;
-                dfs_expand_ok(sp + 1u64)
-            }
-        };
-        outcome
-    }
-
-    machine expand_dfs_node(
-        node: PropositionNode,
-        total_nodes: u64,
-        stack_nodes: @mutable [u16],
-        stack_expanded: @mutable [bool8],
-        state: @[u8],
-        sp: u64
-    ) -> DfsExpandResult
-        requires total_nodes <= PROP_INLINE_NODES && total_nodes <= state.length
-        requires sp <= stack_nodes.length && sp <= stack_expanded.length
-        ensures result.next_sp <= stack_nodes.length && result.next_sp <= stack_expanded.length
-    {
-        let outcome: DfsExpandResult = match {
-            node.kind == PROP_NEGATION -> push_dfs_child(node.first_child, total_nodes, stack_nodes, stack_expanded, state, sp),
-            node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION -> {
-                let first: DfsExpandResult = push_dfs_child(node.first_child, total_nodes, stack_nodes, stack_expanded, state, sp);
-                match first.ok {
-                    false -> dfs_expand_fail(),
-                    true -> push_dfs_child(node.second_child, total_nodes, stack_nodes, stack_expanded, state, first.next_sp)
-                }
-            },
-            _ -> dfs_expand_ok(sp)
-        };
-        outcome
-    }
-
-    machine eval_dag_dfs_loop(
-        prop_nodes: @[PropositionNode],
-        total_nodes: u64,
-        truths: @mutable [u8],
-        entries: @[BoundScalarEntry],
-        entry_count: u64,
-        aggregate: ReturnedAggregateObservation,
-        stack_nodes: @mutable [u16],
-        stack_expanded: @mutable [bool8],
-        state: @mutable [u8],
-        sp: u64,
-        fuel: u64
-    ) -> bool8
-        requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_INLINE_NODES
-        requires entry_count <= entries.length
-        requires stack_nodes.length >= total_nodes && stack_expanded.length >= total_nodes && state.length >= total_nodes
-        requires sp <= stack_nodes.length && sp <= stack_expanded.length && total_nodes <= state.length
-        terminates by fuel
-    {
-        let outcome: bool8 = match {
-            sp == 0u64 -> true,
-            fuel == 0u64 -> false,
-            _ -> {
-                let top: u64 = sp - 1u64;
-                let current: u64 = stack_nodes[top] as u64;
-                let expanded: bool8 = stack_expanded[top];
-                match {
-                    current >= total_nodes -> false,
-                    expanded -> {
-                        let value: u8 = evaluate_single_proposition_node(prop_nodes[current], truths, total_nodes, entries, entry_count, aggregate);
-                        truths[current] = value;
-                        state[current] = 2u8;
-                        eval_dag_dfs_loop(
-                            prop_nodes,
-                            total_nodes,
-                            truths,
-                            entries,
-                            entry_count,
-                            aggregate,
-                            stack_nodes,
-                            stack_expanded,
-                            state,
-                            top,
-                            fuel - 1u64
-                        )
-                    },
-                    state[current] == 2u8 ->
-                        eval_dag_dfs_loop(
-                            prop_nodes,
-                            total_nodes,
-                            truths,
-                            entries,
-                            entry_count,
-                            aggregate,
-                            stack_nodes,
-                            stack_expanded,
-                            state,
-                            top,
-                            fuel - 1u64
-                        ),
-                    state[current] == 1u8 -> false,
-                    _ -> {
-                        state[current] = 1u8;
-                        stack_expanded[top] = true;
-                        let step: DfsExpandResult = expand_dfs_node(prop_nodes[current], total_nodes, stack_nodes, stack_expanded, @state[..], sp);
-                        match step.ok {
-                            false -> false,
-                            true ->
-                                eval_dag_dfs_loop(
-                                    prop_nodes,
-                                    total_nodes,
-                                    truths,
-                                    entries,
-                                    entry_count,
-                                    aggregate,
-                                    stack_nodes,
-                                    stack_expanded,
-                                    state,
-                                    step.next_sp,
-                                    fuel - 1u64
-                                )
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<PropositionWork>(nodes.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> TRUTH_UNKNOWN,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable owned: |dynamic_buffer|::DynamicBuffer<PropositionWork> = move buffer;
+                    let slots: @mutable [PropositionWork] = |dynamic_buffer|::as_mut_slice::<PropositionWork>(@mutable owned);
+                    let checked: u8 = match slots.length == nodes.length {
+                        false -> TRUTH_UNKNOWN,
+                        true -> {
+                            clear_truth_table_loop(truth_table, nodes.length, 0u64);
+                            let tail: u64 = seed_truths(nodes, @truth_table[..], bound_entries, bound_count, returned_aggregate, slots, 0u64, 0u64);
+                            propagate_truths(nodes, truth_table, bound_entries, bound_count, returned_aggregate, slots, 0u64, tail, remaining_depth, node_index)
                         }
-                    }
+                    };
+                    |dynamic_buffer|::release::<PropositionWork>(move owned);
+                    checked
                 }
             }
-        };
-        outcome
-    }
-
-    machine converge_loop(
-        prop_nodes: @[PropositionNode],
-        total_nodes: u64,
-        target_index: u64,
-        passes_left: u64,
-        truths: @mutable [u8],
-        entries: @[BoundScalarEntry],
-        entry_count: u64,
-        aggregate: ReturnedAggregateObservation
-    ) -> u8
-        requires total_nodes <= prop_nodes.length
-        requires total_nodes <= truths.length
-        requires target_index < total_nodes
-        requires entry_count <= entries.length
-        terminates by passes_left
-    {
-        let outcome: u8 = match passes_left == 0u64 {
-            true -> truths[target_index],
-            false -> {
-                run_proposition_sweep(prop_nodes, total_nodes, 0u64, truths, entries, entry_count, aggregate);
-                converge_loop(prop_nodes, total_nodes, target_index, passes_left - 1u64, truths, entries, entry_count, aggregate)
-            }
-        };
-        outcome
-    }
-}
-
-data DfsExpandResult [copy] {
-    ok: bool8;
-    next_sp: u64;
-}
-
-data SubgraphSweepOutcome [copy] {
-    valid: bool8;
-    marked_new: bool8;
-}
-
-machine mark_subgraph_child(
-    marks: @mutable [u8],
-    child: u64
-) -> bool8
-    requires child < marks.length
-{
-    let outcome: bool8 = match marks[child] == 0u8 {
-        true -> {
-            marks[child] = 1u8;
-            true
-        },
-        false -> false
     };
     outcome
 }
-
-machine sweep_proposition_subgraph_loop(
-    nodes: @[PropositionNode],
-    node_count: u64,
-    marks: @mutable [u8],
-    scan_index: u64,
-    marked_new: bool8
-) -> SubgraphSweepOutcome
-    requires node_count <= nodes.length
-    requires node_count <= marks.length
-    requires scan_index <= node_count
-    terminates by node_count - scan_index
-{
-    let outcome: SubgraphSweepOutcome = match {
-        scan_index == node_count -> SubgraphSweepOutcome { valid: true, marked_new: marked_new },
-        marks[scan_index] != 1u8 -> sweep_proposition_subgraph_loop(nodes, node_count, marks, scan_index + 1u64, marked_new),
-        _ -> {
-            let node: PropositionNode = nodes[scan_index];
-            match {
-                !node.valid_in_context || node.kind > PROP_BYTE_SEQUENCE_PREDICATE -> SubgraphSweepOutcome { valid: false, marked_new: false },
-                node.kind == PROP_NEGATION ->
-                    match node.first_child >= node_count {
-                        true -> SubgraphSweepOutcome { valid: false, marked_new: false },
-                        false -> {
-                            marks[scan_index] = 2u8;
-                            let child_new: bool8 = mark_subgraph_child(marks, node.first_child);
-                            sweep_proposition_subgraph_loop(nodes, node_count, marks, scan_index + 1u64, marked_new || child_new)
-                        }
-                    },
-                node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION ->
-                    match node.first_child >= node_count || node.second_child >= node_count {
-                        true -> SubgraphSweepOutcome { valid: false, marked_new: false },
-                        false -> {
-                            marks[scan_index] = 2u8;
-                            let first_new: bool8 = mark_subgraph_child(marks, node.first_child);
-                            let second_new: bool8 = mark_subgraph_child(marks, node.second_child);
-                            sweep_proposition_subgraph_loop(nodes, node_count, marks, scan_index + 1u64, marked_new || first_new || second_new)
-                        }
-                    },
-                _ -> {
-                    marks[scan_index] = 2u8;
-                    sweep_proposition_subgraph_loop(nodes, node_count, marks, scan_index + 1u64, marked_new)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine validate_proposition_subgraph_passes(
-    nodes: @[PropositionNode],
-    node_count: u64,
-    marks: @mutable [u8],
-    passes_left: u64
-) -> bool8
-    requires node_count <= nodes.length
-    requires node_count <= marks.length
-    terminates by passes_left
-{
-    let outcome: bool8 = match passes_left == 0u64 {
-        true -> true,
-        false -> {
-            let swept: SubgraphSweepOutcome = sweep_proposition_subgraph_loop(nodes, node_count, marks, 0u64, false);
-            match !swept.valid {
-                true -> false,
-                false ->
-                    match !swept.marked_new {
-                        true -> true,
-                        false -> validate_proposition_subgraph_passes(nodes, node_count, marks, passes_left - 1u64)
-                    }
-            }
-        }
-    };
-    outcome
-}
-
-// Single <= 4 KiB inline stack fast path (512 nodes -> 2 KiB DFS scratch / 1 KiB BFS worklist);
-// larger graphs fall back directly to the unbounded slice-backed passes.
-const PROP_INLINE_NODES: u64 = 512u64;
 
 machine prop_worklist_push(
     marks: @mutable [u8],
-    worklist: @mutable [u16],
+    worklist: @mutable [u64],
     tail: u64,
     child: u64,
     node_count: u64
 ) -> u64
-    requires node_count <= marks.length && node_count <= PROP_INLINE_NODES && tail <= worklist.length
+    requires node_count <= marks.length && tail <= worklist.length
     ensures result >= tail && result <= worklist.length
 {
     let outcome: u64 = match {
         child >= node_count || marks[child] != 0u8 || tail >= worklist.length -> tail,
         _ -> {
             marks[child] = 2u8;
-            worklist[tail] = child as u16;
+            worklist[tail] = child;
             tail + 1u64
         }
     };
@@ -1154,12 +994,12 @@ machine validate_proposition_subgraph_worklist_loop(
     nodes: @[PropositionNode],
     node_count: u64,
     marks: @mutable [u8],
-    worklist: @mutable [u16],
+    worklist: @mutable [u64],
     head: u64,
     tail: u64,
     fuel: u64
 ) -> bool8
-    requires node_count <= nodes.length && node_count <= marks.length && node_count <= worklist.length && node_count <= PROP_INLINE_NODES
+    requires node_count <= nodes.length && node_count <= marks.length && node_count <= worklist.length
     requires head <= tail && tail <= worklist.length
     terminates by fuel
 {
@@ -1167,7 +1007,7 @@ machine validate_proposition_subgraph_worklist_loop(
         head == tail -> true,
         fuel == 0u64 -> false,
         _ -> {
-            let current: u64 = worklist[head] as u64;
+            let current: u64 = worklist[head];
             match current >= node_count {
                 true -> false,
                 false -> {
@@ -1204,24 +1044,30 @@ machine validate_proposition_subgraph_with_scratch(
     nodes: @[PropositionNode],
     root_index: u64,
     marks: @mutable [u8]
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: bool8 = match root_index >= nodes.length || nodes.length > marks.length {
         true -> false,
-        false -> {
-            clear_truth_table_loop(marks, nodes.length, 0u64);
-            match nodes.length <= PROP_INLINE_NODES {
-                true -> {
-                    mutable worklist: [u16; PROP_INLINE_NODES];
-                    marks[root_index] = 2u8;
-                    worklist[0u64] = root_index as u16;
-                    validate_proposition_subgraph_worklist_loop(nodes, nodes.length, marks, @mutable worklist[..], 0u64, 1u64, nodes.length)
-                },
-                false -> {
-                    marks[root_index] = 1u8;
-                    validate_proposition_subgraph_passes(nodes, nodes.length, marks, nodes.length)
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(nodes.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable owned: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                    let slots: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable owned);
+                    let checked: bool8 = match nodes.length <= slots.length && slots.length > 0u64 {
+                        false -> false,
+                        true -> {
+                            clear_truth_table_loop(marks, nodes.length, 0u64);
+                            marks[root_index] = 2u8;
+                            slots[0u64] = root_index;
+                            validate_proposition_subgraph_worklist_loop(nodes, nodes.length, marks, slots, 0u64, 1u64, nodes.length)
+                        }
+                    };
+                    |dynamic_buffer|::release::<u64>(move owned);
+                    checked
                 }
             }
-        }
     };
     outcome
 }
@@ -1239,6 +1085,7 @@ public machine validate_input_requirements_with_scratch(
     truth_scratch: @mutable [u8],
     nodes: @[PropositionNode]
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     requires requirement_count <= requirement_roots.length
     requires parameter_count <= parameter_type_tags.length
     requires argument_count <= arguments.length
@@ -1288,6 +1135,7 @@ public machine validate_input_requirements_with_scratch(
         bound_entries: @[BoundScalarEntry],
         bound_count: u64
     ) -> u8
+        reaches |virtual_memory|::OsPageMemory
         requires total_roots <= roots.length
         requires root_index <= total_roots
         requires bound_count <= bound_entries.length
@@ -1342,6 +1190,7 @@ public machine validate_output_guarantees_with_scratch(
     truth_scratch: @mutable [u8],
     nodes: @[PropositionNode]
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     requires guarantee_count <= guarantee_roots.length
     requires parameter_count <= parameter_type_tags.length
     requires argument_count <= arguments.length
@@ -1422,6 +1271,7 @@ public machine validate_output_guarantees_with_scratch(
         bound_count: u64,
         aggregate_observation: ReturnedAggregateObservation
     ) -> u8
+        reaches |virtual_memory|::OsPageMemory
         requires total_roots <= roots.length
         requires root_index <= total_roots
         requires bound_count <= bound_entries.length

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 use boundary_effects.omg;
 use boundary_predicates.omg;
 use boundary_results.omg;
@@ -481,6 +482,7 @@ machine evaluate_closed_proposition_local(
     bound_entries: @[|boundary_predicates|::BoundScalarEntry],
     bound_count: u64
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     requires node_index < nodes.length && bound_count <= bound_entries.length
 {
     mutable truth_scratch: [u8; 16];
@@ -499,7 +501,9 @@ machine evaluate_closed_proposition_local(
 machine validate_empty_input_requirements_local(
     root_index: u64,
     nodes: @[|boundary_predicates|::PropositionNode]
-) -> u8 {
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
     let roots: [u64; 1] = [root_index];
     let empty_tags: [u64; 0] = [];
     let empty_arguments: [|boundary_predicates|::ScalarArgumentSummary; 0] = [];
@@ -522,7 +526,9 @@ machine validate_empty_input_requirements_local(
 machine validate_unit_output_guarantees_local(
     root_index: u64,
     nodes: @[|boundary_predicates|::PropositionNode]
-) -> u8 {
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
     let roots: [u64; 1] = [root_index];
     let empty_tags: [u64; 0] = [];
     let empty_arguments: [|boundary_predicates|::ScalarArgumentSummary; 0] = [];
@@ -560,6 +566,7 @@ machine validate_single_scalar_output_guarantees_local(
     returned_scalar: |boundary_predicates|::ScalarArgumentSummary,
     nodes: @[|boundary_predicates|::PropositionNode]
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     requires root_count <= roots.length && parameter_count <= parameter_tags.length && argument_count <= arguments.length
 {
     mutable bound_scratch: [|boundary_predicates|::BoundScalarEntry; 4];
@@ -590,6 +597,7 @@ machine validate_aggregate_output_guarantees_local(
     returned_aggregate: |boundary_predicates|::ReturnedAggregateObservation,
     nodes: @[|boundary_predicates|::PropositionNode]
 ) -> u8
+    reaches |virtual_memory|::OsPageMemory
     requires root_count <= roots.length
 {
     let empty_tags: [u64; 0] = [];

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg;
 // Package-private test support shared across host-imports test suites.
 
 use host_imports.omg;
@@ -380,55 +381,55 @@ machine assert_wasi_rel_path_errno(
 }
 
 machine insert_original_homes_via_facade(
-    header: @mutable |entry_index|::Header,
+    header: @mutable |entry_index|::Index,
     entries: @mutable [|home_table|::OriginalHomeEntry],
-    slots: @mutable [u32],
     count: u64,
     index: u64
 )
     requires count <= 256u64
     requires index <= count
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            expect(|host_imports|::hi_original_home_table_insert_slice(header, entries, slots, 10u64 + (index % 4u64), 1000u64 + index, 5000u64 + index));
-            insert_original_homes_via_facade(header, entries, slots, count, index + 1u64)
+            expect(|host_imports|::hi_original_home_table_insert_slice(header, entries, 10u64 + (index % 4u64), 1000u64 + index, 5000u64 + index));
+            insert_original_homes_via_facade(header, entries, count, index + 1u64)
         }
     };
 }
 
 machine insert_completed_shapes_via_facade(
-    header: @mutable |entry_index|::Header,
+    header: @mutable |entry_index|::Index,
     entries: @mutable [|shape_table|::CompletedShapeEntry],
-    slots: @mutable [u32],
     count: u64,
     index: u64
 )
     requires count <= 256u64
     requires index <= count
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            expect(|host_imports|::hi_completed_shape_table_insert_slice(header, entries, slots, 2000u64 + index, (index % 8u64) as u16, 8000u64 + index));
-            insert_completed_shapes_via_facade(header, entries, slots, count, index + 1u64)
+            expect(|host_imports|::hi_completed_shape_table_insert_slice(header, entries, 2000u64 + index, (index % 8u64) as u16, 8000u64 + index));
+            insert_completed_shapes_via_facade(header, entries, count, index + 1u64)
         }
     };
 }
 
 machine fill_completed_shapes_table(
-    header: @mutable |entry_index|::Header,
+    header: @mutable |entry_index|::Index,
     entries: @mutable [|shape_table|::CompletedShapeEntry],
-    slots: @mutable [u32],
     step: u64,
     limit: u64
 )
     requires step <= limit && limit <= 48u64
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     terminates by limit - step
 {
@@ -437,17 +438,16 @@ machine fill_completed_shapes_table(
         false -> {
             let type_id: u64 = 48u64 - step;
             let shape_id: u16 = (type_id % 7u64) as u16;
-            expect(|shape_table|::insert(header, entries, slots, type_id, shape_id, type_id * 4u64));
-            expect(|shape_table|::insert(header, entries, slots, type_id, shape_id, type_id * 4u64 + 1u64));
-            fill_completed_shapes_table(header, entries, slots, step + 1u64, limit)
+            expect(|shape_table|::insert(header, entries, type_id, shape_id, type_id * 4u64));
+            expect(|shape_table|::insert(header, entries, type_id, shape_id, type_id * 4u64 + 1u64));
+            fill_completed_shapes_table(header, entries, step + 1u64, limit)
         }
     };
 }
 
 machine verify_completed_shapes_table(
-    header: |entry_index|::Header,
+    header: @|entry_index|::Index,
     entries: @[|shape_table|::CompletedShapeEntry],
-    slots: @[u32],
     step: u64,
     limit: u64
 )
@@ -460,21 +460,21 @@ machine verify_completed_shapes_table(
         false -> {
             let type_id: u64 = 48u64 - step;
             let shape_id: u16 = (type_id % 7u64) as u16;
-            let hit: |shape_table|::CompletedShapeLookup = |shape_table|::lookup(header, entries, slots, type_id, shape_id);
+            let hit: |shape_table|::CompletedShapeLookup = |shape_table|::lookup(header, entries, type_id, shape_id);
             expect(hit.found && hit.node_index == type_id * 4u64 + 1u64);
-            verify_completed_shapes_table(header, entries, slots, step + 1u64, limit)
+            verify_completed_shapes_table(header, entries, step + 1u64, limit)
         }
     };
 }
 
 machine fill_original_homes_table(
-    header: @mutable |entry_index|::Header,
+    header: @mutable |entry_index|::Index,
     entries: @mutable [|home_table|::OriginalHomeEntry],
-    slots: @mutable [u32],
     step: u64,
     limit: u64
 )
     requires step <= limit && limit <= 48u64
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     terminates by limit - step
 {
@@ -483,17 +483,16 @@ machine fill_original_homes_table(
         false -> {
             let namespace_id: u64 = (48u64 - step) % 5u64;
             let allocation_id: u64 = (48u64 - step) * 7u64;
-            expect(|home_table|::insert(header, entries, slots, namespace_id, allocation_id, step * 3u64));
-            expect(|home_table|::insert(header, entries, slots, namespace_id, allocation_id, step * 3u64 + 1u64));
-            fill_original_homes_table(header, entries, slots, step + 1u64, limit)
+            expect(|home_table|::insert(header, entries, namespace_id, allocation_id, step * 3u64));
+            expect(|home_table|::insert(header, entries, namespace_id, allocation_id, step * 3u64 + 1u64));
+            fill_original_homes_table(header, entries, step + 1u64, limit)
         }
     };
 }
 
 machine verify_original_homes_table(
-    header: |entry_index|::Header,
+    header: @|entry_index|::Index,
     entries: @[|home_table|::OriginalHomeEntry],
-    slots: @[u32],
     step: u64,
     limit: u64
 )
@@ -506,9 +505,9 @@ machine verify_original_homes_table(
         false -> {
             let namespace_id: u64 = (48u64 - step) % 5u64;
             let allocation_id: u64 = (48u64 - step) * 7u64;
-            let hit: |home_table|::OriginalHomeLookup = |home_table|::lookup(header, entries, slots, namespace_id, allocation_id);
+            let hit: |home_table|::OriginalHomeLookup = |home_table|::lookup(header, entries, namespace_id, allocation_id);
             expect(hit.found && hit.home_index == step * 3u64 + 1u64);
-            verify_original_homes_table(header, entries, slots, step + 1u64, limit)
+            verify_original_homes_table(header, entries, step + 1u64, limit)
         }
     };
 }
@@ -714,4 +713,18 @@ machine assert_native_parameter_transport(
         expected_byte_size,
         expected_alignment
     ) == expected);
+}
+
+machine new_index(
+) -> |entry_index|::Index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: |entry_index|::Index = match |entry_index|::create() {
+        |entry_index|::Allocation::Failed -> {
+            crash Trap;
+        },
+        |entry_index|::Allocation::Ready { index } -> move index
+    };
+    outcome
 }

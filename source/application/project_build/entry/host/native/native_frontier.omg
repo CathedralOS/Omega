@@ -21,9 +21,6 @@ use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
-const PENDING_SMALL: u64 = 64u64;
-const PENDING_MEDIUM: u64 = 1024u64;
-
 machine validate_with_pending(
     companion: @|source|::Companions,
     calls: u64,
@@ -56,43 +53,7 @@ machine validate_with_pending(
     ) && executions(session, buffers, 0)
 }
 
-machine validate_pending_small(
-    companion: @|source|::Companions,
-    calls: u64,
-    pairs_view: @[|tickets|::Pair],
-    pairs: u64,
-    session: @|installed|::Session,
-    buffers: @|installed|::SessionBuffers,
-    resolved: @|facts|::Publication,
-    typed: @|lowered|::LoweredTypes,
-    site: |requests|::Site
-) -> bool8
-    requires calls <= companion.calls.length && calls <= PENDING_SMALL
-    requires pairs <= pairs_view.length
-{
-    mutable pending: [bool8; PENDING_SMALL];
-    validate_with_pending(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site, @mutable pending[..])
-}
-
-machine validate_pending_medium(
-    companion: @|source|::Companions,
-    calls: u64,
-    pairs_view: @[|tickets|::Pair],
-    pairs: u64,
-    session: @|installed|::Session,
-    buffers: @|installed|::SessionBuffers,
-    resolved: @|facts|::Publication,
-    typed: @|lowered|::LoweredTypes,
-    site: |requests|::Site
-) -> bool8
-    requires calls <= companion.calls.length && calls <= PENDING_MEDIUM
-    requires pairs <= pairs_view.length
-{
-    mutable pending: [bool8; PENDING_MEDIUM];
-    validate_with_pending(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site, @mutable pending[..])
-}
-
-machine validate_pending_large(
+machine validate_pending(
     companion: @|source|::Companions,
     calls: u64,
     pairs_view: @[|tickets|::Pair],
@@ -179,9 +140,7 @@ public machine validate(
             let pairs_view: @[|tickets|::Pair] = |tickets|::pairs_slice(@buffers.activation);
             match {
                 pairs > pairs_view.length -> false,
-                calls <= PENDING_SMALL -> validate_pending_small(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site),
-                calls <= PENDING_MEDIUM -> validate_pending_medium(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site),
-                _ -> validate_pending_large(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site)
+                _ -> validate_pending(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site)
             }
         }
     };

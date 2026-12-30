@@ -1274,3 +1274,21 @@ public machine test_entry_results_past_inline_custody_hash_limit_twins()
     );
     |support|::expect(duplicate_build.status == |entry_results|::ENTRY_RESULT_REPEATED_REQUEST);
 }
+
+public machine test_byte_preflight_deduplicates_distant_rows_before_commit()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable rows: [|entry_results|::ByteBindingRow; 1025];
+    rows[0u64] = |support|::make_byte_binding(0u64, 17u64, true);
+    rows[1024u64] = |support|::make_byte_binding(0u64, 18446744073709551615u64, true);
+    mutable backings: [u64; 1];
+    let initial: |entry_results|::CustodyTotals = |entry_results|::new_custody_totals();
+    let accepted: |entry_results|::CustodyTotals = |entry_results|::measure_byte_binding_rows_single_pass(initial, @rows[..], 1025u64, @mutable backings[..]);
+    |support|::expect(accepted.status == |entry_results|::CUSTODY_STATUS_OK && accepted.backing_count == 1u64 && accepted.payload_byte_count == 17u64);
+    backings[0u64] = 77u64;
+    rows[1024u64] = |support|::make_byte_binding(1u64, 1u64, true);
+    let refused: |entry_results|::CustodyTotals = |entry_results|::measure_byte_binding_rows_single_pass(initial, @rows[..], 1025u64, @mutable backings[..]);
+    |support|::expect(refused.status == |entry_results|::CUSTODY_STATUS_CAPACITY_EXHAUSTED && refused.backing_count == 0u64 && backings[0u64] == 77u64);
+}
