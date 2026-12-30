@@ -799,7 +799,6 @@ impl BodyWalk<'_, '_> {
                 }
                 // These bindings evaluate no value and reach no call.
                 Statement::AssemblyRegister { .. }
-                | Statement::AssemblyAdjacent { .. }
                 | Statement::Declare { .. }
                 | Statement::Witness { .. }
                 | Statement::CaptureReference { .. } => {}
@@ -889,7 +888,7 @@ impl BodyWalk<'_, '_> {
     /// call in it has no normal completion, so evaluation never finishes.
     fn expression(&mut self, machine: MachineId, expression: &Expression) -> Checked<bool> {
         match &expression.kind {
-            ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. } => Ok(true),
+            ExpressionKind::TheoremApplication { .. } => Ok(true),
             ExpressionKind::Atomic(operation) => {
                 for operand in operation.inputs() {
                     if !self.expression(machine, operand)? {
@@ -906,19 +905,10 @@ impl BodyWalk<'_, '_> {
                 }
                 Ok(true)
             }
-            ExpressionKind::DescriptorControl(operation) => {
-                for (input, _) in operation.inputs() {
-                    if !self.expression(machine, input)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
             ExpressionKind::SavedSubject(_)
             | ExpressionKind::Integer(_)
             | ExpressionKind::WideInteger(_)
             | ExpressionKind::Float(_)
-            | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::MachineValue { .. }

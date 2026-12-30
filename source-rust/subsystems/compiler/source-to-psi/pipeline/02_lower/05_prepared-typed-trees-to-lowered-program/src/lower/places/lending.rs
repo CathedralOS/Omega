@@ -530,9 +530,6 @@ impl<'a> Lowering<'a> {
             }
             Some(ValueType::Scalar(scalar, _)) => self.emit(operation, Some(scalar), kind)?,
             None => self.emit(operation, None, kind)?,
-            Some(ValueType::Rigid(_)) => {
-                return Err(self.internal("atomic event has a rigid result"));
-            }
         };
         if event.modifies_resident() {
             self.write(

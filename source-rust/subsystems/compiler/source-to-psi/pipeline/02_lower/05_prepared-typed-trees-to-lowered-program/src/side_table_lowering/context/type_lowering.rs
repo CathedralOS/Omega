@@ -450,7 +450,6 @@ impl<'a> SideTableContext<'a> {
                 (record, outer)
             }
             ValueType::Record(record, qual, _) => (record, qual),
-            ValueType::Rigid(_) => return Ok(None),
         };
         let id = if let Some(length) = length {
             self.lookup_fixed_array_record(record, qualification, length)

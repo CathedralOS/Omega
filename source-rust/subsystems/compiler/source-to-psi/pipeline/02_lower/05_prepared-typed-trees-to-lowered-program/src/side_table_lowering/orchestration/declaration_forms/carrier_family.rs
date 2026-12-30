@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::SourceOrigin;
-use crate::body::{Signature, ValueType};
+use crate::body::Signature;
 use arena::IdTable;
 use symbol_resolved_trees::side_table::SymbolId;
 use syntax_trees::item::{CapabilityContractKind, Item, ProofFact, TypeParameterKind};
@@ -270,10 +270,6 @@ pub(super) fn lower_open_carrier_family_forms(
                     params_ok = false;
                     break;
                 };
-                if matches!(param_ty, ValueType::Rigid(_)) {
-                    params_ok = false;
-                    break;
-                }
                 parameters.push(param_ty);
                 formal_names.push(param.name.as_str(input.syntax).to_owned());
             }
@@ -296,9 +292,6 @@ pub(super) fn lower_open_carrier_family_forms(
                 else {
                     continue;
                 };
-                if matches!(ret_ty, Some(ValueType::Rigid(_))) {
-                    continue;
-                }
                 ret_ty
             } else {
                 None

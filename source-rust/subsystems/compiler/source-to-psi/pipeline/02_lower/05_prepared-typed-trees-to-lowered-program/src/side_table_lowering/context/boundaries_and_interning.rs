@@ -629,9 +629,6 @@ impl<'a> SideTableContext<'a> {
                 };
                 id
             }
-            ValueType::Rigid(_) => {
-                return Err(Unserved::Type("stored reference to rigid type").at_machine(machine_id));
-            }
         };
         if self.records.get(referent_record_id).is_none() {
             return Err(Unserved::Type("missing stored reference referent").at_machine(machine_id));
@@ -957,9 +954,6 @@ impl<'a> SideTableContext<'a> {
             ValueType::Record(record_id, _, _) => record_id,
             ValueType::Scalar(scalar_type, qual) => {
                 self.intern_scalar_element_record(scalar_type, qual)
-            }
-            ValueType::Rigid(_) => {
-                return Err(Unserved::Type("stored reference to rigid type").at_machine(machine_id));
             }
         };
         // Only this interner creates reference shapes. Keep each permission

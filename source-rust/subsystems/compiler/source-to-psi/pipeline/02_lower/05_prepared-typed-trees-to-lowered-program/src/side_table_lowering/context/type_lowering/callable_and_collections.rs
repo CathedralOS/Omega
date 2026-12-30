@@ -77,7 +77,7 @@ impl<'a> SideTableContext<'a> {
                                     }
                                     Some(self.scalar_home_identity(scalar, qualification))
                                 }
-                                ValueType::Record(..) | ValueType::Rigid(_) => None,
+                                ValueType::Record(..) => None,
                             }
                         };
                         borrowed.push(Borrowed {
@@ -612,7 +612,6 @@ impl<'a> SideTableContext<'a> {
             ValueType::Scalar(scalar_type, _) => {
                 self.intern_scalar_element_record(scalar_type, Qualification::NONE)
             }
-            ValueType::Rigid(_) => return Ok(None),
         };
         if let Some(bytes) = self.closed_layout_query_bytes(subject, measurement) {
             return Ok(Some(terminal_psi::ArrayExtent::Literal(bytes)));
@@ -816,11 +815,6 @@ impl<'a> SideTableContext<'a> {
                 let elem_mult = self.element_multiplicity(record_id);
                 (record_id, qual, elem_mult)
             }
-            ValueType::Rigid(_) => {
-                return Err(
-                    Unserved::Type("rigid element type in fixed array").at_machine(machine_id)
-                );
-            }
         };
         // A runtime selector reads the declared contract of every element.
         // Preserve the predicate on the array's AllElements projection.
@@ -949,11 +943,6 @@ impl<'a> SideTableContext<'a> {
                     Qualification::NONE,
                 ),
                 ValueType::Record(record_id, qual, _) => (record_id, qual),
-                ValueType::Rigid(_) => {
-                    return Err(
-                        Unserved::Type("rigid element type in slice").at_machine(machine_id)
-                    );
-                }
             };
             StorageShape::ElementView {
                 element: element_record_id,
@@ -1034,7 +1023,7 @@ impl<'a> SideTableContext<'a> {
                 .get(record)
                 .map(|declaration| declaration.multiplicity)
                 .ok_or_else(unknown),
-            Some(ValueType::Rigid(_)) | None => Err(unknown()),
+            None => Err(unknown()),
         }
     }
 }

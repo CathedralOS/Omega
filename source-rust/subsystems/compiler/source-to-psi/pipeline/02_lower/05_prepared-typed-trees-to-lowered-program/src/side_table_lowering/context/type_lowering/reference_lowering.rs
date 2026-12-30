@@ -995,11 +995,6 @@ impl<'a> SideTableContext<'a> {
                         },
                     ),
                     ValueType::Record(record_id, qual, _) => (record_id, qual),
-                    ValueType::Rigid(_) => {
-                        return Err(
-                            Unserved::Type("rigid element type in slice").at_machine(machine_id)
-                        );
-                    }
                 };
                 let slice_record_id = if let Some(structural_access) = access {
                     self.intern_collection_view_record(

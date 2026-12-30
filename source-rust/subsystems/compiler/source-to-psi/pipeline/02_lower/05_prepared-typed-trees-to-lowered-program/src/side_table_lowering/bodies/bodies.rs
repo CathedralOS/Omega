@@ -1511,7 +1511,6 @@ macro_rules! call_walk {
                         }
                     }
                     Statement::AssemblyRegister { .. }
-                    | Statement::AssemblyAdjacent { .. }
                     | Statement::CaptureReference { .. }
                     | Statement::Declare { .. }
                     | Statement::PrivilegeExit { .. } => {}
@@ -1565,8 +1564,6 @@ macro_rules! call_walk {
                     ExpressionKind::CpuSupports(_)
                     | ExpressionKind::Atomic(_)
                     | ExpressionKind::RegisterAccess { .. }
-                    | ExpressionKind::DescriptorControl(_)
-                    | ExpressionKind::Applied { .. }
                     | ExpressionKind::TheoremApplication { .. }
                     | ExpressionKind::SavedSubject(_)
                     | ExpressionKind::TestMembership { .. }
@@ -1580,7 +1577,6 @@ macro_rules! call_walk {
                     | ExpressionKind::StorageLocation { .. }
                     | ExpressionKind::PackedInteger { .. }
                     | ExpressionKind::ByteSequencePredicate { .. }
-                    | ExpressionKind::ErasedApplication(_)
                     | ExpressionKind::ScalarApplication { .. }
                     | ExpressionKind::ByteElement { .. }
                     | ExpressionKind::ByteWordLoad { .. }
@@ -2651,7 +2647,6 @@ fn partition_common_transfers(context: &SideTableContext<'_>, statements: &mut V
             | Statement::GlobalDescriptorTable { .. }
             | Statement::FxState { .. }
             | Statement::PrivilegeExit { .. }
-            | Statement::AssemblyAdjacent { .. }
             | Statement::AssemblyGraph { .. }
             | Statement::Observe { .. }
             | Statement::CaptureReference { .. }
@@ -2711,8 +2706,6 @@ fn transferred_owners(
             ExpressionKind::CpuSupports(_)
             | ExpressionKind::Atomic(_)
             | ExpressionKind::RegisterAccess { .. }
-            | ExpressionKind::DescriptorControl(_)
-            | ExpressionKind::Applied { .. }
             | ExpressionKind::TheoremApplication { .. }
             | ExpressionKind::SavedSubject(_)
             | ExpressionKind::TestMembership { .. }
@@ -2727,7 +2720,6 @@ fn transferred_owners(
             | ExpressionKind::CollectionMeasure { .. }
             | ExpressionKind::PackedInteger { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
-            | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteElement { .. }
             | ExpressionKind::ByteWordLoad { .. }
@@ -2950,8 +2942,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionKind::CpuSupports(_)
             | ExpressionKind::Atomic(_)
             | ExpressionKind::RegisterAccess { .. }
-            | ExpressionKind::DescriptorControl(_)
-            | ExpressionKind::Applied { .. }
             | ExpressionKind::TheoremApplication { .. }
             | ExpressionKind::TestMembership { .. }
             | ExpressionKind::Integer(_)
@@ -2965,7 +2955,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             | ExpressionKind::CollectionMeasure { .. }
             | ExpressionKind::PackedInteger { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
-            | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteWordLoad { .. }
             | ExpressionKind::CpuHint { .. }

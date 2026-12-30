@@ -160,7 +160,6 @@ impl<'a> CallCollector<'a> {
                 | Statement::GlobalDescriptorTable { .. }
                 | Statement::FxState { .. }
                 | Statement::PrivilegeExit { .. }
-                | Statement::AssemblyAdjacent { .. }
                 | Statement::AssemblyGraph { .. }
                 | Statement::CaptureReference { .. }
                 | Statement::Witness { .. }
@@ -389,7 +388,6 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
         Statement::CaptureReference { .. } => {}
         Statement::Witness { .. }
         | Statement::AssemblyRegister { .. }
-        | Statement::AssemblyAdjacent { .. }
         | Statement::Declare { .. } => {}
         Statement::AssemblyGraph { blocks, .. } => {
             for block in blocks.iter() {
@@ -430,7 +428,7 @@ fn collect_target<'a>(target: &'a Target, calls: &mut CallCollector<'a>) {
 }
 fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<'a>) {
     match &expression.kind {
-        E::TheoremApplication { .. } | E::Applied { .. } => {}
+        E::TheoremApplication { .. } => {}
         E::Block {
             statements, value, ..
         } => {
@@ -506,18 +504,6 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
             }
             for input in inputs.iter() {
                 collect_expression(input, calls);
-            }
-        }
-        E::DescriptorControl(operation) => {
-            union_services(&mut calls.services, &[operation.source_service()]);
-            for (input, mutates) in operation.inputs() {
-                collect_expression(input, calls);
-                if mutates
-                    && let Some(slot) = CallCollector::slot(input)
-                    && let Some(binding) = calls.parameters.get_mut(slot)
-                {
-                    binding.clear();
-                }
             }
         }
         E::OwnedTemporary { value: base, .. }
@@ -623,7 +609,6 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         E::SavedSubject(_)
         | E::Zero
         | E::Float(_)
-        | E::ErasedApplication(_)
         | E::ScalarApplication { .. }
         | E::ByteLiteral(_)
         | E::Integer(_)

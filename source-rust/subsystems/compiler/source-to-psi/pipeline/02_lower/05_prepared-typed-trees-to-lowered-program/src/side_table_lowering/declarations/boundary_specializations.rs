@@ -367,7 +367,6 @@ fn value_type_is_zero_valid(
             }
             record_is_zero_valid(context, *record_id, allow_address_and_sum, visiting)
         }
-        crate::body::ValueType::Rigid(_) => false,
     }
 }
 
@@ -437,7 +436,6 @@ fn record_is_zero_valid(
         }),
         crate::body::StorageShape::Opaque
         | crate::body::StorageShape::BorrowingOpaque { .. }
-        | crate::body::StorageShape::TypeParameter(_)
         | crate::body::StorageShape::Reference { .. }
         | crate::body::StorageShape::ByteSequence(_)
         | crate::body::StorageShape::ElementView { .. }
@@ -664,7 +662,6 @@ fn validate_core_resident_destroy_context(
             }
             crate::body::StorageShape::ByteSequence(_)
             | crate::body::StorageShape::Opaque
-            | crate::body::StorageShape::TypeParameter(_)
             | crate::body::StorageShape::AtomicCell(_, _)
             | crate::body::StorageShape::PrimitiveScalar { .. } => {}
         }
@@ -2411,13 +2408,11 @@ fn validate_and_constrain_core_each(
                 .filter(|field| field.value_parameter.is_some())
                 .map(|field| match field.value_type {
                     crate::body::ValueType::Scalar(scalar_type, ..) => Ok((field.id, scalar_type)),
-                    crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => {
-                        Err(crate::reject(
-                            bootstrap_machine,
-                            call_source,
-                            "Each element obligation value index must be a scalar integer or address",
-                        ))
-                    }
+                    crate::body::ValueType::Record(..) => Err(crate::reject(
+                        bootstrap_machine,
+                        call_source,
+                        "Each element obligation value index must be a scalar integer or address",
+                    )),
                 })
                 .collect::<Checked<Vec<_>>>()?;
             if value_index_fields.is_empty() {
@@ -2518,7 +2513,6 @@ fn validate_and_constrain_core_each(
                                 .map(|field| field.id),
                             crate::body::StorageShape::Opaque
                             | crate::body::StorageShape::BorrowingOpaque { .. }
-                            | crate::body::StorageShape::TypeParameter(_)
                             | crate::body::StorageShape::Sum(_)
                             | crate::body::StorageShape::ByteSequence(_)
                             | crate::body::StorageShape::Reference { .. }

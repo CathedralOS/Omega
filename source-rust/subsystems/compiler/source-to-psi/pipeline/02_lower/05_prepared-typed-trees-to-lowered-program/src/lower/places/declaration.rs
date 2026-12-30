@@ -197,7 +197,6 @@ fn intrinsic_qualifications(
                         }
                         StorageShape::Opaque
                         | StorageShape::BorrowingOpaque { .. }
-                        | StorageShape::TypeParameter(_)
                         | StorageShape::Record(_)
                         | StorageShape::Sum(_)
                         | StorageShape::ByteSequence(_)
@@ -314,11 +313,6 @@ pub(super) fn zero_eligibility(
             .get(id)
             .ok_or(Invalid("zero carrier has no declaration"))?;
         match data.shape {
-            StorageShape::TypeParameter(_) => {
-                return Err(Invalid(
-                    "zero initialization requires a specialized storage type",
-                ));
-            }
             StorageShape::Opaque | StorageShape::BorrowingOpaque { .. } => {
                 return Err(Invalid(
                     "opaque initialization requires boundary-supplied contents",
@@ -398,7 +392,6 @@ pub(super) fn zero_eligibility(
                 ));
             }
             match field.value_type {
-                ValueType::Rigid(_) => return Err(Invalid("a field of a rigid type")),
                 ValueType::Scalar(ScalarType::Callable(_), _) => return Err(Callable),
                 ValueType::Scalar(..) => {}
                 ValueType::Record(nested, _, _) => {
@@ -550,13 +543,6 @@ pub(crate) fn declare<'a, 'b>(
                     identity_sink.push(identity);
                     let mut inline_carrier = None;
                     let field_type = match field.value_type {
-                        // The reader rejects data types with rigid fields.
-                        ValueType::Rigid(_) => {
-                            return Err(foreign_identity(
-                                entry,
-                                "rigid field reached structural type declaration",
-                            ));
-                        }
                         ValueType::Scalar(scalar_type, _) => {
                             StructuralFieldType::Scalar(scalar_type)
                         }
@@ -681,7 +667,6 @@ pub(crate) fn declare<'a, 'b>(
                     lifetime_count: *lifetime_count,
                 }
             }
-            crate::StorageShape::TypeParameter(_) => StructuralTypeShape::TypeParameter,
             crate::StorageShape::Record(_) => natural_record(&mut native_layouts, id, fields),
             crate::StorageShape::Sum(_) => StructuralTypeShape::Sum {
                 cases: cases
@@ -1235,7 +1220,7 @@ fn statement_homes<'b>(
             }
         }
         // An uninitialized scalar local allocates its own storage.
-        Statement::AssemblyAdjacent { .. } | Statement::AssemblyRegister { .. } => {}
+        Statement::AssemblyRegister { .. } => {}
         Statement::AssemblyGraph { blocks, .. } => {
             for block in blocks.iter() {
                 for statement in block.statements.iter() {
@@ -1291,7 +1276,7 @@ fn expression_homes<'b>(
     homes: &mut impl FnMut(ValueType, Option<&'b str>, Option<usize>),
 ) {
     match &expression.kind {
-        ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. } => {}
+        ExpressionKind::TheoremApplication { .. } => {}
         ExpressionKind::Atomic(operation) => {
             for operand in operation.inputs() {
                 expression_homes(operand, slots, homes);
@@ -1302,16 +1287,10 @@ fn expression_homes<'b>(
                 expression_homes(input, slots, homes);
             }
         }
-        ExpressionKind::DescriptorControl(operation) => {
-            for (input, _) in operation.inputs() {
-                expression_homes(input, slots, homes);
-            }
-        }
         ExpressionKind::SavedSubject(_)
         | ExpressionKind::Integer(_)
         | ExpressionKind::WideInteger(_)
         | ExpressionKind::Float(_)
-        | ExpressionKind::ErasedApplication(_)
         | ExpressionKind::ScalarApplication { .. }
         | ExpressionKind::ByteLiteral(_)
         | ExpressionKind::MachineValue { .. }

@@ -1374,7 +1374,6 @@ impl<'a> SideTableContext<'a> {
                         ValueType::Record(nested, _, _) => {
                             self.closed_record_geometry(nested, depth + 1)?
                         }
-                        ValueType::Rigid(_) => return None,
                     };
                     if f_align == 0 {
                         return None;
@@ -1390,7 +1389,6 @@ impl<'a> SideTableContext<'a> {
             }
             StorageShape::Opaque
             | StorageShape::BorrowingOpaque { .. }
-            | StorageShape::TypeParameter(_)
             | StorageShape::Sum(_)
             | StorageShape::ByteSequence(_)
             | StorageShape::Reference { .. }
@@ -1461,7 +1459,6 @@ impl<'a> SideTableContext<'a> {
                 }
                 StorageShape::Opaque
                 | StorageShape::BorrowingOpaque { .. }
-                | StorageShape::TypeParameter(_)
                 | StorageShape::ByteSequence(_)
                 | StorageShape::Reference { .. }
                 | StorageShape::ElementView { .. }

@@ -234,7 +234,7 @@ impl<'a> Lowering<'a> {
             return Err(self.internal("a scalar expression is used as a record"));
         };
         match &expression.kind {
-            ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. } => {
+            ExpressionKind::TheoremApplication { .. } => {
                 Err(self.internal("a logical application is used as storage"))
             }
             ExpressionKind::Atomic(crate::body::AtomicOperation::Access(access)) => {
@@ -254,7 +254,7 @@ impl<'a> Lowering<'a> {
             ExpressionKind::Atomic(crate::body::AtomicOperation::Fence(_)) => {
                 Err(self.internal("an atomic fence has no result"))
             }
-            ExpressionKind::RegisterAccess { .. } | ExpressionKind::DescriptorControl(_) => {
+            ExpressionKind::RegisterAccess { .. } => {
                 Err(self.internal("a scalar hardware control operation is used as storage"))
             }
             ExpressionKind::ReleaseActivationClaim { .. } => {
@@ -1083,7 +1083,6 @@ impl<'a> Lowering<'a> {
             | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::CollectionMeasure { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
-            | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::Strict { .. }
             | ExpressionKind::Not(_)

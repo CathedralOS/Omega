@@ -2,7 +2,7 @@
 // fallback) for 64-byte chunk classification, bitmask compaction, prefix-XOR string/comment
 // scanning, and delimiter search.
 
-/// Lean Stage-1-only 64-byte classification for [`crate::BitmaskTokenIndex`],
+/// Lean Stage-1-only 64-byte classification for [`crate::NonTriviaBitmaskIndex`],
 /// [`crate::SimdCompactOffsets`], and [`crate::lex_unit_reusing`], using strictly 1-uop
 /// `vqtbl1q_u8` (4/cycle on Apple M4) and paired movemasks.
 ///
@@ -457,7 +457,7 @@ pub(crate) fn compact_and_fill_kinds(
     }
 }
 
-/// Lean Stage-1-only 64-byte classification for `BitmaskTokenIndex` and `SimdCompactOffsets`.
+/// Lean Stage-1-only 64-byte classification for `NonTriviaBitmaskIndex` and `SimdCompactOffsets`.
 #[inline(always)]
 pub(crate) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]

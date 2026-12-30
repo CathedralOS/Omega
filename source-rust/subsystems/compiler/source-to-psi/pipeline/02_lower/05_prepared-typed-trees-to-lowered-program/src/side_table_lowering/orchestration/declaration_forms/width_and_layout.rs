@@ -971,10 +971,6 @@ pub(super) fn lower_width_and_layout_forms(
                     params_ok = false;
                     break;
                 };
-                if matches!(param_ty, ValueType::Rigid(_)) {
-                    params_ok = false;
-                    break;
-                }
                 parameters.push(param_ty);
                 formal_names.push(param.name.as_str(input.syntax).to_owned());
             }
@@ -992,9 +988,6 @@ pub(super) fn lower_width_and_layout_forms(
                 else {
                     continue;
                 };
-                if matches!(ret_ty, Some(ValueType::Rigid(_))) {
-                    continue;
-                }
                 ret_ty
             } else {
                 None
