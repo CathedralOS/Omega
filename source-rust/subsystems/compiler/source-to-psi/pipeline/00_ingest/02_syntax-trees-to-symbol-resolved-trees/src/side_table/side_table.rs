@@ -80,8 +80,10 @@ pub(super) struct BodyLocalScope<'a> {
     pub(super) expr_writes: Vec<(u32, u32)>,
     pub(super) type_writes: Vec<(u32, u32)>,
     pub(super) local_writes: Vec<(u32, u32)>,
+    pub(super) item_writes: Vec<(u32, u32)>,
     body_expr_start: usize,
     body_type_start: usize,
+    body_item_start: usize,
     body_expr_map_indexed: usize,
     body_type_map_indexed: usize,
     body_expr_map: arena::FlatFnvMap<u32, u32>,
@@ -94,8 +96,10 @@ impl<'a> BodyLocalScope<'a> {
             expr_writes: Vec::new(),
             type_writes: Vec::new(),
             local_writes: Vec::new(),
+            item_writes: Vec::new(),
             body_expr_start: 0,
             body_type_start: 0,
+            body_item_start: 0,
             body_expr_map_indexed: 0,
             body_type_map_indexed: 0,
             body_expr_map: Default::default(),
@@ -105,6 +109,7 @@ impl<'a> BodyLocalScope<'a> {
     pub(super) fn begin_body(&mut self) {
         self.body_expr_start = self.expr_writes.len();
         self.body_type_start = self.type_writes.len();
+        self.body_item_start = self.item_writes.len();
         if self.body_expr_map_indexed > 0 {
             self.body_expr_map.clear();
             self.body_expr_map_indexed = 0;
@@ -157,6 +162,15 @@ impl<'a> BodyLocalScope<'a> {
         self.body_type_map
             .get(slot)
             .and_then(|&raw| SymbolId::new(raw))
+    }
+
+    #[inline]
+    fn lookup_item(&self, slot: u32) -> Option<SymbolId> {
+        self.item_writes[self.body_item_start..]
+            .iter()
+            .rev()
+            .find(|&&(existing_slot, _)| existing_slot == slot)
+            .and_then(|&(_, raw)| SymbolId::new(raw))
     }
 }
 const OVERLAY_MAP_THRESHOLD: usize = 32;
@@ -289,6 +303,13 @@ impl ResolveSink<'_> {
 
     #[inline]
     pub(super) fn bind_item_symbol(&mut self, item: ItemHandle, symbol: SymbolId) -> bool {
+        if let Some(overlay) = &mut self.parallel_overlay {
+            let Some(slot) = self.dense_index.items.slot_index(item) else {
+                return false;
+            };
+            overlay.item_writes.push((slot, symbol.raw()));
+            return true;
+        }
         self.side_table
             .bind_item_symbol(self.dense_index, item, symbol)
     }
@@ -310,6 +331,12 @@ impl ResolveSink<'_> {
 
     #[inline]
     pub(super) fn item_symbol(&self, item: ItemHandle) -> Option<SymbolId> {
+        if let Some(overlay) = &self.parallel_overlay
+            && let Some(slot) = self.dense_index.items.slot_index(item)
+            && let Some(symbol) = overlay.lookup_item(slot)
+        {
+            return Some(symbol);
+        }
         self.read_side_table().item_symbol(self.dense_index, item)
     }
 

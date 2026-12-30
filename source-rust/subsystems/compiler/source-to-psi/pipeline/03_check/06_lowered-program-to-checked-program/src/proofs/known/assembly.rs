@@ -824,51 +824,115 @@ impl<'source> Known<'source> {
 
     /// Connect the remaining operands of a transported integer equality.
     /// They have no definitions left to unfold. Keep exact stored contents
-    /// as the root when a copied or returned value is equal to them.
+    /// (including immutable `StructuralRead` entry observations) as the root
+    /// when a copied or returned value is equal to them.
     pub(super) fn add_integer_alias(
         &mut self,
         index: usize,
         defined: &mut ValueRows<Option<usize>>,
         values: ProofValues<'_>,
     ) -> Option<ValueId> {
-        let Proposition::Equal(
-            left @ ScalarTerm::Value {
+        let Proposition::Equal(left, right) = self.facts[index].proposition() else {
+            return None;
+        };
+        if let (
+            ScalarTerm::Value {
                 id: left_id,
                 scalar_type: ScalarType::Integer(_),
             },
-            right @ ScalarTerm::Value {
+            ScalarTerm::Value {
                 id: right_id,
                 scalar_type: ScalarType::Integer(_),
             },
-        ) = self.facts[index].proposition()
-        else {
-            return None;
-        };
-        if left_id == right_id
-            || defined.get(*left_id) != Some(&None)
-            || defined.get(*right_id) != Some(&None)
+        ) = (left, right)
         {
-            return None;
+            if left_id == right_id
+                || defined.get(*left_id) != Some(&None)
+                || defined.get(*right_id) != Some(&None)
+            {
+                return None;
+            }
+            let order = |id| (!values.is_storage_content(id), id);
+            let (id, fact) = if order(*right_id) < order(*left_id) {
+                (*left_id, index)
+            } else {
+                let id = *right_id;
+                let reversed = Proposition::Equal(right.clone(), left.clone());
+                let fact = self.facts.len();
+                self.facts.push(Fact {
+                    proof_cell: ProofCell::new(),
+                    proposition: FactProp::Shared(Arc::new(reversed)),
+                    origin: Origin::EqualitySymmetry { premise: index },
+                    axiom: None,
+                });
+                (id, fact)
+            };
+            *defined.get_mut(id)? = Some(self.equations.len());
+            self.equations.push(fact);
+            return Some(id);
         }
-        let order = |id| (!values.is_storage_content(id), id);
-        let (id, fact) = if order(*right_id) < order(*left_id) {
-            (*left_id, index)
-        } else {
-            let id = *right_id;
+        if let (
+            ScalarTerm::Value {
+                id: value_id,
+                scalar_type: ScalarType::Integer(_),
+            },
+            structural_read @ ScalarTerm::StructuralRead {
+                scalar_type: ScalarType::Integer(_),
+                ..
+            },
+        ) = (left, right)
+        {
+            let value_id = *value_id;
+            if defined.get(value_id) != Some(&None)
+                || super::flattening::would_create_cycle(
+                    &self.facts,
+                    &self.equations,
+                    defined,
+                    value_id,
+                    structural_read,
+                )
+            {
+                return None;
+            }
+            *defined.get_mut(value_id)? = Some(self.equations.len());
+            self.equations.push(index);
+            return Some(value_id);
+        }
+        if let (
+            structural_read @ ScalarTerm::StructuralRead {
+                scalar_type: ScalarType::Integer(_),
+                ..
+            },
+            ScalarTerm::Value {
+                id: value_id,
+                scalar_type: ScalarType::Integer(_),
+            },
+        ) = (left, right)
+        {
+            let value_id = *value_id;
+            if defined.get(value_id) != Some(&None)
+                || super::flattening::would_create_cycle(
+                    &self.facts,
+                    &self.equations,
+                    defined,
+                    value_id,
+                    structural_read,
+                )
+            {
+                return None;
+            }
+            let reversed = Proposition::Equal(right.clone(), left.clone());
             let fact = self.facts.len();
             self.facts.push(Fact {
                 proof_cell: ProofCell::new(),
-                proposition: FactProp::Shared(Arc::new(Proposition::Equal(
-                    right.clone(),
-                    left.clone(),
-                ))),
+                proposition: FactProp::Shared(Arc::new(reversed)),
                 origin: Origin::EqualitySymmetry { premise: index },
                 axiom: None,
             });
-            (id, fact)
-        };
-        *defined.get_mut(id)? = Some(self.equations.len());
-        self.equations.push(fact);
-        Some(id)
+            *defined.get_mut(value_id)? = Some(self.equations.len());
+            self.equations.push(fact);
+            return Some(value_id);
+        }
+        None
     }
 }

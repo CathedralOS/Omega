@@ -1450,6 +1450,20 @@ impl<'source> Known<'source> {
                 {
                     return false;
                 }
+                if let Proposition::Equal(
+                    ScalarTerm::StructuralRead {
+                        scalar_type: ScalarType::Integer(_),
+                        ..
+                    },
+                    ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Integer(_),
+                    },
+                ) = derived_prop
+                    && definitions.get(*id) == Some(&None)
+                {
+                    return false;
+                }
                 let derived_prop = facts[derived_index].proposition();
                 let int_eq_index = if let Some(int_eq) = integer_equality(derived_prop) {
                     let push_idx = facts.len();

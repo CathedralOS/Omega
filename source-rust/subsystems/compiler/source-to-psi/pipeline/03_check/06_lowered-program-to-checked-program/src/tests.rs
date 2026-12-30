@@ -601,3 +601,86 @@ machine entry(
         "unguarded sum of element-view scalar read and copied-element field must fail closed"
     );
 }
+
+#[test]
+fn transported_structural_read_equality_preserves_disjunctive_bounds_and_rejects_cycles() {
+    let check = |source: &str| -> Result<(), String> {
+        let mut input = crate::test_pipeline::lower_entry_with_core(source);
+        let checked = crate::discharge(&mut input, &mut crate::ProofSearchActivity::default())
+            .map_err(|err| format!("{err:?}"))?;
+        for machine in &input.module.machines {
+            let result = checked.machines.get(machine.id).unwrap();
+            for (obligation_id, verdict) in result.verdicts.iter() {
+                if let Err(refusal) = verdict {
+                    return Err(format!("{obligation_id:?}: {refusal:?}"));
+                }
+            }
+        }
+        Ok(())
+    };
+
+    let positive_source = r#"
+data ValueShape [copy] { byte_size: u64; }
+data Signature [copy] { shapes: [ValueShape; 256]; }
+data Task [copy] { shape: u64; }
+data ScanState [copy] { count: u64; member_size: u64; tasks: [Task; 64]; }
+
+machine scan_hfa_bound(signature: @Signature, state: @mutable ScanState) -> u64 {
+    let shape_index: u64 = state.tasks[0].shape;
+    let out: u64 = match shape_index < 256 {
+        false -> 0,
+        true -> {
+            let node: ValueShape = signature.shapes[shape_index];
+            match {
+                !(node.byte_size == 4 || node.byte_size == 8) || state.count >= 4 -> 0,
+                state.count > 0 && node.byte_size == state.member_size -> state.count * state.member_size,
+                _ -> 0
+            }
+        }
+    };
+    out
+}
+"#;
+    assert_eq!(check(positive_source), Ok(()));
+
+    // Negative twin 1: removing the `node.byte_size == state.member_size` equality must refuse.
+    let missing_equality = positive_source.replace(
+        "state.count > 0 && node.byte_size == state.member_size",
+        "state.count > 0",
+    );
+    assert!(
+        check(&missing_equality).is_err(),
+        "unbounded member_size multiplication without equality must refuse"
+    );
+
+    // Negative twin 2: mutating `state.member_size` to an unbounded value after checking equality must refuse.
+    let mutated_after_guard = positive_source
+        .replace(
+            "machine scan_hfa_bound(signature: @Signature, state: @mutable ScanState) -> u64 {",
+            "machine scan_hfa_bound(signature: @Signature, state: @mutable ScanState, unbounded: u64) -> u64 {",
+        )
+        .replace(
+            "state.count > 0 && node.byte_size == state.member_size -> state.count * state.member_size,",
+            "state.count > 0 && node.byte_size == state.member_size -> { state.member_size = unbounded; state.count * state.member_size },",
+        );
+    assert!(
+        check(&mutated_after_guard).is_err(),
+        "mutating member_size after equality guard must refuse"
+    );
+
+    // Cycle-safety twin: `values[index] == index` must not cycle during alias registration.
+    let self_indexed_source = r#"
+data Table [copy] { values: [u64; 16]; }
+machine self_indexed(table: @Table, index: u64) -> u64 {
+    let out: u64 = match index < 16 {
+        false -> 0,
+        true -> match table.values[index] == index {
+            true -> index + 1,
+            false -> 0
+        }
+    };
+    out
+}
+"#;
+    assert_eq!(check(self_indexed_source), Ok(()));
+}
