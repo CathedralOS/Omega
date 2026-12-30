@@ -2321,7 +2321,9 @@ machine complete_stream(
     custody: @CanonicalPublicationCustody,
     workspace: @mutable CanonicalPsiPublishWorkspace,
     stream: @WaveStream
-) -> u8 {
+) -> u8
+    reaches |vmem|::OsPageMemory
+{
     let admitted: bool8 = |checked_verdict|::is_admitted(verdict) && verdict.unproved_obligations == 0 && verdict.checked_machine_count == program.machine_count
         && program.machine_count as u64 == stream.machine_count && stream.next_machine == stream.machine_count && |lowered_ir|::is_ok(program);
     let retired: bool8 = stream.numbering.base != 0 || stream.purpose in CallablePurpose::Product;
@@ -2330,6 +2332,8 @@ machine complete_stream(
         !same_custody(custody, @stream.custody) || !validate_publication_custody(custody) -> CANONICAL_PUB_CUSTODY_REFUSED,
         stream.numbering.base +| stream.machine_count != workspace.input.machine_count || (retired && workspace.input.retired_machines != workspace.input.machine_count) || (program.summarized && stream.next_instruction != program.total_instructions) ->
             CANONICAL_PUB_INVALID_CFG,
+        stream.numbering.base == 0 && !|boundary_calls|::publish_parents(program, @program.types.publication, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
+            refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted),
         |machines|::finish_progress(program, verdict, stream.numbering, workspace, @stream.arenas) -> CANONICAL_PUB_OK,
         _ -> CANONICAL_PUB_INVALID_OPERAND
     };
