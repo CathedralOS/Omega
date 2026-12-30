@@ -18,10 +18,13 @@ pub(crate) struct NormalizedPremises {
     rows: Vec<Option<ResultRow>>,
     equation_facts: Vec<usize>,
     undefined_values: Vec<ValueId>,
-    /// Parent's initial defined `(ValueId, parent_fact_idx)` entries before
-    /// `normalize` ran, plus whether any `ScalarTerm::Application` equation
-    /// was present in `parent`.
-    initial_defined_facts: Vec<(ValueId, usize)>,
+    /// Parent's initial defined entries before `normalize` ran:
+    /// `(Some(value_id), parent_fact_idx)` for `ScalarTerm::Value` definitions
+    /// and `(None, parent_fact_idx)` for canonical `ScalarTerm::StructuralRead`
+    /// equations, plus `initial_structural_read_count` and whether any
+    /// `ScalarTerm::Application` equation was present in `parent`.
+    initial_defined_facts: Vec<(Option<ValueId>, usize)>,
+    initial_structural_read_count: usize,
     has_application_equations: bool,
 }
 
@@ -83,12 +86,19 @@ impl<'parent> BranchPreparation<'parent> {
     ) {
         self.prepared.has_application_equations = has_application_equations;
         self.prepared.initial_defined_facts.clear();
+        self.prepared.initial_structural_read_count = 0;
         for (eq_idx, &fact_idx) in equations.iter().enumerate() {
-            if let Proposition::Equal(semantic_vocabulary::ScalarTerm::Value { id, .. }, _) =
-                facts[fact_idx].proposition()
-                && defined.get(*id) == Some(&Some(eq_idx))
-            {
-                self.prepared.initial_defined_facts.push((*id, fact_idx));
+            if let Proposition::Equal(lhs, _) = facts[fact_idx].proposition() {
+                if let semantic_vocabulary::ScalarTerm::Value { id, .. } = lhs
+                    && defined.get(*id) == Some(&Some(eq_idx))
+                {
+                    self.prepared
+                        .initial_defined_facts
+                        .push((Some(*id), fact_idx));
+                } else if matches!(lhs, semantic_vocabulary::ScalarTerm::StructuralRead { .. }) {
+                    self.prepared.initial_defined_facts.push((None, fact_idx));
+                    self.prepared.initial_structural_read_count += 1;
+                }
             }
         }
     }
@@ -99,10 +109,12 @@ impl<'parent> BranchPreparation<'parent> {
 
     /// Build a per-equation map from parent equation fact index -> active child
     /// equation index (into `child_equations`) when neither parent nor child has
-    /// application equations. An entry `map[old_eq_fact] = Some(child_eq_idx)`
-    /// holds only when `child_defined` still maps that equation's subject to an
-    /// identical equation proposition; values overridden in the child branch
-    /// stay `None` so only facts citing them fall back to full normalization.
+    /// application equations and both hold the exact same set of canonical
+    /// `StructuralRead` equations. An entry `map[old_eq_fact] = Some(child_eq_idx)`
+    /// holds only when `child_defined` (or `child_equations` for structural
+    /// reads) still maps that equation's subject to an identical proposition;
+    /// values overridden in the child branch stay `None` so only facts citing
+    /// them fall back to full normalization.
     pub(super) fn build_fast_equation_map_into(
         &self,
         child_facts: &[Fact],
@@ -117,21 +129,75 @@ impl<'parent> BranchPreparation<'parent> {
         if parent_prepared.has_application_equations || child_has_application_equations {
             return false;
         }
+        let parent_structural_read_count = parent_prepared.initial_structural_read_count;
+        let mut child_structural_read_entries: Vec<(u64, usize)> =
+            Vec::with_capacity(parent_structural_read_count);
+        for (child_eq_idx, &child_fact_idx) in child_equations.iter().enumerate() {
+            if let Proposition::Equal(
+                lhs @ semantic_vocabulary::ScalarTerm::StructuralRead { .. },
+                _,
+            ) = child_facts[child_fact_idx].proposition()
+            {
+                if child_structural_read_entries.len() >= parent_structural_read_count {
+                    return false;
+                }
+                child_structural_read_entries
+                    .push((super::flattening::hash_scalar_term(lhs), child_eq_idx));
+            }
+        }
+        if child_structural_read_entries.len() != parent_structural_read_count {
+            return false;
+        }
+        if child_structural_read_entries.len() > 1 {
+            child_structural_read_entries.sort_unstable();
+        }
         map.clear();
         map.resize(parent_facts.len(), None);
         for &(value, parent_fact_idx) in &parent_prepared.initial_defined_facts {
-            let Some(Some(child_eq_idx)) = child_defined.get(value).copied() else {
-                continue;
-            };
-            let child_fact_index = child_equations[child_eq_idx];
-            let parent_prop = parent_facts[parent_fact_idx].proposition();
-            let child_prop = child_facts[child_fact_index].proposition();
-            if (self.parent_declaration(child_fact_index, parent_prepared) == Some(parent_fact_idx)
-                || std::ptr::eq(parent_prop, child_prop)
-                || parent_prop == child_prop)
-                && parent_fact_idx < map.len()
-            {
-                map[parent_fact_idx] = Some(child_eq_idx);
+            if let Some(value) = value {
+                let Some(Some(child_eq_idx)) = child_defined.get(value).copied() else {
+                    continue;
+                };
+                let child_fact_index = child_equations[child_eq_idx];
+                let parent_prop = parent_facts[parent_fact_idx].proposition();
+                let child_prop = child_facts[child_fact_index].proposition();
+                if (self.parent_declaration(child_fact_index, parent_prepared)
+                    == Some(parent_fact_idx)
+                    || std::ptr::eq(parent_prop, child_prop)
+                    || parent_prop == child_prop)
+                    && parent_fact_idx < map.len()
+                {
+                    map[parent_fact_idx] = Some(child_eq_idx);
+                }
+            } else {
+                let parent_prop = parent_facts[parent_fact_idx].proposition();
+                let Proposition::Equal(
+                    parent_lhs @ semantic_vocabulary::ScalarTerm::StructuralRead { .. },
+                    _,
+                ) = parent_prop
+                else {
+                    return false;
+                };
+                let hash = super::flattening::hash_scalar_term(parent_lhs);
+                let start = child_structural_read_entries
+                    .partition_point(|&(entry_hash, _)| entry_hash < hash);
+                let mut matched_child_eq: Option<usize> = None;
+                for &(entry_hash, child_eq_idx) in &child_structural_read_entries[start..] {
+                    if entry_hash != hash {
+                        break;
+                    }
+                    let child_prop = child_facts[child_equations[child_eq_idx]].proposition();
+                    if std::ptr::eq(parent_prop, child_prop) || parent_prop == child_prop {
+                        matched_child_eq = Some(child_eq_idx);
+                        break;
+                    }
+                }
+                let Some(child_eq_idx) = matched_child_eq else {
+                    return false;
+                };
+                if parent_fact_idx < map.len() {
+                    map[parent_fact_idx] = Some(child_eq_idx);
+                }
             }
         }
         true

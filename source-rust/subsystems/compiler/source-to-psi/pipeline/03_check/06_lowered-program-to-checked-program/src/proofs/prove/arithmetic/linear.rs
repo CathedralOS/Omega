@@ -2537,9 +2537,98 @@ impl Prover<'_> {
     /// prevents both `Form::of_scalar` and the kernel's `lift_exact_integer_term`
     /// from expanding the arithmetic, while the equality itself still enters
     /// `linear_equations` as a linear equation.
+    ///
+    /// Two `StructuralRead` terms over the same version, root, type, and path
+    /// shape whose runtime index operands are not distinct concrete literals
+    /// can become identical once index definitions substitute (`v -> a[next]`,
+    /// `next -> pos + 1`, `a[pos + 1] -> v`), so cycle detection treats such
+    /// potentially aliasing reads as reaching one another.
     fn acyclic_value_equalities(&self, substitution: Substitution) -> Vec<usize> {
+        fn structural_read_may_alias(left: &ScalarTerm, right: &ScalarTerm) -> bool {
+            use semantic_vocabulary::ScalarReadProjection;
+            let (
+                ScalarTerm::StructuralRead {
+                    version: left_version,
+                    root: left_root,
+                    path: left_path,
+                    scalar_type: left_type,
+                },
+                ScalarTerm::StructuralRead {
+                    version: right_version,
+                    root: right_root,
+                    path: right_path,
+                    scalar_type: right_type,
+                },
+            ) = (left, right)
+            else {
+                return false;
+            };
+            left_version == right_version
+                && left_root == right_root
+                && left_type == right_type
+                && left_path.len() == right_path.len()
+                && left_path
+                    .iter()
+                    .zip(right_path.iter())
+                    .all(|(left_step, right_step)| match (left_step, right_step) {
+                        (
+                            ScalarReadProjection::Static(left_segment),
+                            ScalarReadProjection::Static(right_segment),
+                        ) => left_segment == right_segment,
+                        (ScalarReadProjection::Referent, ScalarReadProjection::Referent)
+                        | (ScalarReadProjection::Extent, ScalarReadProjection::Extent)
+                        | (ScalarReadProjection::Alignment, ScalarReadProjection::Alignment) => {
+                            true
+                        }
+                        (
+                            ScalarReadProjection::Index(left_index),
+                            ScalarReadProjection::Index(right_index),
+                        ) => match (left_index.integer_big(), right_index.integer_big()) {
+                            (Some((_, left_literal)), Some((_, right_literal))) => {
+                                left_literal == right_literal
+                            }
+                            (Some(_), None) | (None, Some(_)) | (None, None) => true,
+                        },
+                        (
+                            ScalarReadProjection::Static(_),
+                            ScalarReadProjection::Index(_)
+                            | ScalarReadProjection::Referent
+                            | ScalarReadProjection::Extent
+                            | ScalarReadProjection::Alignment,
+                        )
+                        | (
+                            ScalarReadProjection::Index(_),
+                            ScalarReadProjection::Static(_)
+                            | ScalarReadProjection::Referent
+                            | ScalarReadProjection::Extent
+                            | ScalarReadProjection::Alignment,
+                        )
+                        | (
+                            ScalarReadProjection::Referent,
+                            ScalarReadProjection::Static(_)
+                            | ScalarReadProjection::Index(_)
+                            | ScalarReadProjection::Extent
+                            | ScalarReadProjection::Alignment,
+                        )
+                        | (
+                            ScalarReadProjection::Extent,
+                            ScalarReadProjection::Static(_)
+                            | ScalarReadProjection::Index(_)
+                            | ScalarReadProjection::Referent
+                            | ScalarReadProjection::Alignment,
+                        )
+                        | (
+                            ScalarReadProjection::Alignment,
+                            ScalarReadProjection::Static(_)
+                            | ScalarReadProjection::Index(_)
+                            | ScalarReadProjection::Referent
+                            | ScalarReadProjection::Extent,
+                        ) => false,
+                    })
+        }
         let mut kept = Vec::new();
         let mut definitions: CandidateMap<&ScalarTerm, usize> = CandidateMap::default();
+        let mut structural_read_defs: Vec<(&ScalarTerm, usize)> = Vec::new();
         let mut def_uses: Vec<Vec<ScalarTerm>> = Vec::new();
         let mut visited_epoch: Vec<u32> = Vec::new();
         let mut current_epoch: u32 = 0;
@@ -2569,16 +2658,30 @@ impl Prover<'_> {
                 def_uses.push(Vec::new());
                 visited_epoch.push(0);
                 definitions.insert(subject, def_id);
+                if matches!(subject, ScalarTerm::StructuralRead { .. }) {
+                    structural_read_defs.push((subject, def_id));
+                }
                 kept.push(index);
                 continue;
             }
             let mut direct = Vec::new();
-            collect_term_subjects(definition, &mut direct);
+            definition.visit_terms(|term| {
+                if matches!(
+                    term,
+                    ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+                ) && !direct.contains(term)
+                {
+                    direct.push(term.clone());
+                }
+            });
             if direct.is_empty() {
                 let def_id = def_uses.len();
                 def_uses.push(direct);
                 visited_epoch.push(0);
                 definitions.insert(subject, def_id);
+                if matches!(subject, ScalarTerm::StructuralRead { .. }) {
+                    structural_read_defs.push((subject, def_id));
+                }
                 kept.push(index);
                 continue;
             }
@@ -2589,16 +2692,33 @@ impl Prover<'_> {
             }
             worklist.clear();
             let mut reaches_subject = false;
+            let enqueue_term =
+                |term: &ScalarTerm, visited_epoch: &mut [u32], worklist: &mut Vec<usize>| -> bool {
+                    if term == subject || structural_read_may_alias(term, subject) {
+                        return true;
+                    }
+                    if let Some(&dep_id) = definitions.get(term)
+                        && visited_epoch[dep_id] != current_epoch
+                    {
+                        visited_epoch[dep_id] = current_epoch;
+                        worklist.push(dep_id);
+                    }
+                    if matches!(term, ScalarTerm::StructuralRead { .. }) {
+                        for &(def_subject, dep_id) in &structural_read_defs {
+                            if structural_read_may_alias(def_subject, term)
+                                && visited_epoch[dep_id] != current_epoch
+                            {
+                                visited_epoch[dep_id] = current_epoch;
+                                worklist.push(dep_id);
+                            }
+                        }
+                    }
+                    false
+                };
             for term in &direct {
-                if term == subject {
+                if enqueue_term(term, &mut visited_epoch, &mut worklist) {
                     reaches_subject = true;
                     break;
-                }
-                if let Some(&dep_id) = definitions.get(term)
-                    && visited_epoch[dep_id] != current_epoch
-                {
-                    visited_epoch[dep_id] = current_epoch;
-                    worklist.push(dep_id);
                 }
             }
             while !reaches_subject {
@@ -2606,15 +2726,9 @@ impl Prover<'_> {
                     break;
                 };
                 for used in &def_uses[dep_id] {
-                    if used == subject {
+                    if enqueue_term(used, &mut visited_epoch, &mut worklist) {
                         reaches_subject = true;
                         break;
-                    }
-                    if let Some(&next_id) = definitions.get(used)
-                        && visited_epoch[next_id] != current_epoch
-                    {
-                        visited_epoch[next_id] = current_epoch;
-                        worklist.push(next_id);
                     }
                 }
             }
@@ -2625,6 +2739,9 @@ impl Prover<'_> {
             def_uses.push(direct);
             visited_epoch.push(0);
             definitions.insert(subject, def_id);
+            if matches!(subject, ScalarTerm::StructuralRead { .. }) {
+                structural_read_defs.push((subject, def_id));
+            }
             kept.push(index);
         }
         kept

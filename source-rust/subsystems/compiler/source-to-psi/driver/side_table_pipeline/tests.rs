@@ -2456,6 +2456,219 @@ fn transition_result_rejects_a_unit_arm_in_a_value_machine() {
 }
 
 #[test]
+fn indexed_record_slice_extent_satisfies_the_callee_contract() {
+    let source =
+        include_str!("../../tests/fixtures/boolean_match/run/indexed_slice_extent/main.omg");
+    assert_pipeline_accepts(source);
+    let nonzero_cursor = source.replace("@mutable out[..count], 0)", "@mutable out[..count], 1)");
+    assert_pipeline_refuses(
+        &nonzero_cursor,
+        "requires contract for call inspect from probe",
+    );
+    let unmatched_length = source.replace("@mutable out[..count]", "@mutable out[..]");
+    assert_pipeline_refuses(
+        &unmatched_length,
+        "requires contract for call inspect from probe",
+    );
+}
+
+#[test]
+fn indexed_record_guard_identifies_the_same_nested_field() {
+    let source = include_str!("../../tests/fixtures/boolean_match/run/nested_index/main.omg");
+    assert_pipeline_accepts(source);
+    let other_field = source.replace(
+        "values[nodes[node.child].slot]",
+        "values[nodes[node.child].child]",
+    );
+    assert_pipeline_refuses(&other_field, "cannot prove storage index bounds");
+}
+
+#[test]
+fn indexed_record_remaining_capacity_bounds_the_exact_sum() {
+    let source = include_str!("../../tests/fixtures/boolean_match/run/indexed_capacity/main.omg");
+    let borrowed = source.replace("span: Span = spans", "span: @Span = @spans");
+    for program in [source, borrowed.as_str()] {
+        assert_pipeline_accepts(program);
+        let unchecked = program.replace("span.count > bytes.length - span.start -> 0,", "");
+        assert_pipeline_refuses(&unchecked, "may overflow");
+    }
+}
+
+#[test]
+fn indexed_record_widened_field_and_conditional_slice_preserve_bounds() {
+    let widened_guard = r#"
+public data Item [copy] {
+    slot: u32;
+}
+
+public machine probe(items: @[Item], cursor: u64, data: @[u64]) -> u64
+    requires cursor > 0
+    requires cursor <= items.length
+    reaches none
+{
+    let item: Item = items[cursor - 1];
+    let slot: u64 = item.slot as u64;
+    let value: u64 = match slot == 0 || slot > data.length {
+        true -> 0,
+        false -> data[slot - 1]
+    };
+    value
+}
+"#;
+    assert_pipeline_accepts(widened_guard);
+    let missing_nonzero = widened_guard.replace("slot == 0 || ", "");
+    assert_pipeline_refuses(&missing_nonzero, "may overflow");
+
+    let conditional_slice = r#"
+public data Item [copy] {
+    start: u64;
+    count: u64;
+}
+
+public machine probe(items: @[Item], cursor: u64, data: @[u64]) -> u64
+    requires cursor > 0
+    requires cursor <= items.length
+    reaches none
+{
+    let item: Item = items[cursor - 1];
+    let first: u64 = item.start;
+    let count: u64 = item.count;
+    let value: u64 = match {
+        count != 0 && (first > data.length || count > data.length - first) -> 0,
+        _ -> {
+            let view: @[u64] = match count == 0 {
+                true -> @data[..0],
+                false -> @data[first..first + count]
+            };
+            view.length
+        }
+    };
+    value
+}
+"#;
+    assert_pipeline_accepts(conditional_slice);
+    let missing_capacity = conditional_slice.replace(" || count > data.length - first", "");
+    assert_pipeline_refuses(&missing_capacity, "may overflow");
+
+    // Constant-indexed borrowed element field read inside a short-circuit `&&`
+    // chain must keep its `StructuralRead` form across join arrival checks
+    // (rather than converting to `IntegerField` on a slice view).
+    let constant_indexed_borrow_chain = r#"
+public data Entry [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine require_bound(limit: u64) -> bool8
+    requires limit <= 65534u64
+    reaches none
+{
+    true
+}
+
+public machine probe(entries: @[Entry], limit: u64) -> bool8
+    requires entries.length >= 1u64
+    reaches none
+{
+    let entry: @Entry = @entries[0u64];
+    let valid: bool8 = limit <= 65534u64 && entry.count == 1u64;
+    let outcome: bool8 = match !valid {
+        true -> false,
+        false -> require_bound(limit)
+    };
+    outcome
+}
+"#;
+    assert_pipeline_accepts(constant_indexed_borrow_chain);
+    let constant_indexed_wrong_arm = constant_indexed_borrow_chain.replace(
+        "true -> false,\n        false -> require_bound(limit)",
+        "true -> require_bound(limit),\n        false -> false",
+    );
+    assert_pipeline_refuses(
+        &constant_indexed_wrong_arm,
+        "requires contract for call require_bound from probe",
+    );
+
+    // Computed-index `StructuralRead` inside a guarded branch of a tail-recursive
+    // machine must transport through loop-invariant parameter equalities and
+    // match the canonical `StructuralRead` equation on join arrival checks.
+    let recursive_computed_index = r#"
+public data Route [copy] {
+    target_block: u64;
+}
+
+public machine walk_routes(
+    start: u64,
+    end: u64,
+    targets: @[u32],
+    routes: @[Route],
+    cursor: u64,
+    branch: bool8
+) -> bool8
+    requires start <= cursor && cursor <= end && end <= 1000u64
+    terminates by end - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < end {
+        false -> true,
+        true -> {
+            let edge: u64 = (cursor - start) * 2u64;
+            match {
+                !branch -> walk_routes(start, end, targets, routes, cursor + 1u64, branch),
+                edge >= targets.length || (targets[edge] as u64) >= routes.length -> false,
+                branch && (edge + 1u64 >= targets.length || (targets[edge + 1u64] as u64) >= routes.length) -> false,
+                _ -> {
+                    let first: u64 = routes[targets[edge] as u64].target_block;
+                    let second: u64 = match branch {
+                        true -> routes[targets[edge + 1u64] as u64].target_block,
+                        false -> 0u64
+                    };
+                    first == second
+                }
+            }
+        }
+    };
+    outcome
+}
+"#;
+    assert_pipeline_accepts(recursive_computed_index);
+    let missing_second_route_guard =
+        recursive_computed_index.replace(" || (targets[edge + 1u64] as u64) >= routes.length", "");
+    assert_pipeline_refuses(
+        &missing_second_route_guard,
+        "cannot prove index is within length",
+    );
+
+    // Adjacent computed-index reads (`units[position]` and `units[next]` with
+    // `next = position + 1`) must not create a `Value -> StructuralRead -> Value`
+    // rewrite cycle in linear order transport when proving exact arithmetic.
+    let surrogate_pair_exact_arithmetic = r#"
+public machine decode_pair(units: @[u16], position: u64) -> u32
+    requires position < units.length
+    reaches none
+{
+    let first: u32 = units[position] as u32;
+    let next: u64 = position + 1u64;
+    let outcome: u32 = match first >= 55296u32 && first <= 56319u32 && next < units.length {
+        true -> {
+            let second: u32 = units[next] as u32;
+            match second >= 56320u32 && second <= 57343u32 {
+                true -> 65536u32 + (first - 55296u32) * 1024u32 + (second - 56320u32),
+                false -> 0u32
+            }
+        },
+        false -> 0u32
+    };
+    outcome
+}
+"#;
+    assert_pipeline_accepts(surrogate_pair_exact_arithmetic);
+    let missing_second_lower_bound =
+        surrogate_pair_exact_arithmetic.replace("second >= 56320u32 && ", "");
+    assert_pipeline_refuses(&missing_second_lower_bound, "may overflow");
+}
+
+#[test]
 fn disjunctive_guard_preserves_indexed_record_bounds_on_fallthrough() {
     let source = include_str!("../../tests/fixtures/boolean_match/run/disjunctive_guard/main.omg");
     let transition = source

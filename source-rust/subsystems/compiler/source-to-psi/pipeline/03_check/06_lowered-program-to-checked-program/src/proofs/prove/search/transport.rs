@@ -2,6 +2,7 @@
 // landed-literal definitions) and primitive closed/reflexive/antisymmetry rules.
 
 use super::super::*;
+use crate::known::Known;
 
 impl<'a> Prover<'a> {
     /// A definition and a scoped hypothesis may both describe the same
@@ -206,8 +207,271 @@ impl<'a> Prover<'a> {
             self.reflexive_ref(&target)
                 .or_else(|| self.closed_ref(&target))
                 .map(Arc::new)
+        };
+        if let Some(premise) = fast_premise {
+            return Some(self.transport_selected(goal.clone(), premise, arrivals));
+        }
+        None
+    }
+
+    /// When a goal mentions a `StructuralRead` whose index path names values
+    /// with definitions (such as a loop parameter equal to an entry parameter),
+    /// derive `raw_read == canonical_value` by transporting `raw_read == norm_read`
+    /// through the path definitions and composing with `norm_read == canonical_value`.
+    /// Supplying those derived equalities directly alongside the goal's selected
+    /// equations lets `check_value_equality_denotation` reduce the goal in one pass
+    /// without prematurely expanding Boolean equalities.
+    fn transport_with_normalized_structural_reads(
+        &mut self,
+        goal: &Proposition,
+        arrivals: bool,
+        mut selected_facts: Vec<usize>,
+    ) -> Option<ProofNode> {
+        if matches!(
+            goal,
+            Proposition::Conjunction(_) | Proposition::Disjunction(_)
+        ) {
+            return None;
+        }
+        let mut has_structural_read = false;
+        goal.visit_scalar_terms(|term| {
+            if matches!(term, ScalarTerm::StructuralRead { .. }) {
+                has_structural_read = true;
+            }
+        });
+        if !has_structural_read {
+            return None;
+        }
+        let equations = if arrivals {
+            &self.arrival_equations
+        } else {
+            &self.equations
+        };
+        if !Known::has_structural_read_equations(&self.facts, equations, &mut self.transport) {
+            return None;
+        }
+        let mut raw_reads: Vec<ScalarTerm> = Vec::new();
+        goal.visit_scalar_terms(|term| {
+            if matches!(term, ScalarTerm::StructuralRead { .. }) && !raw_reads.contains(term) {
+                raw_reads.push(term.clone());
+            }
+        });
+        struct DerivedReadRecipe {
+            derived_equation: Proposition,
+            bridge_goal: Proposition,
+            bridge_denoted: Proposition,
+            bridge_premise_is_truth: bool,
+            bridge_fact_start: usize,
+            bridge_fact_len: usize,
+            canonical_fact_index: usize,
+        }
+        let mut recipes: Vec<DerivedReadRecipe> = Vec::new();
+        let mut bridge_fact_pool: Vec<usize> = Vec::new();
+        let mut extra_value_ids: Vec<ValueId> = Vec::new();
+        let mut path_scratch: Option<crate::known::TransportInputs> = None;
+        for raw_read in raw_reads {
+            if Known::lookup_special_equation(
+                &self.facts,
+                equations,
+                &raw_read,
+                &mut self.transport,
+            )
+            .is_some()
+            {
+                continue;
+            }
+            let ScalarTerm::StructuralRead { path, .. } = &raw_read else {
+                continue;
+            };
+            let definitions = if arrivals {
+                &self.arrival_definitions
+            } else {
+                &self.definitions
+            };
+            let scratch = path_scratch
+                .get_or_insert_with(|| crate::known::TransportInputs::new(equations.len()));
+            Known::transport_inputs_for_read_path(
+                &self.facts,
+                equations,
+                path,
+                definitions,
+                scratch,
+            );
+            if !scratch.matched {
+                continue;
+            }
+            let reflexive_probe = Proposition::Equal(raw_read.clone(), raw_read.clone());
+            let Ok(substituted) = proof_admission::check_value_equality_substitution(
+                self.context,
+                &reflexive_probe,
+                scratch
+                    .selected
+                    .iter()
+                    .map(|&equation_index| self.facts[equations[equation_index]].proposition()),
+            ) else {
+                continue;
+            };
+            let Proposition::Equal(normalized_read, _) = &substituted else {
+                continue;
+            };
+            let normalized_read = normalized_read.clone();
+            if normalized_read == raw_read {
+                continue;
+            }
+            let Some(canonical_equation_index) = Known::lookup_special_equation(
+                &self.facts,
+                equations,
+                &normalized_read,
+                &mut self.transport,
+            ) else {
+                continue;
+            };
+            let canonical_fact_index = equations[canonical_equation_index];
+            let Proposition::Equal(
+                _,
+                canonical_value @ ScalarTerm::Value {
+                    id: canonical_value_id,
+                    ..
+                },
+            ) = self.facts[canonical_fact_index].proposition()
+            else {
+                continue;
+            };
+            let canonical_value = canonical_value.clone();
+            let canonical_value_id = *canonical_value_id;
+            let bridge_goal = Proposition::Equal(raw_read.clone(), normalized_read.clone());
+            let Ok(bridge_denoted) = check_value_equality_denotation(
+                self.context,
+                &bridge_goal,
+                scratch
+                    .selected
+                    .iter()
+                    .map(|&equation_index| self.facts[equations[equation_index]].proposition()),
+            ) else {
+                continue;
+            };
+            let bridge_premise_is_truth = if bridge_denoted == Proposition::Truth {
+                true
+            } else if bridge_denoted == Proposition::Equal(normalized_read.clone(), normalized_read)
+            {
+                false
+            } else {
+                continue;
+            };
+            let bridge_fact_start = bridge_fact_pool.len();
+            bridge_fact_pool.extend(
+                scratch
+                    .selected
+                    .iter()
+                    .map(|&equation_index| equations[equation_index]),
+            );
+            let bridge_fact_len = bridge_fact_pool.len() - bridge_fact_start;
+            recipes.push(DerivedReadRecipe {
+                derived_equation: Proposition::Equal(raw_read, canonical_value),
+                bridge_goal,
+                bridge_denoted,
+                bridge_premise_is_truth,
+                bridge_fact_start,
+                bridge_fact_len,
+                canonical_fact_index,
+            });
+            extra_value_ids.push(canonical_value_id);
+        }
+        if recipes.is_empty() {
+            return None;
+        }
+        let definitions = if arrivals {
+            &self.arrival_definitions
+        } else {
+            &self.definitions
+        };
+        // Also include any definitions of the canonical values introduced by
+        // `recipes` so they unfold consistently with the goal.
+        for value_id in extra_value_ids {
+            if let Some(Some(equation_index)) = definitions.get(value_id) {
+                let fact_index = equations[*equation_index];
+                if !selected_facts.contains(&fact_index) {
+                    selected_facts.push(fact_index);
+                }
+            }
+        }
+        let target = check_value_equality_denotation(
+            self.context,
+            goal,
+            selected_facts
+                .iter()
+                .map(|&fact_index| self.facts[fact_index].proposition())
+                .chain(recipes.iter().map(|recipe| &recipe.derived_equation)),
+        )
+        .ok()?;
+        let premise = if target == Proposition::Truth {
+            Some(Arc::new(primitive(
+                Proposition::Truth,
+                PrimitiveJudgment::Truth,
+            )))
+        } else if let Some(index) = self.exact_fact(&target) {
+            Some(self.facts[index].proof_arc(&self.facts))
+        } else {
+            self.reflexive_ref(&target)
+                .or_else(|| self.closed_ref(&target))
+                .or_else(|| {
+                    if target == *goal
+                        || target == Proposition::Falsehood
+                        || matches!(
+                            target,
+                            Proposition::Conjunction(_) | Proposition::Disjunction(_)
+                        )
+                    {
+                        return None;
+                    }
+                    let saved = self.in_transport_at;
+                    self.in_transport_at = Some((self.active_goals.len() + 1, 7u8));
+                    let subgoal_proof = self.prove_direct_subgoal(&target).ok();
+                    self.in_transport_at = saved;
+                    subgoal_proof
+                })
+                .map(Arc::new)
         }?;
-        Some(self.transport_selected(goal.clone(), fast_premise, arrivals))
+        let mut equalities: Vec<Arc<ProofNode>> = selected_facts
+            .into_iter()
+            .map(|fact_index| self.facts[fact_index].proof_arc(&self.facts))
+            .collect();
+        for recipe in recipes {
+            let bridge_premise = if recipe.bridge_premise_is_truth {
+                primitive(Proposition::Truth, PrimitiveJudgment::Truth)
+            } else {
+                primitive(recipe.bridge_denoted, PrimitiveJudgment::ReflexiveEquality)
+            };
+            let bridge_range =
+                recipe.bridge_fact_start..(recipe.bridge_fact_start + recipe.bridge_fact_len);
+            let bridge_equalities: Vec<Arc<ProofNode>> = bridge_fact_pool[bridge_range]
+                .iter()
+                .map(|&fact_index| self.facts[fact_index].proof_arc(&self.facts))
+                .collect();
+            let bridge_proof = node(
+                recipe.bridge_goal,
+                ProofRule::ValueEqualityTransport {
+                    premise: Arc::new(bridge_premise),
+                    equalities: bridge_equalities,
+                },
+            );
+            let canonical_proof = self.facts[recipe.canonical_fact_index].proof_arc(&self.facts);
+            let combined_proof = node(
+                recipe.derived_equation,
+                ProofRule::EqualityTransitivity {
+                    left_equals_middle: Arc::new(bridge_proof),
+                    middle_equals_right: canonical_proof,
+                },
+            );
+            equalities.push(Arc::new(combined_proof));
+        }
+        Some(node(
+            goal.clone(),
+            ProofRule::ValueEqualityTransport {
+                premise,
+                equalities,
+            },
+        ))
     }
 
     pub(in crate::proofs::prove) fn by_transport(
@@ -542,42 +806,44 @@ impl<'a> Prover<'a> {
             .iter()
             .map(|&index| equations[index])
             .collect();
-        let premise = Arc::new(
-            self.equivalent_integer_equality(&target)
-                .or_else(|| {
-                    (!self.floor_only())
-                        .then(|| {
-                            self.translated_fact_order(&target)
-                                .or_else(|| self.unfolded_arithmetic_order(&target))
-                        })
-                        .flatten()
-                })
-                .or_else(|| {
-                    (!self.floor_only())
-                        .then(|| self.multiple_remainder(&target))
-                        .flatten()
-                })
-                // An exact copied value may expose an open relation. Reuse
-                // ordinary proof rules only when its denotation has changed
-                // and is not still a compound connective whose parts already
-                // tried transport individually in `prove_structural`.
-                .or_else(|| {
-                    if target == *goal
-                        || target == Proposition::Falsehood
-                        || matches!(
-                            target,
-                            Proposition::Conjunction(_) | Proposition::Disjunction(_)
-                        )
-                    {
-                        return None;
-                    }
-                    let saved = self.in_transport_at;
-                    self.in_transport_at = Some((self.active_goals.len() + 1, 7u8));
-                    let subgoal_proof = self.prove_direct_subgoal(&target).ok();
-                    self.in_transport_at = saved;
-                    subgoal_proof
-                })?,
-        );
+        let premise = self
+            .equivalent_integer_equality(&target)
+            .or_else(|| {
+                (!self.floor_only())
+                    .then(|| {
+                        self.translated_fact_order(&target)
+                            .or_else(|| self.unfolded_arithmetic_order(&target))
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                (!self.floor_only())
+                    .then(|| self.multiple_remainder(&target))
+                    .flatten()
+            })
+            // An exact copied value may expose an open relation. Reuse
+            // ordinary proof rules only when its denotation has changed
+            // and is not still a compound connective whose parts already
+            // tried transport individually in `prove_structural`.
+            .or_else(|| {
+                if target == *goal
+                    || target == Proposition::Falsehood
+                    || matches!(
+                        target,
+                        Proposition::Conjunction(_) | Proposition::Disjunction(_)
+                    )
+                {
+                    return None;
+                }
+                let saved = self.in_transport_at;
+                self.in_transport_at = Some((self.active_goals.len() + 1, 7u8));
+                let subgoal_proof = self.prove_direct_subgoal(&target).ok();
+                self.in_transport_at = saved;
+                subgoal_proof
+            });
+        let Some(premise) = premise else {
+            return self.transport_with_normalized_structural_reads(goal, arrivals, selected);
+        };
         let equalities: Vec<Arc<ProofNode>> = selected
             .into_iter()
             .map(|index| self.facts[index].proof_arc(&self.facts))
@@ -585,7 +851,7 @@ impl<'a> Prover<'a> {
         Some(node(
             goal.clone(),
             ProofRule::ValueEqualityTransport {
-                premise,
+                premise: Arc::new(premise),
                 equalities,
             },
         ))

@@ -1,0 +1,27 @@
+public data Node [copy] {
+    child: u64;
+    slot: u64;
+    kind: u8;
+}
+
+public machine probe(
+    nodes: @[Node],
+    index: u64,
+    values: @mutable [u64]
+)
+    requires index < nodes.length
+    reaches none
+{
+    let node: Node = nodes[index];
+    match node.child < nodes.length {
+        false -> {},
+        true -> {
+            match nodes[node.child].kind == 1u8 && nodes[node.child].slot < values.length {
+                false -> {},
+                true -> {
+                    values[nodes[node.child].slot] = 0u64;
+                }
+            };
+        }
+    };
+}

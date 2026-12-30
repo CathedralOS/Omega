@@ -2077,6 +2077,12 @@ impl<'a> Prover<'a> {
                                 || part.any_value_id(|id| {
                                     self.definitions.get(id).copied().flatten().is_some()
                                 })
+                                || crate::known::Known::premise_matches_special_equation(
+                                    &self.facts,
+                                    &self.equations,
+                                    part,
+                                    &mut self.transport,
+                                )
                                 || (self.has_implications
                                     && self.exact_facts.has_implication_premise(&self.facts, part)))
                         {
