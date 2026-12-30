@@ -315,8 +315,66 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
     let machines: Vec<_> = module
         .machines
         .iter()
-        .filter(|machine| scope.is_none_or(|scope| scope.contains_machine(machine.id)))
+        .filter(|machine| !matches!(scope,Some(scope) if !scope.contains_machine(machine.id)))
         .collect();
+    let worker_count = Workers::workers();
+    let ranges: Vec<std::ops::Range<usize>> = if worker_count <= 1 || machines.len() <= 1 {
+        std::iter::once(0..machines.len()).collect()
+    } else {
+        optimization_core::function_ranges::instruction_ranges(
+            machines.iter().map(|machine| {
+                machine
+                    .blocks
+                    .iter()
+                    .map(|block| block.operations.len())
+                    .sum::<usize>()
+                    .max(1)
+            }),
+            worker_count.saturating_mul(4),
+        )
+        .into_iter()
+        .map(|(range, _)| range)
+        .collect()
+    };
+    // The alias walk uses a non-Sync cycle detector. Discover sparse
+    // accesses in parallel and give one owner all containment queries.
+    // Each worker consumes the results (including errors) at the original site.
+    let prepare_atomics = || {
+        let accesses = optimization_core::function_ranges::ordered::<Workers, _, _>(
+            ranges.iter().cloned(),
+            |range| {
+                let mut accesses = Vec::new();
+                for &machine in &machines[range] {
+                    for operation in machine.operations() {
+                        if matches!(
+                            operation.kind,
+                            terminal_psi::OperationKind::AtomicAccess { .. }
+                        ) {
+                            accesses.push((machine, operation));
+                        }
+                    }
+                }
+                accesses
+            },
+        );
+        let storage_types = abstract_operations::atomic::AtomicStorageTypes::new(&structural_types);
+        accesses
+            .into_iter()
+            .map(|chunk| {
+                chunk
+                    .into_iter()
+                    .map(|(machine, operation)| {
+                        (
+                            machine.id,
+                            operation.id,
+                            storage::atomic_events::lower(operation, machine, &storage_types),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .into_iter()
+            })
+            .collect::<Vec<_>>()
+    };
     let compute_packages = || {
         terminal_semantics::packages::check_package_sites(module).map_err(|reason| {
             LoweringError::SemanticIdentity(
@@ -334,14 +392,19 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
             },
         )
     };
-    let (packages, (place_type_table, type_index)) =
-        Workers::join(compute_packages, compute_tables);
+    let ((packages, (place_type_table, type_index)), events) = Workers::join(
+        || Workers::join(compute_packages, compute_tables),
+        prepare_atomics,
+    );
     let packages = packages?;
     let inhabitation = std::sync::OnceLock::new();
-    let lower = |chunk: &[&terminal_psi::TerminalMachine]| {
+    let lower = |(range, mut atomics): (
+        std::ops::Range<usize>,
+        storage::atomic_events::PreparedEvents,
+    )| {
+        let chunk = &machines[range];
         // Reuse worker-local slabs and tables from offset zero across machines.
         let mut values = ValueTypeTable::default();
-        let storage_types = abstract_operations::atomic::AtomicStorageTypes::new(&structural_types);
         let mut machine_scratch = machine::MachineLoweringScratch::default();
         let mut functions = Vec::with_capacity(chunk.len());
         for &machine in chunk {
@@ -351,7 +414,7 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
                 machine,
                 &structural_types,
                 &type_index,
-                &storage_types,
+                &mut atomics,
                 &place_type_table,
                 &inhabitation,
                 scalar_applications,
@@ -364,42 +427,32 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
             }
             functions.push(function);
         }
+        assert_eq!(atomics.len(), 0, "unconsumed atomic accesses");
         Ok::<_, LoweringError>(functions)
     };
-    let worker_count = Workers::workers();
     let lower_all = || -> Result<Vec<abstract_operations::AbstractFunction>, LoweringError> {
-        if worker_count <= 1 || machines.len() <= 1 {
-            lower(&machines)
-        } else {
-            let ranges: Vec<std::ops::Range<usize>> =
-                optimization_core::function_ranges::instruction_ranges(
-                    machines.iter().map(|machine| {
-                        machine
-                            .blocks
-                            .iter()
-                            .map(|block| block.operations.len())
-                            .sum::<usize>()
-                            .max(1)
-                    }),
-                    worker_count,
-                )
-                .into_iter()
-                .map(|(range, _)| range)
-                .collect();
-            let parts = Workers::map(ranges, |range| lower(&machines[range]));
-            let mut parts = parts.into_iter();
-            let mut combined = parts.next().expect("machine ranges include the caller")?;
-            combined.reserve_exact(machines.len() - combined.len());
-            for part in parts {
-                combined.extend(part?);
-            }
-            Ok(combined)
+        let parts = optimization_core::function_ranges::ordered::<Workers, _, _>(
+            ranges.into_iter().zip(events),
+            lower,
+        );
+        let mut parts = parts.into_iter();
+        let mut combined = parts.next().expect("machine ranges include the caller")?;
+        combined.reserve_exact(machines.len() - combined.len());
+        for part in parts {
+            combined.extend(part?);
         }
+        Ok(combined)
     };
     // `proved_value_ranges` is only attached to the final `AbstractOperationPlan`
     // and never read during lowering; overlap it with machine lowering.
     let (functions, proved_value_ranges) = Workers::join(lower_all, || {
-        abstract_operations::ProvedValueRanges::from_machines(machines.iter().copied())
+        abstract_operations::ProvedValueRanges::from_machine_chunks(
+            optimization_core::function_ranges::map_ranges::<Workers, _>(machines.len(), |range| {
+                abstract_operations::ProvedValueRanges::machine_chunk(
+                    machines[range].iter().copied(),
+                )
+            }),
+        )
     });
     let mut functions = functions?;
     let mut verbatim_machines: Vec<semantic_vocabulary::MachineId> = machines
@@ -417,7 +470,7 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
             .iter()
             .enumerate()
             .filter(|(position, _)| {
-                scope.is_none_or(|scope| scope.contains_candidate_position(*position))
+                !matches!(scope,Some(scope) if !scope.contains_candidate_position(*position))
             })
             .map(|(_, candidate)| candidate.candidate)
             .collect();
@@ -471,7 +524,7 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
             .interfaces
             .boundary_machines
             .iter()
-            .filter(|boundary| scope.is_none_or(|scope| scope.contains_boundary(boundary.id)))
+            .filter(|boundary| !matches!(scope,Some(scope) if !scope.contains_boundary(boundary.id)))
             .cloned()
             .collect(),
         provider_candidates: module
@@ -480,7 +533,7 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
             .iter()
             .enumerate()
             .filter(|(position, _)| {
-                scope.is_none_or(|scope| scope.contains_candidate_position(*position))
+                !matches!(scope,Some(scope) if !scope.contains_candidate_position(*position))
             })
             .map(|(_, candidate)| candidate.clone())
             .collect(),

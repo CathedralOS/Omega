@@ -12,8 +12,8 @@ pub(super) use crate::abstract_lowering::operations::scalars::{
     integer_conversion, scalar_applications, shifts, trapping_integer,
 };
 pub(super) use crate::abstract_lowering::operations::storage::{
-    atomic_events, borrowed_windows, primitive_projection, primitive_storage,
-    structural_establishment, structural_leaf_copy, structural_scalar_fields,
+    borrowed_windows, primitive_projection, primitive_storage, structural_establishment,
+    structural_leaf_copy, structural_scalar_fields,
 };
 mod calls;
 mod effects;
@@ -49,7 +49,8 @@ pub(super) fn lower_operation(
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
-    storage_types: &abstract_operations::atomic::AtomicStorageTypes<'_>,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    atomics: &mut crate::abstract_lowering::operations::storage::atomic_events::PreparedEvents,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     access_view_plans: &[terminal_psi::TerminalAccessViewPlan],
     value_types: &ValueTypeTable,
@@ -65,7 +66,8 @@ pub(super) fn lower_operation(
         module,
         packages,
         type_index,
-        storage_types,
+        structural_types,
+        atomics,
         scalar_applications,
         access_view_plans,
         value_types,

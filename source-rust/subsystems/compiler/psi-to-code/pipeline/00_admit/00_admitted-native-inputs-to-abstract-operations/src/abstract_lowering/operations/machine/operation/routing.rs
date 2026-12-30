@@ -6,8 +6,8 @@ use abstract_operations::AbstractOperation;
 use terminal_psi::{OperationKind, TerminalMachine};
 
 use super::{
-    LoweredAffineLocal, ScalarType, StructuralLiteral, arithmetic, atomic_events, boolean,
-    borrowed_windows, calls, effects, ieee_float, integer_bitwise, integer_constants_and_relations,
+    LoweredAffineLocal, ScalarType, StructuralLiteral, arithmetic, boolean, borrowed_windows,
+    calls, effects, ieee_float, integer_bitwise, integer_constants_and_relations,
     integer_conversion, shifts, structural_establishment, structural_leaf_copy, structural_result,
     structural_scalar_fields, trapping_integer, unsigned_scalar,
 };
@@ -21,7 +21,8 @@ pub(super) fn lower(
     module: &terminal_psi::TerminalModule,
     packages: &terminal_semantics::packages::CheckedPackageSites,
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
-    storage_types: &abstract_operations::atomic::AtomicStorageTypes<'_>,
+    structural_types: &[terminal_psi::StructuralTypeDeclaration],
+    atomics: &mut crate::abstract_lowering::operations::storage::atomic_events::PreparedEvents,
     scalar_applications: Option<&psi_scalar_applications::ScalarApplicationValues>,
     access_view_plans: &[terminal_psi::TerminalAccessViewPlan],
     value_types: &ValueTypeTable,
@@ -29,7 +30,6 @@ pub(super) fn lower(
     unit_affine_locals: &[StructuralLiteral<'_>],
     lowered_unit_affine_locals: &mut Vec<LoweredAffineLocal>,
 ) -> Result<AbstractOperation, LoweringError> {
-    let structural_types = storage_types.declarations();
     match &operation.kind {
         OperationKind::CpuSupports { feature } => Ok(AbstractOperation::RegisterAccess {
             psi_operation: operation.id,
@@ -979,7 +979,9 @@ pub(super) fn lower(
             })
         }
         OperationKind::AtomicAccess { .. } => {
-            atomic_events::lower(operation, machine, storage_types)
+            let (caller, site, event) = atomics.next().expect("missing prepared atomic access");
+            assert_eq!((caller, site), (machine.id, operation.id));
+            event
         }
     }
 }
