@@ -227,14 +227,6 @@ machine emit_array_access(
             let fixed: bool8 = index.op == |lowered_ir|::OP_CONST_UINT || index.op == |lowered_ir|::OP_CONST_INT || index.op == |lowered_ir|::OP_CONST_INTEGER128;
             let selector: u64 = |arenas_mod|::val_remap_at(arenas, right - 1);
             let scalar_type: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(|arenas_mod|::val_types_at(arenas, right - 1));
-            let fact: |facts|::OperandFact = |evidence|::fact(
-                verdict,
-                instruction.arg_b,
-                selector,
-                @workspace.input,
-                |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
-                state.first_op
-            );
             match {
                 extent == 0 || instruction.type_id == |typed_table|::TYPE_NONE || |typed_table|::type_kind(@typed.pool, collection) != |typed_table|::TY_KIND_ARRAY ->
                     invalid,
@@ -245,7 +237,24 @@ machine emit_array_access(
                 _ -> {
                     let segment: |canonical_publish|::PublishedPathSeg = match fixed {
                         true -> |canonical_publish|::PublishedPathSeg { tag: |declaration|::SEG_FIXED_INDEX, u64_a: index.imm_u64, .. },
-                        false ->
+                        false -> {
+                            // Stage 06 can prove a strict bound at this use while the
+                            // selector's general interval still includes the extent.
+                            let guard: |checked_verdict|::GuardedIndex = |checked_verdict|::guarded_index_at(verdict, slot);
+                            let refined: |checked_verdict|::Interval = match guard.collection == instruction.arg_a && guard.index == instruction.arg_b
+                                    && |checked_verdict|::index_minimum_length_at(verdict, slot) == extent {
+                                true -> |checked_verdict|::Interval { known: true, minimum: 0, maximum: (extent - 1) as i128 },
+                                false -> |checked_verdict|::Interval { .. }
+                            };
+                            let fact: |facts|::OperandFact = |evidence|::fact_with_range(
+                                verdict,
+                                instruction.arg_b,
+                                selector,
+                                @workspace.input,
+                                |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
+                                state.first_op,
+                                refined
+                            );
                             |canonical_publish|::PublishedPathSeg {
                                 tag: |declaration|::SEG_RUNTIME_INDEX,
                                 u64_a: selector,
@@ -261,6 +270,7 @@ machine emit_array_access(
                                 ),
                                 ..
                             }
+                        }
                     };
                     match !fixed && segment.checked_index == 0 {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),

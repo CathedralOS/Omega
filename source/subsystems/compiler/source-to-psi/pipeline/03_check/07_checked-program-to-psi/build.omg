@@ -1,4 +1,5 @@
 use streaming_columns_test.omg as streaming_tests;
+use array_publication_test.omg as array_tests;
 use cleanup_test.omg as cleanup_tests;
 use test_invocation_test.omg as invocation_tests;
 use {omega}/build/dependency.omg;
@@ -28,6 +29,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/checked-program" }), @vm_services[..]);
     _ = builder.tests.group::<|streaming_tests|::StreamingTests::run>();
+    _ = builder.tests.group::<|array_tests|::ArrayPublicationTests::run>();
     _ = builder.tests.group::<|cleanup_tests|::CleanupTests::run>();
     _ = builder.tests.group::<|cleanup_tests|::NominalCleanupStage07Tests::run>();
     _ = builder.tests.group::<|invocation_tests|::InvocationTests::run>();
