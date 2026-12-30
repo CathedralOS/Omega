@@ -41,7 +41,13 @@ fn cited_rows_unchanged(rows: &UsedRows, weakened: &[terminal_check_tables::Know
         .is_some_and(|rows| !rows.iter().any(|row| weakened.contains(row)))
 }
 
-fn certificate_arm(cert: &crate::discharge::PassOneArrivalCertificate) -> Option<usize> {
+fn certificate_arm(
+    cert: &crate::discharge::PassOneArrivalCertificate,
+    goal: &Proposition,
+) -> Option<usize> {
+    if &cert.goal != goal {
+        return None;
+    }
     use proof_admission::ProofRule;
     let rule = &cert.proof_evidence.proof.rule;
     if let ProofRule::DisjunctionIntroduction { index, .. } = rule {
@@ -60,7 +66,8 @@ fn certificate_arm(cert: &crate::discharge::PassOneArrivalCertificate) -> Option
 // Arrival formation has already renamed each scalar parameter to its live argument.
 // A matching equality only orders search. The kernel still checks the whole arm.
 fn structural_arm(
-    machine: &Machine<'_, '_>,
+    graph: &crate::Graph,
+    lowered: &terminal_psi::TerminalMachine,
     tables: &MachineTables,
     goal: &Proposition,
     arguments: &[semantic_vocabulary::ValueId],
@@ -91,14 +98,10 @@ fn structural_arm(
         let terminal_check_tables::values::ValueOrigin::Operation(operation) = row.origin else {
             return false;
         };
-        let Ok((block, position)) = machine
-            .graph
-            .locate(ProgramPoint::AfterOperation(operation))
-        else {
+        let Ok((block, position)) = graph.locate(ProgramPoint::AfterOperation(operation)) else {
             return false;
         };
-        let Some(source) = machine
-            .lowered
+        let Some(source) = lowered
             .blocks
             .get(block_position(block))
             .and_then(|block| block.operations.get(position.checked_sub(1)?))
@@ -119,16 +122,19 @@ fn structural_arm(
             (terminal_psi::OperationKind::BooleanConstant { value }, ScalarTerm::Boolean(literal))
                 if value == literal)
     };
-    arms.iter().position(|arm| {
+    let mut matching = arms.iter().enumerate().filter(|(_, arm)| {
         conjuncts(arm).iter().any(|part| {
             let Proposition::Equal(left, right) = part else {
                 return false;
             };
             matches_actual(left, right) || matches_actual(right, left)
         })
-    })
+    });
+    let (index, _) = matching.next()?;
+    matching.next().is_none().then_some(index)
 }
 
+#[derive(Clone, Copy)]
 struct ArrivalTrail<'a> {
     graph: &'a crate::Graph,
     context: &'a semantic_vocabulary::PropositionContext,
@@ -136,12 +142,108 @@ struct ArrivalTrail<'a> {
     seeded: bool,
 }
 
-fn verify_arrival_trail<'goal>(
+// Certificates name propositions, not row IDs. Index only their live owners,
+// without expanding facts or building the prover's dependency graph.
+fn certificate_rows(
+    machine: ArrivalTrail<'_>,
+    tables: &MachineTables,
+    point: ProgramPoint,
+    cert: &crate::discharge::PassOneArrivalCertificate,
+    owners: &mut Option<Vec<(usize, terminal_check_tables::KnowledgeId)>>,
+) -> UsedRows {
+    let mut resolve = |wanted: &Proposition, axiom: bool| {
+        let fact = tables.propositions.lookup_existing(wanted)?;
+        let (values, _, _) = tables.propositions.dependency_inputs(fact)?;
+        if values.iter().any(|id| {
+            tables
+                .values
+                .get(*id)
+                .is_some_and(|row| row.rigid.is_some())
+        }) {
+            return None;
+        }
+        let owners = owners.get_or_insert_with(|| {
+            let mut rows: Vec<_> = tables
+                .knowledge
+                .iter()
+                .map(|(id, row)| (row.proposition.offset(), id))
+                .collect();
+            rows.sort_unstable();
+            rows
+        });
+        let start = owners.partition_point(|&(offset, _)| offset < fact.offset());
+        for &(offset, id) in &owners[start..] {
+            if offset != fact.offset() {
+                break;
+            }
+            let row = tables.knowledge.get(id)?;
+            let definition = match row.justification {
+                Justification::OperationSemantics(_) => true,
+                Justification::CalleeGuarantee { invocation, .. } => matches!(
+                    (
+                        tables.invocations.get(invocation).map(|entry| entry.site),
+                        tables.propositions.defined_value(fact)
+                            .and_then(|value| tables.values.get(value))
+                            .map(|value| value.origin),
+                    ),
+                    (Some(semantic_vocabulary::InvocationSite::Operation(call)),
+                     Some(terminal_check_tables::values::ValueOrigin::Operation(origin))) if origin == call
+                ),
+                Justification::EntryRequirement { .. }
+                | Justification::FormalType
+                | Justification::TheoremGuarantee { .. }
+                | Justification::CallCongruence { .. }
+                | Justification::RealizationGuarantee { .. }
+                | Justification::BranchCondition { .. }
+                | Justification::DispatchBinding { .. }
+                | Justification::ExcludedDispatchCase { .. }
+                | Justification::BlockInvariant { .. }
+                | Justification::Derived { .. } => false,
+            };
+            if definition == axiom && machine.graph.dominates(row.available_from, point).ok()? {
+                return Some(id);
+            }
+        }
+        None
+    };
+    let rows = cert
+        .assumptions
+        .iter()
+        .map(|premise| resolve(premise, false))
+        .collect::<Option<Box<[_]>>>()?;
+    for premise in cert.axioms.iter() {
+        resolve(premise, true)?;
+    }
+    let observed = crate::discharge::formed_observation_axioms(&cert.goal, cert.axioms.as_ref());
+    if !machine.verified_goals?.pass_one_context_identical() || observed.len() != cert.axioms.len()
+    {
+        artifacts::compile_timings::counters::record_kernel_verification();
+        proof_admission::verify_proof_evidence_borrowed(
+            machine.context,
+            &cert.goal,
+            &cert.assumptions,
+            &observed,
+            cert.proof_evidence.as_ref(),
+        )
+        .ok()?;
+    }
+    Some(rows)
+}
+
+fn verify_arrivals<'goal>(
     machine: ArrivalTrail<'_>,
     tables: &MachineTables,
     knowledge: &mut Option<crate::KnowledgeIndex>,
     activity: &mut crate::ProofSearchActivity,
-    items: impl Iterator<Item = (usize, ProgramPoint, &'goal Proposition, Option<usize>)>,
+    items: impl Iterator<
+        Item = (
+            usize,
+            ProgramPoint,
+            &'goal Proposition,
+            Option<usize>,
+            Option<&'goal crate::discharge::PassOneArrivalCertificate>,
+        ),
+    >,
     slot_used_rows: &mut [UsedRows],
 ) -> Checked<InlineBitset> {
     let mut settled = InlineBitset::new();
@@ -151,35 +253,55 @@ fn verify_arrival_trail<'goal>(
     if !crate::prove::dominator_trail::eligible(machine.graph, activity.mode()) {
         return Ok(settled);
     }
+    let mut shared = knowledge.as_ref().map(crate::KnowledgeIndex::shared_handle);
+    let mut owners = None;
     let mut arrivals = Vec::new();
     let mut slots = Vec::new();
-    let mut items = items
-        .filter(|(_, point, goal, _)| {
-            !matches!(goal, Proposition::Truth) && matches!(point, ProgramPoint::Edge(_))
-        })
-        .peekable();
-    if items.peek().is_none() {
-        return Ok(settled);
-    }
-    if knowledge.is_none() {
-        *knowledge = Some(crate::KnowledgeIndex::checkout_from(
-            &mut activity.scratch,
-            machine.graph,
-            tables,
-        )?);
-    }
-    let shared = knowledge
-        .as_ref()
-        .expect("arrival knowledge")
-        .shared_handle();
-    for (slot, point, goal, hint) in items {
-        if machine.seeded
-            && let Some((rows, _)) =
-                verified.lookup_direct_with_rows(&shared, machine.graph, tables, point, goal, false)
-        {
-            slot_used_rows[slot] = Some(rows.into_boxed_slice());
-            settled.insert(slot);
+    for (slot, point, goal, hint, certificate) in items {
+        if matches!(goal, Proposition::Truth) || !matches!(point, ProgramPoint::Edge(_)) {
             continue;
+        }
+        if machine.seeded {
+            let cached = if let Some(index) = &shared {
+                verified
+                    .lookup_direct_with_rows(index, machine.graph, tables, point, goal, false)
+                    .map(|(rows, _)| rows.into_boxed_slice())
+            } else {
+                verified.contains_empty(goal).then(Box::default)
+            };
+            if let Some(rows) = cached.or_else(|| {
+                certificate
+                    .filter(|cert| &cert.goal == goal)
+                    .and_then(|cert| certificate_rows(machine, tables, point, cert, &mut owners))
+            }) {
+                slot_used_rows[slot] = Some(rows);
+                settled.insert(slot);
+                continue;
+            }
+        }
+        // Only the first miss needs checkout. Recheck it against compressed
+        // proofs whose premises require indexed dominance and type checks.
+        if shared.is_none() {
+            let built = knowledge.insert(crate::KnowledgeIndex::checkout_from(
+                &mut activity.scratch,
+                machine.graph,
+                tables,
+            )?);
+            let index = shared.insert(built.shared_handle());
+            if machine.seeded
+                && let Some((rows, _)) = verified.lookup_direct_with_rows(
+                    index,
+                    machine.graph,
+                    tables,
+                    point,
+                    goal,
+                    false,
+                )
+            {
+                slot_used_rows[slot] = Some(rows.into_boxed_slice());
+                settled.insert(slot);
+                continue;
+            }
         }
         slots.push((slot, point, goal));
         arrivals.push((point, goal, hint));
@@ -187,6 +309,30 @@ fn verify_arrival_trail<'goal>(
     if arrivals.is_empty() {
         return Ok(settled);
     }
+    verify_arrival_trail(
+        machine,
+        tables,
+        knowledge.as_ref().expect("arrival knowledge"),
+        activity,
+        &slots,
+        arrivals,
+        slot_used_rows,
+        settled,
+    )
+}
+
+fn verify_arrival_trail(
+    machine: ArrivalTrail<'_>,
+    tables: &MachineTables,
+    knowledge: &crate::KnowledgeIndex,
+    activity: &mut crate::ProofSearchActivity,
+    slots: &[(usize, ProgramPoint, &Proposition)],
+    arrivals: Vec<(ProgramPoint, &Proposition, Option<usize>)>,
+    slot_used_rows: &mut [UsedRows],
+    mut settled: InlineBitset,
+) -> Checked<InlineBitset> {
+    let verified = machine.verified_goals.expect("verified arrival goals");
+    let shared = knowledge.shared_handle();
     let trail = &mut activity.scratch.worker().dominator_trail;
     let recording = verified.records_output();
     let hits = if recording {
@@ -210,10 +356,12 @@ fn verify_arrival_trail<'goal>(
         }
         let (slot, point, goal) = slots[hit.index];
         verified.insert(goal.clone(), hit.assumptions, hit.axioms);
-        slot_used_rows[slot] = verified
-            .lookup_direct_with_rows(&shared, machine.graph, tables, point, goal, false)
-            .map(|(rows, _)| rows.into_boxed_slice());
-        settled.insert(slot);
+        if let Some((rows, _)) =
+            verified.lookup_direct_with_rows(&shared, machine.graph, tables, point, goal, false)
+        {
+            slot_used_rows[slot] = Some(rows.into_boxed_slice());
+            settled.insert(slot);
+        }
     }
     Ok(settled)
 }
@@ -448,26 +596,22 @@ pub(crate) fn check<'a>(
                     .any(|part| matches!(part, Proposition::Disjunction(_)))
                     && predicates.edge_arm_hint(edge).is_none()
                     && let Some(hint) = certificate
+                        .and_then(|cert| certificate_arm(cert, &goal))
                         .or_else(|| {
-                            witness
-                                .arrival_certificates
-                                .iter()
-                                .find(|cert| cert.goal == goal)
+                            structural_arm(machine.graph, machine.lowered, tables, &goal, arguments)
                         })
-                        .and_then(certificate_arm)
-                        .or_else(|| structural_arm(machine, tables, &goal, arguments))
                         .and_then(|index| u32::try_from(index).ok())
                 {
                     seeded_hints.push((edge, target, hint));
                 }
-                formed_slots.push((slot, goal));
+                formed_slots.push((slot, goal, certificate));
             }
             for (edge, target, hint) in seeded_hints {
                 predicates.record_edge_arm_hint(edge, target, hint);
             }
             predicates.finalize_edge_arm_hints();
             if release_proofs {
-                let settled = verify_arrival_trail(
+                let settled = verify_arrivals(
                     ArrivalTrail {
                         graph: machine.graph,
                         context: machine.context,
@@ -477,13 +621,19 @@ pub(crate) fn check<'a>(
                     tables,
                     &mut sequential_knowledge,
                     activity,
-                    formed_slots.iter().map(|(slot, goal)| {
+                    formed_slots.iter().map(|(slot, goal, certificate)| {
                         let (_, _, edge, point) = machine.plan.obligations[*slot];
-                        (*slot, point, goal, predicates.edge_arm_hint(edge))
+                        (
+                            *slot,
+                            point,
+                            goal,
+                            predicates.edge_arm_hint(edge),
+                            *certificate,
+                        )
                     }),
                     &mut slot_used_rows,
                 )?;
-                formed_slots.retain(|(slot, _)| {
+                formed_slots.retain(|(slot, ..)| {
                     if settled.contains(*slot) {
                         verified_slots
                             .push((machine.plan.obligations[*slot].0, Discharged::Verified));
@@ -498,7 +648,7 @@ pub(crate) fn check<'a>(
                 if formed_slots.is_empty() {
                     break;
                 }
-                for (slot, goal) in formed_slots.drain(..) {
+                for (slot, goal, _) in formed_slots.drain(..) {
                     let (index, obligation, edge, point) = machine.plan.obligations[slot];
                     let mut local_activity = activity.take_probe();
                     let knowledge = match &mut sequential_knowledge {
@@ -606,7 +756,7 @@ pub(crate) fn check<'a>(
                         let (index, _, _, point) = machine.plan.obligations[slot];
                         if batch_res.is_err() {
                             if use_certificates {
-                                formed_slots.push((slot, pending.goal));
+                                formed_slots.push((slot, pending.goal, None));
                             } else {
                                 retry_arrivals = true;
                             }
@@ -1066,7 +1216,7 @@ pub(crate) fn check<'a>(
         let mut sequential_knowledge: Option<crate::KnowledgeIndex> = prepared_knowledge.take();
         if !sequential_items.is_empty() {
             if allow_defer_verify {
-                let settled = verify_arrival_trail(
+                let settled = verify_arrivals(
                     ArrivalTrail {
                         graph: machine.graph,
                         context: machine.context,
@@ -1085,6 +1235,7 @@ pub(crate) fn check<'a>(
                                 item.point,
                                 formed.as_ref().ok()?,
                                 item.disjunct_hint,
+                                None,
                             ))
                         }),
                     &mut slot_used_rows,
@@ -2171,7 +2322,63 @@ mod wave_tests {
     }
 
     #[test]
-    fn seeded_certificate_guides_trail_and_only_cited_weakening_invalidates_it() {
+    fn structural_arm_requires_a_unique_argument_or_literal() {
+        use super::*;
+        use semantic_vocabulary::{BooleanWidth, ScalarTerm, ScalarType};
+        let terminal_check_tables::TerminalCompilation::Prepared(prepared) =
+            crate::test_pipeline::prepare_source_with_core(
+                "machine entry() -> bool8 { true }",
+                Some("entry"),
+            )
+        else {
+            panic!("prepared")
+        };
+        let input = prepared.closure.unwrap();
+        let (id, tables, argument) = input
+            .tables
+            .machines
+            .iter()
+            .find_map(|(id, tables)| {
+                tables
+                    .values
+                    .iter()
+                    .find(|(_, row)| {
+                        row.scalar_type == ScalarType::BooleanBits(BooleanWidth::BYTE)
+                            && matches!(
+                                row.origin,
+                                terminal_check_tables::values::ValueOrigin::Operation(_)
+                            )
+                    })
+                    .map(|(argument, _)| (id, tables, argument))
+            })
+            .unwrap();
+        let lowered = input.module.machine(id).unwrap();
+        let graph = crate::Graph::new(id, lowered, tables).unwrap();
+        let value = ScalarTerm::value(argument, ScalarType::BooleanBits(BooleanWidth::BYTE));
+        for actual in [value.clone(), ScalarTerm::Boolean(true)] {
+            let equality = Proposition::Equal(value.clone(), actual);
+            let hint = |arms| {
+                structural_arm(
+                    &graph,
+                    lowered,
+                    tables,
+                    &Proposition::Disjunction(arms),
+                    &[argument],
+                )
+            };
+            assert_eq!(
+                hint(vec![Proposition::Falsehood, equality.clone()]),
+                Some(1)
+            );
+            assert_eq!(
+                hint(vec![equality.clone(), Proposition::Falsehood, equality]),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn seeded_certificate_precedes_trail_and_only_cited_weakening_invalidates_it() {
         use super::*;
         use proof_admission::{ProofEvidenceEnvelope, ProofNode, ProofRule, ProofSystemMarker};
         use semantic_vocabulary::{EvidenceIdentity, PropositionContext, ScalarTerm, ScalarType};
@@ -2234,7 +2441,7 @@ mod wave_tests {
                     rule: ProofRule::DisjunctionIntroduction {
                         index: 1,
                         disjunct: ProofNode {
-                            conclusion: premise,
+                            conclusion: premise.clone(),
                             rule: ProofRule::Assumption { index: 0 },
                         }
                         .into(),
@@ -2242,7 +2449,8 @@ mod wave_tests {
                 },
             },
         };
-        let hint = certificate_arm(&cert);
+        let hint = certificate_arm(&cert, &goal);
+        assert_eq!(certificate_arm(&cert, &premise), None);
         assert_eq!(hint, Some(1));
         let graph = crate::Graph::new(id, lowered, tables).unwrap();
         let context = PropositionContext::from_value_types(
@@ -2250,24 +2458,55 @@ mod wave_tests {
         )
         .unwrap();
         let verified = crate::discharge::VerifiedGoalTable::default();
-        let check_trail = |tables: &MachineTables, rows: &mut [UsedRows]| {
-            verify_arrival_trail(
-                ArrivalTrail {
-                    graph: &graph,
-                    context: &context,
-                    verified_goals: Some(&verified),
-                    seeded: true,
-                },
+        let machine = ArrivalTrail {
+            graph: &graph,
+            context: &context,
+            verified_goals: Some(&verified),
+            seeded: true,
+        };
+        let mut knowledge = None;
+        let mut rows = [None, None];
+        let mut activity = crate::ProofSearchActivity::default();
+        let certified = (0, point, &goal, hint, Some(&cert));
+        let unconditional =
+            Proposition::Equal(ScalarTerm::Boolean(false), ScalarTerm::Boolean(false));
+        verified.insert(unconditional.clone(), Vec::new(), Vec::new());
+        let hits = verify_arrivals(
+            machine,
+            tables,
+            &mut knowledge,
+            &mut activity,
+            [certified, (1, point, &unconditional, None, None)].into_iter(),
+            &mut rows,
+        )
+        .unwrap();
+        assert!(hits.contains(0) && hits.contains(1));
+        assert_eq!(rows[1].as_deref(), Some([].as_slice()));
+        assert!(knowledge.is_none());
+        assert_eq!(rows[0].as_deref(), Some([cited].as_slice()));
+        let hits = verify_arrivals(
+            machine,
+            tables,
+            &mut knowledge,
+            &mut activity,
+            [certified, (1, point, &premise, None, None)].into_iter(),
+            &mut rows,
+        )
+        .unwrap();
+        assert!(hits.contains(0) && hits.contains(1));
+        assert!(knowledge.is_some());
+        assert_eq!(rows[1].as_deref(), Some([cited].as_slice()));
+        let check_seed = |tables: &MachineTables, rows: &mut [UsedRows]| {
+            verify_arrivals(
+                machine,
                 tables,
                 &mut None,
                 &mut crate::ProofSearchActivity::default(),
-                std::iter::once((0, point, &goal, hint)),
+                std::iter::once((0, point, &goal, hint, Some(&cert))),
                 rows,
             )
             .unwrap()
         };
-        let mut rows = [None];
-        assert!(check_trail(tables, &mut rows).contains(0));
         assert_eq!(rows[0].as_deref(), Some([cited].as_slice()));
         tables.knowledge.get_mut(unrelated).unwrap().proposition =
             tables.propositions.intern(Proposition::Truth);
@@ -2276,7 +2515,7 @@ mod wave_tests {
         assert!(!cited_rows_unchanged(&None, &[unrelated]));
         tables.knowledge.get_mut(cited).unwrap().proposition =
             tables.propositions.intern(Proposition::Truth);
-        assert!(!check_trail(tables, &mut [None]).contains(0));
+        assert!(!check_seed(tables, &mut [None]).contains(0));
     }
 
     #[test]
