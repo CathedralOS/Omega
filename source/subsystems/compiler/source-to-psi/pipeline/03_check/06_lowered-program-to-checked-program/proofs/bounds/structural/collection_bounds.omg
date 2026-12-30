@@ -2468,15 +2468,17 @@ public machine window(
         positive,
         negative,
         0u64
-    ) || guard_bounds_stop_length(program, facts, machine_idx, stop_unwrapped as u32, instruction.arg_a, length.local, extent) || scalar_join_stop_bounded(
+    ) || guard_bounds_stop_length(program, facts, machine_idx, stop_unwrapped as u32, instruction.arg_a, length.local, extent) || scalar_join_bound(
         program,
         facts,
         history,
+        verdict,
         machine_idx,
         stop_unwrapped as u32,
         instruction.arg_a,
         length.local,
-        branches
+        branches,
+        JoinBound::Upper
     ) || record_ordered_field_stop_bounded(program, facts, history, stop_unwrapped as u32, instruction.arg_a) || branch_peer_fixed_extent_bound(
         program,
         facts,
@@ -2626,30 +2628,16 @@ public machine window(
                 0u64
             ) || guard_bounds_stop_length(program, facts, machine_idx, start_unwrapped, instruction.arg_a, length.local, extent));
             let start_le_length: bool8 = start_le_prefix || (stop_length && stop.local == length.local && stop.delta == 0 && start_bounded_by_length);
-            let start_fits_col: bool8 = start_le_length || start_bounded_by_length;
             let proven: bool8 = returned.ordered || ordered(relation) || start_sub_at_most_stop(program, facts, verdict, instruction.arg_b, stop, stop_length)
                 || start_sum_at_most_stop(program, facts, verdict, machine_idx, instruction.arg_b, stop, stop_length, history, branches, positive, negative)
-                || start_le_length || start_le_call_result_lower_bound(program, instruction.arg_b, stop_unwrapped as u32) || start_le_phi_stop(
+                || start_le_length || start_le_call_result_lower_bound(program, instruction.arg_b, stop_unwrapped as u32) || call_result_upper_bound_le_stop(
                 program,
                 facts,
                 history,
-                machine_idx,
                 instruction.arg_b,
-                stop_unwrapped as u32,
-                instruction.arg_a,
-                length.local,
-                start_fits_col
-            ) || call_result_upper_bound_le_stop(program, facts, history, instruction.arg_b, stop_unwrapped as u32) || |projection_order|::at_most(
-                program,
-                history,
-                machine_idx,
-                instruction.arg_b,
-                stop_unwrapped as u32,
-                false,
-                branches,
-                positive,
-                negative
-            ) || branch_start_at_most_stop(program, facts, history, instruction.arg_b, stop_unwrapped as u32, branches, positive, negative, 0u64)
+                stop_unwrapped as u32
+            ) || |projection_order|::at_most(program, history, machine_idx, instruction.arg_b, stop_unwrapped as u32, false, branches, positive, negative)
+                || branch_start_at_most_stop(program, facts, history, instruction.arg_b, stop_unwrapped as u32, branches, positive, negative, 0u64)
                 || call_result_field_relates_to_arg(program, facts, history, verdict, instruction.arg_b, stop_unwrapped as u32, true) || call_result_field_relates_to_arg(
                 program,
                 facts,
@@ -2658,17 +2646,20 @@ public machine window(
                 stop_unwrapped as u32,
                 instruction.arg_b,
                 false
-            ) || scalar_join_start_at_most_stop(
+            ) || scalar_join_bound(
                 program,
                 facts,
                 history,
+                verdict,
                 machine_idx,
-                start_unwrapped,
                 stop_unwrapped as u32,
                 instruction.arg_a,
                 length.local,
-                start_bounded_by_length,
-                branches
+                branches,
+                JoinBound::Lower {
+                    start: start_unwrapped,
+                    fits_collection: start_bounded_by_length
+                }
             );
             match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
@@ -2879,138 +2870,6 @@ public machine start_le_call_result_lower_bound(
 
 // Discharge `call(..., stop) <= stop` (and transitive chains of such calls)
 // from unconditional `ensures result <= param` upper bounds.
-machine start_le_phi_stop(
-    program: @|lowered_program|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    history: @|projection|::History,
-    machine_idx: u32,
-    start_val: u32,
-    stop_val: u32,
-    collection_val: u32,
-    collection_local: u32,
-    start_le_length: bool8
-) -> bool8 {
-    let peeled_stop: u32 = |bounds|::unique_immutable_init(program, stop_val);
-    let eff_stop: u32 = match peeled_stop != 0u32 {
-        true -> peeled_stop,
-        false -> stop_val
-    };
-    let sid: u64 = eff_stop as u64;
-    let mid: u64 = machine_idx as u64;
-    let outcome: bool8 = match start_val == 0u32 || sid == 0u64 || sid > program.insts.length || sid >(program.inst_count as u64) || |lowered_program|::insts_at(
-            program,
-            sid - 1u64
-        ).op != |lowered_program|::OP_BLOCK_PARAM || |lowered_program|::insts_at(program, sid - 1u64).type_id != |types|::TYPE_U64 || mid == 0u64
-            || mid >(program.machine_count as u64) || mid > program.machines.length {
-        true -> false,
-        false -> {
-            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, mid - 1u64);
-            let b_start: u64 = row.block_start as u64;
-            let b_count: u64 = row.block_count as u64;
-            let join_block: u32 = find_record_join_block(program, b_start, b_count, eff_stop, 0u64);
-            match join_block == 0u32 {
-                true -> false,
-                false ->
-                    scan_preds(program, facts, history, b_start, b_count, join_block, start_val, collection_val, collection_local, start_le_length, 0u64, 0u64)
-            }
-        }
-    };
-    outcome
-
-    machine arm_ge_start(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        history: @|projection|::History,
-        start_val: u32,
-        arm_val: u32,
-        collection_val: u32,
-        collection_local: u32,
-        start_le_length: bool8
-    ) -> bool8 {
-        let peeled: u32 = |bounds|::unique_immutable_init(program, arm_val);
-        let pid: u64 = peeled as u64;
-        let sl: u32 = |bounds|::stable_local(program, start_val);
-        let al: u32 = |bounds|::stable_local(program, arm_val);
-        let same_loc: bool8 = start_val == arm_val || (sl != |lowered_program|::LOCAL_NONE && sl == al);
-        let is_col_len: bool8 = start_le_length && pid > 0u64 && pid <= program.insts.length && |lowered_program|::insts_at(program, pid - 1u64).op == |lowered_program|::OP_COLLECTION_LENGTH
-            && ((collection_local != 0u32 && |bounds|::stable_collection_local(program, facts, |lowered_program|::insts_at(program, pid - 1u64).arg_a) == collection_local)
-            || same_window_endpoint(program, facts, history, |lowered_program|::insts_at(program, pid - 1u64).arg_a, collection_val, 8u64));
-        same_loc || is_col_len || start_le_call_result_lower_bound(program, start_val, peeled)
-    }
-
-    machine scan_preds(
-        program: @|lowered_program|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        history: @|projection|::History,
-        b_start: u64,
-        b_count: u64,
-        join_block: u32,
-        start_val: u32,
-        collection_val: u32,
-        collection_local: u32,
-        start_le_length: bool8,
-        offset: u64,
-        seen: u64
-    ) -> bool8
-        terminates by b_count -| offset
-    {
-        let outcome: bool8 = match offset >= b_count || b_start +| offset >= program.blocks.length {
-            true -> seen > 0u64,
-            false -> {
-                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_start +| offset);
-                match {
-                    block.terminator_kind == |lowered_program|::TERM_BRANCH && (block.term_target_true == join_block || block.term_target_false == join_block) ->
-                        false,
-                    block.terminator_kind == |lowered_program|::TERM_JUMP && block.term_target_true == join_block ->
-                        match block.term_val_a != 0u32 && arm_ge_start(
-                                program,
-                                facts,
-                                history,
-                                start_val,
-                                block.term_val_a,
-                                collection_val,
-                                collection_local,
-                                start_le_length
-                            ) {
-                            false -> false,
-                            true ->
-                                scan_preds(
-                                    program,
-                                    facts,
-                                    history,
-                                    b_start,
-                                    b_count,
-                                    join_block,
-                                    start_val,
-                                    collection_val,
-                                    collection_local,
-                                    start_le_length,
-                                    offset + 1u64,
-                                    seen +| 1u64
-                                )
-                        },
-                    _ ->
-                        scan_preds(
-                            program,
-                            facts,
-                            history,
-                            b_start,
-                            b_count,
-                            join_block,
-                            start_val,
-                            collection_val,
-                            collection_local,
-                            start_le_length,
-                            offset + 1u64,
-                            seen
-                        )
-                }
-            }
-        };
-        outcome
-    }
-}
-
 machine call_result_upper_bound_le_stop(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -5200,7 +5059,7 @@ machine is_same_collection_length(
     let peeled: u32 = |bounds|::unique_immutable_init(program, value_id);
     let peeled_slot: u64 = peeled as u64;
     peeled_slot > 0u64 && peeled_slot <= program.insts.length && |lowered_program|::insts_at(program, peeled_slot - 1u64).op == |lowered_program|::OP_COLLECTION_LENGTH
-        && (|bounds|::stable_collection_local(program, facts, |lowered_program|::insts_at(program, peeled_slot - 1u64).arg_a) == collection_local
+        && ((collection_local != 0u32 && |bounds|::stable_collection_local(program, facts, |lowered_program|::insts_at(program, peeled_slot - 1u64).arg_a) == collection_local)
         || same_window_endpoint(program, facts, history, |lowered_program|::insts_at(program, peeled_slot - 1u64).arg_a, collection_value, 8u64))
 }
 
@@ -5245,10 +5104,64 @@ machine unique_predecessor_branch_slot(
     outcome
 }
 
+// A branch on the path to one jump need not dominate the join. Present just
+// that comparison and its chosen polarity to the ordinary difference proof.
+machine edge_bounds_sum(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    edge: @[|bounds|::Branch],
+    edge_positive: bool8,
+    sum: u32,
+    collection_local: u32
+) -> bool8 {
+    let outcome: bool8 = match sum == 0u32 || (sum as u64) > program.insts.length || collection_local == 0u32 {
+        true -> false,
+        false -> {
+            let addition: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, (sum as u64) - 1u64);
+            let selected: [u64; 1] = [1u64];
+            let empty: [u64; 1] = [0u64];
+            let yes: |bounds|::BlockSet = |bounds|::BlockSet { words: @selected[..], limit: 1u64 };
+            let no: |bounds|::BlockSet = |bounds|::BlockSet { words: @empty[..], limit: 1u64 };
+            let positive: |bounds|::BlockSet = match edge_positive {
+                true -> yes,
+                false -> no
+            };
+            let negative: |bounds|::BlockSet = match edge_positive {
+                true -> no,
+                false -> yes
+            };
+            let bound: |difference|::DifferenceBound = |difference|::branch_difference_bound(
+                program,
+                facts,
+                verdict,
+                history,
+                |types|::TYPE_U64,
+                machine_idx,
+                edge,
+                @positive,
+                @negative,
+                addition.arg_a,
+                addition.arg_b,
+                false,
+                collection_local,
+                true
+            );
+            bound.proved && bound.upper_is_length && bound.upper_local == collection_local
+        }
+    };
+    outcome
+}
+
 machine branch_chain_proves_le_collection(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    sum: u32,
     block_start: u64,
     block_count: u64,
     current_block_id: u32,
@@ -5272,9 +5185,11 @@ machine branch_chain_proves_le_collection(
                     let current_local: u64 = (current_block_id as u64) -| block_start;
                     let edge_positive: bool8 = branch_edge.positive == current_local;
                     let edge_negative: bool8 = branch_edge.negative == current_local;
-                    let proved_here: bool8 = match edge_positive == edge_negative {
-                        true -> false,
-                        false ->
+                    let proved_here: bool8 = match {
+                        edge_positive == edge_negative -> false,
+                        sum != 0u32 && edge_bounds_sum(program, facts, history, verdict, machine_idx, @branches[branch_slot..branch_slot_plus], edge_positive, sum, collection_local) ->
+                            true,
+                        _ ->
                             match (edge_positive && branch_edge.op == |lowered_program|::OP_LOG_AND) || (!edge_positive && branch_edge.op == |lowered_program|::OP_LOG_OR) {
                                 true -> {
                                     mutable pending_ids: [u32; 16];
@@ -5319,6 +5234,9 @@ machine branch_chain_proves_le_collection(
                                         program,
                                         facts,
                                         history,
+                                        verdict,
+                                        machine_idx,
+                                        sum,
                                         block_start,
                                         block_count,
                                         parent_block_id as u32,
@@ -5588,44 +5506,60 @@ machine branch_chain_proves_value_le(
     }
 }
 
-machine scalar_join_stop_bounded(
+// Each inequality may already hold at the use. For any missing inequality
+// check every incoming jump, keeping arithmetic and branch evidence local.
+data JoinBound [copy] {
+    case Upper;
+    case Lower(start: u32, fits_collection: bool8);
+}
+
+machine scalar_join_bound(
     program: @|lowered_program|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
     machine_idx: u32,
-    stop_val: u32,
-    collection_val: u32,
+    stop_value: u32,
+    collection_value: u32,
     collection_local: u32,
-    branches: @[|bounds|::Branch]
+    branches: @[|bounds|::Branch],
+    bound: JoinBound
 ) -> bool8 {
-    let stop_value_id: u64 = stop_val as u64;
-    let machine_id: u64 = machine_idx as u64;
-    let outcome: bool8 = match collection_local == 0u32 || stop_value_id == 0u64 || stop_value_id > program.insts.length || stop_value_id >(program.inst_count as u64)
-            || |lowered_program|::insts_at(program, stop_value_id - 1u64).op != |lowered_program|::OP_BLOCK_PARAM || |lowered_program|::insts_at(
+    let stop_slot: u64 = stop_value as u64;
+    let machine_slot: u64 = machine_idx as u64;
+    let missing_subject: bool8 = match bound {
+        JoinBound::Upper -> collection_local == 0u32,
+        JoinBound::Lower { start,.. } -> start == 0u32
+    };
+    let outcome: bool8 = match missing_subject || stop_slot == 0u64 || stop_slot > program.insts.length || stop_slot >(program.inst_count as u64)
+            || |lowered_program|::insts_at(program, stop_slot - 1u64).op != |lowered_program|::OP_BLOCK_PARAM || |lowered_program|::insts_at(
             program,
-            stop_value_id - 1u64
-        ).type_id != |types|::TYPE_U64 || machine_id == 0u64 || machine_id >(program.machine_count as u64) || machine_id > program.machines.length {
+            stop_slot - 1u64
+        ).type_id != |types|::TYPE_U64 || machine_slot == 0u64 || machine_slot >(program.machine_count as u64) || machine_slot > program.machines.length {
         true -> false,
         false -> {
-            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_id - 1u64);
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot - 1u64);
             let block_start: u64 = row.block_start as u64;
             let block_count: u64 = row.block_count as u64;
-            let join_block: u32 = find_record_join_block(program, block_start, block_count, stop_val, 0u64);
-            match join_block == 0u32 {
+            let join_block: u32 = find_record_join_block(program, block_start, block_count, stop_value, 0u64);
+            match join_block == 0u32 || join_block == row.entry_block || block_start +| block_count > program.blocks.length || block_start +| block_count >(program.block_count as u64) {
                 true -> false,
                 false ->
                     scan_scalar_join_preds(
                         program,
                         facts,
                         history,
+                        verdict,
+                        machine_idx,
                         block_start,
                         block_count,
                         join_block,
-                        collection_val,
+                        collection_value,
                         collection_local,
                         branches,
+                        bound,
                         0u64,
-                        0u64
+                        false
                     )
             }
         }
@@ -5636,220 +5570,135 @@ machine scalar_join_stop_bounded(
         program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @|projection|::History,
-        b_start: u64,
-        b_count: u64,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        block_start: u64,
+        block_count: u64,
         join_block: u32,
-        collection_val: u32,
+        collection_value: u32,
         collection_local: u32,
         branches: @[|bounds|::Branch],
+        bound: JoinBound,
         offset: u64,
-        seen: u64
+        seen: bool8
     ) -> bool8
-        terminates by b_count -| offset
+        terminates by block_count -| offset
     {
-        let outcome: bool8 = match offset >= b_count || b_start +| offset >= program.blocks.length {
-            true -> seen > 0u64,
-            false -> {
-                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, b_start +| offset);
-                let pred_id: u64 = b_start +| offset +| 1u64;
-                match {
+        let outcome: bool8 = match {
+            offset >= block_count -> seen,
+            block_start +| offset >= program.blocks.length -> false,
+            _ -> {
+                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_start +| offset);
+                let predecessor: u64 = block_start +| offset +| 1u64;
+                let incoming: bool8 = block.terminator_kind == |lowered_program|::TERM_JUMP && block.term_target_true == join_block;
+                let covered: bool8 = match {
                     block.terminator_kind == |lowered_program|::TERM_BRANCH && (block.term_target_true == join_block || block.term_target_false == join_block) ->
                         false,
-                    block.terminator_kind == |lowered_program|::TERM_JUMP && block.term_target_true == join_block -> {
-                        let arm_proved: bool8 = block.term_val_a != 0u32 && pred_id <= 4294967295u64 && (is_same_collection_length(
+                    !incoming -> true,
+                    block.term_val_a == 0u32 || predecessor > 4294967295u64 -> false,
+                    _ ->
+                        arm_bound(
                             program,
                             facts,
                             history,
+                            verdict,
+                            machine_idx,
+                            block_start,
+                            block_count,
+                            predecessor as u32,
                             block.term_val_a,
-                            collection_val,
-                            collection_local
-                        ) || branch_chain_proves_le_collection(
-                            program,
-                            facts,
-                            history,
-                            b_start,
-                            b_count,
-                            pred_id as u32,
-                            block.term_val_a,
-                            collection_val,
+                            collection_value,
                             collection_local,
                             branches,
-                            4u64
-                        ));
-                        match arm_proved {
-                            false -> false,
-                            true ->
-                                scan_scalar_join_preds(
-                                    program,
-                                    facts,
-                                    history,
-                                    b_start,
-                                    b_count,
-                                    join_block,
-                                    collection_val,
-                                    collection_local,
-                                    branches,
-                                    offset + 1u64,
-                                    seen +| 1u64
-                                )
-                        }
-                    },
-                    _ ->
+                            bound
+                        )
+                };
+                match covered {
+                    false -> false,
+                    true ->
                         scan_scalar_join_preds(
                             program,
                             facts,
                             history,
-                            b_start,
-                            b_count,
+                            verdict,
+                            machine_idx,
+                            block_start,
+                            block_count,
                             join_block,
-                            collection_val,
+                            collection_value,
                             collection_local,
                             branches,
+                            bound,
                             offset + 1u64,
-                            seen
+                            seen || incoming
                         )
                 }
             }
         };
         outcome
     }
-}
 
-machine scalar_join_start_at_most_stop(
-    program: @|lowered_program|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
-    history: @|projection|::History,
-    machine_idx: u32,
-    start_value: u32,
-    stop_value: u32,
-    collection_value: u32,
-    collection_local: u32,
-    start_le_collection: bool8,
-    branches: @[|bounds|::Branch]
-) -> bool8 {
-    let stop_slot: u64 = stop_value as u64;
-    let machine_slot: u64 = machine_idx as u64;
-    let outcome: bool8 = match start_value == 0u32 || stop_slot == 0u64 || stop_slot > program.insts.length || stop_slot >(program.inst_count as u64)
-            || |lowered_program|::insts_at(program, stop_slot - 1u64).op != |lowered_program|::OP_BLOCK_PARAM || |lowered_program|::insts_at(
-            program,
-            stop_slot - 1u64
-        ).type_id != |types|::TYPE_U64 || machine_slot == 0u64 || machine_slot >(program.machine_count as u64) || machine_slot > program.machines.length {
-        true -> false,
-        false -> {
-            let machine_row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot - 1u64);
-            let block_start: u64 = machine_row.block_start as u64;
-            let block_count: u64 = machine_row.block_count as u64;
-            let join_block: u32 = find_record_join_block(program, block_start, block_count, stop_value, 0u64);
-            match join_block == 0u32 {
-                true -> false,
-                false ->
-                    scan_start_join_preds(
-                        program,
-                        facts,
-                        history,
-                        block_start,
-                        block_count,
-                        join_block,
-                        start_value,
-                        collection_value,
-                        collection_local,
-                        start_le_collection,
-                        branches,
-                        0u64,
-                        0u64
-                    )
-            }
-        }
-    };
-    outcome
-
-    machine scan_start_join_preds(
+    machine arm_bound(
         program: @|lowered_program|::LoweredProgram,
         facts: @|types|::LoweredTypes,
         history: @|projection|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
         block_start: u64,
         block_count: u64,
-        join_block: u32,
-        start_value: u32,
+        predecessor: u32,
+        incoming: u32,
         collection_value: u32,
         collection_local: u32,
-        start_le_collection: bool8,
         branches: @[|bounds|::Branch],
-        offset: u64,
-        seen_arms: u64
-    ) -> bool8
-        terminates by block_count -| offset
-    {
-        let outcome: bool8 = match offset >= block_count || block_start +| offset >= program.blocks.length {
-            true -> seen_arms > 0u64,
+        bound: JoinBound
+    ) -> bool8 {
+        let source: u32 = |bounds|::unique_immutable_init(program, incoming);
+        let index: u64 = source as u64;
+        let outcome: bool8 = match index == 0u64 || index > program.insts.length || index >(program.inst_count as u64) {
+            true -> false,
             false -> {
-                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, block_start +| offset);
-                let pred_block_id: u64 = block_start +| offset +| 1u64;
-                match {
-                    block.terminator_kind == |lowered_program|::TERM_BRANCH && (block.term_target_true == join_block || block.term_target_false == join_block) ->
-                        false,
-                    block.terminator_kind == |lowered_program|::TERM_JUMP && block.term_target_true == join_block -> {
-                        let arm_proved: bool8 = block.term_val_a != 0u32 && pred_block_id <= 4294967295u64 && (same_window_expr(
+                let instruction: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, index - 1u64);
+                let exact_sum: bool8 = instruction.op == |lowered_program|::OP_ADD && instruction.type_id == |types|::TYPE_U64 && instruction.imm_u64 == 0u64
+                    && index <= |checks|::exact_arithmetic_proved_len(verdict) && |checks|::exact_arithmetic_proved_at(verdict, index - 1u64);
+                let is_length: bool8 = is_same_collection_length(program, facts, history, incoming, collection_value, collection_local);
+                match bound {
+                    JoinBound::Upper -> {
+                        let sum: u32 = match exact_sum {
+                            true -> source,
+                            false -> 0u32
+                        };
+                        is_length || branch_chain_proves_le_collection(
                             program,
                             facts,
                             history,
-                            start_value,
-                            block.term_val_a
-                        ) || (start_le_collection && collection_local != 0u32 && is_same_collection_length(
-                            program,
-                            facts,
-                            history,
-                            block.term_val_a,
-                            collection_value,
-                            collection_local
-                        )) || branch_chain_proves_value_le(
-                            program,
-                            facts,
-                            history,
+                            verdict,
+                            machine_idx,
+                            sum,
                             block_start,
                             block_count,
-                            pred_block_id as u32,
-                            start_value,
-                            block.term_val_a,
-                            branches,
-                            4u64
-                        ));
-                        match arm_proved {
-                            false -> false,
-                            true ->
-                                scan_start_join_preds(
-                                    program,
-                                    facts,
-                                    history,
-                                    block_start,
-                                    block_count,
-                                    join_block,
-                                    start_value,
-                                    collection_value,
-                                    collection_local,
-                                    start_le_collection,
-                                    branches,
-                                    offset + 1u64,
-                                    seen_arms +| 1u64
-                                )
-                        }
-                    },
-                    _ ->
-                        scan_start_join_preds(
-                            program,
-                            facts,
-                            history,
-                            block_start,
-                            block_count,
-                            join_block,
-                            start_value,
+                            predecessor,
+                            incoming,
                             collection_value,
                             collection_local,
-                            start_le_collection,
                             branches,
-                            offset + 1u64,
-                            seen_arms
+                            4u64
                         )
+                    },
+                    JoinBound::Lower { start, fits_collection } -> {
+                        // An exact unsigned sum is at least either addend. A new
+                        // load of mutable storage cannot reuse the old value.
+                        let local: u32 = |bounds|::stable_local(program, start);
+                        let includes_start: bool8 = exact_sum && (start == instruction.arg_a || start == instruction.arg_b || (local != 0u32 && (local == |bounds|::stable_local(
+                            program,
+                            instruction.arg_a
+                        ) || local == |bounds|::stable_local(program, instruction.arg_b))));
+                        includes_start || (fits_collection && is_length) || same_window_expr(program, facts, history, start, incoming) || start_le_call_result_lower_bound(
+                            program,
+                            start,
+                            source
+                        ) || branch_chain_proves_value_le(program, facts, history, block_start, block_count, predecessor, start, incoming, branches, 4u64)
+                    }
                 }
             }
         };
