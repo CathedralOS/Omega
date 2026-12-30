@@ -324,9 +324,6 @@ pub(in super::super) fn compile_product_for_extent_target(
         .filter_map(|test| test.adapter_request())
         .collect::<Vec<_>>();
     drop(inputs);
-    if typed_nodes >= 100_000 {
-        worker_budget::purge_phase_memory();
-    }
     let mut prepared_side_table = timings.record_scope_counted(
         stages::PREPARE,
         |_| {
@@ -1787,9 +1784,6 @@ pub(in super::super) fn compile_product_for_extent_target(
     // All Product parsing and frontend preparation is complete; drop retained
     // in-process toolchain parse trees before Stage 05 lowering and Stage 06 checking.
     crate::driver::parse_source_batch::clear_in_process_parses();
-    if prepared_bodies >= 256 {
-        worker_budget::purge_phase_memory();
-    }
     let declaration_user_sources: Vec<source_text::SourceId> = source
         .parsed
         .files
@@ -2022,9 +2016,6 @@ pub(in super::super) fn compile_product_for_extent_target(
         Some(typed)
     } else {
         drop(typed);
-        if prepared_bodies >= 256 {
-            worker_budget::purge_phase_memory();
-        }
         None
     };
 
@@ -2094,7 +2085,28 @@ pub(in super::super) fn compile_product_for_extent_target(
             "ServiceBindings",
         ),
     );
-    stats.record_lowered_elaboration(&elaboration);
+    // Stage counts are part of the result even when timings are disabled.
+    // Count lowered instructions directly, avoiding a discarded operation walk.
+    let (operation_count, (block_count, obligation_count)) = worker_budget::join(
+        || elaboration.lowered_instruction_count(),
+        || {
+            worker_budget::join(
+                || {
+                    elaboration
+                        .module
+                        .machines
+                        .iter()
+                        .map(|machine| machine.blocks.len() as u64)
+                        .sum::<u64>()
+                },
+                || elaboration.obligation_count(),
+            )
+        },
+    );
+    stats.lowered_psi.machine_count = elaboration.module.machines.len() as u64;
+    stats.lowered_psi.block_count = block_count;
+    stats.lowered_psi.operation_count = operation_count;
+    stats.lowered_psi.obligation_count = obligation_count;
 
     // A source symbol and a lowered machine have independent number spaces.
     // Retain the exact plan while the source-to-machine mapping is available.
@@ -2330,7 +2342,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         );
     drop(entry_contract_inputs);
     drop(bound_entry_arrivals);
-    if let Some(declarations) = review_declarations {
+    let retired_roots = if let Some(declarations) = review_declarations {
         extra_root_machines.prepare_inventory(&mut elaboration);
         let (bodies, indexed_helpers, erased_private_machines, service_owners) =
             extra_root_machines.into_review_bindings();
@@ -2343,6 +2355,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             bodies,
             service_owners,
         });
+        None
     } else {
         // Stage 05 may use a free machine to anchor diagnostics. A package
         // without a selected entry still owns an inventory, even if it
@@ -2352,14 +2365,13 @@ pub(in super::super) fn compile_product_for_extent_target(
         {
             extra_root_machines.prepare_inventory(&mut elaboration);
         }
-        drop(extra_root_machines);
-    }
+        Some(extra_root_machines)
+    };
 
-    if elaboration.module.machines.len() >= 256 {
-        if !elaboration.tables.is_packed_for_checking() {
-            elaboration.pack_for_checking();
-        }
-        worker_budget::purge_phase_memory();
+    if elaboration.module.machines.len() >= 256 && !elaboration.tables.is_packed_for_checking() {
+        worker_budget::join(|| elaboration.pack_for_checking(), || drop(retired_roots));
+    } else {
+        drop(retired_roots);
     }
     let lowered_instructions = elaboration.lowered_instruction_count();
     artifacts::compile_timings::counters::record_lowered_machines(
@@ -2443,9 +2455,6 @@ pub(in super::super) fn compile_product_for_extent_target(
             }
             diagnostics
         })?;
-    if lowered_instructions >= 50_000 {
-        worker_budget::purge_phase_memory();
-    }
     for ((binding, &entry), selected) in test_bindings
         .iter()
         .zip(&test_entries)
@@ -2494,14 +2503,9 @@ pub(in super::super) fn compile_product_for_extent_target(
     // unpublishable `ensures` clauses on unoptimized portable programs so
     // pre-emit admission sees the final published canonical identity.
     let identity_ready_for_admission = if let Some(program) = Arc::get_mut(&mut program_arc) {
-        let ready =
-            checked_program_to_psi::PreparedTerminalPublication::prepare_for_portable_admission(
-                program,
-            )?;
-        if lowered_instructions >= 50_000 {
-            worker_budget::purge_phase_memory();
-        }
-        ready
+        checked_program_to_psi::PreparedTerminalPublication::prepare_for_portable_admission(
+            program,
+        )?
     } else {
         has_optimization
     };
@@ -2643,9 +2647,6 @@ pub(in super::super) fn compile_product_for_extent_target(
         Err(_) => Vec::new(),
     };
     let admission_time = started_admission.elapsed();
-    if lowered_instructions >= 50_000 {
-        worker_budget::purge_phase_memory();
-    }
     if !settled_admissions.is_empty() && timings.is_enabled() {
         timings.add_completed(
             StageMeta::new(
@@ -2718,17 +2719,11 @@ pub(in super::super) fn compile_product_for_extent_target(
     // Section 6 commits to the sealed publication. Keep the artifact owned
     // until the ledger has been encoded, then share it with consumers once.
     let mut psi = psi?;
-    if lowered_instructions >= 50_000 {
-        worker_budget::purge_phase_memory();
-    }
     if let Some(ledger) = proof_session.and_then(crate::ProofSession::take_output) {
         psi = timings.record_scope(
             StageMeta::new("Product/encode proof ledger", "ProofLedger", "PublishedPsi"),
             |_| psi.with_proof_ledger(ledger),
         );
-        if lowered_instructions >= 50_000 {
-            worker_budget::purge_phase_memory();
-        }
     }
     let psi = Arc::new(psi);
     let native_supplies = native_supplies_result?;
