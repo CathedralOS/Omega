@@ -1858,65 +1858,6 @@ public machine open_verified_proof_ledgers_from_paths(
     }
 }
 
-// Mirrors Rust `verified_proof_ledgers_from_artifacts` (`#29866`):
-// Extracts verified Mode A/B Section 6 proof ledgers from explicitly supplied
-// in-memory `.psi` artifacts matching `expected_compiler`, failing closed on
-// damaged, tampered, unsupported, or foreign-compiler artifacts.
-public machine verified_proof_ledgers_from_artifacts(
-    artifact_bytes: @[u8],
-    artifact_slices: @[ProofLedgerSlice],
-    expected_compiler: @[u8; 32]
-) -> VerifiedProofLedgerSetOutcome
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: VerifiedProofLedgerSetOutcome = match verified_ledger_set_new() {
-        VerifiedProofLedgerSetOutcome::OutOfMemory -> VerifiedProofLedgerSetOutcome::OutOfMemory,
-        VerifiedProofLedgerSetOutcome::Ready { set as created } -> {
-            mutable set: VerifiedProofLedgerSet = move created;
-            let zeros: [u8; 32] = zero_digest32();
-            verify_each_artifact(artifact_bytes, artifact_slices, expected_compiler, @zeros, @mutable set, 0u64);
-            VerifiedProofLedgerSetOutcome::Ready { set: move set }
-        }
-    };
-    move outcome
-
-    machine verify_each_artifact(
-        artifact_bytes: @[u8],
-        artifact_slices: @[ProofLedgerSlice],
-        expected_compiler: @[u8; 32],
-        zero_source: @[u8; 32],
-        set: @mutable VerifiedProofLedgerSet,
-        cursor: u64
-    )
-        requires cursor <= artifact_slices.length
-        reaches |virtual_memory|::OsPageMemory
-        terminates by artifact_slices.length - cursor
-    {
-        match cursor == artifact_slices.length {
-            true -> {},
-            false -> {
-                let slice: ProofLedgerSlice = artifact_slices[cursor];
-                match slice.start <= artifact_bytes.length && slice.len <= artifact_bytes.length - slice.start {
-                    true ->
-                        match open_verified_proof_ledger_from_bytes(
-                                @artifact_bytes[slice.start..slice.start + slice.len],
-                                expected_compiler,
-                                false,
-                                zero_source
-                            ) {
-                            OpenProofLedgerOutcome::Refused -> {},
-                            OpenProofLedgerOutcome::Ready { ledger } -> {
-                                _ = append_verified_proof_ledger(set, move ledger);
-                            }
-                        },
-                    false -> {}
-                };
-                verify_each_artifact(artifact_bytes, artifact_slices, expected_compiler, zero_source, set, cursor + 1u64)
-            }
-        };
-    }
-}
-
 // Locates the next verified machine span matching canonical `identity_hash`
 // across all ledgers in `set`, starting at flat span index `start_span`.
 public machine lookup_verified_span_by_identity(
@@ -2398,52 +2339,4 @@ public machine execute_project_build_with_proof_ledgers(
         };
         outcome
     }
-}
-
-// Mirrors Rust `build_project_with_proof_ledgers` (`#29866`):
-// Verifies every explicitly supplied raw dependency `.psi` artifact fail-closed
-// against `compiler_identity` into a `VerifiedProofLedgerSet` (omitting damaged,
-// tampered, or foreign artifacts) and compiles the workspace through
-// `execute_project_build_with_proof_ledgers`.
-public machine build_project_with_proof_ledgers(
-    source_bytes: @[u8],
-    files: @[|facade_reuse|::WorkspaceSourceEntry],
-    package_keys: @[|blake3|::Digest32],
-    edges: @[|facade_reuse|::WorkspaceProductEdge],
-    entry_index: u64,
-    compiler_identity: @[u8; 32],
-    dependency_artifact_bytes: @[u8],
-    dependency_artifact_slices: @[ProofLedgerSlice],
-    out_psi: @mutable [u8]
-) -> ProjectProofBuildResult
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-{
-    let outcome: ProjectProofBuildResult = match verified_proof_ledgers_from_artifacts(dependency_artifact_bytes, dependency_artifact_slices, compiler_identity) {
-        VerifiedProofLedgerSetOutcome::OutOfMemory ->
-            ProjectProofBuildResult {
-                ok: false,
-                status: |facade_reuse|::WORKSPACE_COMPILE_ERR_CAPACITY,
-                written: 0u64,
-                entry_machine_id: 0u64,
-                loaded_file_count: 0u64,
-                import_count: 0u64,
-                summary: ProofReuseSummary { .. }
-            },
-        VerifiedProofLedgerSetOutcome::Ready { set } -> {
-            let result: ProjectProofBuildResult = execute_project_build_with_proof_ledgers(
-                source_bytes,
-                files,
-                package_keys,
-                edges,
-                entry_index,
-                compiler_identity,
-                @set,
-                out_psi
-            );
-            release_verified_proof_ledger_set(move set);
-            result
-        }
-    };
-    outcome
 }
