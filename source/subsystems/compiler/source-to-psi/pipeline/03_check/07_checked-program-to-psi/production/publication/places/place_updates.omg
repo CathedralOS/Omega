@@ -146,8 +146,7 @@ machine has_open_vacancy(
                         match {
                             !same_target -> scan_back(input, block_first_op, prev, destination, path, field_id),
                             sop.op_tag == |structural|::OP_MOVE_STRUCTURAL_FIELD -> true,
-                            sop.op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD_VACANT || sop.op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE || sop.op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD_STREAMING ->
-                                false,
+                            sop.op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD -> false,
                             _ -> scan_back(input, block_first_op, prev, destination, path, field_id)
                         }
                     }
