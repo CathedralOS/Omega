@@ -73,6 +73,22 @@ machine envelope_refusal(
     InspectionRecords::InvalidEnvelope { reason: reason }
 }
 
+// Only the framed prefix determines identity and declaration capacity.
+// Size scratch without unpacking the ledger twice before the actual read.
+// No inspection result can be produced until read_with_slices_and_page_in_slices
+// verifies the complete artifact against the original limits.
+machine storage_sections(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits
+) -> |envelope|::EnvelopeSlices {
+    let framing: |envelope|::EnvelopeLedgerInspect = |envelope|::envelope_inspect_ledger(bytes, budget);
+    let sections: |envelope|::EnvelopeSlices = match {
+        framing.status != |envelope|::ENV_OK || framing.prefix_offset > bytes.length -> |envelope|::EnvelopeSlices { .. },
+        _ -> |envelope|::envelope_decode_within(@bytes[..framing.prefix_offset], budget).slices
+    };
+    sections
+}
+
 // Provenance is streamed by prov_replay. Each declaration row consumes
 // at least one byte, and a copied text span cannot exceed the section.
 public machine declaration_storage(
@@ -80,9 +96,8 @@ public machine declaration_storage(
     budget: |closed|::PsiLoadLimits,
     scratch_bytes: u64
 ) -> |metadata_arena|::Allocation {
-    let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
-    let at: |envelope|::EnvelopeSlices = envelope.slices;
-    let size: u64 = match envelope.status == |envelope|::ENV_OK && at.has_publication && at.pub_metadata_start <= bytes.length && at.pub_metadata_len <= bytes.length - at.pub_metadata_start
+    let at: |envelope|::EnvelopeSlices = storage_sections(bytes, budget);
+    let size: u64 = match at.has_publication && at.pub_metadata_start <= bytes.length && at.pub_metadata_len <= bytes.length - at.pub_metadata_start
             && at.pub_metadata_len <= scratch_bytes {
         true -> at.pub_metadata_len,
         false -> 0u64
@@ -141,10 +156,9 @@ public machine identity_slots(
     bytes: @[u8],
     budget: |closed|::PsiLoadLimits
 ) -> u64 {
-    let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
-    let at: |envelope|::EnvelopeSlices = envelope.slices;
+    let at: |envelope|::EnvelopeSlices = storage_sections(bytes, budget);
     let outcome: u64 = match {
-        envelope.status != |envelope|::ENV_OK || at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> 0,
+        at.semantic_len == 0 || at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> 0,
         _ -> {
             let names: u64 = |prefix|::prefix_slots(@bytes[at.semantic_start..at.semantic_start + at.semantic_len]);
             // Compressed size does not bound the number of seals.
