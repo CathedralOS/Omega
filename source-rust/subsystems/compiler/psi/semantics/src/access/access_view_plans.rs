@@ -23,7 +23,10 @@ fn find_declaration(
     {
         return Some(row);
     }
-    declarations.iter().find(|row| row.id == id)
+    declarations
+        .binary_search_by_key(&id, |row| row.id)
+        .ok()
+        .map(|index| &declarations[index])
 }
 
 fn find_unique_declaration(

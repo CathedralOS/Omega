@@ -331,9 +331,9 @@ fn collect_generated_accessor_boundaries(
     boundaries
 }
 
+// Requires `implementations` to be canonically sorted by `boundary`.
 fn lookup_implementation(
     implementations: &[CallableBoundaryImplementation],
-    implementations_sorted: bool,
     boundary: semantic_vocabulary::BoundaryMachineId,
 ) -> Option<&CallableBoundaryImplementation> {
     if implementations.is_empty() {
@@ -347,9 +347,6 @@ fn lookup_implementation(
         && row.boundary == boundary
     {
         return Some(row);
-    }
-    if !implementations_sorted {
-        return implementations.iter().find(|row| row.boundary == boundary);
     }
     let first = &implementations[0];
     if boundary <= first.boundary {
@@ -933,7 +930,6 @@ fn try_direct_collect_reach_and_services<'a>(
     cached_scalars: Option<CachedScalarRoots<'_>>,
     entries: &[Callable],
     implementations: &[CallableBoundaryImplementation],
-    implementations_sorted: bool,
     target: Option<&str>,
 ) -> Option<(
     Vec<(CallGraph<'a>, Vec<DirectReachedInvocation>)>,
@@ -990,9 +986,7 @@ fn try_direct_collect_reach_and_services<'a>(
         for &entry in entries {
             let root = match entry {
                 Callable::Machine(id) => id,
-                Callable::Boundary(id) => {
-                    lookup_implementation(implementations, implementations_sorted, id)?.machine
-                }
+                Callable::Boundary(id) => lookup_implementation(implementations, id)?.machine,
             };
             let mut calls = CallGraph::with_capacity(module.machines.len(), module.interfaces.boundary_machines.len());
             if entry != Callable::Machine(root) {
@@ -1285,11 +1279,8 @@ fn try_direct_collect_reach_and_services<'a>(
                                 }
                             }
                             Callable::Boundary(boundary) => {
-                                if let Some(body) = lookup_implementation(
-                                    implementations,
-                                    implementations_sorted,
-                                    boundary,
-                                ) {
+                                if let Some(body) = lookup_implementation(implementations, boundary)
+                                {
                                     let machine_position = crate::direct_reach::machine_position_in(
                                         &module.machines,
                                         body.machine,
@@ -1453,8 +1444,6 @@ pub fn check_provider_reach_with_overlay(
         return Ok(admitted_paths);
     }
     let has_unsafe_services = unsafe_services.iter().any(|(_, atom)| atom.is_some());
-    let implementations_sorted =
-        implementations.len() > 16 && implementations.is_sorted_by_key(|row| row.boundary);
     // Build the synchronous call graph overlay lazily when scalar applications
     // are absent; the direct CSR path only consults `graph` for scalar roots.
     let has_scalar_apps = !module.scalars.scalar_applications.declarations().is_empty();
@@ -1492,7 +1481,6 @@ pub fn check_provider_reach_with_overlay(
         cached_scalars,
         entries,
         implementations,
-        implementations_sorted,
         target,
     );
     // Every reached direct row has already checked its native authorities.
@@ -1618,7 +1606,6 @@ pub fn check_provider_reach_with_overlay(
             module: &'m TerminalModule,
             derived: &'m BodyServiceSource,
             implementations: &[CallableBoundaryImplementation],
-            implementations_sorted: bool,
             atom_services: &[(UnsafeAtom, semantic_vocabulary::ServiceId)],
             unsafe_services: &UnsafeServices,
         ) -> Result<CallableServiceInfo<'m>, Vec<Diagnostic>> {
@@ -1641,8 +1628,7 @@ pub fn check_provider_reach_with_overlay(
                         .boundary_machine(id)
                         .ok_or_else(|| error("dependency reach lost a called boundary"))?;
                     if boundary.service_reach_is_installation_bound
-                        && lookup_implementation(implementations, implementations_sorted, id)
-                            .is_some()
+                        && lookup_implementation(implementations, id).is_some()
                     {
                         (&[], &[], None)
                     } else {
@@ -1794,13 +1780,11 @@ pub fn check_provider_reach_with_overlay(
                 .expect("bound callable values prepared for fallback path");
             let root = match entry {
                 Callable::Machine(id) => id,
-                Callable::Boundary(id) => {
-                    lookup_implementation(implementations, implementations_sorted, id)
-                        .map(|row| row.machine)
-                        .ok_or_else(|| {
-                            error("dependency reach needs the installed body of the package entry")
-                        })?
-                }
+                Callable::Boundary(id) => lookup_implementation(implementations, id)
+                    .map(|row| row.machine)
+                    .ok_or_else(|| {
+                        error("dependency reach needs the installed body of the package entry")
+                    })?,
             };
             let mut calls = CallGraph::with_capacity(
                 module.machines.len(),
@@ -1858,11 +1842,8 @@ pub fn check_provider_reach_with_overlay(
                                 }
                             }
                             Callable::Boundary(boundary) => {
-                                if let Some(body) = lookup_implementation(
-                                    implementations,
-                                    implementations_sorted,
-                                    boundary,
-                                ) {
+                                if let Some(body) = lookup_implementation(implementations, boundary)
+                                {
                                     if root_seen.insert(body.machine) {
                                         roots.push(body.machine);
                                     }
@@ -1970,7 +1951,6 @@ pub fn check_provider_reach_with_overlay(
                     module,
                     &derived,
                     implementations,
-                    implementations_sorted,
                     &atom_services,
                     unsafe_services,
                 ) else {
@@ -2073,7 +2053,6 @@ pub fn check_provider_reach_with_overlay(
                     module,
                     &derived,
                     implementations,
-                    implementations_sorted,
                     &atom_services,
                     unsafe_services,
                 )?;
@@ -2281,7 +2260,6 @@ mod tests {
                 None,
                 &[caller],
                 &[],
-                false,
                 Some(target),
             )
             .unwrap();

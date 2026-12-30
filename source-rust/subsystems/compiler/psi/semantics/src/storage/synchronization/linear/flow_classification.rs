@@ -18,7 +18,9 @@ pub(super) fn type_position(
     {
         return Some(slot);
     }
-    types.iter().position(|declaration| declaration.id == id)
+    types
+        .binary_search_by_key(&id, |declaration| declaration.id)
+        .ok()
 }
 
 pub(super) fn location(machine: &TerminalMachine) -> OperationId {

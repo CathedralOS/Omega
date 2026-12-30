@@ -46,13 +46,16 @@ impl<'rows> PostAllocationMachineInstruction<'rows> {
     }
 
     pub fn operand_footprint(&self, operand: u16) -> Option<&'rows PhysicalOperandFootprint> {
-        // Operands are normally stored in dense index order; probe directly before scanning.
+        // Operands are stored in dense or sorted operand-ordinal order.
         if let Some(row) = self.operands.get(usize::from(operand))
             && row.operand == operand
         {
             return Some(row);
         }
-        self.operands.iter().find(|row| row.operand == operand)
+        self.operands
+            .binary_search_by_key(&operand, |row| row.operand)
+            .ok()
+            .map(|index| &self.operands[index])
     }
 
     #[inline]

@@ -671,7 +671,10 @@ impl RegisterInstructionConstraint {
         {
             return Some(row);
         }
-        self.operands.iter().find(|row| row.operand == operand)
+        self.operands
+            .binary_search_by_key(&operand, |row| row.operand)
+            .ok()
+            .map(|index| &self.operands[index])
     }
 
     pub fn operand_reads(&self) -> Vec<u16> {

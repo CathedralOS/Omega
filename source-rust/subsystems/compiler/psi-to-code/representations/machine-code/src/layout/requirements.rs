@@ -24,13 +24,17 @@ pub struct EncodedLayoutFunction {
 }
 impl EncodedLayoutFunction {
     pub fn block(&self, id: SelectedBlockId) -> Option<&EncodedLayoutBlock> {
-        // Fast path when blocks are stored in dense 0-based `SelectedBlockId` order.
+        // Fast path when blocks are stored in dense 0-based `SelectedBlockId` order;
+        // sparse canonical block tables are strictly sorted by `SelectedBlockId`.
         if let Some(block) = self.blocks.get(id.0 as usize)
             && block.id == id
         {
             return Some(block);
         }
-        self.blocks.iter().find(|block| block.id == id)
+        self.blocks
+            .binary_search_by_key(&id, |block| block.id)
+            .ok()
+            .map(|index| &self.blocks[index])
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,19 +269,20 @@ mod tests {
         );
         assert!(function.block(SelectedBlockId(99)).is_none());
 
-        let reordered = EncodedLayoutFunction {
+        let sparse_sorted = EncodedLayoutFunction {
             machine: MachineId::new(1).unwrap(),
-            entry_block: SelectedBlockId(7),
-            blocks: vec![empty_block(7), empty_block(0)],
+            entry_block: SelectedBlockId(2),
+            blocks: vec![empty_block(2), empty_block(7)],
         };
         assert_eq!(
-            reordered.block(SelectedBlockId(0)).unwrap().id,
-            SelectedBlockId(0)
+            sparse_sorted.block(SelectedBlockId(2)).unwrap().id,
+            SelectedBlockId(2)
         );
         assert_eq!(
-            reordered.block(SelectedBlockId(7)).unwrap().id,
+            sparse_sorted.block(SelectedBlockId(7)).unwrap().id,
             SelectedBlockId(7)
         );
-        assert!(reordered.block(SelectedBlockId(1)).is_none());
+        assert!(sparse_sorted.block(SelectedBlockId(0)).is_none());
+        assert!(sparse_sorted.block(SelectedBlockId(1)).is_none());
     }
 }
