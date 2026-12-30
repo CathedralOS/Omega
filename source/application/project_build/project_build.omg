@@ -5776,6 +5776,25 @@ machine capture_child_selections_for(
     )
 }
 
+machine fail_child_policy(
+    command: SourceCommand,
+    name: @[u8],
+    reason: @[u8],
+    status: u8
+) -> bool8
+    reaches |process|::StandardError
+{
+    mutable suffix: [u8; 16];
+    let start: u64 = |source_tools|::append_bytes(@mutable suffix[..], 0, " (status ");
+    let digits: u64 = |source_tools|::append_u64_decimal(@mutable suffix[..], start, status as u64);
+    let end: u64 = |source_tools|::append_bytes(@mutable suffix[..], digits, ")");
+    match end > digits && end <= suffix.length {
+        true -> source_error(command, "", name, ": ", reason, @suffix[..end]),
+        false -> source_error(command, "", name, "", ": ", reason)
+    };
+    false
+}
+
 machine accept_child(
     command: SourceCommand,
     path: @[u8],
@@ -5857,15 +5876,20 @@ machine accept_child(
                                     |packages|::record_admission_required(@mutable child.query.inputs.packages, |packages|::ADMISSION_CHILD_SELECTIONS_CAPTURE),
                                 false -> {}
                             };
-                            let child_audit_ok: bool8 = match |build_policy|::enforce_child_audit_policy(
-                                    @child.execution.dependencies.host.roots,
-                                    @buffers.child_session.activation
-                                ) {
+                            let policy: |build_policy|::LivePolicyOutcome = |build_policy|::enforce_child_audit_policy(
+                                @child.execution.dependencies.host.roots,
+                                @buffers.child_session.activation
+                            );
+                            let admitted: bool8 = match policy {
                                 |build_policy|::LivePolicyOutcome::Admitted { .. } -> true,
-                                _ -> false
+                                |build_policy|::LivePolicyOutcome::AuditServiceRefused { status,.. } ->
+                                    fail_child_policy(command, name, |build_policy|::child_audit_reason(status), status),
+                                |build_policy|::LivePolicyOutcome::ServiceExclusionRefused { status,.. } ->
+                                    fail_child_policy(command, name, "child Build service exclusion refused", status),
+                                |build_policy|::LivePolicyOutcome::Capacity -> fail_child(command, name, "child Build policy exceeded storage capacity")
                             };
                             match {
-                                !child_audit_ok -> fail_child(command, name, "only the root Application Build may declare Build::audit_service"),
+                                !admitted -> false,
                                 length == 0 -> refuse_non_package(command),
                                 pending == 0 -> finish_child(command, path, host, result, pending, child.execution.product_text.length, child, buffers),
                                 !cursor_is_path && !cursor_is_bundled -> fail_child(command, name, "bundled dependency requires catalog-relative inputs"),
