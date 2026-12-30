@@ -52,6 +52,14 @@ public data BlockState [copy] {
     incoming_edge: u32;
 }
 
+// Persistent singly-linked node for projected moves out of an owned parameter.
+// Immutable nodes allow sibling CFG branches to share prefixes without copying
+// or cross-branch mutation and impose no fixed field-count cap.
+public data ProjectedMoveNode [copy] {
+    argument_slot: u32;
+    previous_node: u32;
+}
+
 // Positions are one-based epochs in the append-only publication tables.
 // A structural jump reserves the final argument for its successor. Keep
 // the preceding owned position too, so the jump cannot hide a double move.
@@ -67,6 +75,9 @@ public data PlaceUse [copy] {
     decomposed: bool8;
     structural_type: u64;
     nominal_cleanup_machine: u64;
+    first_owned: u64;
+    owned_count: u64;
+    decompose_arg: u64;
 }
 
 public data RetireNode [copy] {
@@ -84,8 +95,10 @@ public data ParameterFlow [linear] {
     places: |dynamic_buffer|::DynamicBuffer<PlaceUse>;
     types: |dynamic_buffer|::DynamicBuffer<RetireNode>;
     edge_links: |dynamic_buffer|::DynamicBuffer<IncomingEdge>;
+    projected_moves: |dynamic_buffer|::DynamicBuffer<ProjectedMoveNode>;
     entry_used: u64;
     edge_link_used: u64;
+    projected_move_used: u64;
     first_extension: u64;
     indexed_args: u64;
     indexed_ops: u64;
@@ -135,15 +148,27 @@ public machine create(
                                             ParameterFlowCreateOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as edge_links } ->
-                                            ParameterFlowCreateOutcome::Ok {
-                                                flow: ParameterFlow {
-                                                    entries: move entries,
-                                                    blocks: move blocks,
-                                                    places: move places,
-                                                    types: move types,
-                                                    edge_links: move edge_links,
-                                                    ..
-                                                }
+                                            match |dynamic_buffer|::allocate_zeroed::<ProjectedMoveNode>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<IncomingEdge>(move edge_links);
+                                                    |dynamic_buffer|::release::<RetireNode>(move types);
+                                                    |dynamic_buffer|::release::<PlaceUse>(move places);
+                                                    |dynamic_buffer|::release::<u32>(move entries);
+                                                    |dynamic_buffer|::release::<BlockState>(move blocks);
+                                                    ParameterFlowCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as projected_moves } ->
+                                                    ParameterFlowCreateOutcome::Ok {
+                                                        flow: ParameterFlow {
+                                                            entries: move entries,
+                                                            blocks: move blocks,
+                                                            places: move places,
+                                                            types: move types,
+                                                            edge_links: move edge_links,
+                                                            projected_moves: move projected_moves,
+                                                            ..
+                                                        }
+                                                    }
                                             }
                                     }
                             }
@@ -158,7 +183,16 @@ public machine release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { entries, blocks, places, types, edge_links, .. } = move flow;
+    let {
+        entries,
+        blocks,
+        places,
+        types,
+        edge_links,
+        projected_moves,
+        ..
+    } = move flow;
+    |dynamic_buffer|::release::<ProjectedMoveNode>(move projected_moves);
     |dynamic_buffer|::release::<IncomingEdge>(move edge_links);
     |dynamic_buffer|::release::<RetireNode>(move types);
     |dynamic_buffer|::release::<PlaceUse>(move places);
@@ -193,6 +227,7 @@ public machine reset(
 {
     flow.entry_used = 0;
     flow.edge_link_used = 0;
+    flow.projected_move_used = 0u64;
     flow.first_extension = first_extension;
     flow.indexed_extensions = first_extension;
     let outcome: bool8 = match |dynamic_buffer|::ensure_len_zeroed_in_place::<BlockState>(@mutable flow.blocks, count) {
@@ -322,8 +357,16 @@ public machine index_transfers(
                     argument_value.access != |tags|::ACCESS_OWNED -> arguments(input, places, slot + 1, end),
                     place == 0 || place > places.length -> false,
                     _ -> {
-                        places[place - 1].previous = places[place - 1].owned;
-                        places[place - 1].owned = slot + 1;
+                        let place_key: u64 = place - 1u64;
+                        match places[place_key].first_owned == 0u64 {
+                            true -> {
+                                places[place_key].first_owned = slot + 1u64;
+                            },
+                            false -> {}
+                        };
+                        places[place_key].owned_count = places[place_key].owned_count +| 1u64;
+                        places[place_key].previous = places[place_key].owned;
+                        places[place_key].owned = slot + 1u64;
                         arguments(input, places, slot + 1, end)
                     }
                 }
@@ -372,16 +415,36 @@ public machine index_transfers(
                                 match subject.place_id == 0 || subject.place_id > places.length || subject.access != |tags|::ACCESS_OWNED {
                                     true -> false,
                                     false -> {
-                                        let key: u64 = subject.place_id - 1;
-                                        places[key].decomposed = true;
-                                        match places[key].owned == at + 1 {
-                                            true -> {
-                                                places[key].owned = places[key].previous;
-                                                places[key].previous = 0;
-                                            },
-                                            false -> {}
-                                        };
-                                        operations(input, places, slot + 1, end)
+                                        let key: u64 = subject.place_id - 1u64;
+                                        let decompose_slot: u64 = at + 1u64;
+                                        match places[key].decompose_arg != 0u64 {
+                                            true -> false,
+                                            false -> {
+                                                places[key].decomposed = true;
+                                                places[key].decompose_arg = decompose_slot;
+                                                places[key].owned_count = places[key].owned_count -| 1u64;
+                                                match places[key].owned == decompose_slot {
+                                                    true -> {
+                                                        places[key].owned = places[key].previous;
+                                                        places[key].previous = 0u64;
+                                                        match places[key].first_owned == decompose_slot && places[key].owned == 0u64 {
+                                                            true -> {
+                                                                places[key].first_owned = 0u64;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false ->
+                                                        match places[key].previous == decompose_slot {
+                                                            true -> {
+                                                                places[key].previous = 0u64;
+                                                            },
+                                                            false -> {}
+                                                        }
+                                                };
+                                                operations(input, places, slot + 1, end)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -500,15 +563,44 @@ machine outgoing(
                 match {
                     param.access != |tags|::ACCESS_OWNED || param.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || !transferred(places, param.place_id, roots.first_arg) ->
                         advance(input, roots, flow, next, end - 1),
-                    param.place_id == 0 || param.place_id > places.length || (next.consumed & bit(index)) != 0 -> false,
+                    param.place_id == 0 || param.place_id > places.length -> false,
                     _ -> {
-                        let mark: PlaceUse = places[param.place_id - 1];
-                        next.consumed = next.consumed | bit(index);
+                        let mark: PlaceUse = places[param.place_id - 1u64];
+                        let already_consumed: bool8 = (next.consumed & bit(index)) != 0u64;
+                        let prior_head: u64 = projection_slot_entry(|dynamic_buffer|::as_slice::<u32>(@flow.entries), next.projection_start, index);
+                        let summary: WindowMoveSummary = classify_place_window(input, param.place_id, mark, roots.first_arg);
                         match {
-                            mark.previous > roots.first_arg || mark.owned == 0 || mark.owned > input.struct_args.length -> false,
-                            mark.move_arg == mark.owned && input.struct_args[mark.owned - 1].seg_count != 0 && !remember_projection(flow, roots.parameters.projection_start, next, roots.end_param -| roots.first_param, index, mark.owned) ->
-                                false,
-                            _ -> advance(input, roots, flow, next, end - 1)
+                            summary.kind == WINDOW_MOVE_WHOLE ->
+                                match already_consumed {
+                                    true -> false,
+                                    false -> {
+                                        next.consumed = next.consumed | bit(index);
+                                        advance(input, roots, flow, next, end - 1)
+                                    }
+                                },
+                            summary.kind == WINDOW_MOVE_PROJECTED ->
+                                match already_consumed && prior_head == 0u64 {
+                                    true -> false,
+                                    false -> {
+                                        let updated_head: u64 = append_window_projected_moves(input, flow, param.place_id, mark, roots.first_arg, prior_head);
+                                        match updated_head == 0u64 || !remember_projection(
+                                                flow,
+                                                roots.parameters.projection_start,
+                                                next,
+                                                roots.end_param -| roots.first_param,
+                                                index,
+                                                prior_head,
+                                                updated_head
+                                            ) {
+                                            true -> false,
+                                            false -> {
+                                                next.consumed = next.consumed | bit(index);
+                                                advance(input, roots, flow, next, end - 1)
+                                            }
+                                        }
+                                    }
+                                },
+                            _ -> false
                         }
                     }
                 }
@@ -524,7 +616,8 @@ machine remember_projection(
     next: @mutable ParameterState,
     count: u64,
     index: u64,
-    argument: u64
+    expected_prior: u64,
+    move_list_head: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -532,7 +625,7 @@ machine remember_projection(
     let needed: u64 = start +| count;
     let fresh: bool8 = next.projection_start == prior;
     let outcome: bool8 = match {
-        index >= count || argument == 0 || argument > 4294967295 -> false,
+        index >= count || move_list_head == 0u64 || move_list_head > 4294967295u64 -> false,
         fresh && (!|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, needed) || needed -| start != count) -> false,
         _ -> {
             let entries: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable flow.entries);
@@ -541,16 +634,16 @@ machine remember_projection(
                 false -> {
                     match fresh {
                         true -> {
-                            next.projection_start = start +| 1;
+                            next.projection_start = start +| 1u64;
                             flow.entry_used = needed;
                         },
                         false -> {}
                     };
-                    let slot: u64 = (next.projection_start -| 1) +| index;
-                    match next.projection_start == 0 || slot >= entries.length || entries[slot] != 0 {
+                    let slot: u64 = (next.projection_start -| 1u64) +| index;
+                    match next.projection_start == 0u64 || slot >= entries.length || (entries[slot] as u64) != expected_prior {
                         true -> false,
                         false -> {
-                            entries[slot] = argument as u32;
+                            entries[slot] = move_list_head as u32;
                             true
                         }
                     }
@@ -1016,8 +1109,9 @@ machine append_projected_edge_cleanup(
     first_extension: u64,
     block_index: u64,
     place: u64,
-    structural_type: u64,
-    moved: |codec|::PublishedStructArg
+    mark: PlaceUse,
+    first_arg: u64,
+    structural_type: u64
 ) -> bool8 {
     let outcome: bool8 = match {
         block_index > 4294967295u64 || place == 0u64 || structural_type == 0u64 || first_extension > input.block_ext_count || input.block_ext_count > input.block_exts.length ->
@@ -1055,7 +1149,7 @@ machine append_projected_edge_cleanup(
                 true -> false,
                 false -> {
                     let before: u64 = input.cleanup_action_count;
-                    let retired_ok: bool8 = complement_and_retire_place(input, place, structural_type, moved);
+                    let retired_ok: bool8 = complement_and_retire_place_window(input, place, mark, first_arg, structural_type);
                     let added: u64 = input.cleanup_action_count -| before;
                     match {
                         !retired_ok -> false,
@@ -1328,8 +1422,8 @@ public machine carry(
                                 let is_jump_arg: bool8 = structural_jump && end_arg > first_arg && mark.owned == end_arg;
                                 match {
                                     is_jump_arg -> {
-                                        let clean_whole: bool8 = mark.previous <= first_arg && mark.owned > 0u64 && mark.owned <= input.struct_arg_count
-                                            && mark.owned <= input.struct_args.length && input.struct_args[mark.owned - 1u64].seg_count == 0u32;
+                                        let jump_summary: WindowMoveSummary = classify_place_window(input, place, mark, first_arg);
+                                        let clean_whole: bool8 = jump_summary.kind == WINDOW_MOVE_WHOLE && jump_summary.exemplar_slot == end_arg;
                                         match !clean_whole {
                                             true -> invalid,
                                             false ->
@@ -1374,18 +1468,12 @@ public machine carry(
                                         }
                                     },
                                     mark.owned > first_arg -> {
-                                        let single_move: bool8 = mark.owned > 0u64 && mark.previous <= first_arg && mark.owned <= input.struct_arg_count
-                                            && mark.owned <= input.struct_args.length;
-                                        let move_ok: bool8 = match single_move {
-                                            false -> false,
-                                            true -> {
-                                                let moved_arg: |codec|::PublishedStructArg = input.struct_args[mark.owned - 1u64];
-                                                moved_arg.seg_count == 0u32 || (mark.structural_type != 0u64 && can_complement_place(
-                                                    input,
-                                                    mark.structural_type,
-                                                    moved_arg
-                                                ))
-                                            }
+                                        let move_summary: WindowMoveSummary = classify_place_window(input, place, mark, first_arg);
+                                        let move_ok: bool8 = match {
+                                            move_summary.kind == WINDOW_MOVE_WHOLE -> true,
+                                            move_summary.kind == WINDOW_MOVE_PROJECTED ->
+                                                mark.structural_type != 0u64 && can_complement_place_window(input, place, mark, first_arg, mark.structural_type),
+                                            _ -> false
                                         };
                                         match !move_ok {
                                             true -> invalid,
@@ -1541,13 +1629,15 @@ machine settle_projected_inherited(
                         false -> {
                             let mark: PlaceUse = places[key];
                             let is_jump_arg: bool8 = structural_jump && end_arg > first_arg && mark.owned == end_arg;
-                            match !is_jump_arg && mark.owned > first_arg && mark.owned <= input.struct_arg_count && mark.owned <= input.struct_args.length {
+                            match !is_jump_arg && mark.owned > first_arg {
                                 false -> true,
                                 true -> {
-                                    let moved: |codec|::PublishedStructArg = input.struct_args[mark.owned - 1u64];
-                                    match moved.seg_count == 0u32 {
-                                        true -> true,
-                                        false -> append_projected_edge_cleanup(input, first_extension, block_index, place, mark.structural_type, moved)
+                                    let move_summary: WindowMoveSummary = classify_place_window(input, place, mark, first_arg);
+                                    match {
+                                        move_summary.kind == WINDOW_MOVE_WHOLE -> true,
+                                        move_summary.kind == WINDOW_MOVE_PROJECTED ->
+                                            append_projected_edge_cleanup(input, first_extension, block_index, place, mark, first_arg, mark.structural_type),
+                                        _ -> false
                                     }
                                 }
                             }
@@ -1613,9 +1703,11 @@ machine carry_edge(
                 },
                 false -> {
                     let entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(@flow.entries);
+                    let move_nodes: @[ProjectedMoveNode] = |dynamic_buffer|::as_slice::<ProjectedMoveNode>(@flow.projected_moves);
                     let exact_match: bool8 = prior.parameters.consumed == next.consumed && prior.inherited.count == pending.count && same_projections(
                         input,
                         entries,
+                        move_nodes,
                         prior.parameters.projection_start,
                         next.projection_start,
                         count
@@ -1776,45 +1868,11 @@ machine carry_edge(
         outcome
     }
 
-    machine projection_slot_entry(
-        entries: @[u32],
-        proj_start: u64,
-        index: u64
-    ) -> u64 {
-        let slot: u64 = (proj_start -| 1u64) +| index;
-        transition proj_start != 0u64 && slot < entries.length {
-            true -> entries[slot] as u64,
-            false -> 0u64
-        }
-    }
-
-    machine same_single_projection(
-        input: @|codec|::CanonicalPublishInput,
-        first_arg: u64,
-        second_arg: u64
-    ) -> bool8 {
-        let outcome: bool8 = match {
-            first_arg == second_arg -> true,
-            first_arg == 0u64 || second_arg == 0u64 || first_arg > input.struct_arg_count || second_arg > input.struct_arg_count || first_arg > input.struct_args.length || second_arg > input.struct_args.length ->
-                false,
-            _ -> {
-                let one: |codec|::PublishedStructArg = input.struct_args[first_arg - 1u64];
-                let two: |codec|::PublishedStructArg = input.struct_args[second_arg - 1u64];
-                one.place_id == two.place_id && one.seg_count == two.seg_count && same_path(
-                    input,
-                    one.first_seg as u64,
-                    two.first_seg as u64,
-                    one.seg_count as u64
-                )
-            }
-        };
-        outcome
-    }
-
     machine verify_param_reconciliation(
         input: @|codec|::CanonicalPublishInput,
         first_extension: u64,
         entries: @[u32],
+        move_nodes: @[ProjectedMoveNode],
         links: @[IncomingEdge],
         prior_edge_head: u32,
         first_param: u64,
@@ -1835,13 +1893,14 @@ machine carry_edge(
                 let proj_next: u64 = projection_slot_entry(entries, next_params.projection_start, idx);
                 match in_prior == in_next {
                     true ->
-                        match in_prior && !same_single_projection(input, proj_prior, proj_next) {
+                        match in_prior && !same_move_list(input, move_nodes, proj_prior, proj_next) {
                             true -> false,
                             false ->
                                 verify_param_reconciliation(
                                     input,
                                     first_extension,
                                     entries,
+                                    move_nodes,
                                     links,
                                     prior_edge_head,
                                     first_param,
@@ -1874,6 +1933,7 @@ machine carry_edge(
                                             input,
                                             first_extension,
                                             entries,
+                                            move_nodes,
                                             links,
                                             prior_edge_head,
                                             first_param,
@@ -2162,6 +2222,7 @@ machine carry_edge(
             input,
             first_extension,
             |dynamic_buffer|::as_slice::<u32>(@flow.entries),
+            |dynamic_buffer|::as_slice::<ProjectedMoveNode>(@flow.projected_moves),
             |dynamic_buffer|::as_slice::<IncomingEdge>(@flow.edge_links),
             prior.incoming_edge,
             first_param,
@@ -2266,66 +2327,21 @@ machine carry_edge(
     machine same_projections(
         input: @|codec|::CanonicalPublishInput,
         entries: @[u32],
+        move_nodes: @[ProjectedMoveNode],
         first: u64,
         second: u64,
         left: u64
     ) -> bool8
         terminates by left
     {
-        let a: u64 = (first -| 1) +| (left -| 1);
-        let b: u64 = (second -| 1) +| (left -| 1);
+        let left_slot: u64 = (first -| 1u64) +| (left -| 1u64);
+        let right_slot: u64 = (second -| 1u64) +| (left -| 1u64);
         let outcome: bool8 = match {
-            first == second || left == 0 -> true,
-            first == 0 || second == 0 || a >= entries.length || b >= entries.length -> false,
-            entries[a] == entries[b] -> same_projections(input, entries, first, second, left - 1),
-            _ -> {
-                let x: u64 = entries[a] as u64;
-                let y: u64 = entries[b] as u64;
-                let xi: u64 = x -| 1;
-                let yi: u64 = y -| 1;
-                match {
-                    x == 0 || y == 0 || x > input.struct_arg_count || y > input.struct_arg_count || xi >= input.struct_args.length || yi >= input.struct_args.length ->
-                        false,
-                    _ -> {
-                        let one: |codec|::PublishedStructArg = input.struct_args[xi];
-                        let two: |codec|::PublishedStructArg = input.struct_args[yi];
-                        match one.place_id == two.place_id && one.seg_count == two.seg_count && same_path(
-                                input,
-                                one.first_seg as u64,
-                                two.first_seg as u64,
-                                one.seg_count as u64
-                            ) {
-                            true -> same_projections(input, entries, first, second, left - 1),
-                            false -> false
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine same_path(
-        input: @|codec|::CanonicalPublishInput,
-        first: u64,
-        second: u64,
-        left: u64
-    ) -> bool8
-        terminates by left
-    {
-        let a: u64 = first +| (left -| 1);
-        let b: u64 = second +| (left -| 1);
-        let outcome: bool8 = match {
-            left == 0 -> true,
-            a >= input.path_seg_count || b >= input.path_seg_count || a >= input.path_segs.length || b >= input.path_segs.length -> false,
-            _ -> {
-                let x: |codec|::PublishedPathSeg = input.path_segs[a];
-                let y: |codec|::PublishedPathSeg = input.path_segs[b];
-                match x.tag == y.tag && x.field_index == y.field_index && x.u64_a == y.u64_a && x.u64_b == y.u64_b {
-                    true -> same_path(input, first, second, left - 1),
-                    false -> false
-                }
-            }
+            first == second || left == 0u64 -> true,
+            first == 0u64 || second == 0u64 || left_slot >= entries.length || right_slot >= entries.length -> false,
+            same_move_list(input, move_nodes, entries[left_slot] as u64, entries[right_slot] as u64) ->
+                same_projections(input, entries, move_nodes, first, second, left - 1u64),
+            _ -> false
         };
         outcome
     }
@@ -2497,8 +2513,8 @@ public machine branch_discards(
                         false -> true,
                         true -> {
                             let mark: PlaceUse = places[key];
-                            match mark.owned > 0u64 && mark.owned <= input.struct_arg_count && mark.owned <= input.struct_args.length && input.struct_args[mark.owned - 1u64].seg_count != 0u32
-                                    && (mark.linear_retirable || is_composite_linear_sum(input, mark.structural_type)) {
+                            let move_summary: WindowMoveSummary = classify_place_window(input, place, mark, first_arg);
+                            match move_summary.kind == WINDOW_MOVE_PROJECTED {
                                 false -> true,
                                 true -> {
                                     let yes_ok: bool8 = match crash_yes {
@@ -2783,21 +2799,20 @@ machine settle_inherited_places(
                         false -> false,
                         true -> {
                             let mark: PlaceUse = places[place_key];
-                            match mark.owned > 0u64 && mark.previous <= first_arg && mark.owned <= input.struct_arg_count && mark.owned <= input.struct_args.length {
-                                false -> false,
-                                true -> {
-                                    let moved: |codec|::PublishedStructArg = input.struct_args[mark.owned - 1u64];
+                            let move_summary: WindowMoveSummary = classify_place_window(input, place, mark, first_arg);
+                            match {
+                                move_summary.kind == WINDOW_MOVE_WHOLE -> true,
+                                move_summary.kind == WINDOW_MOVE_PROJECTED ->
                                     match {
-                                        moved.seg_count == 0u32 -> true,
                                         mark.structural_type == 0u64 -> false,
                                         for_branch -> {
                                             let before_comp: u64 = input.cleanup_action_count;
-                                            let comp_ok: bool8 = complement_place(input, mark.structural_type, moved);
+                                            let comp_ok: bool8 = complement_place_window(input, place, mark, first_arg, mark.structural_type);
                                             comp_ok && input.cleanup_action_count == before_comp
                                         },
-                                        _ -> complement_and_retire_place(input, place, mark.structural_type, moved)
-                                    }
-                                }
+                                        _ -> complement_and_retire_place_window(input, place, mark, first_arg, mark.structural_type)
+                                    },
+                                _ -> false
                             }
                         }
                     };
@@ -2958,37 +2973,33 @@ machine discard_result(
                     let key: u64 = home.place_id -| 1;
                     let place_len: u64 = flow.places.length;
                     let place_snapshot: @[PlaceUse] = |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places);
-                    let owned_slot: u64 = match key < place_len {
-                        true -> place_snapshot[key].owned,
-                        false -> 0u64
+                    let mark: PlaceUse = match key < place_len {
+                        true -> place_snapshot[key],
+                        false -> PlaceUse { .. }
                     };
-                    let previous_owned: u64 = match key < place_len {
-                        true -> place_snapshot[key].previous,
-                        false -> 0u64
+                    let move_summary: WindowMoveSummary = match key < place_len && mark.owned != 0u64 {
+                        true -> classify_place_window(input, home.place_id, mark, 0u64),
+                        false -> WindowMoveSummary { kind: WINDOW_MOVE_NONE, .. }
                     };
-                    let valid_owned_arg: bool8 = owned_slot > 0u64 && owned_slot <= input.struct_arg_count && owned_slot <= input.struct_args.length;
-                    let projected_move: bool8 = valid_owned_arg && input.struct_args[owned_slot - 1u64].seg_count != 0u32;
-                    let whole_transferred: bool8 = valid_owned_arg && input.struct_args[owned_slot - 1u64].seg_count == 0u32;
-                    let already_settled: bool8 = key < place_len && (returned == home.place_id || place_snapshot[key].released != 0u64 || whole_transferred
-                        || place_snapshot[key].array > index +| 1);
+                    let invalid_move: bool8 = key < place_len && mark.owned != 0u64 && (move_summary.kind == WINDOW_MOVE_INVALID || move_summary.kind == WINDOW_MOVE_NONE);
+                    let projected_move: bool8 = move_summary.kind == WINDOW_MOVE_PROJECTED;
+                    let whole_transferred: bool8 = move_summary.kind == WINDOW_MOVE_WHOLE;
+                    let already_settled: bool8 = key < place_len && (returned == home.place_id || mark.released != 0u64 || whole_transferred || mark.array > index +| 1u64);
                     match {
                         home.multiplicity != |tags|::MULTIPLICITY_AFFINE && home.multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
                         entry_id == 0 || entry_id > input.structural_type_count || entry_id > input.structural_types.length || home.place_id == 0 -> false,
                         key >= place_len -> false,
-                        owned_slot != 0u64 && !valid_owned_arg -> false,
-                        returned == home.place_id && (place_snapshot[key].released != 0u64 || projected_move) -> false,
-                        projected_move && owned_slot > 0u64 && owned_slot <= input.struct_args.length -> {
-                            let moved: |codec|::PublishedStructArg = input.struct_args[owned_slot - 1u64];
-                            match {
-                                previous_owned != 0u64 -> false,
-                                !settle_projected -> {
+                        invalid_move -> false,
+                        returned == home.place_id && (mark.released != 0u64 || projected_move) -> false,
+                        projected_move ->
+                            match !settle_projected {
+                                true -> {
                                     let before_comp: u64 = input.cleanup_action_count;
-                                    let comp_ok: bool8 = complement_place(input, entry_id, moved);
+                                    let comp_ok: bool8 = complement_place_window(input, home.place_id, mark, 0u64, entry_id);
                                     comp_ok && input.cleanup_action_count == before_comp
                                 },
-                                _ -> complement_and_retire_place(input, home.place_id, entry_id, moved)
-                            }
-                        },
+                                false -> complement_and_retire_place_window(input, home.place_id, mark, 0u64, entry_id)
+                            },
                         already_settled -> true,
                         _ -> {
                             let before_cleanup: u64 = input.cleanup_action_count;
@@ -3378,14 +3389,15 @@ machine parameters(
             let consumed: bool8 = (state.consumed & bit(index)) != 0;
             let at: u64 = (state.projection_start -| 1) +| index;
             let entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(@flow.entries);
-            let argument: u64 = match state.projection_start != 0 && at < entries.length {
+            let move_list_head: u64 = match state.projection_start != 0 && at < entries.length {
                 true -> entries[at] as u64,
-                false -> 0
+                false -> 0u64
             };
+            let param_decomposed_for_proj: bool8 = is_decomposed(|dynamic_buffer|::as_slice::<PlaceUse>(@flow.places), parameter.place_id);
             match {
                 consumed && parameter.place_id == returned -> false,
                 state.projection_start != 0 && at >= entries.length -> false,
-                argument != 0 && (!consumed || parameter.access != |tags|::ACCESS_OWNED || argument > input.struct_arg_count || argument > input.struct_args.length || input.struct_args[argument - 1].place_id != parameter.place_id || !complement(input, parameter, input.struct_args[argument - 1])) ->
+                move_list_head != 0u64 && (!consumed || parameter.access != |tags|::ACCESS_OWNED || !complement_and_retire_place_list(input, |dynamic_buffer|::as_slice::<ProjectedMoveNode>(@flow.projected_moves), parameter.place_id, param_decomposed_for_proj, move_list_head, parameter.structural_type)) ->
                     false,
                 parameter.access == |tags|::ACCESS_OWNED && !consumed && parameter.place_id != returned -> {
                     let param_spec_valid: bool8 = parameter.structural_type > 0u64 && parameter.structural_type <= input.structural_type_count
@@ -3447,153 +3459,423 @@ machine append_retire_home(
     outcome
 }
 
-// Per Psi plain_affine partial disposal (`operations.rs:1528-1536`), every
-// partially moved affine or linear home settles its residual sibling fields
-// via `DiscardResidual` and then retires the emptied home via `RetireHome`.
-machine complement_and_retire_place(
-    input: @mutable |codec|::CanonicalPublishInput,
-    place: u64,
-    entry_id: u64,
-    moved: |codec|::PublishedStructArg
-) -> bool8 {
-    complement_place(input, entry_id, moved) && append_retire_home(input, place)
+const WINDOW_MOVE_NONE: u8 = 0u8;
+const WINDOW_MOVE_WHOLE: u8 = 1u8;
+const WINDOW_MOVE_PROJECTED: u8 = 2u8;
+const WINDOW_MOVE_INVALID: u8 = 3u8;
+
+data WindowMoveSummary [copy] {
+    kind: u8;
+    move_count: u64;
+    seg_count: u32;
+    case_id: u64;
+    exemplar_slot: u64;
 }
 
-// partial_affine.rs::fields_residuals. Stage 06 admits a single immediate
-// child and retires the entire parameter for subsequent uses.
-machine complement(
-    input: @mutable |codec|::CanonicalPublishInput,
-    param: |codec|::PublishedStructuralParam,
-    moved: |codec|::PublishedStructArg
-) -> bool8 {
-    complement_and_retire_place(input, param.place_id, param.structural_type, moved)
+data ProjectedPathKey [copy] {
+    valid: bool8;
+    seg_count: u32;
+    case_id: u64;
+    field_id: u64;
 }
 
-machine complement_place(
-    input: @mutable |codec|::CanonicalPublishInput,
-    entry_id: u64,
-    moved: |codec|::PublishedStructArg
-) -> bool8 {
-    let entry_position: u64 = moved.first_seg as u64;
-    let leaf: u64 = entry_position +| ((moved.seg_count as u64) -| 1);
-    let outcome: bool8 = match {
-        moved.seg_count == 0 || moved.seg_count > 2 || entry_position >= input.path_segs.length || leaf >= input.path_seg_count || leaf >= input.path_segs.length ->
-            false,
-        entry_id == 0 || entry_id > input.structural_type_count || entry_id > input.structural_types.length -> false,
-        _ -> {
-            let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[entry_id - 1];
-            let selected: u64 = input.path_segs[leaf].u64_a;
-            let prefix: |codec|::PublishedPathSeg = input.path_segs[entry_position];
-            let index: u64 = prefix.u64_a -| 1;
-            match {
-                parent.id != entry_id -> false,
-                parent.multiplicity != |tags|::MULTIPLICITY_LINEAR && (parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || parent.has_nominal_cleanup) ->
-                    false,
-                input.path_segs[leaf].tag != |tags|::SEG_FIELD -> false,
-                moved.seg_count == 1 ->
-                    selected > parent.first_field && selected - parent.first_field <= parent.field_count && siblings(
-                        input,
-                        moved,
-                        selected,
-                        parent.first_field,
-                        parent.field_count
-                    ),
-                prefix.tag != |tags|::SEG_CASE || prefix.u64_a == 0 || parent.field_count != 0 -> false,
-                index < parent.first_case || index -| parent.first_case >= parent.case_count || index >= input.structural_case_count || index >= input.structural_cases.length ->
-                    false,
-                _ -> {
-                    let variant: |codec|::PublishedStructuralCase = input.structural_cases[index];
-                    variant.id == prefix.u64_a && selected > variant.first_field && selected - variant.first_field <= variant.field_count && siblings(
-                        input,
-                        moved,
-                        selected,
-                        variant.first_field,
-                        variant.field_count
-                    )
-                }
-            }
-        }
+data ParentFieldSpan [copy] {
+    valid: bool8;
+    first_field: u64;
+    field_count: u64;
+}
+
+machine projection_slot_entry(
+    entries: @[u32],
+    projection_start: u64,
+    index: u64
+) -> u64 {
+    let slot: u64 = (projection_start -| 1u64) +| index;
+    transition projection_start != 0u64 && slot < entries.length {
+        true -> entries[slot] as u64,
+        false -> 0u64
+    }
+}
+
+machine place_window_start(
+    mark: PlaceUse,
+    min_arg: u64
+) -> u64 {
+    let earliest: u64 = match {
+        mark.first_owned != 0u64 -> mark.first_owned - 1u64,
+        mark.previous > min_arg -> mark.previous - 1u64,
+        mark.owned > min_arg -> mark.owned - 1u64,
+        _ -> min_arg
     };
-    outcome
+    transition earliest > min_arg {
+        true -> earliest,
+        false -> min_arg
+    }
 }
 
-machine can_complement_place(
+machine is_place_owned_move_slot(
     input: @|codec|::CanonicalPublishInput,
-    entry_id: u64,
-    moved: |codec|::PublishedStructArg
+    place: u64,
+    mark: PlaceUse,
+    slot: u64
 ) -> bool8 {
-    let entry_position: u64 = moved.first_seg as u64;
-    let leaf: u64 = entry_position +| ((moved.seg_count as u64) -| 1);
-    let outcome: bool8 = match {
-        moved.seg_count == 0 || moved.seg_count > 2 || entry_position >= input.path_segs.length || leaf >= input.path_seg_count || leaf >= input.path_segs.length ->
-            false,
-        entry_id == 0 || entry_id > input.structural_type_count || entry_id > input.structural_types.length -> false,
+    let outcome: bool8 = match slot >= input.struct_arg_count || slot >= input.struct_args.length {
+        true -> false,
+        false -> {
+            let argument: |codec|::PublishedStructArg = input.struct_args[slot];
+            argument.place_id == place && argument.access == |tags|::ACCESS_OWNED && slot +| 1u64 != mark.decompose_arg
+        }
+    };
+    outcome
+}
+
+machine projected_path_key(
+    input: @|codec|::CanonicalPublishInput,
+    moved: |codec|::PublishedStructArg
+) -> ProjectedPathKey {
+    let invalid: ProjectedPathKey = ProjectedPathKey { .. };
+    let first_seg: u64 = moved.first_seg as u64;
+    let leaf: u64 = first_seg +| ((moved.seg_count as u64) -| 1u64);
+    let outcome: ProjectedPathKey = match {
+        moved.seg_count == 0u32 || moved.seg_count > 2u32 || first_seg >= input.path_segs.length || leaf >= input.path_seg_count || leaf >= input.path_segs.length ->
+            invalid,
         _ -> {
-            let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[entry_id - 1];
-            let selected: u64 = input.path_segs[leaf].u64_a;
-            let prefix: |codec|::PublishedPathSeg = input.path_segs[entry_position];
-            let index: u64 = prefix.u64_a -| 1;
+            let leaf_seg: |codec|::PublishedPathSeg = input.path_segs[leaf];
+            let prefix_seg: |codec|::PublishedPathSeg = input.path_segs[first_seg];
             match {
-                parent.id != entry_id -> false,
-                parent.multiplicity != |tags|::MULTIPLICITY_LINEAR && (parent.multiplicity != |tags|::MULTIPLICITY_AFFINE || parent.owns_linear_claim || parent.has_nominal_cleanup) ->
-                    false,
-                input.path_segs[leaf].tag != |tags|::SEG_FIELD -> false,
-                moved.seg_count == 1 ->
-                    selected > parent.first_field && selected - parent.first_field <= parent.field_count && siblings_check(
-                        input,
-                        selected,
-                        parent.first_field,
-                        parent.field_count
-                    ),
-                prefix.tag != |tags|::SEG_CASE || prefix.u64_a == 0 || parent.field_count != 0 -> false,
-                index < parent.first_case || index -| parent.first_case >= parent.case_count || index >= input.structural_case_count || index >= input.structural_cases.length ->
+                leaf_seg.tag != |tags|::SEG_FIELD || leaf_seg.u64_a == 0u64 -> invalid,
+                moved.seg_count == 1u32 -> ProjectedPathKey {
+                        valid: true,
+                        seg_count: 1u32,
+                        case_id: 0u64,
+                        field_id: leaf_seg.u64_a
+                    },
+                prefix_seg.tag != |tags|::SEG_CASE || prefix_seg.u64_a == 0u64 -> invalid,
+                _ -> ProjectedPathKey {
+                        valid: true,
+                        seg_count: 2u32,
+                        case_id: prefix_seg.u64_a,
+                        field_id: leaf_seg.u64_a
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine window_contains_field(
+    input: @|codec|::CanonicalPublishInput,
+    place: u64,
+    mark: PlaceUse,
+    cursor: u64,
+    window_end: u64,
+    target_field: u64
+) -> bool8
+    requires cursor <= window_end
+    terminates by window_end - cursor
+{
+    let outcome: bool8 = match cursor == window_end {
+        true -> false,
+        false ->
+            match is_place_owned_move_slot(input, place, mark, cursor) && cursor < input.struct_args.length {
+                false -> window_contains_field(input, place, mark, cursor + 1u64, window_end, target_field),
+                true -> {
+                    let key: ProjectedPathKey = projected_path_key(input, input.struct_args[cursor]);
+                    match key.valid && key.field_id == target_field {
+                        true -> true,
+                        false -> window_contains_field(input, place, mark, cursor + 1u64, window_end, target_field)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine classify_place_window(
+    input: @|codec|::CanonicalPublishInput,
+    place: u64,
+    mark: PlaceUse,
+    min_arg: u64
+) -> WindowMoveSummary {
+    let invalid: WindowMoveSummary = WindowMoveSummary { kind: WINDOW_MOVE_INVALID, .. };
+    let empty: WindowMoveSummary = WindowMoveSummary { kind: WINDOW_MOVE_NONE, .. };
+    let outcome: WindowMoveSummary = match {
+        mark.owned <= min_arg -> empty,
+        place == 0u64 || mark.owned > input.struct_arg_count || mark.owned > input.struct_args.length -> invalid,
+        !is_place_owned_move_slot(input, place, mark, mark.owned - 1u64) -> invalid,
+        mark.previous > min_arg && !is_place_owned_move_slot(input, place, mark, mark.previous - 1u64) -> invalid,
+        _ -> {
+            let window_start: u64 = place_window_start(mark, min_arg);
+            let window_end: u64 = mark.owned;
+            match {
+                window_start >= window_end -> invalid,
+                window_end == window_start + 1u64 -> {
+                    // O(1) fast path for the single-move common case.
+                    let moved: |codec|::PublishedStructArg = input.struct_args[window_start];
+                    match moved.seg_count == 0u32 {
+                        true -> WindowMoveSummary {
+                                kind: WINDOW_MOVE_WHOLE,
+                                move_count: 1u64,
+                                exemplar_slot: window_end,
+                                ..
+                            },
+                        false -> {
+                            let key: ProjectedPathKey = projected_path_key(input, moved);
+                            match key.valid {
+                                false -> invalid,
+                                true ->
+                                    WindowMoveSummary {
+                                        kind: WINDOW_MOVE_PROJECTED,
+                                        move_count: 1u64,
+                                        seg_count: key.seg_count,
+                                        case_id: key.case_id,
+                                        exemplar_slot: window_end
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> scan_window(input, place, mark, window_start, window_start, window_end, empty)
+            }
+        }
+    };
+    outcome
+
+    machine scan_window(
+        input: @|codec|::CanonicalPublishInput,
+        place: u64,
+        mark: PlaceUse,
+        window_start: u64,
+        cursor: u64,
+        window_end: u64,
+        acc: WindowMoveSummary
+    ) -> WindowMoveSummary
+        requires window_start <= cursor && cursor <= window_end && window_end <= input.struct_args.length
+        terminates by window_end - cursor
+    {
+        let invalid_summary: WindowMoveSummary = WindowMoveSummary { kind: WINDOW_MOVE_INVALID, .. };
+        let outcome: WindowMoveSummary = match cursor == window_end {
+            true -> acc,
+            false ->
+                match !is_place_owned_move_slot(input, place, mark, cursor) {
+                    true -> scan_window(input, place, mark, window_start, cursor + 1u64, window_end, acc),
+                    false -> {
+                        let moved: |codec|::PublishedStructArg = input.struct_args[cursor];
+                        match moved.seg_count == 0u32 {
+                            true ->
+                                match acc.kind != WINDOW_MOVE_NONE {
+                                    true -> invalid_summary,
+                                    false ->
+                                        scan_window(
+                                            input,
+                                            place,
+                                            mark,
+                                            window_start,
+                                            cursor + 1u64,
+                                            window_end,
+                                            WindowMoveSummary {
+                                                kind: WINDOW_MOVE_WHOLE,
+                                                move_count: 1u64,
+                                                exemplar_slot: cursor + 1u64,
+                                                ..
+                                            }
+                                        )
+                                },
+                            false -> {
+                                let key: ProjectedPathKey = projected_path_key(input, moved);
+                                match {
+                                    !key.valid || acc.kind == WINDOW_MOVE_WHOLE -> invalid_summary,
+                                    acc.kind == WINDOW_MOVE_NONE ->
+                                        scan_window(
+                                            input,
+                                            place,
+                                            mark,
+                                            window_start,
+                                            cursor + 1u64,
+                                            window_end,
+                                            WindowMoveSummary {
+                                                kind: WINDOW_MOVE_PROJECTED,
+                                                move_count: 1u64,
+                                                seg_count: key.seg_count,
+                                                case_id: key.case_id,
+                                                exemplar_slot: cursor + 1u64
+                                            }
+                                        ),
+                                    acc.kind != WINDOW_MOVE_PROJECTED -> invalid_summary,
+                                    acc.seg_count != key.seg_count || acc.case_id != key.case_id -> invalid_summary,
+                                    window_contains_field(input, place, mark, window_start, cursor, key.field_id) -> invalid_summary,
+                                    _ ->
+                                        scan_window(
+                                            input,
+                                            place,
+                                            mark,
+                                            window_start,
+                                            cursor + 1u64,
+                                            window_end,
+                                            WindowMoveSummary {
+                                                kind: WINDOW_MOVE_PROJECTED,
+                                                move_count: acc.move_count +| 1u64,
+                                                seg_count: acc.seg_count,
+                                                case_id: acc.case_id,
+                                                exemplar_slot: cursor + 1u64
+                                            }
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+machine same_path(
+    input: @|codec|::CanonicalPublishInput,
+    first: u64,
+    second: u64,
+    left: u64
+) -> bool8
+    terminates by left
+{
+    let left_slot: u64 = first +| (left -| 1u64);
+    let right_slot: u64 = second +| (left -| 1u64);
+    let outcome: bool8 = match {
+        left == 0u64 -> true,
+        left_slot >= input.path_seg_count || right_slot >= input.path_seg_count || left_slot >= input.path_segs.length || right_slot >= input.path_segs.length ->
+            false,
+        _ -> {
+            let left_seg: |codec|::PublishedPathSeg = input.path_segs[left_slot];
+            let right_seg: |codec|::PublishedPathSeg = input.path_segs[right_slot];
+            match left_seg.tag == right_seg.tag && left_seg.field_index == right_seg.field_index && left_seg.u64_a == right_seg.u64_a && left_seg.u64_b == right_seg.u64_b {
+                true -> same_path(input, first, second, left - 1u64),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine move_list_contains_field(
+    input: @|codec|::CanonicalPublishInput,
+    move_nodes: @[ProjectedMoveNode],
+    current_node: u64,
+    target_field: u64
+) -> bool8
+    terminates by current_node
+{
+    let outcome: bool8 = match {
+        current_node == 0u64 || current_node > move_nodes.length -> false,
+        _ -> {
+            let node: ProjectedMoveNode = move_nodes[current_node - 1u64];
+            let argument_slot: u64 = node.argument_slot as u64;
+            let previous_node: u64 = node.previous_node as u64;
+            match {
+                previous_node >= current_node || argument_slot == 0u64 || argument_slot > input.struct_arg_count || argument_slot > input.struct_args.length ->
                     false,
                 _ -> {
-                    let variant: |codec|::PublishedStructuralCase = input.structural_cases[index];
-                    variant.id == prefix.u64_a && selected > variant.first_field && selected - variant.first_field <= variant.field_count && siblings_check(
-                        input,
-                        selected,
-                        variant.first_field,
-                        variant.field_count
-                    )
+                    let key: ProjectedPathKey = projected_path_key(input, input.struct_args[argument_slot - 1u64]);
+                    match key.valid && key.field_id == target_field {
+                        true -> true,
+                        false -> move_list_contains_field(input, move_nodes, previous_node, target_field)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine move_list_validate_and_summary(
+    input: @|codec|::CanonicalPublishInput,
+    move_nodes: @[ProjectedMoveNode],
+    place: u64,
+    head: u64
+) -> WindowMoveSummary {
+    let invalid: WindowMoveSummary = WindowMoveSummary { kind: WINDOW_MOVE_INVALID, .. };
+    let outcome: WindowMoveSummary = match {
+        place == 0u64 || head == 0u64 || head > move_nodes.length -> invalid,
+        _ -> {
+            let head_node: ProjectedMoveNode = move_nodes[head - 1u64];
+            let head_arg_slot: u64 = head_node.argument_slot as u64;
+            let head_previous: u64 = head_node.previous_node as u64;
+            match head_previous >= head || head_arg_slot == 0u64 || head_arg_slot > input.struct_arg_count || head_arg_slot > input.struct_args.length {
+                true -> invalid,
+                false -> {
+                    let head_arg: |codec|::PublishedStructArg = input.struct_args[head_arg_slot - 1u64];
+                    let head_key: ProjectedPathKey = projected_path_key(input, head_arg);
+                    match head_arg.place_id != place || head_arg.access != |tags|::ACCESS_OWNED || !head_key.valid {
+                        true -> invalid,
+                        false ->
+                            walk_list(
+                                input,
+                                move_nodes,
+                                place,
+                                head_previous,
+                                WindowMoveSummary {
+                                    kind: WINDOW_MOVE_PROJECTED,
+                                    move_count: 1u64,
+                                    seg_count: head_key.seg_count,
+                                    case_id: head_key.case_id,
+                                    exemplar_slot: head_arg_slot
+                                },
+                                head_key.field_id
+                            )
+                    }
                 }
             }
         }
     };
     outcome
 
-    machine siblings_check(
+    machine walk_list(
         input: @|codec|::CanonicalPublishInput,
-        selected: u64,
-        first: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
+        move_nodes: @[ProjectedMoveNode],
+        place: u64,
+        current_node: u64,
+        acc: WindowMoveSummary,
+        head_field: u64
+    ) -> WindowMoveSummary
+        terminates by current_node
     {
-        let entry_slot: u64 = (first +| remaining) -| 1;
-        let outcome: bool8 = match {
-            remaining == 0 -> true,
-            entry_slot >= input.structural_field_count || entry_slot >= input.structural_fields.length -> false,
-            input.structural_fields[entry_slot].id == selected -> siblings_check(input, selected, first, remaining - 1),
+        let invalid_summary: WindowMoveSummary = WindowMoveSummary { kind: WINDOW_MOVE_INVALID, .. };
+        let outcome: WindowMoveSummary = match {
+            current_node == 0u64 -> acc,
+            current_node > move_nodes.length -> invalid_summary,
             _ -> {
-                let field: |codec|::PublishedStructuralField = input.structural_fields[entry_slot];
-                let ok: bool8 = match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
-                    true -> true,
-                    false ->
-                        match field.field_type {
-                            |fields|::FieldType::Scalar { .. } -> true,
-                            |fields|::FieldType::Structural { type_id } ->
-                                type_id != 0 && type_id <= input.structural_type_count && type_id <= input.structural_types.length,
-                            |fields|::FieldType::ByteSequence { .. } ->
-                                field.inline_carrier != 0 && field.inline_carrier <= input.structural_type_count && field.inline_carrier <= input.structural_types.length,
-                            |fields|::FieldType::Atomic { .. } ->
-                                field.inline_carrier != 0 && field.inline_carrier <= input.structural_type_count && field.inline_carrier <= input.structural_types.length,
-                            _ -> false
+                let node: ProjectedMoveNode = move_nodes[current_node - 1u64];
+                let argument_slot: u64 = node.argument_slot as u64;
+                let previous_node: u64 = node.previous_node as u64;
+                match previous_node >= current_node || argument_slot == 0u64 || argument_slot > input.struct_arg_count || argument_slot > input.struct_args.length {
+                    true -> invalid_summary,
+                    false -> {
+                        let moved: |codec|::PublishedStructArg = input.struct_args[argument_slot - 1u64];
+                        let key: ProjectedPathKey = projected_path_key(input, moved);
+                        match moved.place_id != place || moved.access != |tags|::ACCESS_OWNED || !key.valid || key.seg_count != acc.seg_count
+                                || key.case_id != acc.case_id || key.field_id == head_field || move_list_contains_field(
+                                input,
+                                move_nodes,
+                                previous_node,
+                                key.field_id
+                            ) {
+                            true -> invalid_summary,
+                            false ->
+                                walk_list(
+                                    input,
+                                    move_nodes,
+                                    place,
+                                    previous_node,
+                                    WindowMoveSummary {
+                                        kind: WINDOW_MOVE_PROJECTED,
+                                        move_count: acc.move_count +| 1u64,
+                                        seg_count: acc.seg_count,
+                                        case_id: acc.case_id,
+                                        exemplar_slot: acc.exemplar_slot
+                                    },
+                                    head_field
+                                )
                         }
-                };
-                match ok {
-                    false -> false,
-                    true -> siblings_check(input, selected, first, remaining - 1)
+                    }
                 }
             }
         };
@@ -3601,38 +3883,565 @@ machine can_complement_place(
     }
 }
 
-machine siblings(
-    input: @mutable |codec|::CanonicalPublishInput,
-    moved: |codec|::PublishedStructArg,
-    selected: u64,
-    first: u64,
-    remaining: u64
-) -> bool8
-    terminates by remaining
+machine append_window_projected_moves(
+    input: @|codec|::CanonicalPublishInput,
+    flow: @mutable ParameterFlow,
+    place: u64,
+    mark: PlaceUse,
+    min_arg: u64,
+    prior_head: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
 {
-    let entry_slot: u64 = (first +| remaining) -| 1;
-    let outcome: bool8 = match {
-        remaining == 0 -> true,
-        entry_slot >= input.structural_field_count || entry_slot >= input.structural_fields.length -> false,
-        input.structural_fields[entry_slot].id == selected -> siblings(input, moved, selected, first, remaining - 1),
-        _ -> {
-            let field: |codec|::PublishedStructuralField = input.structural_fields[entry_slot];
-            let check_passed: bool8 = match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
-                true -> true,
-                false ->
-                    match field.field_type {
-                        |fields|::FieldType::Scalar { .. } -> true,
-                        |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, moved, field.id, type_id),
-                        |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, moved, field.id, field.inline_carrier),
-                        |fields|::FieldType::Atomic { .. } -> |codec|::push_residual(input, moved, field.id, field.inline_carrier),
-                        _ -> false
+    let window_start: u64 = place_window_start(mark, min_arg);
+    let window_end: u64 = mark.owned;
+    let outcome: u64 = match {
+        place == 0u64 || window_start >= window_end || window_end > input.struct_arg_count || window_end > input.struct_args.length -> 0u64,
+        prior_head != 0u64 && move_list_validate_and_summary(input, |dynamic_buffer|::as_slice::<ProjectedMoveNode>(@flow.projected_moves), place, prior_head).kind != WINDOW_MOVE_PROJECTED ->
+            0u64,
+        _ -> append_range(input, flow, place, mark, window_start, window_end, prior_head)
+    };
+    outcome
+
+    machine append_range(
+        input: @|codec|::CanonicalPublishInput,
+        flow: @mutable ParameterFlow,
+        place: u64,
+        mark: PlaceUse,
+        cursor: u64,
+        window_end: u64,
+        current_head: u64
+    ) -> u64
+        requires cursor <= window_end && window_end <= input.struct_args.length
+        terminates by window_end - cursor
+    {
+        let outcome: u64 = match cursor == window_end {
+            true -> current_head,
+            false ->
+                match !is_place_owned_move_slot(input, place, mark, cursor) {
+                    true -> append_range(input, flow, place, mark, cursor + 1u64, window_end, current_head),
+                    false -> {
+                        let moved: |codec|::PublishedStructArg = input.struct_args[cursor];
+                        let key: ProjectedPathKey = projected_path_key(input, moved);
+                        let compatible_with_head: bool8 = match current_head == 0u64 {
+                            true -> true,
+                            false -> {
+                                let existing_nodes: @[ProjectedMoveNode] = |dynamic_buffer|::as_slice::<ProjectedMoveNode>(@flow.projected_moves);
+                                match current_head > existing_nodes.length {
+                                    true -> false,
+                                    false -> {
+                                        let head_slot: u64 = existing_nodes[current_head - 1u64].argument_slot as u64;
+                                        match head_slot == 0u64 || head_slot > input.struct_arg_count || head_slot > input.struct_args.length {
+                                            true -> false,
+                                            false -> {
+                                                let head_arg: |codec|::PublishedStructArg = input.struct_args[head_slot - 1u64];
+                                                let head_key: ProjectedPathKey = projected_path_key(input, head_arg);
+                                                head_arg.place_id == place && head_key.valid && head_key.seg_count == key.seg_count && head_key.case_id == key.case_id
+                                                    && !move_list_contains_field(input, existing_nodes, current_head, key.field_id)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        let argument_slot: u64 = cursor + 1u64;
+                        let next_used: u64 = flow.projected_move_used +| 1u64;
+                        match {
+                            !key.valid || !compatible_with_head || argument_slot > 4294967295u64 || next_used == 0u64 || next_used > 4294967295u64 || current_head >= next_used ->
+                                0u64,
+                            !|dynamic_buffer|::ensure_len_zeroed_in_place::<ProjectedMoveNode>(@mutable flow.projected_moves, next_used) -> 0u64,
+                            _ -> {
+                                let mutable_nodes: @mutable [ProjectedMoveNode] = |dynamic_buffer|::as_mut_slice::<ProjectedMoveNode>(@mutable flow.projected_moves);
+                                mutable_nodes[next_used - 1u64] = ProjectedMoveNode {
+                                    argument_slot: argument_slot as u32,
+                                    previous_node: current_head as u32
+                                };
+                                flow.projected_move_used = next_used;
+                                append_range(input, flow, place, mark, cursor + 1u64, window_end, next_used)
+                            }
+                        }
                     }
-            };
-            match check_passed {
-                true -> siblings(input, moved, selected, first, remaining - 1),
-                false -> false
+                }
+        };
+        outcome
+    }
+}
+
+machine move_list_len(
+    move_nodes: @[ProjectedMoveNode],
+    current_node: u64,
+    accumulated: u64
+) -> u64
+    terminates by current_node
+{
+    let outcome: u64 = match {
+        current_node == 0u64 -> accumulated,
+        current_node > move_nodes.length -> 0u64,
+        _ -> {
+            let previous_node: u64 = move_nodes[current_node - 1u64].previous_node as u64;
+            match previous_node >= current_node {
+                true -> 0u64,
+                false -> move_list_len(move_nodes, previous_node, accumulated +| 1u64)
             }
         }
     };
     outcome
+}
+
+machine same_projected_argument(
+    input: @|codec|::CanonicalPublishInput,
+    left_slot: u64,
+    right_slot: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        left_slot == 0u64 || right_slot == 0u64 || left_slot > input.struct_arg_count || right_slot > input.struct_arg_count || left_slot > input.struct_args.length || right_slot > input.struct_args.length ->
+            false,
+        left_slot == right_slot -> true,
+        _ -> {
+            let left_arg: |codec|::PublishedStructArg = input.struct_args[left_slot - 1u64];
+            let right_arg: |codec|::PublishedStructArg = input.struct_args[right_slot - 1u64];
+            left_arg.place_id == right_arg.place_id && left_arg.seg_count == right_arg.seg_count && same_path(
+                input,
+                left_arg.first_seg as u64,
+                right_arg.first_seg as u64,
+                left_arg.seg_count as u64
+            )
+        }
+    };
+    outcome
+}
+
+machine move_list_contains_exact_argument(
+    input: @|codec|::CanonicalPublishInput,
+    move_nodes: @[ProjectedMoveNode],
+    current_node: u64,
+    target_slot: u64
+) -> bool8
+    terminates by current_node
+{
+    let outcome: bool8 = match {
+        current_node == 0u64 || current_node > move_nodes.length -> false,
+        _ -> {
+            let node: ProjectedMoveNode = move_nodes[current_node - 1u64];
+            let previous_node: u64 = node.previous_node as u64;
+            match {
+                previous_node >= current_node -> false,
+                same_projected_argument(input, node.argument_slot as u64, target_slot) -> true,
+                _ -> move_list_contains_exact_argument(input, move_nodes, previous_node, target_slot)
+            }
+        }
+    };
+    outcome
+}
+
+machine move_list_subset(
+    input: @|codec|::CanonicalPublishInput,
+    move_nodes: @[ProjectedMoveNode],
+    source_node: u64,
+    target_head: u64
+) -> bool8
+    terminates by source_node
+{
+    let outcome: bool8 = match {
+        source_node == 0u64 -> true,
+        source_node > move_nodes.length -> false,
+        _ -> {
+            let node: ProjectedMoveNode = move_nodes[source_node - 1u64];
+            let previous_node: u64 = node.previous_node as u64;
+            match previous_node >= source_node || !move_list_contains_exact_argument(input, move_nodes, target_head, node.argument_slot as u64) {
+                true -> false,
+                false -> move_list_subset(input, move_nodes, previous_node, target_head)
+            }
+        }
+    };
+    outcome
+}
+
+// Order-independent set equality for projected parameter move lists at CFG joins.
+machine same_move_list(
+    input: @|codec|::CanonicalPublishInput,
+    move_nodes: @[ProjectedMoveNode],
+    first_head: u64,
+    second_head: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        first_head == second_head -> true,
+        first_head == 0u64 || second_head == 0u64 -> false,
+        _ -> {
+            let first_len: u64 = move_list_len(move_nodes, first_head, 0u64);
+            let second_len: u64 = move_list_len(move_nodes, second_head, 0u64);
+            first_len != 0u64 && first_len == second_len && move_list_subset(input, move_nodes, first_head, second_head) && move_list_subset(
+                input,
+                move_nodes,
+                second_head,
+                first_head
+            )
+        }
+    };
+    outcome
+}
+
+machine residual_field_disposable(
+    input: @|codec|::CanonicalPublishInput,
+    storage_type_id: u64
+) -> bool8 {
+    let outcome: bool8 = match storage_type_id == 0u64 || storage_type_id > input.structural_type_count || storage_type_id > input.structural_types.length {
+        true -> false,
+        false -> {
+            let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage_type_id - 1u64];
+            match {
+                row.id != storage_type_id -> false,
+                row.has_nominal_cleanup -> row.cleanup_machine != 0u64 && row.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED,
+                row.multiplicity == |tags|::MULTIPLICITY_AFFINE || row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> !row.owns_linear_claim,
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine parent_field_span(
+    input: @|codec|::CanonicalPublishInput,
+    entry_id: u64,
+    seg_count: u32,
+    case_id: u64,
+    decomposed: bool8
+) -> ParentFieldSpan {
+    let invalid: ParentFieldSpan = ParentFieldSpan { .. };
+    let outcome: ParentFieldSpan = match entry_id == 0u64 || entry_id > input.structural_type_count || entry_id > input.structural_types.length {
+        true -> invalid,
+        false -> {
+            let parent: |codec|::PublishedStructuralTypeSpec = input.structural_types[entry_id - 1u64];
+            match {
+                parent.id != entry_id -> invalid,
+                parent.multiplicity != |tags|::MULTIPLICITY_LINEAR && parent.multiplicity != |tags|::MULTIPLICITY_AFFINE -> invalid,
+                parent.has_nominal_cleanup && !decomposed -> invalid,
+                seg_count == 1u32 -> ParentFieldSpan {
+                        valid: true,
+                        first_field: parent.first_field,
+                        field_count: parent.field_count
+                    },
+                seg_count != 2u32 || case_id == 0u64 || parent.field_count != 0u64 -> invalid,
+                _ -> {
+                    let case_index: u64 = case_id - 1u64;
+                    match case_index < parent.first_case || case_index -| parent.first_case >= parent.case_count || case_index >= input.structural_case_count
+                            || case_index >= input.structural_cases.length {
+                        true -> invalid,
+                        false -> {
+                            let variant: |codec|::PublishedStructuralCase = input.structural_cases[case_index];
+                            match variant.id == case_id {
+                                true -> ParentFieldSpan {
+                                        valid: true,
+                                        first_field: variant.first_field,
+                                        field_count: variant.field_count
+                                    },
+                                false -> invalid
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine span_contains_field(
+    input: @|codec|::CanonicalPublishInput,
+    span: ParentFieldSpan,
+    field_id: u64
+) -> bool8 {
+    let field_slot: u64 = field_id -| 1u64;
+    field_id > span.first_field && field_id - span.first_field <= span.field_count && field_slot < input.structural_field_count && field_slot < input.structural_fields.length
+        && input.structural_fields[field_slot].id == field_id
+}
+
+machine window_all_fields_in_span(
+    input: @|codec|::CanonicalPublishInput,
+    place: u64,
+    mark: PlaceUse,
+    cursor: u64,
+    window_end: u64,
+    span: ParentFieldSpan
+) -> bool8
+    requires cursor <= window_end
+    terminates by window_end - cursor
+{
+    let outcome: bool8 = match cursor == window_end {
+        true -> true,
+        false ->
+            match is_place_owned_move_slot(input, place, mark, cursor) && cursor < input.struct_args.length {
+                false -> window_all_fields_in_span(input, place, mark, cursor + 1u64, window_end, span),
+                true -> {
+                    let key: ProjectedPathKey = projected_path_key(input, input.struct_args[cursor]);
+                    match key.valid && span_contains_field(input, span, key.field_id) {
+                        true -> window_all_fields_in_span(input, place, mark, cursor + 1u64, window_end, span),
+                        false -> false
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine move_list_all_fields_in_span(
+    input: @|codec|::CanonicalPublishInput,
+    move_nodes: @[ProjectedMoveNode],
+    current_node: u64,
+    span: ParentFieldSpan
+) -> bool8
+    terminates by current_node
+{
+    let outcome: bool8 = match {
+        current_node == 0u64 -> true,
+        current_node > move_nodes.length -> false,
+        _ -> {
+            let node: ProjectedMoveNode = move_nodes[current_node - 1u64];
+            let argument_slot: u64 = node.argument_slot as u64;
+            let previous_node: u64 = node.previous_node as u64;
+            match previous_node >= current_node || argument_slot == 0u64 || argument_slot > input.struct_arg_count || argument_slot > input.struct_args.length {
+                true -> false,
+                false -> {
+                    let key: ProjectedPathKey = projected_path_key(input, input.struct_args[argument_slot - 1u64]);
+                    match key.valid && span_contains_field(input, span, key.field_id) {
+                        true -> move_list_all_fields_in_span(input, move_nodes, previous_node, span),
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine field_residual_disposable(
+    input: @|codec|::CanonicalPublishInput,
+    field: |codec|::PublishedStructuralField
+) -> bool8 {
+    let outcome: bool8 = match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
+        true -> true,
+        false ->
+            match field.field_type {
+                |fields|::FieldType::Scalar { .. } -> true,
+                |fields|::FieldType::Structural { type_id } -> residual_field_disposable(input, type_id),
+                |fields|::FieldType::ByteSequence { .. } -> residual_field_disposable(input, field.inline_carrier),
+                |fields|::FieldType::Atomic { .. } -> residual_field_disposable(input, field.inline_carrier),
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine emit_field_residual(
+    input: @mutable |codec|::CanonicalPublishInput,
+    exemplar: |codec|::PublishedStructArg,
+    field: |codec|::PublishedStructuralField
+) -> bool8 {
+    let outcome: bool8 = match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
+        true -> true,
+        false ->
+            match field.field_type {
+                |fields|::FieldType::Scalar { .. } -> true,
+                |fields|::FieldType::Structural { type_id } ->
+                    residual_field_disposable(input, type_id) && |codec|::push_residual(input, exemplar, field.id, type_id),
+                |fields|::FieldType::ByteSequence { .. } ->
+                    residual_field_disposable(input, field.inline_carrier) && |codec|::push_residual(input, exemplar, field.id, field.inline_carrier),
+                |fields|::FieldType::Atomic { .. } ->
+                    residual_field_disposable(input, field.inline_carrier) && |codec|::push_residual(input, exemplar, field.id, field.inline_carrier),
+                _ -> false
+            }
+    };
+    outcome
+}
+
+// Per Psi plain_affine partial disposal (`operations.rs:1528-1536`), every
+// partially moved affine or linear home settles its unmoved residual sibling
+// fields via `DiscardResidual`/`InvokeOwned` and then retires the emptied home
+// via `RetireHome`.
+machine complement_and_retire_place_window(
+    input: @mutable |codec|::CanonicalPublishInput,
+    place: u64,
+    mark: PlaceUse,
+    min_arg: u64,
+    entry_id: u64
+) -> bool8 {
+    complement_place_window(input, place, mark, min_arg, entry_id) && append_retire_home(input, place)
+}
+
+machine complement_place_window(
+    input: @mutable |codec|::CanonicalPublishInput,
+    place: u64,
+    mark: PlaceUse,
+    min_arg: u64,
+    entry_id: u64
+) -> bool8 {
+    let summary: WindowMoveSummary = classify_place_window(input, place, mark, min_arg);
+    let span: ParentFieldSpan = match summary.kind == WINDOW_MOVE_PROJECTED {
+        true -> parent_field_span(input, entry_id, summary.seg_count, summary.case_id, mark.decomposed),
+        false -> ParentFieldSpan { .. }
+    };
+    let window_start: u64 = place_window_start(mark, min_arg);
+    let window_end: u64 = mark.owned;
+    let outcome: bool8 = match {
+        summary.kind != WINDOW_MOVE_PROJECTED || !span.valid || window_start >= window_end -> false,
+        summary.exemplar_slot == 0u64 || summary.exemplar_slot > input.struct_arg_count || summary.exemplar_slot > input.struct_args.length -> false,
+        !window_all_fields_in_span(input, place, mark, window_start, window_end, span) -> false,
+        _ -> {
+            let exemplar: |codec|::PublishedStructArg = input.struct_args[summary.exemplar_slot - 1u64];
+            emit_window_siblings(input, place, mark, window_start, window_end, exemplar, span.first_field, span.field_count)
+        }
+    };
+    outcome
+
+    machine emit_window_siblings(
+        input: @mutable |codec|::CanonicalPublishInput,
+        place: u64,
+        mark: PlaceUse,
+        window_start: u64,
+        window_end: u64,
+        exemplar: |codec|::PublishedStructArg,
+        first_field: u64,
+        remaining: u64
+    ) -> bool8
+        requires window_start <= window_end
+        terminates by remaining
+    {
+        let entry_slot: u64 = (first_field +| remaining) -| 1u64;
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            entry_slot >= input.structural_field_count || entry_slot >= input.structural_fields.length -> false,
+            _ -> {
+                let field: |codec|::PublishedStructuralField = input.structural_fields[entry_slot];
+                match window_contains_field(input, place, mark, window_start, window_end, field.id) {
+                    true -> emit_window_siblings(input, place, mark, window_start, window_end, exemplar, first_field, remaining - 1u64),
+                    false ->
+                        match emit_field_residual(input, exemplar, field) {
+                            true -> emit_window_siblings(input, place, mark, window_start, window_end, exemplar, first_field, remaining - 1u64),
+                            false -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine can_complement_place_window(
+    input: @|codec|::CanonicalPublishInput,
+    place: u64,
+    mark: PlaceUse,
+    min_arg: u64,
+    entry_id: u64
+) -> bool8 {
+    let summary: WindowMoveSummary = classify_place_window(input, place, mark, min_arg);
+    let span: ParentFieldSpan = match summary.kind == WINDOW_MOVE_PROJECTED {
+        true -> parent_field_span(input, entry_id, summary.seg_count, summary.case_id, mark.decomposed),
+        false -> ParentFieldSpan { .. }
+    };
+    let window_start: u64 = place_window_start(mark, min_arg);
+    let window_end: u64 = mark.owned;
+    summary.kind == WINDOW_MOVE_PROJECTED && span.valid && window_start < window_end && window_all_fields_in_span(
+        input,
+        place,
+        mark,
+        window_start,
+        window_end,
+        span
+    ) && check_window_siblings(input, place, mark, window_start, window_end, span.first_field, span.field_count)
+
+    machine check_window_siblings(
+        input: @|codec|::CanonicalPublishInput,
+        place: u64,
+        mark: PlaceUse,
+        window_start: u64,
+        window_end: u64,
+        first_field: u64,
+        remaining: u64
+    ) -> bool8
+        requires window_start <= window_end
+        terminates by remaining
+    {
+        let entry_slot: u64 = (first_field +| remaining) -| 1u64;
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            entry_slot >= input.structural_field_count || entry_slot >= input.structural_fields.length -> false,
+            _ -> {
+                let field: |codec|::PublishedStructuralField = input.structural_fields[entry_slot];
+                match window_contains_field(input, place, mark, window_start, window_end, field.id) {
+                    true -> check_window_siblings(input, place, mark, window_start, window_end, first_field, remaining - 1u64),
+                    false ->
+                        match field_residual_disposable(input, field) {
+                            true -> check_window_siblings(input, place, mark, window_start, window_end, first_field, remaining - 1u64),
+                            false -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine complement_and_retire_place_list(
+    input: @mutable |codec|::CanonicalPublishInput,
+    move_nodes: @[ProjectedMoveNode],
+    place: u64,
+    decomposed: bool8,
+    head: u64,
+    entry_id: u64
+) -> bool8 {
+    complement_place_list(input, move_nodes, place, decomposed, head, entry_id) && append_retire_home(input, place)
+}
+
+machine complement_place_list(
+    input: @mutable |codec|::CanonicalPublishInput,
+    move_nodes: @[ProjectedMoveNode],
+    place: u64,
+    decomposed: bool8,
+    head: u64,
+    entry_id: u64
+) -> bool8 {
+    let summary: WindowMoveSummary = move_list_validate_and_summary(input, move_nodes, place, head);
+    let span: ParentFieldSpan = match summary.kind == WINDOW_MOVE_PROJECTED {
+        true -> parent_field_span(input, entry_id, summary.seg_count, summary.case_id, decomposed),
+        false -> ParentFieldSpan { .. }
+    };
+    let outcome: bool8 = match {
+        summary.kind != WINDOW_MOVE_PROJECTED || !span.valid -> false,
+        summary.exemplar_slot == 0u64 || summary.exemplar_slot > input.struct_arg_count || summary.exemplar_slot > input.struct_args.length -> false,
+        !move_list_all_fields_in_span(input, move_nodes, head, span) -> false,
+        _ -> {
+            let exemplar: |codec|::PublishedStructArg = input.struct_args[summary.exemplar_slot - 1u64];
+            emit_list_siblings(input, move_nodes, head, exemplar, span.first_field, span.field_count)
+        }
+    };
+    outcome
+
+    machine emit_list_siblings(
+        input: @mutable |codec|::CanonicalPublishInput,
+        move_nodes: @[ProjectedMoveNode],
+        head: u64,
+        exemplar: |codec|::PublishedStructArg,
+        first_field: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let entry_slot: u64 = (first_field +| remaining) -| 1u64;
+        let outcome: bool8 = match {
+            remaining == 0u64 -> true,
+            entry_slot >= input.structural_field_count || entry_slot >= input.structural_fields.length -> false,
+            _ -> {
+                let field: |codec|::PublishedStructuralField = input.structural_fields[entry_slot];
+                match move_list_contains_field(input, move_nodes, head, field.id) {
+                    true -> emit_list_siblings(input, move_nodes, head, exemplar, first_field, remaining - 1u64),
+                    false ->
+                        match emit_field_residual(input, exemplar, field) {
+                            true -> emit_list_siblings(input, move_nodes, head, exemplar, first_field, remaining - 1u64),
+                            false -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }
