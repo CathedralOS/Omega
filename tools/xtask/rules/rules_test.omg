@@ -198,6 +198,102 @@ public machine test_retired_corpus_and_tool_script_moves()
     require_true(has_new);
 }
 
+public machine test_retired_compat_paths_rejected_on_add()
+    satisfies MemorySuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    let retired_paths: [@[u8]; 34] = [
+        "tools/xtask/foundation/bytes.omg",
+        "source-rust/subsystems/compiler/build/inputs/build_execution/build_value/build_value.rs",
+        "source/subsystems/compiler/build/inputs/build_execution/build-value/build.omg",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/mod.rs",
+        "source/subsystems/package-manager/review/evidence/membership-and-acceptance/build.omg",
+        "source/subsystems/package-manager/review/evidence/rows-and-text/build.omg",
+        "source/subsystems/package-manager/review/evidence/validation/baseline-and-external-checks/build.omg",
+        "source/subsystems/package-manager/review/evidence/encoding/policy_rows_encoding/build.omg",
+        "source-rust/subsystems/compiler/build/inputs/build_execution/build_admission.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/domain_contracts.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/machine_contracts.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/owner_rows.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables_tests.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/constant_preparation.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs",
+        "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/build_execution_inputs.omg",
+        "source/subsystems/compiler/build/settings/settings_extract.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/contracts/domain_contracts.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/contracts/machine_contracts.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/selections/source_selections.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/spans/flat_span_positions.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/spans/span_index.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/lookup_and_source_queries/source_custody_queries.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/lookup_and_source_queries/symbol_table_mutation.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/indices.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/module_path_and_scope_index.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/owner_rows.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/source_tables.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tests/indices_modules_test.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tests/module_path_and_scope_index_test.omg",
+        "source/subsystems/package-manager/review/compare/review-fingerprints-and-rendering/comparison_fingerprints.omg",
+        "source/foundation/wire/codec.omg",
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/symbol_table_extension.omg"
+    ];
+    check_retired_cases(@retired_paths[..], 0u64);
+
+    mutable normal_paths: |text_list|::TextList = |text_list|::text_list_create();
+    |text_list|::text_list_append(@mutable normal_paths, "source/subsystems/compiler/build/settings/settings.omg");
+    |text_list|::text_list_append(@mutable normal_paths, "source/subsystems/package-manager/review/evidence/encoding/policy/policy_rows_encoding.omg");
+    |text_list|::text_list_append(@mutable normal_paths, "source/foundation/wire/codec_bytes.omg");
+    |text_list|::text_list_append(@mutable normal_paths, "source/foundation/wire/codec.omg.notes");
+    |text_list|::text_list_append(@mutable normal_paths, "tools/xtask/foundation_extra/bytes.omg");
+    |text_list|::text_list_append(
+        @mutable normal_paths,
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/builtin.rs"
+    );
+    mutable violations: |text_list|::TextList = |text_list|::text_list_create();
+    |hygiene|::diff_hygiene_violations("AAAAAM", @normal_paths, @mutable violations);
+    let normal_count: u64 = |text_list|::text_list_count(@violations);
+    |text_list|::text_list_release(move violations);
+    |text_list|::text_list_release(move normal_paths);
+    require_equal_u64(normal_count, 0u64);
+
+    machine check_retired_cases(
+        cases: @[@[u8]],
+        case_index: u64
+    )
+        requires case_index <= cases.length
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match case_index >= cases.length {
+            true -> {},
+            false -> {
+                let candidate_path: @[u8] = cases[case_index];
+                mutable candidate_list: |text_list|::TextList = |text_list|::text_list_create();
+                |text_list|::text_list_append(@mutable candidate_list, candidate_path);
+                mutable found: |text_list|::TextList = |text_list|::text_list_create();
+                |hygiene|::diff_hygiene_violations("A", @candidate_list, @mutable found);
+                let added_rejected: bool8 = |text_list|::text_list_count(@found) == 1u64 && list_any_contains_both(@found, candidate_path, "AGENTS.md", 0u64);
+                |text_list|::text_list_clear(@mutable found);
+                |hygiene|::diff_hygiene_violations("D", @candidate_list, @mutable found);
+                let deleted_allowed: bool8 = |text_list|::text_list_count(@found) == 0u64;
+                |text_list|::text_list_release(move found);
+                |text_list|::text_list_release(move candidate_list);
+                require_true(added_rejected && deleted_allowed);
+            }
+        };
+        transition case_index >= cases.length {
+            true -> {},
+            false -> check_retired_cases(cases, case_index + 1u64)
+        }
+    }
+}
+
 public machine test_gate_and_proof_lines()
     satisfies MemorySuite::run
     terminates?

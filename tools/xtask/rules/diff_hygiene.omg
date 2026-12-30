@@ -848,6 +848,91 @@ public machine line_in_test_ranges(
     }
 }
 
+// A trailing slash reserves a whole directory. File entries match only the full path.
+machine is_retired_compat_path(
+    path: @[u8]
+) -> bool8
+    reaches none
+{
+    let retired: [@[u8]; 34] = [
+        "tools/xtask/foundation/",
+        "source-rust/subsystems/compiler/build/inputs/build_execution/build_value/",
+        "source/subsystems/compiler/build/inputs/build_execution/build-value/",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_symbols/",
+        "source/subsystems/package-manager/review/evidence/membership-and-acceptance/",
+        "source/subsystems/package-manager/review/evidence/rows-and-text/",
+        "source/subsystems/package-manager/review/evidence/validation/baseline-and-external-checks/",
+        "source/subsystems/package-manager/review/evidence/encoding/policy_rows_encoding/",
+        "source-rust/subsystems/compiler/build/inputs/build_execution/build_admission.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/domain_contracts.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/machine_contracts.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/owner_rows.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/source_tables_tests.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/declarations/constant_preparation.rs",
+        "source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/types/preparation.rs",
+        "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/build_execution_inputs.omg",
+        "source/subsystems/compiler/build/settings/settings_extract.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/contracts/domain_contracts.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/contracts/machine_contracts.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/selections/source_selections.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/spans/flat_span_positions.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/spans/span_index.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/lookup_and_source_queries/source_custody_queries.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/lookup_and_source_queries/symbol_table_mutation.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/indices.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/module_path_and_scope_index.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/owner_rows.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tables/source_tables.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tests/indices_modules_test.omg",
+        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/tests/module_path_and_scope_index_test.omg",
+        "source/subsystems/package-manager/review/compare/review-fingerprints-and-rendering/comparison_fingerprints.omg",
+        "source/foundation/wire/codec.omg",
+        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/symbol_table_extension.omg"
+    ];
+    scan(path, @retired[..], 0u64)
+
+    machine scan(
+        candidate: @[u8],
+        entries: @[@[u8]],
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
+        reaches none
+    {
+        let blocked: bool8 = match entry_index >= entries.length {
+            true -> false,
+            false -> {
+                let entry: @[u8] = entries[entry_index];
+                |byte_buffer|::bytes_starts_with(candidate, entry) && (candidate.length == entry.length || |byte_buffer|::bytes_ends_with(entry, "/"))
+            }
+        };
+        transition blocked || entry_index >= entries.length {
+            true -> blocked,
+            false -> scan(candidate, entries, entry_index + 1u64)
+        }
+    }
+}
+
+machine check_retired_compat_path(
+    path: @[u8],
+    output_violations: @mutable |text_list|::TextList
+)
+    crashes? Abort
+    reaches |virtual_memory|::OsPageMemory
+{
+    match is_retired_compat_path(path) {
+        true ->
+            |dynamic_storage|::append_path_violation(
+                output_violations,
+                path,
+                "retired compatibility path cannot be reintroduced (AGENTS.md: no compatibility shims or legacy wrapper trees)"
+            ),
+        false -> {}
+    };
+}
+
 public machine diff_hygiene_violations(
     statuses: @[u8],
     paths: @|text_list|::TextList,
@@ -962,6 +1047,7 @@ public machine diff_hygiene_violations(
                         }
                 }
         };
+        check_retired_compat_path(path, output_violations);
     }
 }
 
