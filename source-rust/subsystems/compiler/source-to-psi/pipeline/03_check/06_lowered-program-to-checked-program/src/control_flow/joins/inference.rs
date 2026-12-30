@@ -95,13 +95,71 @@ pub(super) fn prepare<'a, 'proof>(
         lowered, id, tables, graph, invariants, storage, references, predicates,
     )?;
     infer(
-        plan, lowered, id, tables, graph, context, storage, references, activity, predicates,
+        plan, lowered, id, tables, graph, context, storage, references, activity, predicates, None,
     )
+}
+
+// Mark even intermediate uses, including values forwarded to other joins.
+// Rank and erased obligations can consume values outside the runtime operand
+// list, so leave speculation enabled when their demand is not explicit.
+fn bound_consumers(
+    lowered: &TerminalMachine,
+    tables: &MachineTables,
+) -> crate::places::InlineBitset {
+    use terminal_check_tables::obligations::ObligationKind;
+    let implicit = !tables.erased_field_terms.is_empty()
+        || tables.obligations.iter().any(|(_, row)| {
+            matches!(
+                row.kind,
+                ObligationKind::RankComparison { .. }
+                    | ObligationKind::WellFoundedness { .. }
+                    | ObligationKind::TheoremRequirement { .. }
+                    | ObligationKind::RecordIndexCompatibility { .. }
+                    | ObligationKind::IntegerWidthPositive { .. }
+            )
+        });
+    if implicit {
+        return crate::places::InlineBitset::all_ones(tables.values.len() + 1);
+    }
+    let mut used = crate::places::InlineBitset::new();
+    let mut mark = |value: ValueId| {
+        used.insert(value.get() as usize);
+    };
+    let return_demanded = !lowered.contract.ensures.is_empty()
+        || tables.obligations.iter().any(|(_, row)| {
+            matches!(
+                row.kind,
+                ObligationKind::NormalGuarantee { .. }
+                    | ObligationKind::PublishedGuarantee { .. }
+                    | ObligationKind::DataDomain { .. }
+            )
+        });
+    for block in &lowered.blocks {
+        if return_demanded || !matches!(block.terminator, terminal_psi::Terminator::Return { .. }) {
+            block.terminator.visit_scalar_uses(&mut mark);
+        }
+        for operation in &block.operations {
+            operation.kind.clone().map_scalar_uses(&mut |value| {
+                mark(value);
+                value
+            });
+        }
+    }
+    for (_, row) in tables.knowledge.iter() {
+        if let Some((inputs, true)) = tables.propositions.value_inputs(row.proposition) {
+            for &value in inputs {
+                mark(value);
+            }
+        } else if let Some(fact) = tables.propositions.get(row.proposition) {
+            fact.visit_value_ids(&mut mark);
+        }
+    }
+    used
 }
 
 /// Records inferred scalar join predicates as `BlockInvariant` knowledge at block
 /// entries. `check` verifies arrivals first; declared predicates keep their scope.
-fn infer<'a>(
+pub(super) fn infer<'a>(
     plan: &JoinPlan,
     lowered: &TerminalMachine,
     id: MachineId,
@@ -112,6 +170,7 @@ fn infer<'a>(
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     activity: &mut crate::ProofSearchActivity,
     predicates: &mut BlockPredicates<'_>,
+    repair: Option<&crate::places::InlineBitset>,
 ) -> Checked<Option<crate::KnowledgeIndex>> {
     let mut dom_index: Option<DominanceRowIndex> = None;
     let mut order_trial = None;
@@ -121,7 +180,11 @@ fn infer<'a>(
     let mut reaching_pool = crate::places::ReachingPool::default();
     let view_roots = ForwardedViewRoots::compute(storage.module(), lowered);
     let monotone_inputs = MonotoneInputBounds::compute(lowered, tables, graph, &view_roots)?;
+    let mut demand = None;
     for candidate in &plan.candidates {
+        if repair.is_some_and(|blocks| !blocks.contains(candidate.position)) {
+            continue;
+        }
         let join = &lowered.blocks[candidate.position];
         let snapshots = &plan.snapshots[candidate.snapshots.clone()];
         let byte_predicates = storage.byte_arrival_predicates(join)?;
@@ -176,7 +239,17 @@ fn infer<'a>(
         if !skip && !incoming.is_empty() && dom_index.is_none() {
             dom_index = Some(DominanceRowIndex::new(graph, tables)?);
         }
-        let need_knowledge = !skip && has_int_parameters && !incoming.is_empty();
+        let used = if has_int_parameters && !candidate.cyclic {
+            Some(&*demand.get_or_insert_with(|| bound_consumers(lowered, tables)))
+        } else {
+            None
+        };
+        let need_knowledge = has_int_parameters
+            && !incoming.is_empty()
+            && join.parameters.iter().any(|parameter| {
+                matches!(parameter.scalar_type, ScalarType::Integer(_))
+                    && !used.is_some_and(|values| !values.contains(parameter.id.get() as usize))
+            });
         if need_knowledge {
             let needs_rebuild = cached_knowledge.is_none()
                 || (!dirty_blocks.is_empty()
@@ -290,7 +363,7 @@ fn infer<'a>(
                 .map_or_else(Vec::new, |knowledge| {
                     argument_bounds(
                         lowered, id, tables, graph, knowledge, context, join, edge, at_edge,
-                        arguments, activity,
+                        arguments, used, activity,
                     )
                 });
             let edge_intervals = extract_parameter_intervals(join, &bounds);
@@ -367,7 +440,8 @@ fn infer<'a>(
                     })?;
                 let fitted = fit_inferred_predicate(Some(&previous), predicate.clone());
                 if fitted != Proposition::Truth {
-                    if fitted == predicate && edge_arms.len() == incoming.len() {
+                    if edge_arms.len() == incoming.len() && preserves_arm_order(&predicate, &fitted)
+                    {
                         for (&(edge, _), arm_opt) in incoming.iter().zip(&edge_arms) {
                             if let Some(arm_idx) = *arm_opt {
                                 predicates.record_edge_arm_hint(edge, join.id, arm_idx);
@@ -386,7 +460,8 @@ fn infer<'a>(
             } else {
                 let fitted = fit_inferred_predicate(None, predicate.clone());
                 if fitted != Proposition::Truth {
-                    if fitted == predicate && edge_arms.len() == incoming.len() {
+                    if edge_arms.len() == incoming.len() && preserves_arm_order(&predicate, &fitted)
+                    {
                         for (&(edge, _), arm_opt) in incoming.iter().zip(&edge_arms) {
                             if let Some(arm_idx) = *arm_opt {
                                 predicates.record_edge_arm_hint(edge, join.id, arm_idx);
@@ -587,6 +662,49 @@ fn common_parameter_literal_bounds(
         }
     }
     shared
+}
+
+// Budget fitting only removes conjuncts, but rebuilding a connective also
+// sorts and deduplicates its arms. Check the positional weakening after sorting.
+fn preserves_arm_order(original: &Proposition, fitted: &Proposition) -> bool {
+    fn choices(predicate: &Proposition) -> impl Iterator<Item = &[Proposition]> {
+        let parts = if let Proposition::Conjunction(parts) = predicate {
+            parts.as_slice()
+        } else {
+            std::slice::from_ref(predicate)
+        };
+        parts.iter().filter_map(|part| {
+            if let Proposition::Disjunction(arms) = part {
+                Some(arms.as_slice())
+            } else {
+                None
+            }
+        })
+    }
+    if fitted == original {
+        return true;
+    }
+    let mut before = choices(original);
+    let mut after = choices(fitted);
+    let (Some(original), Some(fitted)) = (before.next(), after.next()) else {
+        return false;
+    };
+    before.next().is_none()
+        && after.next().is_none()
+        && original.len() == fitted.len()
+        && original.iter().zip(fitted).all(|(source, kept)| {
+            if source == kept {
+                return true;
+            }
+            let Proposition::Conjunction(parts) = source else {
+                return false;
+            };
+            if let Proposition::Conjunction(retained) = kept {
+                retained.iter().all(|part| parts.contains(part))
+            } else {
+                parts.contains(kept)
+            }
+        })
 }
 
 /// Trims an inferred join predicate to fit the kernel's evaluation budget alongside
@@ -1425,5 +1543,61 @@ terminates?
             ]
         );
         assert_eq!(p1.get(), 2);
+    }
+}
+
+#[cfg(test)]
+mod cascade_tests {
+    use super::*;
+
+    #[test]
+    fn eight_short_circuit_guards_preserve_the_required_bound() {
+        let source = "public machine bounded(value: u64) -> u64 requires value < 100u64 { value }
+            public machine entry(value: u64) -> u64 {
+                let result_value: u64 = match value >= 1u64 && value >= 2u64 && value >= 3u64 && value >= 4u64 && value >= 5u64 && value >= 6u64 && value >= 7u64 && value >= 8u64 && value < 100u64 {
+                    true -> bounded(value), false -> 0u64
+                };
+                result_value
+            }";
+        for broken in [false, true] {
+            let text = if broken {
+                source.replace("&& value < 100u64", "|| value < 100u64")
+            } else {
+                source.to_owned()
+            };
+            let verdicts = crate::test_pipeline::judge_compilation_source(&text, Some("entry"));
+            if broken {
+                assert!(verdicts.iter().any(|verdict| matches!(verdict, crate::RouteVerdict::Rejected {unproved,..} if unproved.iter().any(|failure| matches!(failure.kind, terminal_check_tables::obligations::ObligationKind::CallRequirement {..})))), "{verdicts:?}");
+            } else {
+                assert!(
+                    verdicts
+                        .iter()
+                        .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+                    "{verdicts:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn trimmed_arms_keep_only_positional_hints() {
+        let flag = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Boolean);
+        let arm = |truth| Proposition::Equal(flag.clone(), ScalarTerm::Boolean(truth));
+        let nested = Proposition::Disjunction(vec![arm(true); 4096]);
+        let original = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![arm(false), nested.clone()]),
+            Proposition::Conjunction(vec![arm(true), nested]),
+        ]);
+        let fitted = fit_inferred_predicate(None, original.clone());
+        assert_eq!(
+            fitted,
+            Proposition::Disjunction(vec![arm(false), arm(true)])
+        );
+        assert!(preserves_arm_order(&original, &fitted));
+        assert!(!preserves_arm_order(
+            &original,
+            &Proposition::Disjunction(vec![arm(true), arm(false)])
+        ));
+        assert!(!preserves_arm_order(&original, &arm(false)));
     }
 }
