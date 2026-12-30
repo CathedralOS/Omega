@@ -550,11 +550,40 @@ public machine product_proof_terms(
     }
 }
 
+public machine admit_test_entries_unsafe(
+    proof: @|verdict|::CheckedProgramVerdict,
+    entries: @[u64],
+    allowed_atoms: u8
+) -> bool8 {
+    admit_selected_entries(proof, entries, allowed_atoms, 0u64)
+
+    machine admit_selected_entries(
+        proof: @|verdict|::CheckedProgramVerdict,
+        entries: @[u64],
+        allowed_atoms: u8,
+        index: u64
+    ) -> bool8
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        let outcome: bool8 = match index == entries.length {
+            true -> true,
+            false ->
+                match |calling_policy_exec|::admit_product_unsafe_entry(proof, entries[index], allowed_atoms, 15u8, false) {
+                    false -> false,
+                    true -> admit_selected_entries(proof, entries, allowed_atoms, index + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
 public machine check_selected_entry_unsafe(
     product: @|bound|::Workspace,
     proof: @|verdict|::CheckedProgramVerdict
 ) -> |bound|::Preparation {
-    let outcome: |bound|::Preparation = match product.planning.validated.product_kind == |planner|::PRODUCT_KIND_APPLICATION {
+    let needs_entry_admission: bool8 = product.planning.validated.product_kind == |planner|::PRODUCT_KIND_APPLICATION || product.planning.validated.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY;
+    let outcome: |bound|::Preparation = match needs_entry_admission {
         false -> |bound|::Preparation::Ready,
         true ->
             match |calling_policy_exec|::admit_product_unsafe_entry(proof, product.machine_id, product.enabled_unsafe_atoms, 15u8, false) {
@@ -567,7 +596,6 @@ public machine check_selected_entry_unsafe(
 
 public machine checked_bound_member(
     checked: SourceCheck,
-    pages: @|build_sources|::Workspace,
     product: @|bound|::Workspace,
     proof: @|verdict|::CheckedProgramVerdict
 ) -> |bound|::Preparation {
@@ -579,17 +607,11 @@ public machine checked_bound_member(
                 true -> preparation,
                 false -> |bound|::Preparation::UnauthorizedUnsafe
             },
-        // Applications run per-entry admission immediately after `select_entry` binds `product.machine_id`,
-        // so unused library unsafe helpers stay auditable without falsely rejecting safe applications.
-        product.planning.validated.product_kind == |planner|::PRODUCT_KIND_APPLICATION -> preparation,
-        _ -> {
-            let allowed: u8 = (product.enabled_unsafe_atoms | pages.packages.enabled_unsafe_atoms) & 15u8;
-            let used: u8 = |verdict|::program_unsafe_atoms_union(proof);
-            match (used & (allowed ^ 15u8)) != 0u8 {
-                true -> |bound|::Preparation::UnauthorizedUnsafe,
-                false -> preparation
-            }
-        }
+        // Applications and shared libraries run per-entry admission immediately after `select_entry` binds
+        // `product.machine_id`, so unused library unsafe helpers stay auditable without false rejections.
+        product.planning.validated.product_kind == |planner|::PRODUCT_KIND_APPLICATION || product.planning.validated.product_kind == |planner|::PRODUCT_KIND_SHARED_LIBRARY ->
+            preparation,
+        _ -> |bound|::Preparation::UnauthorizedUnsafe
     };
     outcome
 }
@@ -2543,7 +2565,7 @@ machine check_bound_member(
                         checked,
                         terms
                     );
-                    checked_bound_member(result, pages, product, @checked.verdict)
+                    checked_bound_member(result, product, @checked.verdict)
                 }
             }
         }
@@ -2581,6 +2603,7 @@ public machine bind_bound_member(
             product_pool,
             @checked.resolved,
             @checked.typed,
+            @checked.prepared,
             @mutable checked.lowered
         ) || !|child_selections|::bind_with_prepared(
             retained_children,

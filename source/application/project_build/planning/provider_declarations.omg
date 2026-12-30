@@ -2,6 +2,7 @@ use {build_entry}/publication_inputs.omg as retained_inputs;
 // Resolve the Build's selected providers after loading the Product page.
 // Stage 06 uses the resulting requirement-to-machine edges for call progress.
 use project_build/inputs/build_sources.omg as sources;
+use project_build/planning/child_selections.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_providers.omg as providers;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
@@ -19,7 +20,9 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public machine collect_missing_root_providers(
@@ -106,7 +109,7 @@ public machine collect_missing_root_providers(
                             index + 1
                         ),
                     false -> {
-                        let path: @[u8] = |imports|::text(source, |imports|::spelling(source, row.request.provider, policy_names));
+                        let path: @[u8] = |imports|::text(source, |imports|::requirement_path(source, row.request.provider, policy_names));
                         mutable selected_header: |authored|::EntryImportsHeader = |authored|::entry_imports_header_empty();
                         mutable selected_edges: [|authored|::Occurrence; 1];
                         mutable selected_paths: [u8; 4096];
@@ -452,6 +455,13 @@ public machine collect_selected_providers(
     outcome
 }
 
+data BoundAppliedSlot [copy] {
+    subject: u32;
+    receiver: u32;
+    provider: u32;
+    mode: u8;
+}
+
 public machine bind(
     build: @|sources|::Workspace,
     build_pool: @[u8],
@@ -465,6 +475,7 @@ public machine bind(
     product_pool: @[u8],
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -501,8 +512,29 @@ public machine bind(
                     );
                     let bound: bool8 = match collected {
                         false -> false,
-                        true ->
-                            match bind_choices(|declarations|::choices_slice(@choices), resolved, typed, program, 0) {
+                        true -> {
+                            let plain_ok: bool8 = bind_choices(|declarations|::choices_slice(@choices), resolved, typed, program, 0);
+                            let applied_ok: bool8 = match plain_ok {
+                                false -> false,
+                                true ->
+                                    bind_applied_root_rows(
+                                        build,
+                                        build_pool,
+                                        roots,
+                                        policy,
+                                        policy_names,
+                                        policy_rows,
+                                        pages,
+                                        packages_bufs,
+                                        additional_bindings,
+                                        product_pool,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        program
+                                    )
+                            };
+                            match applied_ok {
                                 true -> true,
                                 false -> {
                                     // A failed later provider must leave no earlier edges.
@@ -510,6 +542,7 @@ public machine bind(
                                     false
                                 }
                             }
+                        }
                     };
                     |declarations|::choices_release(move choices);
                     bound
@@ -517,6 +550,229 @@ public machine bind(
             }
     };
     outcome
+}
+
+machine has_applied_root_rows(
+    policy: @|providers|::Targeted,
+    policy_rows: @[|providers|::Selection],
+    index: u64
+) -> bool8
+    requires index <= policy.requests.count
+    terminates by policy.requests.count - index
+{
+    let outcome: bool8 = match index == policy.requests.count || index >= policy_rows.length {
+        true -> false,
+        false ->
+            match |providers|::applies(policy_rows[index], policy.target) && (policy_rows[index].request.subject.applied || policy_rows[index].request.provider.applied) {
+                true -> true,
+                false -> has_applied_root_rows(policy, policy_rows, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine bind_applied_root_rows(
+    build: @|sources|::Workspace,
+    build_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    policy: @|providers|::Targeted,
+    policy_names: @|retained_inputs|::CompanionNames,
+    policy_rows: @[|providers|::Selection],
+    pages: |sources|::ProductView,
+    packages_bufs: @|packages|::ClosureBuffers,
+    additional_bindings: @[|resolution|::ResolvedPage],
+    product_pool: @[u8],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match !has_applied_root_rows(policy, policy_rows, 0u64) {
+        true -> true,
+        false ->
+            match |child_selections|::retained_create() {
+                |child_selections|::RetainedOutcome::Failed -> false,
+                |child_selections|::RetainedOutcome::Ok { retained as owned_retained } -> {
+                    mutable retained: |child_selections|::Retained = move owned_retained;
+                    let bound: bool8 = match |dynamic_buffer|::allocate::<BoundAppliedSlot>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<BoundAppliedSlot>::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::<BoundAppliedSlot>::Ok { buffer as owned_slots } -> {
+                            mutable bound_slots: |dynamic_buffer|::DynamicBuffer<BoundAppliedSlot> = move owned_slots;
+                            let root_package: |provenance|::PackageKeyIdentity = match pages.files.length > 0 && pages.files[0].has_package_identity {
+                                true -> pages.files[0].package_identity,
+                                false -> |provenance|::PackageKeyIdentity { .. }
+                            };
+                            let ok: bool8 = visit_applied_rows(
+                                root_package,
+                                build,
+                                build_pool,
+                                roots,
+                                policy,
+                                policy_names,
+                                policy_rows,
+                                pages,
+                                packages_bufs,
+                                additional_bindings,
+                                product_pool,
+                                resolved,
+                                typed,
+                                prepared,
+                                @mutable retained,
+                                @mutable bound_slots,
+                                program,
+                                0u64
+                            );
+                            |dynamic_buffer|::release::<BoundAppliedSlot>(move bound_slots);
+                            ok
+                        }
+                    };
+                    |child_selections|::retained_release(move retained);
+                    bound
+                }
+            }
+    };
+    outcome
+
+    machine find_bound_slot(
+        slots: @[BoundAppliedSlot],
+        subject: u32,
+        receiver: u32,
+        index: u64
+    ) -> u64
+        requires index <= slots.length
+        ensures result <= slots.length
+        terminates by slots.length - index
+    {
+        transition {
+            index == slots.length -> slots.length,
+            slots[index].subject == subject && slots[index].receiver == receiver -> index,
+            _ -> find_bound_slot(slots, subject, receiver, index + 1u64)
+        }
+    }
+
+    machine visit_applied_rows(
+        root_package: |provenance|::PackageKeyIdentity,
+        build: @|sources|::Workspace,
+        build_pool: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        policy: @|providers|::Targeted,
+        policy_names: @|retained_inputs|::CompanionNames,
+        policy_rows: @[|providers|::Selection],
+        pages: |sources|::ProductView,
+        packages_bufs: @|packages|::ClosureBuffers,
+        additional_bindings: @[|resolution|::ResolvedPage],
+        product_pool: @[u8],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        retained: @mutable |child_selections|::Retained,
+        bound_slots: @mutable |dynamic_buffer|::DynamicBuffer<BoundAppliedSlot>,
+        program: @mutable |ir|::LoweredProgram,
+        index: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires index <= policy.requests.count
+        terminates by policy.requests.count - index
+    {
+        let outcome: bool8 = match {
+            index == policy.requests.count -> true,
+            index >= policy_rows.length -> false,
+            _ -> {
+                let row: |providers|::Selection = policy_rows[index];
+                match !|providers|::applies(row, policy.target) || (!row.request.subject.applied && !row.request.provider.applied) {
+                    true ->
+                        visit_applied_rows(
+                            root_package,
+                            build,
+                            build_pool,
+                            roots,
+                            policy,
+                            policy_names,
+                            policy_rows,
+                            pages,
+                            packages_bufs,
+                            additional_bindings,
+                            product_pool,
+                            resolved,
+                            typed,
+                            prepared,
+                            retained,
+                            bound_slots,
+                            program,
+                            index + 1u64
+                        ),
+                    false -> {
+                        let captured_index: u64 = retained.providers.length;
+                        match !|child_selections|::capture_root_provider_selection(root_package, build, build_pool, roots, row, policy_names, retained) {
+                            true -> false,
+                            false -> {
+                                let bound_row: |child_selections|::BoundProviderRow = |child_selections|::bind_single_provider_row(
+                                    @($retained),
+                                    captured_index,
+                                    true,
+                                    pages,
+                                    packages_bufs,
+                                    additional_bindings,
+                                    product_pool,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program
+                                );
+                                match bound_row.status != |child_selections|::BIND_OK {
+                                    true -> false,
+                                    false -> {
+                                        let current_slots: @[BoundAppliedSlot] = |dynamic_buffer|::as_slice::<BoundAppliedSlot>(@($bound_slots));
+                                        let existing: u64 = find_bound_slot(current_slots, bound_row.subject, bound_row.receiver, 0u64);
+                                        let slot_ok: bool8 = match existing < current_slots.length {
+                                            true -> current_slots[existing].provider == bound_row.provider && current_slots[existing].mode == row.mode,
+                                            false ->
+                                                |dynamic_buffer|::push_in_place::<BoundAppliedSlot>(
+                                                    bound_slots,
+                                                    BoundAppliedSlot {
+                                                        subject: bound_row.subject,
+                                                        receiver: bound_row.receiver,
+                                                        provider: bound_row.provider,
+                                                        mode: row.mode
+                                                    }
+                                                )
+                                        };
+                                        match slot_ok {
+                                            false -> false,
+                                            true ->
+                                                visit_applied_rows(
+                                                    root_package,
+                                                    build,
+                                                    build_pool,
+                                                    roots,
+                                                    policy,
+                                                    policy_names,
+                                                    policy_rows,
+                                                    pages,
+                                                    packages_bufs,
+                                                    additional_bindings,
+                                                    product_pool,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    retained,
+                                                    bound_slots,
+                                                    program,
+                                                    index + 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine collect(
@@ -616,6 +872,7 @@ machine bind_choices(
 {
     let outcome: bool8 = match {
         index == rows.length -> true,
+        rows[index].applied -> bind_choices(rows, resolved, typed, program, index + 1),
         !|members|::bind(resolved, typed, program, rows[index].subject, rows[index].provider) -> false,
         _ -> bind_choices(rows, resolved, typed, program, index + 1)
     };
@@ -797,7 +1054,7 @@ machine resolve_operand_mode(
     allow_headers_only: bool8
 ) -> OperandSymbol {
     let none: OperandSymbol = OperandSymbol { page: limit, symbol: 0 };
-    let path: @[u8] = |imports|::text(source, |imports|::spelling(source, operand, names));
+    let path: @[u8] = |imports|::text(source, |imports|::requirement_path(source, operand, names));
     let ordinal: u64 = |imports|::operand_import(source, build_id, 1, items, members, path);
     let outcome: OperandSymbol = match {
         path.length == 0 || ordinal >= items.length -> none,
@@ -849,8 +1106,26 @@ machine resolve_operand_mode(
                                 true -> none,
                                 false -> {
                                     let symbol: u32 = match page_index == 0 {
-                                        true -> lookup_in_page(member, resolved, page_index, @pages.workspace.entry_binding, kind, allow_headers_only),
-                                        false -> lookup_in_page(member, resolved, page_index, @additional_bindings[page_index - 1], kind, allow_headers_only)
+                                        true ->
+                                            lookup_in_page(
+                                                member,
+                                                resolved,
+                                                page_index,
+                                                @pages.workspace.entry_binding,
+                                                kind,
+                                                allow_headers_only,
+                                                operand.applied
+                                            ),
+                                        false ->
+                                            lookup_in_page(
+                                                member,
+                                                resolved,
+                                                page_index,
+                                                @additional_bindings[page_index - 1],
+                                                kind,
+                                                allow_headers_only,
+                                                operand.applied
+                                            )
                                     };
                                     OperandSymbol { page: page_index, symbol: symbol }
                                 }
@@ -1018,7 +1293,8 @@ machine lookup_in_page(
     index: u64,
     page: @|resolution|::ResolvedPage,
     kind: u8,
-    allow_headers_only: bool8
+    allow_headers_only: bool8,
+    expect_applied: bool8
 ) -> u32 {
     let scope: u32 = page.module_scope;
     let module_slot: u64 = (scope as u64) -| 1;
@@ -1035,7 +1311,7 @@ machine lookup_in_page(
                 id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> 0,
                 |symbols|::symbol_parent_get(resolved, slot) != scope || |symbols|::symbol_name_get(resolved, slot) != id || |symbols|::symbol_kind_get(resolved, slot) != kind ->
                     0,
-                |symbols|::type_parameters_get(resolved, slot).count != 0 -> 0,
+                (|symbols|::type_parameters_get(resolved, slot).count != 0) != expect_applied -> 0,
                 _ -> {
                     let declaration: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;
                     match declaration < page.root_syms.length && |resolution|::symbol_at(resolved, page.root_syms, declaration) == symbol {

@@ -234,12 +234,13 @@ public machine resolve(
     outcome
 }
 
-// Only an active fused selection can become an edge to a local body.
-// Resolve every declaration before filtering. The symbol pair belongs to
-// one Product table, independent of the Build aliases used to select it.
+// Active fused or independent provider selections belong to one Product table,
+// independent of the Build aliases used to select them.
 public data Choice [copy] {
     subject: u32;
     provider: u32;
+    mode: u8;
+    applied: bool8;
 }
 
 public data Choices [linear] {
@@ -299,13 +300,37 @@ public machine include(
                 !row_metadata_valid(target, row) -> false,
                 subject <= |symbols|::ROOT_SYMBOL || provider <= |symbols|::ROOT_SYMBOL || subject == provider -> false,
                 !|providers|::applies(row, target) -> true,
-                // Independent composition needs its own installation evidence.
-                row.mode != |catalog|::COMP_MODE_FUSED -> false,
+                row.request.subject.applied -> {
+                    let existing_applied: bool8 = has_applied_choice(|dynamic_buffer|::as_slice::<Choice>(@choices.rows), subject, provider, row.mode, 0u64);
+                    match existing_applied {
+                        true -> true,
+                        false ->
+                            |dynamic_buffer|::push_in_place::<Choice>(
+                                @mutable choices.rows,
+                                Choice {
+                                    subject: subject,
+                                    provider: provider,
+                                    mode: row.mode,
+                                    applied: true
+                                }
+                            )
+                    }
+                },
                 _ -> {
-                    let existing: u32 = selected(|dynamic_buffer|::as_slice::<Choice>(@choices.rows), subject, 0);
-                    match {
-                        existing != 0 -> existing == provider,
-                        _ -> |dynamic_buffer|::push_in_place::<Choice>(@mutable choices.rows, Choice { subject: subject, provider: provider })
+                    let rows: @[Choice] = |dynamic_buffer|::as_slice::<Choice>(@choices.rows);
+                    let existing_index: u64 = find_choice_by_subject(rows, subject, 0u64);
+                    match existing_index < rows.length {
+                        true -> rows[existing_index].provider == provider && rows[existing_index].mode == row.mode,
+                        false ->
+                            |dynamic_buffer|::push_in_place::<Choice>(
+                                @mutable choices.rows,
+                                Choice {
+                                    subject: subject,
+                                    provider: provider,
+                                    mode: row.mode,
+                                    applied: row.request.provider.applied
+                                }
+                            )
                     }
                 }
             }
@@ -315,17 +340,35 @@ public machine include(
     outcome
 }
 
-machine selected(
+machine find_choice_by_subject(
     rows: @[Choice],
     subject: u32,
     index: u64
-) -> u32
+) -> u64
+    requires index <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> rows.length,
+        rows[index].subject == subject -> index,
+        _ -> find_choice_by_subject(rows, subject, index + 1u64)
+    }
+}
+
+machine has_applied_choice(
+    rows: @[Choice],
+    subject: u32,
+    provider: u32,
+    mode: u8,
+    index: u64
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index
 {
     transition {
-        index == rows.length -> 0,
-        rows[index].subject == subject -> rows[index].provider,
-        _ -> selected(rows, subject, index + 1)
+        index == rows.length -> false,
+        rows[index].applied && rows[index].subject == subject && rows[index].provider == provider && rows[index].mode == mode -> true,
+        _ -> has_applied_choice(rows, subject, provider, mode, index + 1u64)
     }
 }

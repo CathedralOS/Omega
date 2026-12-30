@@ -1,9 +1,16 @@
 // Positive and fail-closed negative tests for parameterized child provider
 // specialization registration (`prepare_provider_specs`) and binding
-// (`bind_status`, `bind_status_with_prepared`) in `child_selections.omg`.
+// (`bind_status_with_prepared`) in `child_selections.omg`.
 
 use project_build/planning/child_selections.omg;
 use project_build/inputs/build_sources.omg as sources;
+use project_build/inputs/source_position.omg as diagnostics;
+use project_build/planning/bound_product.omg as bound;
+use project_build/planning/project_plan.omg as plan_core;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {system}/virtual_memory/pages.omg;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -377,6 +384,7 @@ public machine test_parameterized_child_provider_positive_and_negative_twins()
     test_positive_reading_provider_and_dual_spec_disambiguation();
     test_positive_bare_trait_parameterized_provider();
     test_negative_fail_closed_refusal_twins();
+    test_l4_per_entry_unsafe_admission_and_checked_bound_member_twins();
 }
 
 machine test_positive_reading_provider_and_dual_spec_disambiguation()
@@ -500,9 +508,19 @@ machine test_positive_reading_provider_and_dual_spec_disambiguation()
     let m1: u32 = append_lowered_machine_for_spec(@mutable program, syms.first_total, 1u32, syms.reading_total);
     require_true(m1 == 1u32);
 
-    // Backward-compatible `bind_status` succeeds and records `(Reading::total, Reading<17u64>, 1)`.
-    let bind_compat: u8 = |child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program);
-    require_true(bind_compat == |child_selections|::BIND_OK);
+    // Single specialization binding via `bind_status_with_prepared` records `(Reading::total, Reading<17u64>, 1)`.
+    let bind_single: u8 = |child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    );
+    require_true(bind_single == |child_selections|::BIND_OK);
     require_true(program.boundary_provider_selection_count == 1u64);
     let sel0: |ir|::BoundaryProviderSelection = |ir|::boundary_provider_selections_at(@program, 0u64);
     require_true(sel0.requirement_member == syms.reading_total);
@@ -549,9 +567,88 @@ machine test_positive_reading_provider_and_dual_spec_disambiguation()
     require_true(dual0.provider_machine == m1 && dual1.provider_machine == m2);
     require_true(dual0.receiver != dual1.receiver);
 
-    // Without `prepared`, two ambiguous machines for `(Reading::total, FirstReading)` fail closed!
+    // Positive 3: `CompositionMode::Independent` is admitted identically by `bind_status_with_prepared` and `bind_single_provider_row`.
+    let retained_rows_mut: @mutable [|child_selections|::ChildProvider] = |dynamic_buffer|::as_mut_slice::<|child_selections|::ChildProvider>(@mutable retained.providers);
+    require_true(retained_rows_mut.length == 2u64);
+    retained_rows_mut[0u64].mode = |catalog|::COMP_MODE_INDEPENDENT;
     program.boundary_provider_selection_count = 0u64;
-    let bind_ambiguous: u8 = |child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program);
+    let bound_single_row: |child_selections|::BoundProviderRow = |child_selections|::bind_single_provider_row(
+        @retained,
+        0u64,
+        true,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    );
+    require_true(bound_single_row.status == |child_selections|::BIND_OK && bound_single_row.subject == syms.reading_trait && bound_single_row.receiver == dual0.receiver
+        && bound_single_row.provider == syms.first_conf);
+    let oob_single_row: |child_selections|::BoundProviderRow = |child_selections|::bind_single_provider_row(
+        @retained,
+        9u64,
+        true,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    );
+    require_true(oob_single_row.status == |child_selections|::BIND_ERR_PRECONDITION);
+    program.boundary_provider_selection_count = 0u64;
+    let bind_indep: u8 = |child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    );
+    require_true(bind_indep == |child_selections|::BIND_OK && program.boundary_provider_selection_count == 2u64);
+    // Negative: unknown composition mode tag fails closed with `BIND_ERR_PRECONDITION`.
+    let retained_rows_bad: @mutable [|child_selections|::ChildProvider] = |dynamic_buffer|::as_mut_slice::<|child_selections|::ChildProvider>(@mutable retained.providers);
+    require_true(retained_rows_bad.length == 2u64);
+    retained_rows_bad[0u64].mode = 2u8;
+    program.boundary_provider_selection_count = 0u64;
+    require_true(|child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    ) == |child_selections|::BIND_ERR_PRECONDITION);
+    let retained_rows_restore: @mutable [|child_selections|::ChildProvider] = |dynamic_buffer|::as_mut_slice::<|child_selections|::ChildProvider>(@mutable retained.providers);
+    require_true(retained_rows_restore.length == 2u64);
+    retained_rows_restore[0u64].mode = |catalog|::COMP_MODE_FUSED;
+
+    // Negative: duplicate lowered machine for the same `(Reading::total, FirstReading, spec=1)` fails closed!
+    let duplicate_m1: u32 = append_lowered_machine_for_spec(@mutable program, syms.first_total, 1u32, syms.reading_total);
+    require_true(duplicate_m1 == 3u32);
+    program.boundary_provider_selection_count = 0u64;
+    let bind_ambiguous: u8 = |child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    );
     require_true(bind_ambiguous == 10u8 +| |members|::MEMBER_BIND_ERR_IMPLEMENTATION);
     require_true(program.boundary_provider_selection_count == 0u64);
 
@@ -824,7 +921,17 @@ machine test_negative_fail_closed_refusal_twins()
         @mutable typed,
         @mutable prepared
     ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
-    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
     require_true(program.boundary_provider_selection_count == 0u64);
 
     // Negative 2: Wrong conformance arity (`FirstReading<u64>` — 1 arg for 2-param conformance).
@@ -869,7 +976,17 @@ machine test_negative_fail_closed_refusal_twins()
         @mutable typed,
         @mutable prepared
     ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
-    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
 
     // Negative 3: Parameter role mismatch (`FirstReading<17u64, u64>` — const for type T, type for const Tag).
     |child_selections|::reset(@mutable retained);
@@ -914,7 +1031,17 @@ machine test_negative_fail_closed_refusal_twins()
         @mutable typed,
         @mutable prepared
     ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
-    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
 
     // Negative 4: Bare generic conformance without arguments (`FirstReading` for `FirstReading<T, const Tag: u64>`).
     |child_selections|::reset(@mutable retained);
@@ -949,7 +1076,17 @@ machine test_negative_fail_closed_refusal_twins()
         @mutable typed,
         @mutable prepared
     ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
-    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
 
     // Negative 5: Wrong target trait (`OtherReading<u64, 17u64> satisfies OtherTrait<Tag>` bound to `Reading<17u64>`).
     |child_selections|::reset(@mutable retained);
@@ -994,7 +1131,17 @@ machine test_negative_fail_closed_refusal_twins()
         @mutable typed,
         @mutable prepared
     ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
-    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
 
     // Negative 6: Unresolved nested type symbol (`FirstReading<[MissingHolder<u64>; 2], 17u64>`).
     |child_selections|::reset(@mutable retained);
@@ -1045,7 +1192,17 @@ machine test_negative_fail_closed_refusal_twins()
         @mutable typed,
         @mutable prepared
     ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
-    require_true(|child_selections|::bind_status(@retained, view, @pkg_bufs, @no_additional[..], path_bytes, @resolved, @typed, @mutable program) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
+    require_true(|child_selections|::bind_status_with_prepared(
+        @retained,
+        view,
+        @pkg_bufs,
+        @no_additional[..],
+        path_bytes,
+        @resolved,
+        @typed,
+        @prepared,
+        @mutable program
+    ) == |child_selections|::BIND_ERR_PROVIDER_APPLICATION);
 
     // Negative 7: Valid specialization registered, but missing lowered machine in `LoweredProgram` -> fail closed + rollback.
     |child_selections|::reset(@mutable retained);
@@ -1080,4 +1237,82 @@ machine test_negative_fail_closed_refusal_twins()
     |prepared_table|::prepared_syntax_side_table_release(move prepared);
     |types|::typed_syntax_side_table_release(move typed);
     |symbols|::resolved_syntax_side_table_release(move resolved);
+}
+
+machine test_l4_per_entry_unsafe_admission_and_checked_bound_member_twins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |pages|::allocate_zeroed::<|bound|::Workspace>(1u64) {
+        |pages|::ZeroedAllocation::Failed -> require_true(false),
+        |pages|::ZeroedAllocation::Ready { storage as owned_product } -> {
+            mutable product_storage: |pages|::PageBuffer<|bound|::Workspace> = move owned_product;
+            verify_l4_with_slots(|pages|::as_mut_slice::<|bound|::Workspace>(@mutable product_storage));
+            |pages|::release_plain::<|bound|::Workspace>(move product_storage);
+        }
+    };
+
+    machine verify_l4_with_slots(
+        slots: @mutable [|bound|::Workspace]
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match slots.length == 0u64 {
+            true -> require_true(false),
+            false ->
+                match |verdict|::verdict_create() {
+                    |verdict|::VerdictCreateOutcome::Failed -> require_true(false),
+                    |verdict|::VerdictCreateOutcome::Ok { verdict as owned_proof } -> {
+                        mutable proof: |verdict|::CheckedProgramVerdict = move owned_proof;
+                        proof.admitted = true;
+                        let rw_bits: u8 = |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE;
+                        |verdict|::set_machine_unsafe_atoms(@mutable proof, 0u64, |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ, rw_bits);
+                        |verdict|::set_machine_unsafe_atoms(@mutable proof, 1u64, 0u8, 0u8);
+
+                        slots[0u64].machine_id = 1u64;
+                        // Shared libraries enforce per-entry unsafe admission identically to applications.
+                        slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_SHARED_LIBRARY;
+                        slots[0u64].enabled_unsafe_atoms = 0u8;
+                        require_true(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::UnauthorizedUnsafe);
+                        slots[0u64].enabled_unsafe_atoms = rw_bits;
+                        require_true(|plan_core|::check_selected_entry_unsafe(@slots[0u64], @proof) in |bound|::Preparation::Ready);
+
+                        // checked_bound_member with machine_id == 0 fails closed on non-entry products (no union fallback)
+                        // while deferring Application and SharedLibrary to post-select_entry check_selected_entry_unsafe.
+                        slots[0u64].machine_id = 0u64;
+                        slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
+                        slots[0u64].enabled_unsafe_atoms = 0u8;
+                        let complete_check: |plan_core|::SourceCheck = |plan_core|::SourceCheck::Finished {
+                            outcome: |frontend|::ParseThroughCheckResult::Complete,
+                            position: |diagnostics|::Position { .. }
+                        };
+                        require_true(|plan_core|::checked_bound_member(complete_check, @slots[0u64], @proof) in |bound|::Preparation::UnauthorizedUnsafe);
+                        slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+                        require_true(|plan_core|::checked_bound_member(complete_check, @slots[0u64], @proof) in |bound|::Preparation::Ready);
+                        slots[0u64].planning.validated.product_kind = |planner|::PRODUCT_KIND_SHARED_LIBRARY;
+                        require_true(|plan_core|::checked_bound_member(complete_check, @slots[0u64], @proof) in |bound|::Preparation::Ready);
+
+                        // L4 per-entry registered test unsafe admission twins:
+                        let safe_only: [u64; 1] = [2u64];
+                        let both_entries: [u64; 2] = [2u64, 1u64];
+                        let zero_entry: [u64; 1] = [0u64];
+                        let oob_entry: [u64; 1] = [9u64];
+                        // Positive: safe test entry passes with 0 allowed atoms despite unreachable Machine 1 using RW unsafe.
+                        require_true(|plan_core|::admit_test_entries_unsafe(@proof, @safe_only[..], 0u8));
+                        // Negative: selecting Machine 1 without opt-in or with partial opt-in fails closed.
+                        require_true(!|plan_core|::admit_test_entries_unsafe(@proof, @both_entries[..], 0u8));
+                        require_true(!|plan_core|::admit_test_entries_unsafe(@proof, @both_entries[..], |verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ));
+                        // Positive: full opt-in admits both entries.
+                        require_true(|plan_core|::admit_test_entries_unsafe(@proof, @both_entries[..], rw_bits));
+                        // Negative: zero, out-of-bounds machine IDs, and invalid high policy bits (> 15) fail closed.
+                        require_true(!|plan_core|::admit_test_entries_unsafe(@proof, @zero_entry[..], 15u8));
+                        require_true(!|plan_core|::admit_test_entries_unsafe(@proof, @oob_entry[..], 15u8));
+                        require_true(!|plan_core|::admit_test_entries_unsafe(@proof, @safe_only[..], 16u8));
+
+                        |verdict|::verdict_release(move proof);
+                    }
+                }
+        };
+    }
 }

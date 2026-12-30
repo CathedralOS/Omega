@@ -190,8 +190,44 @@ public machine test_only_matching_fused_providers_contribute_a_unique_choice(
     |fixture|::check(!|declarations|::row_metadata_valid(target, row));
     row.target = |catalog|::TARGET_MACOS_X86_64;
     |fixture|::check(!|declarations|::row_metadata_valid(|catalog|::TARGET_COUNT, row));
+    // Positive & fail-closed negative twins for CompositionMode::Independent.
+    let indep_selected: |declarations|::Resolution = |declarations|::Resolution::Selected { subject: 5, provider: 6 };
+    let indep_other: |declarations|::Resolution = |declarations|::Resolution::Selected { subject: 5, provider: 7 };
+    row.scope = |tickets|::ProviderScope::Product;
+    row.target = target;
+    row.mode = |catalog|::COMP_MODE_INDEPENDENT;
+    |fixture|::check(|declarations|::include(@mutable choices, target, row, indep_selected));
+    // Idempotent duplicate Independent selection succeeds without adding another row.
+    |fixture|::check(|declarations|::include(@mutable choices, target, row, indep_selected));
+    // Conflicting provider on Independent selection fails closed.
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, indep_other));
+    // Conflicting mode (Fused vs Independent) on the same subject fails closed.
+    row.mode = |catalog|::COMP_MODE_FUSED;
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, indep_selected));
+    // Unknown composition mode tag fails closed.
+    row.mode = 2u8;
+    |fixture|::check(!|declarations|::row_metadata_valid(target, row));
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, indep_selected));
+    // Parameterized subject allows distinct providers for distinct applications while still rejecting invalid mode.
+    row.mode = |catalog|::COMP_MODE_FUSED;
+    row.request.subject.applied = true;
+    |fixture|::check(|declarations|::include(@mutable choices, target, row, |declarations|::Resolution::Selected { subject: 9, provider: 10 }));
+    |fixture|::check(|declarations|::include(@mutable choices, target, row, |declarations|::Resolution::Selected { subject: 9, provider: 11 }));
+    row.mode = 2u8;
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, |declarations|::Resolution::Selected { subject: 9, provider: 12 }));
+    // Unapplied subject with parameterized provider marks `applied: true` and still rejects conflicting providers/modes.
+    row.mode = |catalog|::COMP_MODE_FUSED;
+    row.request.subject.applied = false;
+    row.request.provider.applied = true;
+    |fixture|::check(|declarations|::include(@mutable choices, target, row, |declarations|::Resolution::Selected { subject: 13, provider: 14 }));
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, |declarations|::Resolution::Selected { subject: 13, provider: 15 }));
+    row.mode = |catalog|::COMP_MODE_INDEPENDENT;
+    |fixture|::check(!|declarations|::include(@mutable choices, target, row, |declarations|::Resolution::Selected { subject: 13, provider: 14 }));
     let rows: @[|declarations|::Choice] = |declarations|::choices_slice(@choices);
-    let ok: bool8 = rows.length == 1 && rows[0].subject == 2 && rows[0].provider == 3;
+    let ok: bool8 = rows.length == 5 && rows[0].subject == 2 && rows[0].provider == 3 && rows[0].mode == |catalog|::COMP_MODE_FUSED && !rows[0].applied
+        && rows[1].subject == 5 && rows[1].provider == 6 && rows[1].mode == |catalog|::COMP_MODE_INDEPENDENT && !rows[1].applied && rows[2].subject == 9
+        && rows[2].provider == 10 && rows[2].applied && rows[3].subject == 9 && rows[3].provider == 11 && rows[3].applied && rows[4].subject == 13
+        && rows[4].provider == 14 && rows[4].mode == |catalog|::COMP_MODE_FUSED && rows[4].applied;
     |declarations|::choices_release(move choices);
     |fixture|::check(ok);
 }

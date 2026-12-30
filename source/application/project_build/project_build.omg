@@ -7022,7 +7022,9 @@ machine prepare_after_admission(
                             }
                         }
                     };
+                    let prior_providers: u64 = buffers.child_selections.providers.length;
                     let prior_natives: u64 = buffers.child_selections.natives.length;
+                    let prior_type_args: u64 = buffers.child_selections.type_args.length;
                     let prior_text: u64 = buffers.child_selections.text.length;
                     let natives_ok: bool8 = |child_selections|::capture_root_natives(
                         author.package_identity,
@@ -7037,6 +7039,21 @@ machine prepare_after_admission(
                         @buffers.root_session.returned_native,
                         @mutable buffers.child_selections
                     );
+                    let applied_providers_ok: bool8 = match natives_ok {
+                        false -> false,
+                        true ->
+                            |child_selections|::capture_root_applied_providers(
+                                author.package_identity,
+                                target,
+                                inputs,
+                                root_product_pool,
+                                @parsed.roots,
+                                @product.planning.providers,
+                                @buffers.root_session.targeted_provider_names,
+                                @buffers.product_providers,
+                                @mutable buffers.child_selections
+                            )
+                    };
                     // Child Build slabs, Build prelude syntax, and Build interpreter catalog
                     // buffers are no longer read once Product capture and compilation start.
                     |page_slabs|::release_reusable_slabs(child_slabs);
@@ -7045,6 +7062,7 @@ machine prepare_after_admission(
                     |installed|::release_session_catalog_buffers(@mutable buffers.child_session);
                     let ready: bool8 = match {
                         !natives_ok -> fail_child(command, root_display, "invalid native binding declaration"),
+                        !applied_providers_ok -> fail_child(command, root_display, "invalid parameterized provider declaration"),
                         stage.is_successor ->
                             blocks? finish_application(
                                 command,
@@ -7098,7 +7116,7 @@ machine prepare_after_admission(
                                 product_checked
                             )
                     };
-                    |child_selections|::truncate_natives(@mutable buffers.child_selections, prior_natives, prior_text);
+                    |child_selections|::truncate_root_captures(@mutable buffers.child_selections, prior_providers, prior_natives, prior_type_args, prior_text);
                     let used: u64 = product.files.used;
                     match {
                         !ready -> false,
@@ -7540,7 +7558,7 @@ machine check_bound_member_in_scratch(
                     );
                     let terms: u64 = |plan_core|::product_proof_terms(product);
                     let checked: |plan_core|::SourceCheck = check_product_verdict_in_scratch(loaded, source, pages, page_slabs, terms, product_checked);
-                    |plan_core|::checked_bound_member(checked, pages, product, @product_checked.verdict)
+                    |plan_core|::checked_bound_member(checked, product, @product_checked.verdict)
                 }
             }
         }
@@ -8335,7 +8353,7 @@ machine bind_test_children<'children>(
     let outcome: bool8 = match children {
         |plan_core|::RetainedChildren::None -> false,
         |plan_core|::RetainedChildren::Present { retained } ->
-            |child_selections|::bind(
+            |child_selections|::bind_with_prepared(
                 retained,
                 |build_sources|::product_view(pages, @slabs.scratch.sources),
                 package_buffers,
@@ -8343,6 +8361,7 @@ machine bind_test_children<'children>(
                 |page_slabs|::slice_bytes(@slabs.product_pool),
                 @checked.resolved,
                 @checked.typed,
+                @checked.prepared,
                 @mutable checked.lowered
             )
     };
@@ -8553,50 +8572,56 @@ machine admit_test_dependencies<'a>(
     let outcome: bool8 = match {
         count > plan.tests.length || !|packages|::readable(packages, buffers) -> false,
         count == 0 -> true,
-        (|verdict|::program_unsafe_atoms_union(@checked.verdict) & (packages.enabled_unsafe_atoms ^ 15u8)) != 0u8 ->
-            fail_child(build.command, build.display_path, "registered test uses unauthorized unsafe operations"),
         _ ->
             match |dynamic_buffer|::allocate_zeroed::<u64>(count) {
                 |dynamic_buffer|::CreateOutcome::<u64>::Failed -> fail_child(build.command, build.display_path, "cannot allocate registered test entries"),
                 |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned } -> {
                     mutable entries: |dynamic_buffer|::DynamicBuffer<u64> = move owned;
-                    let result: |reach|::Result = match select_entries(
-                            @plan.tests[..count],
-                            checked,
-                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable entries),
-                            0
+                    let selected_ok: bool8 = select_entries(@plan.tests[..count], checked, |dynamic_buffer|::as_mut_slice::<u64>(@mutable entries), 0);
+                    match selected_ok && !|plan_core|::admit_test_entries_unsafe(
+                            @checked.verdict,
+                            |dynamic_buffer|::as_slice::<u64>(@entries),
+                            packages.enabled_unsafe_atoms
                         ) {
-                        false -> |reach|::Result::Unresolved,
-                        true ->
-                            match |frontend|::canonical_psiart_workspace_create() {
-                                |frontend|::CanonicalPsiartWorkspaceCreateOutcome::Failed -> |reach|::Result::Unresolved,
-                                |frontend|::CanonicalPsiartWorkspaceCreateOutcome::Ok { workspace as owned_scratch } -> {
-                                    mutable scratch_arena: |frontend|::CanonicalPsiartWorkspace = move owned_scratch;
-                                    let checked_reach: |reach|::Result = match |frontend|::ensure_scratch_input_for_program(
-                                            @mutable scratch_arena,
-                                            @checked.lowered
-                                        ) {
-                                        false -> |reach|::Result::Unresolved,
-                                        true -> {
-                                            mutable bound_scratch: |canonical|::CanonicalPublishInput = |frontend|::bind_target_input(@mutable scratch_arena);
-                                            |reach|::check_entries(
-                                                packages,
-                                                buffers,
-                                                |reach|::Selection { registered: true, target: build.target },
-                                                @checked.lowered,
-                                                @checked.verdict,
-                                                |dynamic_buffer|::as_slice::<u64>(@entries),
-                                                @mutable bound_scratch
-                                            )
+                        true -> {
+                            |dynamic_buffer|::release::<u64>(move entries);
+                            fail_child(build.command, build.display_path, "registered test uses unauthorized unsafe operations")
+                        },
+                        false -> {
+                            let result: |reach|::Result = match selected_ok {
+                                false -> |reach|::Result::Unresolved,
+                                true ->
+                                    match |frontend|::canonical_psiart_workspace_create() {
+                                        |frontend|::CanonicalPsiartWorkspaceCreateOutcome::Failed -> |reach|::Result::Unresolved,
+                                        |frontend|::CanonicalPsiartWorkspaceCreateOutcome::Ok { workspace as owned_scratch } -> {
+                                            mutable scratch_arena: |frontend|::CanonicalPsiartWorkspace = move owned_scratch;
+                                            let checked_reach: |reach|::Result = match |frontend|::ensure_scratch_input_for_program(
+                                                    @mutable scratch_arena,
+                                                    @checked.lowered
+                                                ) {
+                                                false -> |reach|::Result::Unresolved,
+                                                true -> {
+                                                    mutable bound_scratch: |canonical|::CanonicalPublishInput = |frontend|::bind_target_input(@mutable scratch_arena);
+                                                    |reach|::check_entries(
+                                                        packages,
+                                                        buffers,
+                                                        |reach|::Selection { registered: true, target: build.target },
+                                                        @checked.lowered,
+                                                        @checked.verdict,
+                                                        |dynamic_buffer|::as_slice::<u64>(@entries),
+                                                        @mutable bound_scratch
+                                                    )
+                                                }
+                                            };
+                                            |frontend|::canonical_psiart_workspace_release(move scratch_arena);
+                                            checked_reach
                                         }
-                                    };
-                                    |frontend|::canonical_psiart_workspace_release(move scratch_arena);
-                                    checked_reach
-                                }
-                            }
-                    };
-                    |dynamic_buffer|::release::<u64>(move entries);
-                    report_reach(build.command, build.display_path, packages, buffers, build.target, checked, result)
+                                    }
+                            };
+                            |dynamic_buffer|::release::<u64>(move entries);
+                            report_reach(build.command, build.display_path, packages, buffers, build.target, checked, result)
+                        }
+                    }
                 }
             }
     };
