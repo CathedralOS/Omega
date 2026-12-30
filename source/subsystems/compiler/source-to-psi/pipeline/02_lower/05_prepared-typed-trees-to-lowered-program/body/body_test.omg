@@ -8,6 +8,11 @@ use case_progress.omg as progress;
 use outcome.omg;
 use {stage05_body_and_signatures}/body.omg as body_sig;
 use {stage05_lowering_components}/graph.omg;
+use {stage05_instance_types}/instance_types.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as preparation;
 
 public trait Stage05LoweringBodyTests {
     machine run()
@@ -954,4 +959,161 @@ public machine test_record_formal_is_a_place()
     };
     require_true(|signatures|::formal_is_place(place_formal));
     require_true(!|signatures|::formal_is_place(scalar_formal));
+}
+
+// A generic caller can use the same result declaration at two differently
+// specialized call sites. Neither the parameter spelling nor its ordinal
+// identifies which result the caller saved.
+public machine test_call_result_uses_the_selected_callee_binder()
+    satisfies Stage05LoweringBodyTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as table } -> move table
+    };
+    |symbols|::init_side_table(@mutable resolved);
+    let callee: u32 = declare(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "choose", 0);
+    let caller: u32 = declare(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "observe", 1);
+    let callee_item: u32 = declare_item(@mutable resolved, callee, 1);
+    let caller_item: u32 = declare_item(@mutable resolved, caller, 2);
+    require_true(caller_item != callee_item);
+    let choice: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Choice", 2);
+    let choice_item: u32 = declare_item(@mutable resolved, choice, 3);
+    let selected: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, choice, "Selected", 0);
+    let payload: u32 = declare(@mutable resolved, |symbols|::KIND_FIELD, selected, "value", 0);
+
+    mutable typed: |types|::TypedSyntaxSideTable = match |types|::typed_syntax_side_table_create() {
+        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as table } -> move table
+    };
+    |types|::init_for_symbols(@mutable typed, resolved.symbol_count as u64);
+    require_true(|types|::ensure_symbol_len(@mutable typed, resolved.symbol_count as u64));
+    let payload_type: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, choice_item, 0, 0);
+    require_true(payload_type != |types|::TYPE_NONE && selected > 0 && payload > 0);
+    |types|::variant_owner_set(@mutable typed, (selected - 1) as u64, choice);
+    |types|::sym_types_set(@mutable typed, (payload - 1) as u64, payload_type);
+    let callee_parameter: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, callee_item, 0, 0);
+    let caller_parameter: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, caller_item, 0, 0);
+    let callee_result: u32 = application(@mutable typed.pool, choice, callee_parameter);
+    let caller_result: u32 = application(@mutable typed.pool, choice, caller_parameter);
+    let bytes: u32 = application(@mutable typed.pool, choice, |types|::TYPE_U8);
+    let words: u32 = application(@mutable typed.pool, choice, |types|::TYPE_U16);
+    let local: u32 = application(@mutable typed.pool, choice, |types|::TYPE_U32);
+    require_true(callee_result != caller_result && bytes != words && words != local);
+
+    mutable prepared: |preparation|::PreparedSyntaxSideTable = match |preparation|::prepared_syntax_side_table_create() {
+        |preparation|::PreparedCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |preparation|::PreparedCreateOutcome::Ok { prepared as table } -> move table
+    };
+    |preparation|::init_prepared_side_table(@mutable prepared);
+    let unnamed: [u32; 1] = [0u32];
+    let operands: [u32; 3] = [|types|::TYPE_U8, |types|::TYPE_U16, |types|::TYPE_U32];
+    let first: u32 = |preparation|::register_application(@mutable prepared, callee, 0, false, 1, @unnamed[..], @operands[0..1]);
+    let second: u32 = |preparation|::register_application(@mutable prepared, callee, 0, false, 2, @unnamed[..], @operands[1..2]);
+    let owner: u32 = |preparation|::register_application(@mutable prepared, caller, 1, false, 3, @unnamed[..], @operands[2..3]);
+    require_true(first != 0 && second != 0 && owner != 0 && first != second);
+    require_true(|preparation|::append_closed_call(@mutable prepared, owner, 0, |preparation|::CallTarget::Machine { spec: first }));
+    require_true(|preparation|::append_closed_call(@mutable prepared, owner, 1, |preparation|::CallTarget::Machine { spec: second }));
+    let first_site: u32 = selected_spec(@prepared, owner, 0);
+    let second_site: u32 = selected_spec(@prepared, owner, 1);
+    let missing_site: u32 = selected_spec(@prepared, owner, 2);
+    require_true(missing_site == |preparation|::SPEC_NONE);
+    require_true(|instance_types|::applied_type(@resolved, @typed, @prepared, first_site, owner, callee_result) == bytes);
+    require_true(|instance_types|::applied_type(@resolved, @typed, @prepared, second_site, owner, callee_result) == words);
+
+    // Reuse one substitution across the two sites and the caller. Only the
+    // caller's own Item can close to u32, even after a successful callee lookup.
+    mutable bindings: |instance_types|::Substitution = match |instance_types|::substitution_create() {
+        |instance_types|::SubstitutionCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |instance_types|::SubstitutionCreateOutcome::Ok { bindings as created } -> move created
+    };
+    |instance_types|::bind_into(@resolved, @typed, @prepared, first_site, owner, @mutable bindings);
+    require_true(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, callee_result) == bytes);
+    |instance_types|::bind_into(@resolved, @typed, @prepared, second_site, owner, @mutable bindings);
+    require_true(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, callee_result) == words);
+    |instance_types|::bind(@resolved, @typed, @prepared, owner, @mutable bindings);
+    require_true(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, caller_result) == local);
+    require_true(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, callee_result) == |types|::TYPE_NONE);
+    require_true(|instance_types|::applied_type(@resolved, @typed, @prepared, owner, owner, callee_result) == |types|::TYPE_NONE);
+
+    // An absent selection must invalidate the last successful caller binding.
+    |instance_types|::bind_into(@resolved, @typed, @prepared, missing_site, owner, @mutable bindings);
+    require_true(|instance_types|::resolve(@resolved, @typed, @prepared, @mutable bindings, caller_result) == |types|::TYPE_NONE);
+    require_true(|instance_types|::applied_type(@resolved, @typed, @prepared, missing_site, owner, caller_result) == |types|::TYPE_NONE);
+    |instance_types|::substitution_release(move bindings);
+    |preparation|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+
+    machine declare(
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        kind: u8,
+        parent: u32,
+        spelling: @[u8],
+        index: u32
+    ) -> u32
+        crashes? Trap
+    {
+        let name: u32 = |symbols|::intern_name(@mutable resolved.names, spelling);
+        require_true(name != 0);
+        let symbol: u32 = |symbols|::insert_symbol_raw(resolved, kind, parent, name, false, index, 0, 0);
+        require_true(symbol != |symbols|::SYMBOL_NONE);
+        symbol
+    }
+
+    machine declare_item(
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        first: u32
+    ) -> u32
+        crashes? Trap
+    {
+        require_true(owner > 0 && (owner as u64) <= |symbols|::SYMBOL_HANDLE_LIMIT && first > 0);
+        let span: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
+            start: |relocation|::PageHandle { arena_index: first, generation: 1 },
+            count: 1
+        };
+        |symbols|::type_parameters_set(resolved, (owner - 1) as u64, span);
+        declare(resolved, |symbols|::KIND_GENERIC_PARAM, owner, "Item", first - 1)
+    }
+
+    machine application(
+        pool: @mutable |types|::TypePool,
+        choice: u32,
+        argument: u32
+    ) -> u32
+        crashes? Trap
+    {
+        let start: u32 = pool.args_count;
+        require_true(argument != |types|::TYPE_NONE && |types|::append_type_arg(pool, argument));
+        let instance: u32 = |types|::intern_type(pool, |types|::TY_KIND_GENERIC_INSTANCE, choice, start, 1);
+        require_true(instance != |types|::TYPE_NONE);
+        instance
+    }
+
+    machine selected_spec(
+        prepared: @|preparation|::PreparedSyntaxSideTable,
+        owner: u32,
+        site: u64
+    ) -> u32
+        crashes? Trap
+    {
+        let target: |preparation|::CallTarget = |preparation|::closed_call_target(prepared, owner, site);
+        transition target {
+            |preparation|::CallTarget::Machine { spec } -> spec,
+            |preparation|::CallTarget::Missing -> |preparation|::SPEC_NONE,
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
 }
