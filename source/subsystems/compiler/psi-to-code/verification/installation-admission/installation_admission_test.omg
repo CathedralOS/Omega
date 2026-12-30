@@ -30,9 +30,6 @@ public data InstallationAdmissionBufs {
     cpu_model: [|cpu_footprint|::UnitDescriptor; 8];
     cpu_written: [bool8; 8];
     cpu_read: [bool8; 8];
-    dom_blocks: [|selected|::BlockSpec; 8];
-    dom_succs: [u32; 16];
-    dom_graph: |selected|::DominatorGraph;
     sel_owners: [|selected|::InstructionOwner; 8];
     phys_owners: [|selected|::InstructionOwner; 8];
     seen_owners: [bool8; 8];
@@ -303,17 +300,44 @@ public machine test_ram_cpu_and_selected_checks(
     |support|::require_true(!|cpu_footprint|::is_call_control_effect(|cpu_footprint|::CTRL_FALL_THROUGH));
 
     // Selected CFG dominators: diamond 0 -> {1, 2} -> 3; 0 dominates 3, 1 does not dominate 3.
-    bufs.dom_blocks[0u64] = |selected|::BlockSpec { block_id: 0u32, succ_start: 0u64, succ_len: 2u64 };
-    bufs.dom_blocks[1u64] = |selected|::BlockSpec { block_id: 1u32, succ_start: 2u64, succ_len: 1u64 };
-    bufs.dom_blocks[2u64] = |selected|::BlockSpec { block_id: 2u32, succ_start: 3u64, succ_len: 1u64 };
-    bufs.dom_blocks[3u64] = |selected|::BlockSpec { block_id: 3u32, succ_start: 4u64, succ_len: 0u64 };
-    bufs.dom_succs[0u64] = 1u32;
-    bufs.dom_succs[1u64] = 2u32;
-    bufs.dom_succs[2u64] = 3u32;
-    bufs.dom_succs[3u64] = 3u32;
-    |support|::require_true(|selected|::build_dominator_graph(@bufs.dom_blocks[0u64..4u64], @bufs.dom_succs[0u64..4u64], 0u32, @mutable bufs.dom_graph) == |selected|::SEL_OK);
-    |support|::require_true(|selected|::graph_block_dominates(@bufs.dom_graph, 0u64, 3u64));
-    |support|::require_true(!|selected|::graph_block_dominates(@bufs.dom_graph, 1u64, 3u64));
+    let immediate_dominators: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable child_counts: [u64; 4];
+    mutable child_offsets: [u64; 5];
+    mutable child_targets: [u64; 4];
+    mutable entry_times: [u64; 4];
+    mutable exit_times: [u64; 4];
+    mutable walk_nodes: [u64; 4];
+    mutable walk_cursors: [u64; 4];
+    |support|::require_true(|selected_control_and_spills|::build_control_dominator_euler_from_idom(
+        @immediate_dominators[..],
+        0u64,
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable entry_times[..],
+        @mutable exit_times[..],
+        @mutable walk_nodes[..],
+        @mutable walk_cursors[..]
+    ) == 4u64);
+    let positions: [|selected_control_and_spills|::InstrPos; 1] = [|selected_control_and_spills|::InstrPos { instr_id: 10u64, block_idx: 3u64, pos_idx: 0u64 }];
+    let from_entry: |selected_control_and_spills|::PrecedesResult = |selected_control_and_spills|::graph_block_dominates_slice(
+        @positions[..],
+        1u64,
+        @entry_times[..],
+        @exit_times[..],
+        0u64,
+        10u64
+    );
+    let from_branch: |selected_control_and_spills|::PrecedesResult = |selected_control_and_spills|::graph_block_dominates_slice(
+        @positions[..],
+        1u64,
+        @entry_times[..],
+        @exit_times[..],
+        1u64,
+        10u64
+    );
+    |support|::require_true(from_entry.status == |selected_control_and_spills|::SCS_OK && from_entry.value == 1u64);
+    |support|::require_true(from_branch.status == |selected_control_and_spills|::SCS_OK && from_branch.value == 0u64);
 
     // Correlation & privileged termination & fault classification.
     bufs.sel_owners[0u64] = |selected|::InstructionOwner { machine_id: 1u32, instruction_id: 10u32 };

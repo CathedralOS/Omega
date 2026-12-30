@@ -119,67 +119,6 @@ public machine emit_slice_with_scratch(
     outcome
 }
 
-public machine emit_slice(
-    binding_rows: @[|abstract_operation_program|::ScalarBinding],
-    binding_count: u64,
-    original: |abstract_operation_program|::AbstractTerminatorEntry,
-    targets: |abstract_operation_program|::AbstractTerminatorEntry,
-    temp: u64,
-    defined: @[bool8],
-    program: @mutable |selected|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|selected|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16]
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let edges: |abstract_operation_program|::ScalarSuccessors = original.scalar_edges;
-    let outcome: bool8 = match edges.taken.count == 0 && edges.other.count == 0 {
-        true -> true,
-        false ->
-            match |dynamic_buffer|::allocate_zeroed::<u64>(defined.length) {
-                |dynamic_buffer|::CreateOutcome::Failed -> false,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_lr } ->
-                    match |dynamic_buffer|::allocate_zeroed::<u64>(defined.length) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u64>(move raw_lr);
-                            false
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_sv } -> {
-                            mutable lr_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_lr;
-                            mutable sv_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move raw_sv;
-                            let ok: bool8 = emit_slice_with_scratch(
-                                binding_rows,
-                                binding_count,
-                                original,
-                                targets,
-                                temp,
-                                defined,
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable lr_buffer),
-                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable sv_buffer),
-                                program,
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                si_terminators,
-                                si_trapping,
-                                si_arg_vregs,
-                                si_arg_param_bits
-                            );
-                            |dynamic_buffer|::release::<u64>(move sv_buffer);
-                            |dynamic_buffer|::release::<u64>(move lr_buffer);
-                            ok
-                        }
-                    }
-            }
-    };
-    outcome
-}
-
 machine transfer_with_scratch(
     binding_rows: @[|abstract_operation_program|::ScalarBinding],
     binding_count: u64,

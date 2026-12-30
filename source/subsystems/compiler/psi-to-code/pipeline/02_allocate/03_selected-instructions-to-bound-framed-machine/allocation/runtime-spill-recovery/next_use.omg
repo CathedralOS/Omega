@@ -68,13 +68,6 @@ data NextOcc [copy] {
     reads: bool8;
 }
 
-data PickState [copy] {
-    steps: u64;
-    best_idx: u64;
-    exits: u32;
-    found: bool8;
-}
-
 data StartTransferScan [copy] {
     steps: u64;
     exits: u32;
@@ -1189,268 +1182,6 @@ machine dijkstra_heap_loop(
     outcome
 }
 
-machine relax_connectors(
-    block_domains: @[BlockPointDomain],
-    loop_exits: @[LoopExitEdge],
-    exits_sorted: bool8,
-    edge_connectors: @[EdgeConnector],
-    block_id: u32,
-    exits: u32,
-    end_steps: u64,
-    best: CostPair,
-    entries: @mutable [DistanceEntry],
-    unsettled_count: u64,
-    index: u64
-) -> u64
-    requires block_domains.length <= entries.length && index <= edge_connectors.length && unsettled_count <= block_domains.length
-    ensures result <= block_domains.length
-    terminates by edge_connectors.length - index
-{
-    let outcome: u64 = match index < edge_connectors.length {
-        true -> {
-            let edge: EdgeConnector = edge_connectors[index];
-            let next_unsettled: u64 = relax_one_connector(
-                block_domains,
-                loop_exits,
-                exits_sorted,
-                edge,
-                block_id,
-                exits,
-                end_steps,
-                best,
-                entries,
-                unsettled_count
-            );
-            relax_connectors(block_domains, loop_exits, exits_sorted, edge_connectors, block_id, exits, end_steps, best, entries, next_unsettled, index + 1u64)
-        },
-        false -> unsettled_count
-    };
-    outcome
-}
-
-machine relax_one_connector(
-    block_domains: @[BlockPointDomain],
-    loop_exits: @[LoopExitEdge],
-    exits_sorted: bool8,
-    edge: EdgeConnector,
-    block_id: u32,
-    exits: u32,
-    end_steps: u64,
-    best: CostPair,
-    entries: @mutable [DistanceEntry],
-    unsettled_count: u64
-) -> u64
-    requires block_domains.length <= entries.length && unsettled_count <= block_domains.length
-    ensures result <= block_domains.length
-{
-    let outcome: u64 = match edge.source == block_id {
-        true -> {
-            let target_opt: |codec_bytes|::OptU64 = find_block_domain(block_domains, edge.target);
-            match target_opt.some && target_opt.value < block_domains.length {
-                true -> {
-                    let current: DistanceEntry = entries[target_opt.value];
-                    match !current.settled && (!current.visited || cost_less(exits, end_steps, current.exits, current.steps)) {
-                        true -> {
-                            let target_dom: BlockPointDomain = block_domains[target_opt.value];
-                            let cost_exits: u32 = sat_add_u32(exits, lookup_edge_exits(loop_exits, exits_sorted, block_id, target_dom.block_id));
-                            match cost_less(cost_exits, end_steps, best.exits, best.steps) && (!current.visited || cost_less(
-                                    cost_exits,
-                                    end_steps,
-                                    current.exits,
-                                    current.steps
-                                )) {
-                                true -> {
-                                    entries[target_opt.value] = DistanceEntry {
-                                        visited: true,
-                                        settled: false,
-                                        exits: cost_exits,
-                                        steps: end_steps
-                                    };
-                                    match !current.visited && unsettled_count < block_domains.length {
-                                        true -> unsettled_count + 1u64,
-                                        false -> unsettled_count
-                                    }
-                                },
-                                false -> unsettled_count
-                            }
-                        },
-                        false -> unsettled_count
-                    }
-                },
-                false -> unsettled_count
-            }
-        },
-        false -> unsettled_count
-    };
-    outcome
-}
-
-machine pick_min_unsettled(
-    entries: @[DistanceEntry],
-    count: u64,
-    index: u64,
-    state: PickState
-) -> |codec_bytes|::OptU64
-    requires count <= entries.length && index <= count
-    terminates by count - index
-{
-    let outcome: |codec_bytes|::OptU64 = match index < count {
-        true -> {
-            let entry: DistanceEntry = entries[index];
-            let better: bool8 = entry.visited && !entry.settled && (!state.found || cost_less(entry.exits, entry.steps, state.exits, state.steps));
-            let next_state: PickState = match better {
-                true -> PickState {
-                        steps: entry.steps,
-                        best_idx: index,
-                        exits: entry.exits,
-                        found: true
-                    },
-                false -> state
-            };
-            pick_min_unsettled(entries, count, index + 1u64, next_state)
-        },
-        false -> |codec_bytes|::OptU64 { some: state.found == true, value: state.best_idx }
-    };
-    outcome
-}
-
-machine dijkstra_loop(
-    site_block: u32,
-    site_point: u32,
-    virtual_register: u32,
-    block_domains: @[BlockPointDomain],
-    loop_exits: @[LoopExitEdge],
-    exits_sorted: bool8,
-    edge_transfers: @[EdgeTransfer],
-    has_transfers: bool8,
-    occurrences: @[|cand|::RegOccurrence],
-    occs_sorted: bool8,
-    edge_connectors: @[EdgeConnector],
-    entries: @mutable [DistanceEntry],
-    unsettled_count: u64,
-    remaining: u64,
-    best: CostPair
-) -> CostPair
-    requires block_domains.length <= entries.length && unsettled_count <= block_domains.length && remaining <= block_domains.length
-    terminates by remaining
-{
-    let outcome: CostPair = match remaining > 0u64 {
-        true ->
-            match unsettled_count > 0u64 {
-                true -> {
-                    let init_pick: PickState = PickState {
-                        steps: U64_MAX_COST,
-                        best_idx: 0u64,
-                        exits: U32_MAX_COST,
-                        found: false
-                    };
-                    let next_opt: |codec_bytes|::OptU64 = pick_min_unsettled(@entries[..], block_domains.length, 0u64, init_pick);
-                    match next_opt.some && next_opt.value < block_domains.length {
-                        true -> {
-                            let current: DistanceEntry = entries[next_opt.value];
-                            match !cost_less(current.exits, current.steps, best.exits, best.steps) {
-                                true -> best,
-                                false -> {
-                                    entries[next_opt.value] = DistanceEntry {
-                                        visited: true,
-                                        settled: true,
-                                        exits: current.exits,
-                                        steps: current.steps
-                                    };
-                                    let after_settle: u64 = unsettled_count - 1u64;
-                                    let dom: BlockPointDomain = block_domains[next_opt.value];
-                                    let is_initial_zero: bool8 = dom.block_id == site_block && current.steps == 0u64;
-                                    let next_occ: NextOcc = lookup_next_occurrence(occurrences, occs_sorted, dom.start, dom.end, is_initial_zero, site_point);
-                                    match next_occ.found {
-                                        true -> {
-                                            let updated_best: CostPair = match next_occ.reads {
-                                                true -> cost_min(best, current.exits, sat_add_u64(current.steps, span_u64(next_occ.point, dom.start))),
-                                                false -> best
-                                            };
-                                            dijkstra_loop(
-                                                site_block,
-                                                site_point,
-                                                virtual_register,
-                                                block_domains,
-                                                loop_exits,
-                                                exits_sorted,
-                                                edge_transfers,
-                                                has_transfers,
-                                                occurrences,
-                                                occs_sorted,
-                                                edge_connectors,
-                                                entries,
-                                                after_settle,
-                                                remaining - 1u64,
-                                                updated_best
-                                            )
-                                        },
-                                        false -> {
-                                            let end_steps: u64 = sat_add_u64(current.steps, span_u64(dom.end, dom.start));
-                                            let updated_best: CostPair = match has_transfers && cost_less(current.exits, end_steps, best.exits, best.steps) {
-                                                true ->
-                                                    scan_edge_transfers(
-                                                        edge_transfers,
-                                                        loop_exits,
-                                                        exits_sorted,
-                                                        dom.block_id,
-                                                        virtual_register,
-                                                        current.exits,
-                                                        end_steps,
-                                                        0u64,
-                                                        best
-                                                    ),
-                                                false -> best
-                                            };
-                                            let next_unsettled: u64 = match cost_less(current.exits, end_steps, updated_best.exits, updated_best.steps) {
-                                                true ->
-                                                    relax_connectors(
-                                                        block_domains,
-                                                        loop_exits,
-                                                        exits_sorted,
-                                                        edge_connectors,
-                                                        dom.block_id,
-                                                        current.exits,
-                                                        end_steps,
-                                                        updated_best,
-                                                        entries,
-                                                        after_settle,
-                                                        0u64
-                                                    ),
-                                                false -> after_settle
-                                            };
-                                            dijkstra_loop(
-                                                site_block,
-                                                site_point,
-                                                virtual_register,
-                                                block_domains,
-                                                loop_exits,
-                                                exits_sorted,
-                                                edge_transfers,
-                                                has_transfers,
-                                                occurrences,
-                                                occs_sorted,
-                                                edge_connectors,
-                                                entries,
-                                                next_unsettled,
-                                                remaining - 1u64,
-                                                updated_best
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> best
-                    }
-                },
-                false -> best
-            },
-        false -> best
-    };
-    outcome
-}
-
 // Mirrors `PressureSite::distance`: returns `(live_at_site, exits, steps)` with
 // an immediate fast path when an occurrence in the starting block_id resolves the
 // query or when no outgoing edge connectors leave the starting block_id.
@@ -1463,9 +1194,11 @@ public machine next_use_distance(
     fragments: @[LiveRangeFragment],
     occurrences: @[|cand|::RegOccurrence],
     edge_connectors: @[EdgeConnector],
-    entries: @mutable [DistanceEntry]
+    entries: @mutable [DistanceEntry],
+    heap: @mutable [u64],
+    heap_position: @mutable [u64]
 ) -> NextUseDistance
-    requires block_domains.length <= entries.length
+    requires block_domains.length <= entries.length && block_domains.length <= heap.length && block_domains.length <= heap_position.length
 {
     let outcome: NextUseDistance = match !site.found || !fragment_covers_site(fragments, site.block_id, site.point, 0u64) {
         true -> NextUseDistance {
@@ -1517,89 +1250,41 @@ public machine next_use_distance(
                                 false -> {
                                     let dom_length: u64 = block_domains.length;
                                     reset_entries(entries, dom_length, 0u64);
-                                    let final_best: CostPair = match dom_length <= 64u64 {
-                                        true -> {
-                                            mutable heap: [u64; 64] = [
-                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-                                            ];
-                                            mutable heap_position: [u64; 64] = [
-                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                                                0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-                                            ];
-                                            init_heap_positions(@mutable heap_position[..], dom_length, dom_length, 0u64);
-                                            let init_heap_length: u64 = relax_connectors_heap(
-                                                block_domains,
-                                                loop_exits,
-                                                exits_sorted,
-                                                edge_connectors,
-                                                site.block_id,
-                                                0u32,
-                                                end_steps,
-                                                init_best,
-                                                entries,
-                                                @mutable heap[..],
-                                                @mutable heap_position[..],
-                                                0u64,
-                                                0u64
-                                            );
-                                            dijkstra_heap_loop(
-                                                site.block_id,
-                                                site.point,
-                                                virtual_register,
-                                                block_domains,
-                                                loop_exits,
-                                                exits_sorted,
-                                                edge_transfers,
-                                                start_xfer.has_any_for_reg,
-                                                occurrences,
-                                                occs_sorted,
-                                                edge_connectors,
-                                                entries,
-                                                @mutable heap[..],
-                                                @mutable heap_position[..],
-                                                init_heap_length,
-                                                dom_length,
-                                                init_best
-                                            )
-                                        },
-                                        false -> {
-                                            let init_unsettled: u64 = relax_connectors(
-                                                block_domains,
-                                                loop_exits,
-                                                exits_sorted,
-                                                edge_connectors,
-                                                site.block_id,
-                                                0u32,
-                                                end_steps,
-                                                init_best,
-                                                entries,
-                                                0u64,
-                                                0u64
-                                            );
-                                            dijkstra_loop(
-                                                site.block_id,
-                                                site.point,
-                                                virtual_register,
-                                                block_domains,
-                                                loop_exits,
-                                                exits_sorted,
-                                                edge_transfers,
-                                                start_xfer.has_any_for_reg,
-                                                occurrences,
-                                                occs_sorted,
-                                                edge_connectors,
-                                                entries,
-                                                init_unsettled,
-                                                dom_length,
-                                                init_best
-                                            )
-                                        }
-                                    };
+                                    init_heap_positions(heap_position, dom_length, dom_length, 0u64);
+                                    let init_heap_length: u64 = relax_connectors_heap(
+                                        block_domains,
+                                        loop_exits,
+                                        exits_sorted,
+                                        edge_connectors,
+                                        site.block_id,
+                                        0u32,
+                                        end_steps,
+                                        init_best,
+                                        entries,
+                                        heap,
+                                        heap_position,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let final_best: CostPair = dijkstra_heap_loop(
+                                        site.block_id,
+                                        site.point,
+                                        virtual_register,
+                                        block_domains,
+                                        loop_exits,
+                                        exits_sorted,
+                                        edge_transfers,
+                                        start_xfer.has_any_for_reg,
+                                        occurrences,
+                                        occs_sorted,
+                                        edge_connectors,
+                                        entries,
+                                        heap,
+                                        heap_position,
+                                        init_heap_length,
+                                        dom_length,
+                                        init_best
+                                    );
                                     NextUseDistance {
                                         live_at_site: true,
                                         exits: final_best.exits,

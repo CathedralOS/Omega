@@ -2282,6 +2282,8 @@ public machine test_boundary_application_telescopes_projection_and_callbacks(
         size: 8u64,
         alignment: 8u64
     };
+    mutable seen: [|plan_identity|::SliceRange; 2];
+    mutable built_path: [u64; 2];
     let cpr: |boundary_application|::CallbackPathResult = |boundary_application|::validate_callback_layout_path(
         @text[..],
         destination_place,
@@ -2290,9 +2292,51 @@ public machine test_boundary_application_telescopes_projection_and_callbacks(
         @inline_f[..],
         term_g,
         8u64,
-        8u64
+        8u64,
+        @mutable seen[..],
+        @mutable built_path[..]
     );
+    assert_true(|boundary_application|::validate_callback_layout_path(
+        @text[..],
+        destination_place,
+        @destination_slots[..],
+        root_g,
+        @inline_f[..],
+        term_g,
+        8u64,
+        8u64,
+        @mutable seen[..],
+        @mutable built_path[..1u64]
+    ).error == |boundary_application|::BA_ERR_BUFFER_TOO_SMALL);
     assert_true(cpr.error == |boundary_application|::BA_OK && cpr.composed_offset == 8u64);
+
+    // A 33-field path needs 34 identities and 34 slots including the terminal.
+    mutable deep_root: |boundary_application|::CallbackDataGeom = root_g;
+    deep_root.layout = 668u64;
+    mutable deep_fields: [|boundary_application|::CallbackInlineFieldGeom; 33];
+    mutable deep_slots: [u64; 34];
+    mutable deep_seen: [|plan_identity|::SliceRange; 34];
+    mutable deep_path: [u64; 34];
+    build_inline_path(@text[..], child_g, @mutable deep_fields[..], @mutable deep_slots[..], 0u64);
+    deep_slots[33u64] = t_slot_id;
+    let deep_destination: |callback_materializations|::NativePlaceRef = |callback_materializations|::place_field(
+        1u64,
+        668u64,
+        |plan_identity|::SliceRange { start: 0u64, end: 34u64 }
+    );
+    let deep_result: |boundary_application|::CallbackPathResult = |boundary_application|::validate_callback_layout_path(
+        @text[..],
+        deep_destination,
+        @deep_slots[..],
+        deep_root,
+        @deep_fields[..],
+        term_g,
+        8u64,
+        8u64,
+        @mutable deep_seen[..],
+        @mutable deep_path[..]
+    );
+    assert_true(deep_result.error == |boundary_application|::BA_OK && deep_result.composed_offset == 0u64);
 
     // Reject misaligned inline offset and cyclic child identity.
     mutable bad_inline: [|boundary_application|::CallbackInlineFieldGeom; 1] = inline_f;
@@ -2305,7 +2349,9 @@ public machine test_boundary_application_telescopes_projection_and_callbacks(
         @bad_inline[..],
         term_g,
         8u64,
-        8u64
+        8u64,
+        @mutable seen[..],
+        @mutable built_path[..]
     ).error == |boundary_application|::BA_ERR_CB_INVALID_INLINE_FIELD);
     bad_inline[0u64].offset = 8u64;
     bad_inline[0u64].child.identity = root_g.identity;
@@ -2317,7 +2363,9 @@ public machine test_boundary_application_telescopes_projection_and_callbacks(
         @bad_inline[..],
         term_g,
         8u64,
-        8u64
+        8u64,
+        @mutable seen[..],
+        @mutable built_path[..]
     ).error == |boundary_application|::BA_ERR_CB_INVALID_INLINE_FIELD);
 
     // 5. Opaque applications & callback binder correspondence.
@@ -2369,6 +2417,33 @@ public machine test_boundary_application_telescopes_projection_and_callbacks(
     assert_true(|vocabulary|::shape_eq(call_parameters[1u64], |vocabulary|::shape_integer(8u32, 8u16)));
     assert_true(|vocabulary|::shape_eq(call_parameters[2u64], |vocabulary|::shape_float(8u16)));
     assert_true(bufs.clobbers.length == |alpha|::CALLER_SAVED_COUNT);
+
+    machine build_inline_path(
+        bytes: @[u8],
+        template: |boundary_application|::CallbackDataGeom,
+        fields: @mutable [|boundary_application|::CallbackInlineFieldGeom],
+        slots: @mutable [u64],
+        index: u64
+    )
+        requires bytes.length == 33u64 && fields.length == 33u64 && slots.length == 34u64 && index <= 33u64
+        terminates by 33u64 - index
+    {
+        match index < 33u64 {
+            true -> {
+                mutable child: |boundary_application|::CallbackDataGeom = template;
+                child.identity = |plan_identity|::SliceRange { start: index, end: 33u64 };
+                child.layout = 669u64 + index;
+                fields[index] = |boundary_application|::CallbackInlineFieldGeom {
+                    identity: |plan_identity|::SliceRange { start: 4u64, end: 9u64 },
+                    offset: 0u64,
+                    child: child
+                };
+                slots[index] = |callback_materializations|::callback_layout_field_slot_id(668u64 + index, @bytes[4u64..9u64]);
+                build_inline_path(bytes, template, fields, slots, index + 1u64)
+            },
+            false -> {}
+        };
+    }
 }
 
 public machine test_structural_shapes_leaf_classifier(

@@ -126,17 +126,49 @@ machine select_with_limits(
     requires carrier_limit <= buffers.carriers.length && trapping_limit <= buffers.si_trapping.length
     reaches |virtual_memory|::OsPageMemory
 {
-    |select_pipeline|::select_range(
+    mutable workspace: |select_pipeline|::SelectionWorkspace;
+    select_test_slices(buffers, carrier_limit, trapping_limit, optimizations, first_function, function_limit, @mutable workspace)
+}
+
+machine select_test_slices(
+    buffers: @mutable SelectTestBufs,
+    carrier_limit: u64,
+    trapping_limit: u64,
+    optimizations: |selections|::OptimizationSelections,
+    first_function: u64,
+    function_limit: u64,
+    workspace: @mutable |select_pipeline|::SelectionWorkspace
+) -> u32
+    requires carrier_limit <= buffers.carriers.length && trapping_limit <= buffers.si_trapping.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_callees: [|abstract_program|::AdmittedFunctionInput; 0] = [];
+    |select_pipeline|::select_slices_with_workspace(
         @mutable buffers.carriers[..carrier_limit],
-        @buffers.abstract_program,
+        buffers.abstract_program.admitted,
+        buffers.abstract_program.target_arch,
+        buffers.abstract_program.entry_machine_id,
+        buffers.abstract_program.entry,
+        @buffers.abstract_program.external_imports,
+        @buffers.abstract_program.literals,
         @buffers.ab_functions[..],
+        buffers.abstract_program.function_count,
+        @buffers.abstract_program.scalar_types,
+        @buffers.ab_types[..],
+        @empty_callees[..],
+        @buffers.abstract_program.scalar_types,
+        @buffers.ab_types[..],
         @buffers.ab_blocks[..],
         @buffers.ab_terminators[..],
+        buffers.abstract_program.block_count,
         @buffers.ab_operations[..],
+        buffers.abstract_program.operation_count,
         @buffers.ab_bindings[..],
+        buffers.abstract_program.bindings.count,
         @buffers.ab_arguments[..],
+        buffers.abstract_program.arguments.count,
         @buffers.ab_facts[..],
-        @buffers.ab_types[..],
+        buffers.abstract_program.facts.count,
         optimizations,
         @mutable buffers.selected_program,
         @mutable buffers.si_functions[..],
@@ -147,7 +179,8 @@ machine select_with_limits(
         @mutable buffers.si_arg_vregs[..],
         @mutable buffers.si_arg_param_bits[..],
         first_function,
-        function_limit
+        function_limit,
+        workspace
     )
 }
 
@@ -183,30 +216,9 @@ machine select_with_workspace(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    |select_pipeline|::select_range_with_workspace(
-        @mutable buffers.carriers[..],
-        @buffers.abstract_program,
-        @buffers.ab_functions[..],
-        @buffers.ab_blocks[..],
-        @buffers.ab_terminators[..],
-        @buffers.ab_operations[..],
-        @buffers.ab_bindings[..],
-        @buffers.ab_arguments[..],
-        @buffers.ab_facts[..],
-        @buffers.ab_types[..],
-        optimizations,
-        @mutable buffers.selected_program,
-        @mutable buffers.si_functions[..],
-        @mutable buffers.si_blocks[..],
-        @mutable buffers.si_instructions[..],
-        @mutable buffers.si_terminators[..],
-        @mutable buffers.si_trapping[..],
-        @mutable buffers.si_arg_vregs[..],
-        @mutable buffers.si_arg_param_bits[..],
-        first_function,
-        function_limit,
-        workspace
-    )
+    let carrier_limit: u64 = buffers.carriers.length;
+    let trapping_limit: u64 = buffers.si_trapping.length;
+    select_test_slices(buffers, carrier_limit, trapping_limit, optimizations, first_function, function_limit, workspace)
 }
 
 machine pack_record_word(

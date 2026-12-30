@@ -217,41 +217,6 @@ public machine clone_external_import_storage(
     }
 }
 
-// Process exit is a property of the inspected program. It occupies one slot
-// after the ordinary external boundaries, independent of the number of exits.
-public machine complete_imports(
-    table: @mutable |publication|::ExternalImportTable,
-    entries: @mutable [|publication|::ExternalImportEntry],
-    name_pool: @mutable [u8],
-    param_pool: @mutable [u8],
-    target: u8,
-    uses_exit: bool8
-) -> bool8 {
-    let exit_params: [u8; 1] = [|publication|::EXTERNAL_PARAM_SCALAR];
-    let outcome: bool8 = match {
-        table.has_process_exit || table.count > entries.length || table.name_len > name_pool.length || table.param_len > param_pool.length -> false,
-        !uses_exit -> true,
-        _ -> {
-            mutable entry: |publication|::ExternalImportEntry;
-            entry.is_process_exit = true;
-            let names: |runtime_imports|::ProcessExitNames = |runtime_imports|::process_exit_names();
-            let darwin: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
-            match {
-                |targets|::profile_imports_through_pe(target) ->
-                    append_import(table, entries, name_pool, param_pool, entry, @exit_params[..], @names.windows_library[..], @names.windows_symbol[..]),
-                |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS || |targets|::profile_platform_family(target) == |targets|::FAMILY_IOS ->
-                    append_import(table, entries, name_pool, param_pool, entry, @exit_params[..], @darwin.library [..], @names.darwin_symbol[..]),
-                target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64 -> {
-                    entry.is_linux_syscall = true;
-                    append_import(table, entries, name_pool, param_pool, entry, @exit_params[..], "", "")
-                },
-                _ -> false
-            }
-        }
-    };
-    outcome
-}
-
 public machine append_import(
     table: @mutable |publication|::ExternalImportTable,
     entries: @mutable [|publication|::ExternalImportEntry],
