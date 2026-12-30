@@ -141,6 +141,16 @@ and assumption dependencies intact. Alpha-renaming does not matter, but
 capturing a shadowing local is forbidden. Ordinary visibility and qualified-name
 resolution apply.
 
+When the kernel refuses an argument of a named mathematical definition with
+`ArgumentTypeMismatch`, the diagnostic identifies the failing call, its
+one-based argument position and the argument's source span when available.
+Report the expected type after applying earlier arguments and the supplied
+type using the names in scope at the call. For example, passing a witness
+of `P(y)` where `P(x)` is required should show both types. Rendering may
+truncate large terms explicitly. Missing source information or an incomplete
+rendering preserves the original refusal and its kind. Reporting consumes
+no additional proof budget and cannot change acceptance.
+
 These types are mathematical, not successive runtime states:
 
 ```text

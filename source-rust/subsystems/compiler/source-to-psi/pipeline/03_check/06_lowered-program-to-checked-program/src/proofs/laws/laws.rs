@@ -16,6 +16,7 @@
 // the closure of any law that cites them. Generic check forms' `identities`
 // tables are checked with their own modules rather than in this pass.
 
+mod argument_diagnostic;
 mod citations;
 mod family;
 mod judgment;
@@ -83,6 +84,7 @@ fn judge_laws(
         mut arena,
         declarations,
         entries,
+        argument_sources,
         laws,
         licenses,
         integers,
@@ -105,12 +107,32 @@ fn judge_laws(
             let name = entries
                 .get(refused.declaration)
                 .map_or("?", |entry| entry.name.as_ref());
-            let Failure { cause, detail, .. } = kernel(refused.error);
+            let described = argument_diagnostic::describe(
+                &refused.error,
+                refused.declaration,
+                &argument_sources,
+                &entries,
+                &arena,
+            );
+            let Failure {
+                cause,
+                detail,
+                call,
+                ..
+            } = match described {
+                Some((span, detail)) => Failure {
+                    case: None,
+                    cause: terminal_check_tables::UnprovedCause::KernelRefused,
+                    detail: detail.into(),
+                    call: Some(span),
+                },
+                None => kernel(refused.error),
+            };
             return Err((
                 vec![UnprovedLaw {
                     statement_row: None,
                     machine: std::sync::Arc::from(name),
-                    site: None,
+                    site: call,
                     cause,
                     statement: std::sync::Arc::from(format!(
                         "the mathematical declaration `{name}` is not well formed"

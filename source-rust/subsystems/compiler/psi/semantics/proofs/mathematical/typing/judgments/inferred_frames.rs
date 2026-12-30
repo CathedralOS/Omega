@@ -132,7 +132,11 @@ pub(super) fn resume_inferred_frame(
             let codomain = shift(arena, inferred, 0, 1);
             inferred = arena.insert_sigma(first_type, codomain);
         }
-        Pending::ApplyFunction { function, argument } => {
+        Pending::ApplyFunction {
+            application,
+            function,
+            argument,
+        } => {
             let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
             let KernelTerm::Pi { domain, codomain } = arena.node(head) else {
                 return Err(CoreError::NotAFunction {
@@ -152,6 +156,7 @@ pub(super) fn resume_inferred_frame(
                 }));
             } else {
                 pending.push(Pending::ApplyArgument {
+                    application,
                     domain: domain.handle(),
                     codomain: codomain.handle(),
                     argument,
@@ -160,6 +165,7 @@ pub(super) fn resume_inferred_frame(
             }
         }
         Pending::ApplyArgument {
+            application,
             domain,
             codomain,
             argument,
@@ -174,6 +180,7 @@ pub(super) fn resume_inferred_frame(
                 ))));
             }
             pending.push(Pending::ApplyDomain {
+                application,
                 domain,
                 codomain,
                 argument,
@@ -182,6 +189,7 @@ pub(super) fn resume_inferred_frame(
             return Ok(StepOutcome::Next(Operation::Infer(domain)));
         }
         Pending::ApplyDomain {
+            application,
             domain,
             codomain,
             argument,
@@ -195,6 +203,7 @@ pub(super) fn resume_inferred_frame(
             }
             let query = comparison::Query::ordinary(argument_type, domain, shared_type);
             pending.push(Pending::Compared(Compared::Argument {
+                application,
                 domain,
                 codomain,
                 argument,

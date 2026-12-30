@@ -11,6 +11,8 @@ pub struct MathematicalSignature {
     pub declarations: Vec<Declaration>,
     /// What each declaration is, by the same index.
     pub entries: Vec<SignatureEntry>,
+    /// Written applications in named definitions. Never encoded in evidence.
+    pub argument_sources: ArgumentSources,
     pub laws: Vec<Law>,
     /// Commutativity, associativity, and distributivity laws in declaration order.
     /// A proof may use only laws declared before its own.
@@ -23,6 +25,30 @@ pub struct MathematicalSignature {
     /// parameters: trait operation types, operations, and laws. Stage 06 checks
     /// each table once and starts every `Identity` proof check from it.
     pub identities: Vec<IdentityTable>,
+}
+
+/// A scope is a link to its innermost binder. Sharing prefixes avoids
+/// copying an entire telescope per application. Anonymous arrows count too.
+#[derive(Debug, Clone, Default)]
+pub struct ArgumentSources {
+    pub binders: Vec<ArgumentBinder>,
+    pub sites: Vec<ArgumentSite>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArgumentBinder {
+    pub domain: TermHandle,
+    pub parent: Option<usize>,
+    pub name: Option<Box<str>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArgumentSite {
+    pub declaration: usize,
+    pub application: TermHandle,
+    pub scope: Option<usize>,
+    pub position: usize,
+    pub span: SourceSpan,
 }
 
 /// Shared `Identity` table for one generic check form.

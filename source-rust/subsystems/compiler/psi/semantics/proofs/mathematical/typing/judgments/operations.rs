@@ -448,6 +448,7 @@ pub(super) fn step_operation(
                                     shared_type,
                                 );
                                 pending.push(Pending::Compared(Compared::Argument {
+                                    application: term,
                                     domain: domain.handle(),
                                     codomain: codomain.handle(),
                                     argument: argument.handle(),
@@ -456,6 +457,7 @@ pub(super) fn step_operation(
                                 return Ok(StepOutcome::Next(Operation::Convert(query)));
                             }
                             pending.push(Pending::ApplyDomain {
+                                application: term,
                                 domain: domain.handle(),
                                 codomain: codomain.handle(),
                                 argument: argument.handle(),
@@ -465,6 +467,7 @@ pub(super) fn step_operation(
                         }
                     }
                     pending.push(Pending::ApplyArgument {
+                        application: term,
                         domain: domain.handle(),
                         codomain: codomain.handle(),
                         argument: argument.handle(),
@@ -472,6 +475,7 @@ pub(super) fn step_operation(
                     return Ok(StepOutcome::Next(Operation::Infer(argument.handle())));
                 }
                 pending.push(Pending::ApplyFunction {
+                    application: term,
                     function: function.handle(),
                     argument: argument.handle(),
                 });

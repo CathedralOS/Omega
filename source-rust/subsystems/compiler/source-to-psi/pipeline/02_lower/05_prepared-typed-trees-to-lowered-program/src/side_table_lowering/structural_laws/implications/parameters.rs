@@ -52,14 +52,16 @@ impl Reader<'_, '_> {
                 }
                 IntrinsicDeclaration::TypeWitness => {
                     let level = self.level(type_reference)?;
-                    let parameter = match &level {
+                    let level_index = match &level {
                         Level::Parameter(index) => Some(*index),
                         _ => None,
                     };
                     self.carriers.push((symbol, level.clone()));
-                    domains.push(self.arena.insert(Term::Sort(Sort::Type(level))));
+                    let domain = self.arena.insert(Term::Sort(Sort::Type(level)));
+                    domains.push(domain);
                     binders.push(Some(symbol));
-                    self.layouts.push(Parameter::Carrier(parameter));
+                    self.bind_name(domain, Some(parameter.name.as_str(self.context.syntax)));
+                    self.layouts.push(Parameter::Carrier(level_index));
                 }
                 _ => return None,
             }

@@ -140,38 +140,34 @@ pub(super) fn advance_apply_spine(
     let mut non_base_scope: Option<InferenceScope> = None;
     while (state.next_arg as usize) < state.args_len as usize {
         let argument_position = start + state.next_arg as usize;
-        let (raw_domain, codomain) =
-            if let KernelTerm::Pi { domain, codomain } = arena.node(raw_type) {
-                (domain.handle(), codomain)
+        let (raw_domain, codomain) = if let KernelTerm::Pi { domain, codomain } =
+            arena.node(raw_type)
+        {
+            (domain.handle(), codomain)
+        } else {
+            let applied = &spines.args[state.applied_base as usize..argument_position];
+            let flushed = if applied.is_empty() {
+                raw_type
             } else {
-                let applied = &spines.args[state.applied_base as usize..argument_position];
-                let flushed = if applied.is_empty() {
-                    raw_type
-                } else {
-                    instantiate(arena, raw_type, applied)
-                };
-                let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
-                let KernelTerm::Pi { domain, codomain } = arena.node(head) else {
-                    let mut function = state.spine_root;
-                    for _ in 0..(end - argument_position) {
-                        if let KernelTerm::Apply {
-                            function: inner, ..
-                        } = arena.node(function)
-                        {
-                            function = inner.handle();
-                        } else {
-                            break;
-                        }
-                    }
-                    spines.truncate(start);
-                    return Err(CoreError::NotAFunction {
-                        function,
-                        actual_type: head,
-                    });
-                };
-                state.applied_base = argument_position as u32;
-                (domain.handle(), codomain)
+                instantiate(arena, raw_type, applied)
             };
+            let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
+            let KernelTerm::Pi { domain, codomain } = arena.node(head) else {
+                let application = state.current_application(arena);
+                let function = if let KernelTerm::Apply { function, .. } = arena.node(application) {
+                    function.handle()
+                } else {
+                    application
+                };
+                spines.truncate(start);
+                return Err(CoreError::NotAFunction {
+                    function,
+                    actual_type: head,
+                });
+            };
+            state.applied_base = argument_position as u32;
+            (domain.handle(), codomain)
+        };
         let applied = &spines.args[state.applied_base as usize..argument_position];
         let expected_domain = if applied.is_empty() {
             raw_domain

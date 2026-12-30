@@ -228,6 +228,10 @@ pub enum CoreError {
         supplied: usize,
     },
     ArgumentTypeMismatch {
+        /// The application ending at the rejected argument, before substitution.
+        application: TermHandle,
+        /// Outermost first. Interned applications can recur under different domains.
+        bindings: Box<[TermHandle]>,
         expected: TermHandle,
         actual: TermHandle,
     },

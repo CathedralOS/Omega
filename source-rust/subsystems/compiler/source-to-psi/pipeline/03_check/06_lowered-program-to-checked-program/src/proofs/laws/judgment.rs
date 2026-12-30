@@ -158,8 +158,7 @@ pub(super) struct Failure {
     pub(super) case: Option<usize>,
     pub(super) cause: UnprovedCause,
     pub(super) detail: std::sync::Arc<str>,
-    /// Where the body wrote the recursive call whose descent is unproved,
-    /// when that is what failed: the refusal names that call.
+    /// The refused argument or recursive call, when known.
     pub(super) call: Option<source_text::SourceSpan>,
 }
 
@@ -172,6 +171,16 @@ pub(super) fn failure(case: Option<usize>, error: SearchError) -> Failure {
         SearchError::NoProof => (
             UnprovedCause::NoDerivation,
             std::sync::Arc::from("no available equality proves the stated Identity"),
+        ),
+        // Without a written argument, retain the original mismatch diagnostic.
+        // The scope is for resolving names only and can be arbitrarily large.
+        SearchError::Kernel(CoreError::ArgumentTypeMismatch {
+            expected, actual, ..
+        }) => (
+            UnprovedCause::KernelRefused,
+            std::sync::Arc::from(format!(
+                "mathematical kernel: ArgumentTypeMismatch {{ expected: {expected:?}, actual: {actual:?} }}"
+            )),
         ),
         SearchError::Kernel(error) => (
             UnprovedCause::KernelRefused,

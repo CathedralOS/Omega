@@ -1364,8 +1364,11 @@ fn test_2_3_4_nat_wf_div_mod_identity_and_soundness() {
                 "check_signature failed at decl {}: {:?}\n  arena dump: {:?}",
                 error.declaration,
                 error.error,
-                if let mathematical_kernel::CoreError::ArgumentTypeMismatch { expected, actual } =
-                    error.error
+                if let mathematical_kernel::CoreError::ArgumentTypeMismatch {
+                    expected,
+                    actual,
+                    ..
+                } = error.error
                 {
                     (arena.get(expected), arena.get(actual))
                 } else {

@@ -164,11 +164,26 @@ impl SpineBuffers {
 
 #[derive(Clone, Copy)]
 pub(super) struct ApplySpineState {
-    pub(super) spine_root: TermHandle, // Outermost `Apply` node, walked only on `NotAFunction` errors.
+    pub(super) spine_root: TermHandle, // Outermost application, walked only on failure.
     pub(super) args_start: u32,        // Starting slice index in `SpineBuffers::args`.
     pub(super) args_len: u32,          // Number of peeled arguments in this spine.
     pub(super) next_arg: u32,          // Offset (`0..args_len`) of the next argument to check.
     pub(super) applied_base: u32, // Absolute index in `args` of the first argument not yet substituted into `raw_type`.
+}
+
+impl ApplySpineState {
+    /// Recover the application prefix without keeping a second stack of handles.
+    /// The arguments already peeled from this spine are in source order.
+    fn current_application(&self, arena: &TermArena) -> TermHandle {
+        let mut application = self.spine_root;
+        for _ in self.next_arg + 1..self.args_len {
+            let crate::KernelTerm::Apply { function, .. } = arena.node(application) else {
+                break;
+            };
+            application = function.handle();
+        }
+        application
+    }
 }
 
 #[derive(Default)]
@@ -1023,6 +1038,8 @@ fn apply_spine_matches_dependent_telescope_and_reports_exact_errors() {
     assert_eq!(
         infer(&mut arena, &context, bad_app3, &mut Budget::default()),
         Err(CoreError::ArgumentTypeMismatch {
+            application: bad_app3,
+            bindings: Box::new([function_type]),
             expected: expected_bad_dom,
             actual: expected,
         })
@@ -1123,6 +1140,7 @@ enum Compared {
         use_idx: u32,
     },
     Argument {
+        application: TermHandle,
         domain: TermHandle,
         codomain: TermHandle,
         argument: TermHandle,
@@ -1316,15 +1334,18 @@ enum Pending {
         first_type: TermHandle,
     },
     ApplyFunction {
+        application: TermHandle,
         function: TermHandle,
         argument: TermHandle,
     },
     ApplyArgument {
+        application: TermHandle,
         domain: TermHandle,
         codomain: TermHandle,
         argument: TermHandle,
     },
     ApplyDomain {
+        application: TermHandle,
         domain: TermHandle,
         codomain: TermHandle,
         argument: TermHandle,
