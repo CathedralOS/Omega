@@ -1,5 +1,5 @@
 EpsilonSourceClosureV2
-# packed 3138853 2007a1573b72fd67ef101f27f80812399648b17f6070bbdcea6fbe56c257f0c8
+# packed 3147341 887cb587dbf1c1d3435e52f1992409b1ea16c62d767a6fcd1aba6c88ef924db6
 member 64957 representations.epsilon
 member 41336 request/request_and_utf8.epsilon
 member 1308 source-to-tokens/byte_classes.epsilon
@@ -19,7 +19,7 @@ member 87368 checking/storage/places_and_indexes.epsilon
 member 73129 checking/consts/const_eval_and_io.epsilon
 member 13705 request/outcome.epsilon
 member 10416 packages/source_set.epsilon
-member 59152 resolution/declarations.epsilon
+member 59944 resolution/declarations.epsilon
 member 55976 resolution/services/services.epsilon
 member 96940 packages/units.epsilon
 member 24769 resolution/services/providers.epsilon
@@ -66,7 +66,7 @@ member 2456 alpha/values/constant_image.epsilon
 member 8651 parser/integer_literals.epsilon
 member 971 packages/reachability/dependency_reach.epsilon
 member 16811 packages/reachability/demand.epsilon
-member 61600 packages/reachability/declaration_demand.epsilon
+member 69296 packages/reachability/declaration_demand.epsilon
 member 11604 packages/build/optimizations.epsilon
 member 39798 checking/contracts/ordinary_traits.epsilon
 member 27251 checking/contracts/fixture_signatures.epsilon
