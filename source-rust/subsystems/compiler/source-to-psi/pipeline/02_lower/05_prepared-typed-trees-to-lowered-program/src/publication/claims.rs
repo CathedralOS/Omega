@@ -236,12 +236,20 @@ pub(crate) fn publish(
         .collect();
     let mut carried_out = carried;
     let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-    let claim_wave = if evict_between_waves {
-        crate::MACHINE_WAVE
+    let parallel = worker_budget::current_workers() > 1;
+    let waves = if parallel && missing_slots.len() > crate::MACHINE_WAVE {
+        carried_out
+            .as_ref()
+            .map(|bundle| bundle.tiles())
+            .unwrap_or(&Default::default())
+            .bottom_up_slot_waves_from_tiles(module, &missing_slots, crate::MACHINE_WAVE)
     } else {
-        missing_slots.len().max(1)
+        missing_slots
+            .chunks(crate::MACHINE_WAVE)
+            .map(<[usize]>::to_vec)
+            .collect()
     };
-    for wave_slots in missing_slots.chunks(claim_wave) {
+    for wave_slots in &waves {
         let (computed, returned_carried): (
             Vec<_>,
             Option<terminal_semantics::ReusableModuleAnalyses>,
@@ -255,7 +263,7 @@ pub(crate) fn publish(
             );
             let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
             let out = crate::lower::machine_order::map_ordered(
-                worker_budget::current_workers() > 1 && wave_slots.len() > 1,
+                parallel && wave_slots.len() > 1,
                 wave_slots,
                 plan,
             );
@@ -400,8 +408,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn callers_receive_the_same_claims_before_and_after_the_callee() {
+    fn claiming_callers(callees: impl IntoIterator<Item = u64>) -> TerminalModule {
         use terminal_psi::{
             BoundaryParameterKind, StructuralAccess, StructuralArgument,
             StructuralParameterDeclaration, StructuralPlaceDeclaration,
@@ -436,11 +443,11 @@ mod tests {
                 },
             )
         };
-        module.machines = vec![
-            unit_machine(1, vec![call(2)]),
-            unit_machine(2, vec![call(3)]),
-            unit_machine(3, vec![call(1)]),
-        ];
+        module.machines = callees
+            .into_iter()
+            .enumerate()
+            .map(|(slot, callee)| unit_machine(slot as u64 + 1, vec![call(callee)]))
+            .collect();
         for machine in &mut module.machines {
             machine
                 .contract
@@ -464,6 +471,103 @@ mod tests {
                 kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
             });
         }
+        module
+    }
+
+    #[test]
+    fn layered_claims_and_plans_match_across_worker_counts() {
+        use crate::lower::machine_order::{
+            ApplyOutcome, MachineOrderPass, plan_then_apply_speculative_outcomes,
+        };
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    // All callers share the last two machines. The leaf consumes its
+                    // affine input through a self-call, just as in the cyclic test.
+                    let middle = crate::PLAN_WAVE as u64 + 1;
+                    let leaf = middle + 1;
+                    let mut module = claiming_callers(
+                        (1..=leaf).map(|owner| if owner < middle { middle } else { leaf }),
+                    );
+                    let parallel = workers > 1;
+                    let analyses =
+                        terminal_semantics::ModuleAnalyses::new_for_storage(&module, parallel)
+                            .unwrap();
+                    let mut applied = Vec::new();
+                    let types = module.types.structural_types.clone();
+                    let carried = analyses.into_reusable();
+                    let (carried, dirty) = plan_then_apply_speculative_outcomes(
+                        MachineOrderPass {
+                            module: &mut module,
+                            nominal_calls: &[],
+                            parallel,
+                            carried: Some(carried),
+                            local_only_dirty: &[],
+                            summary_changed_dirty: &[],
+                            apply_local_is_cleanup_only: false,
+                        },
+                        |_, _| None,
+                        |walks, machine| {
+                            let callee = machine
+                                .operations()
+                                .next()
+                                .unwrap()
+                                .kind
+                                .direct_callee()
+                                .unwrap();
+                            let ready = !walks.module().machines[callee.get() as usize - 1]
+                                .contract
+                                .entry_claims
+                                .is_empty();
+                            assert!(
+                                ready || machine.id.get() == leaf,
+                                "caller planned before its callee"
+                            );
+                            ([callee], ready)
+                        },
+                        |(reads, _)| Some(reads),
+                        |machine, (_, ready)| {
+                            assert!(ready || machine.id.get() == leaf);
+                            applied.push(machine.id);
+                            terminal_semantics::plain_affine::publish_contract_claims(
+                                &mut machine.contract,
+                                &types,
+                            )
+                            .unwrap();
+                            Ok::<_, ()>(ApplyOutcome::AffectsCallers)
+                        },
+                    )
+                    .unwrap();
+                    publish(
+                        id(1),
+                        ClaimPublishInputs {
+                            origins: ClaimOrigins {
+                                sources: &Default::default(),
+                                names: &Default::default(),
+                            },
+                            nominal_calls: &[],
+                            finished_slots: &[],
+                        },
+                        &mut module,
+                        carried,
+                        dirty,
+                        true,
+                        &[],
+                    )
+                    .unwrap();
+                    assert!(module.machines.iter().all(|machine| {
+                        machine.blocks[0].operations[0].kind.claim_transfers().len() == 1
+                    }));
+                    (module, applied)
+                })
+        };
+        assert_eq!(run(1), run(16));
+    }
+
+    #[test]
+    fn callers_receive_the_same_claims_before_and_after_the_callee() {
+        let mut module = claiming_callers([2, 3, 1]);
         let run = |module: &mut TerminalModule| {
             publish(
                 id(1),

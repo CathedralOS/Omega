@@ -117,6 +117,26 @@ pub(crate) fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphE
     refusal
 }
 
+// Keep the serial working set bounded even without a tile index.
+pub(super) fn analysis_waves(
+    module: &TerminalModule,
+    analyses: &ModuleAnalyses<'_>,
+    slots: Vec<usize>,
+    parallel: bool,
+) -> Vec<Vec<usize>> {
+    if slots.len() > crate::ANALYSIS_WAVE
+        || (parallel && slots.len() > 1 && analyses.tiles().get(0).is_some())
+    {
+        analyses
+            .tiles()
+            .bottom_up_slot_waves_from_tiles(module, &slots, crate::ANALYSIS_WAVE)
+    } else if slots.is_empty() {
+        Vec::new()
+    } else {
+        vec![slots]
+    }
+}
+
 pub(crate) fn publish(
     elaboration: &mut crate::Elaboration,
     selections: &[crate::Selected],
@@ -195,19 +215,7 @@ pub(crate) fn publish(
             })
             .collect();
         let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-        let waves = if !evict_between_waves {
-            if active_slots.is_empty() {
-                Vec::new()
-            } else {
-                vec![active_slots.clone()]
-            }
-        } else {
-            analyses.tiles().bottom_up_slot_waves_from_tiles(
-                module,
-                &active_slots,
-                crate::ANALYSIS_WAVE,
-            )
-        };
+        let waves = analysis_waves(module, &analyses, active_slots, parallel);
         let can_share_wave_graph = elaboration.nominal_calls.is_empty()
             && scoped.values().all(|positions| positions.is_empty())
             && dynamic_roots.is_empty();
@@ -1329,19 +1337,7 @@ fn publish_results(
         .filter_map(|&id| module.machine_position(id))
         .collect();
     let full_evict = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-    let waves = if !full_evict {
-        if selected_slots.is_empty() {
-            Vec::new()
-        } else {
-            vec![selected_slots.clone()]
-        }
-    } else {
-        analyses.tiles().bottom_up_slot_waves_from_tiles(
-            module,
-            &selected_slots,
-            crate::ANALYSIS_WAVE,
-        )
-    };
+    let waves = analysis_waves(module, &analyses, selected_slots, parallel);
     let mut results = Vec::new();
     for wave_slots in waves {
         let wave_ids: Vec<MachineId> = wave_slots
@@ -1359,13 +1355,16 @@ fn publish_results(
             |analysis, (), id| solve(analysis, id),
         );
         drop(graph);
-        results.extend(wave_out);
+        results.extend(wave_slots.into_iter().zip(wave_out));
         if full_evict {
             analyses.evict_storage_wave();
         }
     }
+    // Publication and refusal priority follow machine order across waves.
+    results.sort_unstable_by_key(|(slot, _)| *slot);
     let published = results
         .into_iter()
+        .map(|(_, outcome)| outcome)
         .filter_map(Result::transpose)
         .collect::<Checked<Vec<_>>>()?;
     let reusable = analyses.into_reusable();
