@@ -41,12 +41,12 @@ pub(super) struct SettledSource {
             (
                 package_compilation::build_declarations::DependencyPurpose,
                 target::TargetProfile,
-                [u8; 32], // `compilation_inputs_digest` for the precomputed handoff.
+                [u8; 32], // Structural input digest for the precomputed handoff.
             ),
             package_compilation::PackageBuildHandoff,
         )],
     >,
-    pub(super) bundled_store_key: Option<[u8; 32]>, // Present when this source was restored from or stored into `bundled-build-store/v1`.
+    pub(super) bundled_store_key: Option<[u8; 32]>, // Identifies this invocation’s eligible bundled Build.
     pub(super) transitive_bundled_children: Arc<[super::bundled_store::StoredBundledChild]>,
 }
 

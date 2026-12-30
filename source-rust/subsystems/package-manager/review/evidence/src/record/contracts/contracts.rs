@@ -16,8 +16,6 @@ pub use callable_contracts::{
     PackageReviewCallableContract, PackageReviewContractFact, PackageReviewResultCaseIdentity,
     PackageReviewSynchronousInvocation,
 };
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use expressions::PackageReviewContractEvidenceTerm;
 pub use expressions::{
     PackageReviewArithmeticDomain, PackageReviewByteSequencePredicate, PackageReviewCallableSupply,
     PackageReviewCastForm, PackageReviewConstructorField, PackageReviewContractBinaryOperator,
@@ -29,16 +27,15 @@ pub use expressions::{
 };
 pub(crate) use expressions::{
     PackageReviewAtomicLoadOrdering, PackageReviewContractEvidenceArgument,
-    PackageReviewOperatorRealization,
+    PackageReviewContractEvidenceTerm, PackageReviewOperatorRealization,
 };
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use propositions::PackageReviewPropositionBinderArgument;
 pub use propositions::{PackageReviewEvidenceInterface, PackageReviewEvidenceRequirement};
 pub(crate) use propositions::{
     PackageReviewPropositionApplication, PackageReviewPropositionBinder,
-    PackageReviewPropositionBinderArgumentKind, PackageReviewPropositionBinderKind,
-    PackageReviewPropositionBinderValue, PackageReviewPropositionParameterApplication,
-    PackageReviewPropositionShape, PackageReviewPublicPropositionBody,
+    PackageReviewPropositionBinderArgument, PackageReviewPropositionBinderArgumentKind,
+    PackageReviewPropositionBinderKind, PackageReviewPropositionBinderValue,
+    PackageReviewPropositionParameterApplication, PackageReviewPropositionShape,
+    PackageReviewPublicPropositionBody,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

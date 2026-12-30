@@ -17,9 +17,8 @@
 //      occurrences and reusing discovery's checked source judgment whenever
 //      only downstream bindings changed.
 //
-// Eligible immutable bundled dependencies (`bundled_review_store.rs`) can hit
-// the in-process retained review table and skip duplicate Product review within
-// one invocation after full occurrence-key and eligibility verification.
+// Immutable bundled dependencies can reuse a checked Product from this
+// session after the occurrence and its inputs match (`bundled.rs`).
 
 // Scope Boundary
 //
@@ -28,16 +27,15 @@
 // compare candidate reviews against an accepted lockfile baseline
 // (`review/compare`) or resolve user accept/reject decisions (`review/decision`).
 
-mod bundled_review_store;
+mod bundled;
 mod custody;
 mod error;
 mod occurrences;
 mod review_set;
 mod semantic_bindings;
 
-pub(crate) use bundled_review_store::{
-    clear_in_process_bundled_reviews, evaluated_build_product_digest,
-    is_eligible_bundled_review_evaluated,
+pub(crate) use bundled::{
+    BundledReviewRecord, evaluated_build_product_digest, is_eligible_bundled_review_evaluated,
 };
 pub(crate) use custody::verify_transitive_source_custody;
 pub use error::{CompileResolvedPackageReviewCause, CompileResolvedPackageReviewsError};

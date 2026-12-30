@@ -22,17 +22,15 @@ use crate::record::accessors::field_projection_accessors;
 pub(crate) use authority::{
     PackageReviewBooleanExpression, PackageReviewDangerousAuthority,
     PackageReviewDangerousAuthoritySlack, PackageReviewIeeeFloatComparisonKind,
-    PackageReviewIntegerBinaryKind, PackageReviewIntegerComparisonKind, PackageReviewPrimitiveType,
-    PackageReviewProgressSubject, PackageReviewRuntimeIndex, PackageReviewScalarExpression,
-    PackageReviewStructuralParameterField, PackageReviewStructuralPredicatePathSegment,
+    PackageReviewIntegerBinaryKind, PackageReviewIntegerComparisonKind,
+    PackageReviewIntegerLiteral, PackageReviewIntegerLiteralLanding, PackageReviewIntegerRange,
+    PackageReviewPrimitiveType, PackageReviewProgressSubject, PackageReviewRuntimeIndex,
+    PackageReviewScalarExpression, PackageReviewStructuralParameterField,
+    PackageReviewStructuralPredicatePathSegment,
 };
 pub use authority::{
     PackageReviewCrashCause, PackageReviewCrashInterface, PackageReviewDangerousAuthorityClass,
     PackageReviewInstallationReach, PackageReviewWriteFrameCompleteness,
-};
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use authority::{
-    PackageReviewIntegerLiteral, PackageReviewIntegerLiteralLanding, PackageReviewIntegerRange,
 };
 pub use baseline::{
     PackagePolicyBaseline, PackagePolicyComponentAssumption, PackagePolicyNativeApplication,
@@ -40,8 +38,6 @@ pub use baseline::{
 };
 use build_providers::acceptance::AcceptedSemanticBinding;
 use build_providers::plans::ServiceSchema;
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use calling::PackagePolicyCallbackInlineField;
 pub use calling::{
     PackagePolicyCallbackBinder, PackagePolicyCallbackDemand, PackagePolicyCallbackDestination,
     PackagePolicyCallbackMaterialization, PackagePolicyCallbacks, PackagePolicyCallingOpaqueUse,
@@ -51,8 +47,8 @@ pub use calling::{
     PackagePolicyPhysicalCallingContract, PackagePolicyStatePlan,
 };
 pub(crate) use calling::{
-    PackagePolicyCallbackLayout, PackagePolicyCallbackLayoutApplication, PackagePolicyEntryStack,
-    PackagePolicyPreemption,
+    PackagePolicyCallbackInlineField, PackagePolicyCallbackLayout,
+    PackagePolicyCallbackLayoutApplication, PackagePolicyEntryStack, PackagePolicyPreemption,
 };
 pub use conformances::{
     PackagePolicyClosedConformanceApplication, PackagePolicyConformanceConstArgument,
@@ -73,18 +69,16 @@ pub use contracts::{
 };
 pub(crate) use contracts::{
     PackageReviewAtomicLoadOrdering, PackageReviewContractEvidenceArgument,
-    PackageReviewOperatorRealization, PackageReviewPropositionApplication,
-    PackageReviewPropositionBinder, PackageReviewPropositionBinderArgumentKind,
+    PackageReviewContractEvidenceTerm, PackageReviewOperatorRealization,
+    PackageReviewPropositionApplication, PackageReviewPropositionBinder,
+    PackageReviewPropositionBinderArgument, PackageReviewPropositionBinderArgumentKind,
     PackageReviewPropositionBinderKind, PackageReviewPropositionBinderValue,
     PackageReviewPropositionParameterApplication, PackageReviewPropositionShape,
     PackageReviewPublicPropositionBody,
 };
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use contracts::{
-    PackageReviewContractEvidenceTerm, PackageReviewPropositionBinderArgument,
-};
 pub(crate) use package::{
     PackagePolicyBoundaryApplicationDemand, PackagePolicyProviderFamily,
+    PackagePolicyProviderFamilyCoordinate, PackagePolicyServiceProgressPremise,
     PackagePolicyServiceProgressRoute, PackageReviewBoundaryApplicationArgument,
     PackageReviewProviderFamilyCoverage, PackageReviewProviderSelectionAuthority,
     PackageReviewSymbolicBoundaryApplicationArgument,
@@ -96,15 +90,12 @@ pub use package::{
     PackagePolicyCallables, PackagePolicyProviderBinding, PackagePolicyProviderEvaluatedSyscall,
     PackagePolicyProviderExport, PackagePolicyProviderPlan, PackagePolicyProviderRow,
     PackagePolicyReachMember, PackagePolicySelectedProviders, PackagePolicyServiceAuthority,
-    PackagePolicyServiceMethod, PackagePolicyServiceReachDependency, PackagePolicyServiceSignature,
-    PackagePolicyTerminalPermission, PackagePolicyTerminalPermissions,
-    PackagePolicyTerminalService, PackageReviewBoundaryApplication,
-    PackageReviewCheckedServiceReach, PackageReviewCompilerIntrinsicExecution,
-    PackageReviewProviderGrantSelectorKind, PackageReviewSelectedInstallationReach,
-};
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use package::{
-    PackagePolicyProviderFamilyCoordinate, PackagePolicyServiceProgressPremise,
+    PackagePolicyServiceMethod, PackagePolicyServiceReach, PackagePolicyServiceReachDependency,
+    PackagePolicyServiceSignature, PackagePolicyTerminalPermission,
+    PackagePolicyTerminalPermissions, PackagePolicyTerminalService,
+    PackageReviewBoundaryApplication, PackageReviewCheckedServiceReach,
+    PackageReviewCompilerIntrinsicExecution, PackageReviewProviderGrantSelectorKind,
+    PackageReviewSelectedInstallationReach,
 };
 pub use policy_rows::{
     PACKAGE_POLICY_ROW_VERSION, PackagePolicyRow, PackagePolicyRowKind, PackagePolicyRowLimits,
@@ -137,17 +128,14 @@ pub(crate) use representation::{
     PackageReviewBoundaryCallingPolicy, PackageReviewBoundaryShapeClass,
     PackageReviewMachineRegister,
 };
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use restricted_build::PackagePolicyRequiredOutputs;
 pub use restricted_build::PackagePolicyRestrictedBuildRequest;
 pub(crate) use restricted_build::{
     PackagePolicyEvaluationSponsorLimits, PackagePolicyFilesystemSponsorLimits,
-    PackagePolicyRestrictedBuildBounds, PackagePolicyRestrictedBuildGrant,
-    PackagePolicyRestrictedBuildGrantRoot, PackagePolicyRestrictedBuildOperation,
+    PackagePolicyRequiredOutputs, PackagePolicyRestrictedBuildBounds,
+    PackagePolicyRestrictedBuildGrant, PackagePolicyRestrictedBuildGrantRoot,
+    PackagePolicyRestrictedBuildOperation,
 };
 use semantic_vocabulary::PackageKeyIdentity;
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use signatures::PackageReviewPropositionParameterValue;
 pub use signatures::{
     PackagePolicyEvaluatedBindingProducer, PackageReviewBorrowOrigin,
     PackageReviewConformanceBound, PackageReviewForeignLocator,
@@ -160,6 +148,7 @@ pub(crate) use signatures::{
     PackagePolicyExternalBinding, PackagePolicyExternalCallableSignature,
     PackagePolicyExternalExecutableSupply, PackagePolicyExternalRequirement,
     PackageReviewExternalCallableParameter, PackageReviewPropositionParameterSignature,
+    PackageReviewPropositionParameterValue,
 };
 use source_provenance::PackageSourceConsumptionCommitment;
 mod authority_expressions;

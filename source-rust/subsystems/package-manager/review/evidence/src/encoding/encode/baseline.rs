@@ -240,7 +240,6 @@ pub(super) fn native_application(
 // Re-encodes a recovered baseline into an exact-capacity buffer so recovery
 // verification catches any byte-length or canonical-encoding drift immediately.
 
-#[cfg(any(test, feature = "full-policy-recovery"))]
 impl PackagePolicyBaseline {
     pub(in crate::encoding) fn canonical_bytes_for_recovery(
         &self,

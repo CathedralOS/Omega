@@ -1,10 +1,9 @@
 // Complete normalized callable surfaces and explicitly authored assumptions
 // (`PackagePolicyCallables` and `PackagePolicyCallable`).
 //
-// Checked bodies retain their authored `declared_service_reach` ceiling
-// (`Some([])` for an explicit empty ceiling, `None` to infer from
-// `checked_service_reach.realized()`), while bodyless supplies retain their
-// governing published ceiling and never infer authority from an unknown body.
+// Each callable carries the complete published service ceiling. Its origin
+// distinguishes an authored empty bound from a checked body that omitted
+// the clause. Recovery never substitutes observed behavior for a ceiling.
 // `declared_synchronous_invocations` preserves published direct synchronous
 // invocation ceilings using parameter ordinals or package-qualified service
 // identities. `reachable_capability_flows` records flow modes across the
@@ -52,6 +51,14 @@ pub enum PackagePolicyCallableRole {
     PrivateChecked,
 }
 
+/// A published service ceiling and whether the source supplied the clause.
+/// Both forms carry a complete, canonical row, including the empty set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackagePolicyServiceReach {
+    Declared(Vec<PackageReviewServiceIdentity>),
+    Inferred(Vec<PackageReviewServiceIdentity>),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyCallable {
     pub target_context: crate::record::PackagePolicyTargetContext,
@@ -69,7 +76,7 @@ pub struct PackagePolicyCallable {
     pub operator_realizations: Vec<PackageReviewOperatorRealization>, // Strictly sorted.
     pub requirement_realizations: Vec<crate::record::PackageReviewRequirementRealization>, // Strictly sorted; non-empty only for `CheckedBody`.
     pub contracts: Vec<PackageReviewCallableContract>,
-    pub declared_service_reach: Option<Vec<PackageReviewServiceIdentity>>, // `Some([])` is an explicit empty ceiling; `None` defers to checked realized reach.
+    pub declared_service_reach: PackagePolicyServiceReach,
     pub service_reach_dependency: PackagePolicyServiceReachDependency,
     pub checked_service_reach: PackageReviewCheckedServiceReach,
     pub unresolved_installation_reaches: Vec<PackageReviewInstallationReach>, // Must be empty for `Public` callables.

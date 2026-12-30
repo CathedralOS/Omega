@@ -378,21 +378,12 @@ pub(super) fn exposes(
 
 /// Binary-search exposure check for a callable whose service-reach slices have
 /// already passed `PackagePolicyCallables::validate_canonical_structure`.
+/// The ceiling includes both realized and concrete reach after validation.
 fn exposes_sorted(
     callable: &PackagePolicyCallable,
     service: &PackageReviewServiceIdentity,
 ) -> bool {
-    callable
-        .published_service_reach()
-        .is_some_and(|services| super::lookup_sorted(services, service).is_some())
-        || callable
-            .checked_service_reach()
-            .realized()
-            .is_some_and(|services| super::lookup_sorted(services, service).is_some())
-        || callable
-            .checked_service_reach()
-            .concrete()
-            .is_some_and(|services| super::lookup_sorted(services, service).is_some())
+    super::lookup_sorted(callable.published_service_reach(), service).is_some()
         || callable
             .unresolved_installation_reaches()
             .iter()
@@ -461,7 +452,7 @@ mod tests {
             spelling: None,
             native_callback_parameters: vec![],
             contracts: vec![],
-            declared_service_reach: Some(declared),
+            declared_service_reach: crate::record::PackagePolicyServiceReach::Declared(declared),
             service_reach_dependency: PackagePolicyServiceReachDependency {
                 concrete: vec![],
                 parameters: vec![],
@@ -560,6 +551,107 @@ mod tests {
             restricted_build_requests: vec![],
             component_assumptions: vec![],
         }
+    }
+
+    #[test]
+    fn recovery_requires_a_ceiling_even_for_an_empty_checked_body() {
+        use crate::record::PackagePolicyServiceReach;
+        let owner = pkg(1);
+        let body = callable(owner, "main.omg::value", vec![], vec![]);
+        let mut policy = baseline(owner, vec![body]);
+        let declared = policy.canonical_bytes().unwrap();
+        let recovered =
+            PackagePolicyBaseline::recover_canonical(&declared, Default::default()).unwrap();
+        assert_eq!(recovered, policy);
+        assert_eq!(
+            recovered.callables.callables[0].declared_service_reach(),
+            Some([].as_slice())
+        );
+
+        policy.callables.callables[0].declared_service_reach =
+            PackagePolicyServiceReach::Inferred(vec![]);
+        let inferred = policy.canonical_bytes().unwrap();
+        let recovered =
+            PackagePolicyBaseline::recover_canonical(&inferred, Default::default()).unwrap();
+        assert_eq!(recovered, policy);
+        let callable = &recovered.callables.callables[0];
+        assert!(callable.declared_service_reach().is_none());
+        assert!(callable.published_service_reach().is_empty());
+        let text = policy.canonical_text().unwrap();
+        assert_eq!(
+            PackagePolicyBaseline::recover_text_with_usage(&text, Default::default())
+                .unwrap()
+                .0,
+            policy
+        );
+
+        // Only the origin differs. Replace it with the absent option tag and
+        // remove the empty sequence so the rest of the evidence is intact.
+        assert_eq!(declared.len(), inferred.len());
+        let mut different = declared
+            .iter()
+            .zip(&inferred)
+            .enumerate()
+            .filter(|(_, (left, right))| left != right);
+        let (offset, _) = different.next().unwrap();
+        assert!(different.next().is_none());
+        let mut missing = inferred;
+        missing[offset] = 0;
+        missing.drain(offset + 1..offset + 1 + size_of::<u64>());
+        assert_eq!(
+            PackagePolicyBaseline::recover_canonical(&missing, Default::default()),
+            Err(crate::encoding::PackagePolicyRecoveryError::InvalidTag)
+        );
+    }
+
+    #[test]
+    fn only_an_authored_ceiling_can_be_wider_than_the_checked_body() {
+        let owner = pkg(1);
+        let declared = vec![service(owner, "main.omg::Read")];
+        let body = callable(owner, "main.omg::value", declared.clone(), vec![]);
+        let mut policy = baseline(owner, vec![body]);
+        policy.validate_canonical_structure().unwrap();
+        policy.callables.callables[0].declared_service_reach =
+            crate::record::PackagePolicyServiceReach::Inferred(declared);
+        let invalid = policy.canonical_bytes().unwrap();
+        assert_eq!(
+            PackagePolicyBaseline::recover_canonical(&invalid, Default::default()),
+            Err(crate::encoding::PackagePolicyRecoveryError::InvalidValue)
+        );
+    }
+
+    #[test]
+    fn recovery_refuses_checked_services_outside_the_ceiling() {
+        let owner = pkg(1);
+        let read = service(owner, "main.omg::Read");
+        let body = callable(
+            owner,
+            "main.omg::value",
+            vec![read.clone()],
+            vec![read.clone()],
+        );
+        let mut policy = baseline(owner, vec![body]);
+        let valid = policy.canonical_bytes().unwrap();
+        assert_eq!(
+            PackagePolicyBaseline::recover_canonical(&valid, Default::default()).unwrap(),
+            policy
+        );
+
+        policy.callables.callables[0].declared_service_reach =
+            crate::record::PackagePolicyServiceReach::Inferred(vec![read]);
+        let inferred = policy.canonical_bytes().unwrap();
+        assert_eq!(
+            PackagePolicyBaseline::recover_canonical(&inferred, Default::default()).unwrap(),
+            policy
+        );
+        policy.callables.callables[0].declared_service_reach =
+            crate::record::PackagePolicyServiceReach::Declared(vec![]);
+        assert!(policy.validate_canonical_structure().is_err());
+        let invalid = policy.canonical_bytes().unwrap();
+        assert_eq!(
+            PackagePolicyBaseline::recover_canonical(&invalid, Default::default()),
+            Err(crate::encoding::PackagePolicyRecoveryError::InvalidValue)
+        );
     }
 
     #[test]

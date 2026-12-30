@@ -14,11 +14,11 @@ impl PackageReviewRound<'_> {
         build_snapshot: BuildSnapshotRequest,
         product: project_build::PlannedProduct,
         reusable_source: Option<(project_build::RetainedPackageSourceReview, bool)>,
-        bundled_review_store_key: Option<[u8; 32]>,
+        bundled: Option<(&mut crate::project::BundledStore, [u8; 32])>,
     ) -> Result<(), CompileResolvedPackageReviewsError> {
         let mut checked = self.compile_occurrence(&occurrence, &product, reusable_source)?;
-        if let Some(store_key) = bundled_review_store_key {
-            super::super::bundled_review_store::store_verified_occurrence(store_key, &checked);
+        if let Some((store, key)) = bundled {
+            super::super::bundled::store_verified_occurrence(store, key, &checked);
         }
         if self.retain_source_reviews {
             checked.retained_product = Some(product);
@@ -61,7 +61,7 @@ impl PackageReviewRound<'_> {
         let handoff_source_consumption_commitment = handoff_subject.source_consumption_commitment();
         // Verify both the compiled subject and handoff subject match the expected
         // package, target, purpose, execution profile, and observation summary
-        // before accepting the review or caching it in `bundled-review-store/v1`.
+        // before accepting the review or retaining it for this session.
         if subject.root() != key.identity()
             || handoff_subject.root() != subject.root()
             || build_handoff.package() != subject.root()

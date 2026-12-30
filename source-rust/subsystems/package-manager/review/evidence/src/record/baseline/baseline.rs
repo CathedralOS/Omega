@@ -607,7 +607,9 @@ mod tests {
             operator_realizations: vec![],
             requirement_realizations: vec![],
             contracts: vec![],
-            declared_service_reach: Some(declared.clone()),
+            declared_service_reach: crate::record::PackagePolicyServiceReach::Declared(
+                declared.clone(),
+            ),
             service_reach_dependency: PackagePolicyServiceReachDependency {
                 concrete: declared,
                 parameters: vec![],

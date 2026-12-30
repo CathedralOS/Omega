@@ -32,10 +32,10 @@
 
 #![forbid(unsafe_code)]
 
-pub mod bundled_store;
 pub mod capture;
 mod custody;
 pub(crate) use ::wire::digest_encoder;
+pub use ::wire::digest_encoder::hex as format_hex_digest;
 mod error;
 pub mod git;
 pub(crate) mod identity;

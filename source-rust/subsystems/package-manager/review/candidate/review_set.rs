@@ -33,7 +33,7 @@ pub(crate) struct CompilerIssuedPackageReview {
         std::sync::Arc<[build_model::receipts::NativeBindingMaterialization]>,
     pub(super) policy: PackagePolicyBaseline,
     pub(super) policy_rows: Vec<PackagePolicyRow>, // Complete canonical rows derived once from `policy`.
-    pub(super) policy_commitment: [u8; 32],        // SHA-256 over the policy's canonical bytes.
+    pub(super) policy_commitment: [u8; 32],        // BLAKE3 over the policy's canonical bytes.
 }
 
 impl CompilerIssuedPackageReview {

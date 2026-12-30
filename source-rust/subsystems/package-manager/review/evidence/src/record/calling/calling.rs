@@ -275,7 +275,6 @@ impl PackagePolicyMachineStateSet {
         &self.0
     }
 
-    #[cfg(any(test, feature = "full-policy-recovery"))]
     pub(crate) fn from_canonical(states: Vec<PackagePolicyMachineState>) -> Option<Self> {
         states
             .windows(2)

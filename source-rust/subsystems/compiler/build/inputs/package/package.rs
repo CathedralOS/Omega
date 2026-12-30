@@ -49,6 +49,7 @@ pub use bindings::{
     IndependentComponentDescription, PackageDependencyBinding, PackageSourceBinding,
 };
 pub use build_handoffs::PackageBuildHandoff;
+pub use construction::NestedCaptureMemo;
 pub(crate) use construction::canonical_source_root;
 pub use dependency_graph::PackageDependencyClosure;
 pub use errors::PackageCompilationInputError;
@@ -1149,10 +1150,6 @@ fn display_identity(identity: PackageKeyIdentity) -> String {
 pub(super) use build_consent::sorted_slice::{
     lookup_sorted, lookup_sorted_by, search_sorted, search_sorted_by,
 };
-
-pub(crate) fn clear_compatible_nested_cache() {
-    graph::clear_compatible_nested_cache();
-}
 
 #[cfg(test)]
 mod acquisition_tests {
