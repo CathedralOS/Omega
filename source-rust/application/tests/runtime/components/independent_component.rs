@@ -4,13 +4,16 @@
 
 #![cfg(any(
     all(target_os = "linux", target_arch = "x86_64"),
-    all(target_os = "windows", target_arch = "aarch64"),
+    all(
+        target_os = "windows",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
 ))]
 
 use super::project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 fn entryless_supplier_sources(root_directory: &Path) -> std::path::PathBuf {
     project::write(
@@ -36,6 +39,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|numbers|::Reading, |numbers|::ConstantReading>(builder, independent_mode());
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
 }
 machine independent_mode() -> CompositionMode { CompositionMode::Independent }
 "#,
@@ -55,6 +59,7 @@ machine independent_mode() -> CompositionMode { CompositionMode::Independent }
     root_directory.join("application")
 }
 
+#[cfg(any(target_os = "linux", target_arch = "aarch64"))]
 fn load_independent_wait_fixture() -> (String, String, String, String) {
     let fixture_directory =
         project::workspace_fixture_directory("synchronization/run/independent_wait");
@@ -130,6 +135,74 @@ fn an_independent_provider_can_observe_the_layout_of_its_state() {
 }
 
 #[test]
+fn a_win64_component_can_call_a_private_helper() {
+    let scratch = TemporaryDirectory::create("win64-private-component", false).unwrap();
+    let consumer = entryless_supplier_sources(scratch.path());
+    let supplier = scratch.path().join("supplier/main.omg");
+    let source = fs::read_to_string(&supplier).unwrap();
+    // Keep the helper out of line. Its private register convention can write
+    // RSI, while the exported entry still has to preserve it for Win64.
+    let body = r#"{
+    let first: u64 = mix(input, input);
+    mix(first, input)
+
+    machine mix(value: u64, selector: u64) -> u64 {
+        transition selector & 31u64 {
+            0u64 -> value ^ 7u64,
+            1u64 -> value ^ 116u64,
+            2u64 -> value ^ 225u64,
+            3u64 -> value ^ 83u64,
+            4u64 -> value ^ 192u64,
+            5u64 -> value ^ 50u64,
+            6u64 -> value ^ 159u64,
+            7u64 -> value ^ 17u64,
+            8u64 -> value ^ 126u64,
+            9u64 -> value ^ 235u64,
+            10u64 -> value ^ 93u64,
+            11u64 -> value ^ 202u64,
+            12u64 -> value ^ 60u64,
+            13u64 -> value ^ 169u64,
+            14u64 -> value ^ 27u64,
+            15u64 -> value ^ 136u64,
+            _ -> value ^ 31u64
+        }
+    }
+}"#;
+    assert!(source.contains("{ input }"));
+    fs::write(supplier, source.replace("{ input }", body)).unwrap();
+
+    let output = scratch.path().join("out");
+    project::assert_omega_succeeds(
+        &consumer,
+        &[
+            "build",
+            "--offline",
+            "--target",
+            "windows_x86_64",
+            "--build-dir",
+            output.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        // Applying the same XOR twice must return the original input.
+        let native = project::assert_executable_exit(
+            &output.join("number_application.exe"),
+            0,
+            "Win64 independent component",
+        );
+        let psi = project::omega(
+            &consumer,
+            &["run", "--target", "windows_x86_64", "build.omg"],
+        );
+        project::assert_output_succeeds(&psi, "Win64 component Psi");
+        assert_eq!(native.stdout, psi.stdout);
+        assert_eq!(native.stderr, psi.stderr);
+    }
+}
+
+#[test]
 fn a_windows_arm64_consumer_imports_the_slot_exported_by_its_component() {
     let scratch_directory = TemporaryDirectory::create("windows-arm64-component", false).unwrap();
     let consumer_directory = entryless_supplier_sources(scratch_directory.path());
@@ -181,7 +254,7 @@ fn a_windows_arm64_consumer_imports_the_slot_exported_by_its_component() {
         );
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
     {
         // The source traps if the imported supplier returns the wrong value.
         let native = project::assert_executable_exit(
@@ -237,7 +310,7 @@ fn require_native_suppliers(
             .expect("published executable"),
     );
     let run_consumer = || {
-        Command::new(executable)
+        std::process::Command::new(executable)
             .env_remove("LD_LIBRARY_PATH")
             .output()
             .unwrap()
@@ -437,6 +510,7 @@ fn independent_poll_requires_a_ranking_even_for_a_clear_cell() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_arch = "aarch64"))]
 #[test]
 fn provider_calls_do_not_rank_retries_through_descriptors() {
     let (supplier_build, supplier, build, application) = load_independent_wait_fixture();
