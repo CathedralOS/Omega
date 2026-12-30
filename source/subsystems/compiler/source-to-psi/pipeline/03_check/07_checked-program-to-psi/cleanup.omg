@@ -33,12 +33,19 @@ public const TAG_CLEANUP_INVOKE_OWNED: u8 = 6u8;
 public data ParameterState [copy] {
     consumed: u64;
     projection_start: u64;
+    source_edges: u32;
+}
+
+data ParameterJoin [copy] {
+    retire_prior: u64;
+    retire_next: u64;
 }
 
 public data IncomingEdge [copy] {
     block_slot: u32;
     is_false: bool8;
     previous: u32;
+    source_edges: u32;
 }
 
 public data BlockState [copy] {
@@ -270,6 +277,7 @@ public machine enter(
     let blocks: @mutable [BlockState] = |dynamic_buffer|::as_mut_slice::<BlockState>(@mutable flow.blocks);
     blocks[index].seen = true;
     blocks[index].emitted = true;
+    blocks[index].parameters.source_edges = blocks[index].incoming_edge;
     BlockRoots {
         first_param: first_param,
         end_param: end_param,
@@ -580,6 +588,7 @@ machine outgoing(
     reaches |virtual_memory|::OsPageMemory
 {
     let end: u64 = roots.end_param;
+    next.source_edges = roots.parameters.source_edges;
     next.consumed = roots.parameters.consumed;
     next.projection_start = roots.parameters.projection_start;
     let outcome: bool8 = match {
@@ -672,7 +681,7 @@ machine remember_projection(
     let needed: u64 = start +| count;
     let fresh: bool8 = next.projection_start == prior;
     let outcome: bool8 = match {
-        index >= count || move_list_head == 0u64 || move_list_head > 4294967295u64 -> false,
+        index >= count || (move_list_head == 0u64 && expected_prior == 0u64) || move_list_head > 4294967295u64 -> false,
         fresh && (!|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, needed) || needed -| start != count) -> false,
         _ -> {
             let entries: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable flow.entries);
@@ -845,7 +854,90 @@ machine place_nominal_cleanup_machine(
     }
 }
 
+// A decomposition releases the root claim only. Runtime children still
+// require their own transfers. Projected moves use the complement path.
+machine field_needs_settlement(
+    input: @|codec|::CanonicalPublishInput,
+    field: |codec|::PublishedStructuralField
+) -> bool8 {
+    let needs: bool8 = match field.relevance == |fields|::TAG_RELEVANCE_ERASED {
+        true -> false,
+        false ->
+            match field.field_type {
+                |fields|::FieldType::Scalar { .. } -> false,
+                |fields|::FieldType::Structural { type_id } ->
+                    type_id == 0 || type_id > input.structural_type_count || type_id > input.structural_types.length || input.structural_types[type_id - 1].id != type_id
+                        || input.structural_types[type_id - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || input.structural_types[type_id - 1].owns_linear_claim
+                        || input.structural_types[type_id - 1].has_nominal_cleanup,
+                |fields|::FieldType::Erased { .. } -> true,
+                |fields|::FieldType::IeeeFloat { .. } -> true,
+                |fields|::FieldType::ByteSequence { .. } -> true,
+                |fields|::FieldType::BoundedInteger { .. } -> true,
+                |fields|::FieldType::PredicateByteSequence { .. } -> true,
+                |fields|::FieldType::Atomic { .. } -> true,
+                |fields|::FieldType::AtomicBoundedInteger { .. } -> true,
+                |fields|::FieldType::ErasedScalar { .. } -> true
+            }
+    };
+    needs
+}
+
+machine fields_empty(
+    input: @|codec|::CanonicalPublishInput,
+    first: u64,
+    left: u64
+) -> bool8
+    terminates by left
+{
+    let slot: u64 = (first +| left) -| 1;
+    let empty: bool8 = match {
+        left == 0 -> true,
+        slot >= input.structural_field_count || slot >= input.structural_fields.length -> false,
+        field_needs_settlement(input, input.structural_fields[slot]) -> false,
+        _ -> fields_empty(input, first, left - 1)
+    };
+    empty
+}
+
+machine decomposed_home_empty(
+    input: @|codec|::CanonicalPublishInput,
+    type_id: u64
+) -> bool8 {
+    let empty: bool8 = match type_id == 0 || type_id > input.structural_type_count || type_id > input.structural_types.length {
+        true -> false,
+        false -> {
+            let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1];
+            match {
+                spec.id != type_id -> false,
+                spec.shape_tag == |types|::TAG_RECORD_PACKED || spec.shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT ->
+                    fields_empty(input, spec.first_field, spec.field_count),
+                spec.shape_tag == |types|::TAG_SUM && spec.case_count != 0 && spec.field_count == 0 -> cases_empty(input, spec.first_case, spec.case_count),
+                _ -> false
+            }
+        }
+    };
+    empty
+
+    machine cases_empty(
+        input: @|codec|::CanonicalPublishInput,
+        first: u64,
+        left: u64
+    ) -> bool8
+        terminates by left
+    {
+        let slot: u64 = (first +| left) -| 1;
+        let empty: bool8 = match {
+            left == 0 -> true,
+            slot >= input.structural_case_count || slot >= input.structural_cases.length -> false,
+            !fields_empty(input, input.structural_cases[slot].first_field, input.structural_cases[slot].field_count) -> false,
+            _ -> cases_empty(input, first, left - 1)
+        };
+        empty
+    }
+}
+
 machine place_discard_tag(
+    input: @|codec|::CanonicalPublishInput,
     places: @[PlaceUse],
     place: u64
 ) -> u8 {
@@ -854,7 +946,11 @@ machine place_discard_tag(
         false -> {
             let mark: PlaceUse = places[place - 1u64];
             match mark.decomposed {
-                true -> TAG_CLEANUP_RETIRE_HOME,
+                true ->
+                    match decomposed_home_empty(input, mark.structural_type) {
+                        true -> TAG_CLEANUP_RETIRE_HOME,
+                        false -> 0u8
+                    },
                 false ->
                     match mark.nominal_cleanup_machine != 0u64 {
                         true -> TAG_CLEANUP_INVOKE_OWNED,
@@ -884,6 +980,7 @@ machine place_reconcilable_for_join(
         false -> {
             let mark: PlaceUse = places[place - 1u64];
             match {
+                mark.decomposed -> decomposed_home_empty(input, mark.structural_type),
                 mark.affine_discardable -> true,
                 mark.nominal_cleanup_machine != 0u64 -> true,
                 mark.linear_retirable && mark.structural_type > 0u64 && mark.structural_type <= input.structural_type_count && mark.structural_type <= input.structural_types.length ->
@@ -1289,6 +1386,7 @@ machine edge_transferred_place(
 
 machine record_incoming_edge(
     flow: @mutable ParameterFlow,
+    source_edges: u32,
     target: u64,
     block_index: u64,
     is_false: bool8
@@ -1310,6 +1408,7 @@ machine record_incoming_edge(
                     links[slot] = IncomingEdge {
                         block_slot: block_index as u32,
                         is_false: is_false,
+                        source_edges: source_edges,
                         previous: prior_head
                     };
                     flow.edge_link_used = needed;
@@ -1713,11 +1812,9 @@ machine settle_projected_inherited(
     outcome
 }
 
-// A block has one incoming ownership state. When acyclic predecessors disagree
-// on an affine inherited local or affine owned parameter before the target is
-// emitted, reconcile to the intersection by attaching DiscardRoot on every
-// predecessor edge where the place was still live. Backedges to already-emitted
-// blocks and linear/projected mismatches always fail closed.
+// Before a target is emitted, settle mismatched homes on the incoming edges
+// that still own them. A projected sum needs a separate partition per case.
+// Backedges must already agree with the emitted ownership state.
 machine carry_edge(
     input: @mutable |codec|::CanonicalPublishInput,
     first_param: u64,
@@ -1744,7 +1841,7 @@ machine carry_edge(
                             mutable_blocks[target -1u64].seen = true;
                             mutable_blocks[target -1u64].parameters = next;
                             mutable_blocks[target -1u64].inherited = pending;
-                            record_incoming_edge(flow, target, block_index, is_false)
+                            record_incoming_edge(flow, next.source_edges, target, block_index, is_false)
                         }
                     }
                 },
@@ -1763,7 +1860,7 @@ machine carry_edge(
                         exact_match ->
                             match prior.emitted && pending.count != 0u64 {
                                 true -> false,
-                                false -> record_incoming_edge(flow, target, block_index, is_false)
+                                false -> record_incoming_edge(flow, next.source_edges, target, block_index, is_false)
                             },
                         prior.emitted -> false,
                         _ -> reconcile_join_edge(input, first_param, prior, next, flow, block_index, is_false, target, pending, jump_arg_place, count)
@@ -1915,12 +2012,192 @@ machine carry_edge(
         outcome
     }
 
+    // An untouched arm may retire a sum only if its incoming case tests
+    // exclude every payload still requiring settlement. A claimless sibling
+    // somewhere in the declaration is insufficient.
+    machine excludes_case(
+        input: @|codec|::CanonicalPublishInput,
+        links: @[IncomingEdge],
+        head: u32,
+        place: u64,
+        case_id: u64
+    ) -> bool8
+        terminates by head
+    {
+        let outcome: bool8 = match head == 0u32 || (head as u64) > links.length {
+            true -> false,
+            false -> {
+                let previous: u32 = links[(head as u64) - 1].previous;
+                match {
+                    !path_excludes_case(input, links, head, place, case_id) -> false,
+                    previous == 0u32 -> true,
+                    previous >= head -> false,
+                    _ -> excludes_case(input, links, previous, place, case_id)
+                }
+            }
+        };
+        outcome
+    }
+
+    // Follow a single chain of tests, stopping at an ambiguous predecessor.
+    machine path_excludes_case(
+        input: @|codec|::CanonicalPublishInput,
+        links: @[IncomingEdge],
+        head: u32,
+        place: u64,
+        case_id: u64
+    ) -> bool8
+        terminates by head
+    {
+        let outcome: bool8 = match head == 0u32 || (head as u64) > links.length {
+            true -> false,
+            false -> {
+                let edge: IncomingEdge = links[(head as u64) - 1];
+                let slot: u64 = edge.block_slot as u64;
+                match slot >= input.blocks.count || slot >= input.blocks.rows.length {
+                    true -> false,
+                    false -> {
+                        let block: |scalar|::ScalarBlock = input.blocks.rows[slot];
+                        let tested: u64 = match block.exit {
+                            |scalar|::ScalarExit::Conditional { condition,.. } -> tested_case(input, block.first_op, block.op_count, condition, place),
+                            _ -> 0u64
+                        };
+                        let excluded: bool8 = tested != 0 && ((tested == case_id) == edge.is_false);
+                        match {
+                            excluded -> true,
+                            edge.source_edges == 0u32 || edge.source_edges >= head || (edge.source_edges as u64) > links.length -> false,
+                            links[(edge.source_edges as u64) - 1].previous != 0u32 -> false,
+                            _ -> path_excludes_case(input, links, edge.source_edges, place, case_id)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine tested_case(
+        input: @|codec|::CanonicalPublishInput,
+        first: u64,
+        left: u64,
+        condition: u64,
+        place: u64
+    ) -> u64
+        terminates by left
+    {
+        let slot: u64 = (first +| left) -| 1;
+        let result: u64 = match left == 0 || slot >= input.op_count || slot >= input.ops.length {
+            true -> 0u64,
+            false -> {
+                let operation: |scalar|::ScalarOperation = input.ops[slot];
+                let index: u64 = operation.constant;
+                match {
+                    operation.result.id != condition -> tested_case(input, first, left - 1, condition, place),
+                    condition == 0 || operation.kind != |codec|::OP_STRUCTURAL_DISPATCH || index >= input.struct_op_count || index >= input.struct_ops.length ->
+                        0u64,
+                    _ -> {
+                        let row: |codec|::PublishedStructOp = input.struct_ops[index];
+                        match row.op_tag == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && row.id_a == place && row.count_a == 0u32 {
+                            true -> row.id_b,
+                            false -> 0u64
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+
+    machine claimless_arm(
+        input: @|codec|::CanonicalPublishInput,
+        links: @[IncomingEdge],
+        incoming: u32,
+        place: u64,
+        first: u64,
+        left: u64
+    ) -> bool8
+        terminates by left
+    {
+        let slot: u64 = (first +| left) -| 1;
+        let outcome: bool8 = match {
+            left == 0 -> true,
+            slot >= input.structural_case_count || slot >= input.structural_cases.length -> false,
+            _ -> {
+                let variant: |codec|::PublishedStructuralCase = input.structural_cases[slot];
+                match variant.id == slot + 1 && (fields_empty(input, variant.first_field, variant.field_count) || excludes_case(
+                        input,
+                        links,
+                        incoming,
+                        place,
+                        variant.id
+                    )) {
+                    false -> false,
+                    true -> claimless_arm(input, links, incoming, place, first, left - 1)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine sum_edge_settled(
+        input: @|codec|::CanonicalPublishInput,
+        move_nodes: @[ProjectedMoveNode],
+        links: @[IncomingEdge],
+        incoming: u32,
+        param: |codec|::PublishedStructuralParam,
+        consumed: bool8,
+        head: u64
+    ) -> bool8 {
+        let type_id: u64 = param.structural_type;
+        let outcome: bool8 = match {
+            type_id == 0 || type_id > input.structural_types.length -> false,
+            !consumed -> {
+                let spec: |codec|::PublishedStructuralTypeSpec = input.structural_types[type_id - 1];
+                head == 0 && claimless_arm(input, links, incoming, param.place_id, spec.first_case, spec.case_count)
+            },
+            head == 0 -> true,
+            _ -> {
+                let summary: WindowMoveSummary = move_list_validate_and_summary(input, move_nodes, param.place_id, head);
+                let span: ParentFieldSpan = parent_field_span(input, type_id, summary.seg_count, summary.case_id, false);
+                summary.kind == WINDOW_MOVE_PROJECTED && summary.seg_count == 2u32 && span.valid && move_list_all_fields_in_span(input, move_nodes, head, span)
+                    && payload_moved(input, move_nodes, head, span.first_field, span.field_count)
+            }
+        };
+        outcome
+
+        machine payload_moved(
+            input: @|codec|::CanonicalPublishInput,
+            move_nodes: @[ProjectedMoveNode],
+            head: u64,
+            first: u64,
+            left: u64
+        ) -> bool8
+            terminates by left
+        {
+            let slot: u64 = (first +| left) -| 1;
+            let outcome: bool8 = match {
+                left == 0 -> true,
+                slot >= input.structural_field_count || slot >= input.structural_fields.length -> false,
+                _ -> {
+                    let field: |codec|::PublishedStructuralField = input.structural_fields[slot];
+                    match field.id == slot + 1 && (!field_needs_settlement(input, field) || move_list_contains_field(input, move_nodes, head, field.id)) {
+                        false -> false,
+                        true -> payload_moved(input, move_nodes, head, first, left - 1)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine verify_param_reconciliation(
         input: @|codec|::CanonicalPublishInput,
         first_extension: u64,
         entries: @[u32],
         move_nodes: @[ProjectedMoveNode],
         links: @[IncomingEdge],
+        nodes: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
+        plan: @mutable ParameterJoin,
         prior_edge_head: u32,
         first_param: u64,
         prior_params: ParameterState,
@@ -1933,66 +2210,67 @@ machine carry_edge(
         let outcome: bool8 = match left == 0u64 {
             true -> true,
             false -> {
-                let idx: u64 = left - 1u64;
-                let in_prior: bool8 = (prior_params.consumed & bit(idx)) != 0u64;
-                let in_next: bool8 = (next_params.consumed & bit(idx)) != 0u64;
-                let proj_prior: u64 = projection_slot_entry(entries, prior_params.projection_start, idx);
-                let proj_next: u64 = projection_slot_entry(entries, next_params.projection_start, idx);
-                match in_prior == in_next {
-                    true ->
-                        match in_prior && !same_move_list(input, move_nodes, proj_prior, proj_next) {
-                            true -> false,
-                            false ->
-                                verify_param_reconciliation(
-                                    input,
-                                    first_extension,
-                                    entries,
-                                    move_nodes,
-                                    links,
-                                    prior_edge_head,
-                                    first_param,
-                                    prior_params,
-                                    next_params,
-                                    jump_arg_place,
-                                    left - 1u64
-                                )
-                        },
-                    false -> {
-                        let param_slot: u64 = first_param +| idx;
+                let index: u64 = left - 1;
+                let mask: u64 = bit(index);
+                let in_prior: bool8 = (prior_params.consumed & mask) != 0;
+                let in_next: bool8 = (next_params.consumed & mask) != 0;
+                let proj_prior: u64 = projection_slot_entry(entries, prior_params.projection_start, index);
+                let proj_next: u64 = projection_slot_entry(entries, next_params.projection_start, index);
+                let slot: u64 = first_param +| index;
+                let valid: bool8 = match {
+                    (!in_prior && proj_prior != 0) || (!in_next && proj_next != 0) -> false,
+                    in_prior == in_next && same_move_list(input, move_nodes, proj_prior, proj_next) -> true,
+                    slot >= input.structural_param_count || slot >= input.structural_params.length -> false,
+                    _ -> {
+                        let param: |codec|::PublishedStructuralParam = input.structural_params[slot];
+                        let prior_live: bool8 = !in_prior || proj_prior != 0;
+                        let next_live: bool8 = !in_next || proj_next != 0;
                         match {
-                            proj_prior != 0u64 || proj_next != 0u64 -> false,
-                            param_slot >= input.structural_param_count || param_slot >= input.structural_params.length -> false,
+                            param.access != |tags|::ACCESS_OWNED || param.place_id == 0 -> false,
+                            next_live && param.place_id == jump_arg_place -> false,
+                            prior_live && !prior_edges_clear_of_place(input, first_extension, links, prior_edge_head, param.place_id, links.length) -> false,
+                            proj_prior == 0 && proj_next == 0 && (nominal_cleanup_machine_for_type(input, param.structural_type) != 0 || (param.multiplicity == |tags|::MULTIPLICITY_AFFINE && is_affine_discardable_type(input, param.structural_type))) ->
+                                true,
+                            param.multiplicity != |tags|::MULTIPLICITY_LINEAR || !sum_has_claimless_case(input, nodes, param.structural_type) || nominal_cleanup_machine_for_type(input, param.structural_type) != 0 ->
+                                false,
+                            !sum_edge_settled(input, move_nodes, links, prior_edge_head, param, in_prior, proj_prior) || !sum_edge_settled(input, move_nodes, links, next_params.source_edges, param, in_next, proj_next) ->
+                                false,
                             _ -> {
-                                let param: |codec|::PublishedStructuralParam = input.structural_params[param_slot];
-                                let affine_ok: bool8 = param.access == |tags|::ACCESS_OWNED && ((param.multiplicity == |tags|::MULTIPLICITY_AFFINE
-                                    && is_affine_discardable_type(input, param.structural_type)) || nominal_cleanup_machine_for_type(
-                                    input,
-                                    param.structural_type
-                                ) != 0u64);
-                                let edge_ok: bool8 = match in_prior {
-                                    true -> param.place_id != jump_arg_place,
-                                    false -> prior_edges_clear_of_place(input, first_extension, links, prior_edge_head, param.place_id, links.length)
+                                match prior_live {
+                                    true -> {
+                                        plan.retire_prior = plan.retire_prior | mask;
+                                    },
+                                    false -> {}
                                 };
-                                match affine_ok && edge_ok {
-                                    false -> false,
-                                    true ->
-                                        verify_param_reconciliation(
-                                            input,
-                                            first_extension,
-                                            entries,
-                                            move_nodes,
-                                            links,
-                                            prior_edge_head,
-                                            first_param,
-                                            prior_params,
-                                            next_params,
-                                            jump_arg_place,
-                                            left - 1u64
-                                        )
-                                }
+                                match next_live {
+                                    true -> {
+                                        plan.retire_next = plan.retire_next | mask;
+                                    },
+                                    false -> {}
+                                };
+                                true
                             }
                         }
                     }
+                };
+                match valid {
+                    false -> false,
+                    true ->
+                        verify_param_reconciliation(
+                            input,
+                            first_extension,
+                            entries,
+                            move_nodes,
+                            links,
+                            nodes,
+                            plan,
+                            prior_edge_head,
+                            first_param,
+                            prior_params,
+                            next_params,
+                            jump_arg_place,
+                            left - 1
+                        )
                 }
             }
         };
@@ -2058,7 +2336,7 @@ machine carry_edge(
             _ -> {
                 let place: u64 = entries[slot] as u64;
                 let in_prior: bool8 = find_entry_index(entries, prior_list, place, 0u64) < prior_list.count;
-                let tag: u8 = place_discard_tag(places, place);
+                let tag: u8 = place_discard_tag(input, places, place);
                 let stype_id: u64 = place_structural_type(places, place);
                 let cmachine: u64 = place_nominal_cleanup_machine(places, place);
                 match {
@@ -2093,7 +2371,7 @@ machine carry_edge(
             _ -> {
                 let place: u64 = entries[slot] as u64;
                 let in_pending: bool8 = find_entry_index(entries, pending_list, place, 0u64) < pending_list.count;
-                let tag: u8 = place_discard_tag(places, place);
+                let tag: u8 = place_discard_tag(input, places, place);
                 let stype_id: u64 = place_structural_type(places, place);
                 let cmachine: u64 = place_nominal_cleanup_machine(places, place);
                 match {
@@ -2110,84 +2388,91 @@ machine carry_edge(
 
     machine apply_param_discards(
         input: @mutable |codec|::CanonicalPublishInput,
-        first_extension: u64,
-        links: @[IncomingEdge],
+        flow: @mutable ParameterFlow,
+        plan: ParameterJoin,
+        merged: @mutable ParameterState,
         prior_edge_head: u32,
         first_param: u64,
         prior_params: ParameterState,
         next_params: ParameterState,
         block_index: u64,
         is_false: bool8,
+        count: u64,
         left: u64
     ) -> bool8
         terminates by left
     {
-        let outcome: bool8 = match left == 0u64 {
+        let outcome: bool8 = match left == 0 {
             true -> true,
             false -> {
-                let idx: u64 = left - 1u64;
-                let in_prior: bool8 = (prior_params.consumed & bit(idx)) != 0u64;
-                let in_next: bool8 = (next_params.consumed & bit(idx)) != 0u64;
-                match in_prior == in_next {
+                let index: u64 = left - 1;
+                let mask: u64 = bit(index);
+                let retire: bool8 = ((plan.retire_prior | plan.retire_next) & mask) != 0;
+                let slot: u64 = first_param +| index;
+                let applied: bool8 = match {
+                    !retire && (prior_params.consumed & mask) == (next_params.consumed & mask) -> true,
+                    slot >= input.structural_param_count || slot >= input.structural_params.length -> false,
+                    _ -> {
+                        let param: |codec|::PublishedStructuralParam = input.structural_params[slot];
+                        let machine_id: u64 = nominal_cleanup_machine_for_type(input, param.structural_type);
+                        let tag: u8 = match {
+                            retire -> TAG_CLEANUP_RETIRE_HOME,
+                            machine_id != 0 -> TAG_CLEANUP_INVOKE_OWNED,
+                            _ -> TAG_CLEANUP_DISCARD_ROOT
+                        };
+                        let on_prior: bool8 = match retire {
+                            true -> (plan.retire_prior & mask) != 0,
+                            false -> (prior_params.consumed & mask) == 0
+                        };
+                        let on_next: bool8 = match retire {
+                            true -> (plan.retire_next & mask) != 0,
+                            false -> (next_params.consumed & mask) == 0
+                        };
+                        let links: @[IncomingEdge] = |dynamic_buffer|::as_slice::<IncomingEdge>(@flow.edge_links);
+                        let prior_ok: bool8 = !on_prior || discard_on_prior_edges(
+                            input,
+                            flow.first_extension,
+                            links,
+                            prior_edge_head,
+                            param.place_id,
+                            tag,
+                            param.structural_type,
+                            machine_id,
+                            links.length
+                        );
+                        let next_ok: bool8 = prior_ok && (!on_next || append_edge_discard(
+                            input,
+                            flow.first_extension,
+                            block_index,
+                            is_false,
+                            param.place_id,
+                            tag,
+                            param.structural_type,
+                            machine_id
+                        ));
+                        // A retired home has no residual work at the successor. Copy
+                        // the shared row before clearing just this parameter's list.
+                        let head: u64 = projection_slot_entry(|dynamic_buffer|::as_slice::<u32>(@flow.entries), prior_params.projection_start, index);
+                        next_ok && (head == 0 || remember_projection(flow, prior_params.projection_start, merged, count, index, head, 0))
+                    }
+                };
+                match applied {
+                    false -> false,
                     true ->
                         apply_param_discards(
                             input,
-                            first_extension,
-                            links,
+                            flow,
+                            plan,
+                            merged,
                             prior_edge_head,
                             first_param,
                             prior_params,
                             next_params,
                             block_index,
                             is_false,
-                            left - 1u64
-                        ),
-                    false -> {
-                        let param_slot: u64 = first_param +| idx;
-                        match param_slot >= input.structural_param_count || param_slot >= input.structural_params.length {
-                            true -> false,
-                            false -> {
-                                let p_row: |codec|::PublishedStructuralParam = input.structural_params[param_slot];
-                                let place: u64 = p_row.place_id;
-                                let cmachine: u64 = nominal_cleanup_machine_for_type(input, p_row.structural_type);
-                                let p_tag: u8 = match cmachine != 0u64 {
-                                    true -> TAG_CLEANUP_INVOKE_OWNED,
-                                    false -> TAG_CLEANUP_DISCARD_ROOT
-                                };
-                                let applied: bool8 = match in_prior {
-                                    true -> append_edge_discard(input, first_extension, block_index, is_false, place, p_tag, p_row.structural_type, cmachine),
-                                    false ->
-                                        discard_on_prior_edges(
-                                            input,
-                                            first_extension,
-                                            links,
-                                            prior_edge_head,
-                                            place,
-                                            p_tag,
-                                            p_row.structural_type,
-                                            cmachine,
-                                            links.length
-                                        )
-                                };
-                                match applied {
-                                    false -> false,
-                                    true ->
-                                        apply_param_discards(
-                                            input,
-                                            first_extension,
-                                            links,
-                                            prior_edge_head,
-                                            first_param,
-                                            prior_params,
-                                            next_params,
-                                            block_index,
-                                            is_false,
-                                            left - 1u64
-                                        )
-                                }
-                            }
-                        }
-                    }
+                            count,
+                            left - 1
+                        )
                 }
             }
         };
@@ -2265,12 +2550,15 @@ machine carry_edge(
             jump_arg_place,
             0u64
         );
+        mutable plan: ParameterJoin = ParameterJoin { .. };
         let params_ok: bool8 = self_ok && verify_param_reconciliation(
             input,
             first_extension,
             |dynamic_buffer|::as_slice::<u32>(@flow.entries),
             |dynamic_buffer|::as_slice::<ProjectedMoveNode>(@flow.projected_moves),
             |dynamic_buffer|::as_slice::<IncomingEdge>(@flow.edge_links),
+            @mutable flow.types,
+            @mutable plan,
             prior.incoming_edge,
             first_param,
             prior.parameters,
@@ -2331,35 +2619,35 @@ machine carry_edge(
                             pending,
                             0u64
                         );
+                        mutable merged_params: ParameterState = ParameterState {
+                            consumed: prior.parameters.consumed | next.consumed,
+                            projection_start: prior.parameters.projection_start,
+                            ..
+                        };
                         let applied_params: bool8 = applied_prior && apply_param_discards(
                             input,
-                            first_extension,
-                            |dynamic_buffer|::as_slice::<IncomingEdge>(@flow.edge_links),
+                            flow,
+                            plan,
+                            @mutable merged_params,
                             prior.incoming_edge,
                             first_param,
                             prior.parameters,
                             next,
                             block_index,
                             is_false,
+                            count,
                             count
                         );
                         match !applied_params {
                             true -> false,
                             false -> {
-                                let merged_params: ParameterState = ParameterState {
-                                    consumed: prior.parameters.consumed | next.consumed,
-                                    projection_start: match prior.parameters.projection_start != 0u64 {
-                                        true -> prior.parameters.projection_start,
-                                        false -> next.projection_start
-                                    }
-                                };
                                 let mutable_blocks: @mutable [BlockState] = |dynamic_buffer|::as_mut_slice::<BlockState>(@mutable flow.blocks);
                                 match target == 0u64 || target > mutable_blocks.length {
                                     true -> false,
                                     false -> {
                                         mutable_blocks[target -1u64].inherited = new_inherited;
                                         mutable_blocks[target -1u64].parameters = merged_params;
-                                        record_incoming_edge(flow, target, block_index, is_false)
+                                        record_incoming_edge(flow, next.source_edges, target, block_index, is_false)
                                     }
                                 }
                             }
@@ -2733,7 +3021,7 @@ public machine settle_edge(
                 let has_place_entry: bool8 = place > 0u64 && place_key < places.length;
                 let released_reference: bool8 = has_place_entry && places[place_key].released != 0u64;
                 let has_typed_place: bool8 = has_place_entry && places[place_key].structural_type != 0u64;
-                let discard_tag: u8 = place_discard_tag(places, place);
+                let discard_tag: u8 = place_discard_tag(input, places, place);
                 let tag: u8 = match discard_tag != 0u8 {
                     true -> discard_tag,
                     false ->
@@ -2801,7 +3089,6 @@ machine settle_inherited(
                 input,
                 @entries[first..first + count],
                 |dynamic_buffer|::as_slice::<PlaceUse>(@flow.places),
-                @mutable flow.types,
                 roots.first_arg,
                 returned,
                 for_branch,
@@ -2816,7 +3103,6 @@ machine settle_inherited_places(
     input: @mutable |codec|::CanonicalPublishInput,
     inherited: @[u32],
     places: @[PlaceUse],
-    types: @mutable |dynamic_buffer|::DynamicBuffer<RetireNode>,
     first_arg: u64,
     returned: u64,
     for_branch: bool8,
@@ -2838,8 +3124,7 @@ machine settle_inherited_places(
             match {
                 place == 0 -> false,
                 released_reference && place == returned -> false,
-                released_reference ->
-                    settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
+                released_reference -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
                 consumed && place == returned -> false,
                 consumed -> {
                     let settled_consumed: bool8 = match place > 0u64 && place_key < places.length {
@@ -2865,10 +3150,10 @@ machine settle_inherited_places(
                     };
                     match settled_consumed {
                         false -> false,
-                        true -> settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
+                        true -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
                     }
                 },
-                place == returned -> settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
+                place == returned -> settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1),
                 entry_position >= input.cleanup_actions.length -> {
                     input.exhausted = true;
                     false
@@ -2883,14 +3168,8 @@ machine settle_inherited_places(
                         true -> places[place_key].nominal_cleanup_machine,
                         false -> 0u64
                     };
-                    let discard_tag: u8 = place_discard_tag(places, place);
-                    let decomposed_retirable: bool8 = has_typed_place && discard_tag == 0u8 && places[place_key].decomposed && plain_linear_retirable(
-                        input,
-                        types,
-                        stype_id,
-                        true
-                    );
-                    match has_typed_place && !allow_deferred_linear && discard_tag == 0u8 && !decomposed_retirable {
+                    let discard_tag: u8 = place_discard_tag(input, places, place);
+                    match has_typed_place && !allow_deferred_linear && discard_tag == 0u8 {
                         true -> false,
                         false -> {
                             let action_tag: u8 = match discard_tag != 0u8 {
@@ -2903,7 +3182,7 @@ machine settle_inherited_places(
                             };
                             input.cleanup_actions[entry_position] = make_cleanup_action(place, action_tag, stype_id, cmachine);
                             input.cleanup_action_count = entry_position + 1;
-                            settle_inherited_places(input, inherited, places, types, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
+                            settle_inherited_places(input, inherited, places, first_arg, returned, for_branch, allow_deferred_linear, index + 1)
                         }
                     }
                 }
@@ -3348,7 +3627,8 @@ machine discard_root(
         multiplicity != |tags|::MULTIPLICITY_AFFINE && multiplicity != |tags|::MULTIPLICITY_LINEAR -> true,
         place == 0 || id == 0 || id > input.structural_types.length || id > input.structural_type_count -> false,
         published_structural_type_specification.id != id -> false,
-        place_decomposed && (published_structural_type_specification.shape_tag == |types|::TAG_RECORD_PACKED || published_structural_type_specification.shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT || published_structural_type_specification.shape_tag == |types|::TAG_SUM) -> {
+        place_decomposed && !allow_deferred_linear && !decomposed_home_empty(input, id) -> false,
+        place_decomposed -> {
             match entry_position >= input.cleanup_actions.length {
                 true -> {
                     input.exhausted = true;
