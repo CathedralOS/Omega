@@ -68,6 +68,11 @@ fn a_record_retains_the_length_and_elements_of_a_reborrowed_slice() {
     assert_both("reborrowed_record_slice");
 }
 
+#[test]
+fn a_stored_mutable_slice_argument_retains_its_window_across_loop_iterations() {
+    assert_both("reborrowed_mutable_field");
+}
+
 /// A `@'a mutable [u32]` formal moved into a local keeps the formal's
 /// pointer-and-count view natively: a write through the local reaches only the
 /// selected element of the caller's array, and a local a `match` joins from

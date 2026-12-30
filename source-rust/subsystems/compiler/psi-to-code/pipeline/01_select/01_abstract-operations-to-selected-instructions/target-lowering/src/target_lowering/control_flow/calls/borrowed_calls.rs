@@ -324,10 +324,11 @@ fn stored_descriptor_argument(
     let destination_type = types
         .get(declaration.structural_type)
         .ok_or_else(unsupported)?;
-    let shape = crate::target_lowering::structural_layout::structural_shape(
-        declaration.structural_type,
-        types,
-    )?;
+    // Match signature planning. A borrowed slice field carries a descriptor,
+    // even when the corresponding owned sequence has no fixed extent.
+    let shape = types
+        .formal_storage_shape(declaration.structural_type, declaration.access)
+        .map_err(crate::target_lowering::structural_layout::geometry_error)?;
     let offset = geometry.byte_offset;
     if !terminal_semantics::descriptor_geometry_matches(&selected.shape, &destination_type.shape)
         || destination.shape != ValueShape::borrowed_reference(shape.byte_size, shape.alignment)
