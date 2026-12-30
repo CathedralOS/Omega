@@ -581,11 +581,6 @@ impl<'a> Reviewer<'a> {
                         .get(slot)
                         .filter(|declaration| declaration.id == instruction.service)
                 })
-                .or_else(|| {
-                    services
-                        .iter()
-                        .find(|declaration| declaration.id == instruction.service)
-                })
                 .ok_or_else(|| {
                     format!(
                         "direct checked instruction references absent service {:?}",

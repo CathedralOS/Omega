@@ -93,18 +93,18 @@ pub(super) fn declarations(module: &Psi, peak: &mut usize) -> Vec<bool> {
 
     let mut constrained = vec![false; module.identities.entries().len()];
     let declarations = &module.types.structural_types;
-    let first = declarations.first().map_or(0, |record| record.id.get());
+    let mut declaration_slots: Vec<_> = declarations
+        .iter()
+        .enumerate()
+        .map(|(slot, declaration)| (declaration.id, slot))
+        .collect();
+    declaration_slots.sort_unstable_by_key(|&(id, _)| id);
     let mut visited = vec![false; declarations.len()];
     while let Some(owner) = pending.pop() {
-        let Some(slot) = owner
-            .get()
-            .checked_sub(first)
-            .and_then(|offset| usize::try_from(offset).ok())
-            .filter(|&index| declarations.get(index).is_some_and(|decl| decl.id == owner))
-            .or_else(|| declarations.iter().position(|decl| decl.id == owner))
-        else {
+        let Ok(index) = declaration_slots.binary_search_by_key(&owner, |&(id, _)| id) else {
             continue;
         };
+        let slot = declaration_slots[index].1;
         if std::mem::replace(&mut visited[slot], true) {
             continue;
         }

@@ -997,16 +997,17 @@ impl TypePool {
             && self.arguments_slice(row.data_second, count) == args
     }
 
-    /// Resolve a specialization against frozen, possibly deserialized type rows.
+    /// Rebuilds the internal intern index when a `TypePool` is populated directly.
+    pub fn prepare_intern_index(&mut self) {
+        self.ensure_intern_index_capacity();
+    }
+
+    /// Resolve a specialization against the indexed type pool.
     pub fn generic_instance(&self, owner: u32, args: &[u32]) -> Option<TypeId> {
         let count = u32::try_from(args.len()).ok()?;
-        if self.intern_index.indexed_rows != self.rows.len() || self.intern_index.buckets.is_empty()
+        if self.intern_index.buckets.is_empty() || self.intern_index.indexed_rows != self.rows.len()
         {
-            return self
-                .rows
-                .iter()
-                .position(|&row| self.matches_application(row, owner, args, count))
-                .map(TypeId::from_zero_based);
+            return None;
         }
         self.probe_application(owner, args, count).ok()
     }
@@ -2518,6 +2519,7 @@ mod intern_index_tests {
             intern_index: TypeRowIndex::default(),
             extent_index: ArrayExtentIndex::default(),
         };
+        decoded.prepare_intern_index();
         for types in [&pool, &decoded] {
             let args = [TypeId::U64.raw(), tuple.raw()];
             assert_eq!(

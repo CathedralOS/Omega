@@ -253,16 +253,14 @@ impl VerifiedGoalTable {
         let Ok(shard_guard) = shard.lock() else {
             return None;
         };
-        // All candidate proofs of this goal see the same live rows. Build at
-        // most one index per role, even when earlier candidates fail to match.
-        let mut assumptions = HypothesisRows::new(
+        // All candidate proofs of this goal see the same live rows. Build
+        // one index per role up front, even when earlier candidates fail to match.
+        let assumptions = HypothesisRows::new(
             knowledge,
             &hypotheses.assumptions,
             &hypotheses.assumption_rows,
-            false,
         )?;
-        let mut axioms =
-            HypothesisRows::new(knowledge, &hypotheses.axioms, &hypotheses.axiom_rows, false)?;
+        let axioms = HypothesisRows::new(knowledge, &hypotheses.axioms, &hypotheses.axiom_rows)?;
         let entry = shard_guard.entries.get(goal_hash, |entry| {
             &entry.goal == goal
                 && assumptions
@@ -872,11 +870,8 @@ pub(crate) enum ArrivalOutcome {
     },
 }
 
-const ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD: usize = 16;
-
-/// One live premise bucket at one query point. Small queries compare rows
-/// directly. Larger ones index the same rows in order, keeping the first
-/// occurrence. A hash alone never establishes a proposition.
+/// One live premise bucket at one query point, indexed in order while keeping
+/// the first occurrence. A hash alone never establishes a proposition.
 pub(super) struct HypothesisRows<'a, Available> {
     knowledge: Option<&'a SharedKnowledgeIndex>,
     propositions: &'a [Available],
@@ -889,7 +884,6 @@ impl<'a, Available: std::borrow::Borrow<Proposition>> HypothesisRows<'a, Availab
         knowledge: Option<&'a SharedKnowledgeIndex>,
         propositions: &'a [Available],
         rows: &'a [terminal_check_tables::KnowledgeId],
-        index_rows: bool,
     ) -> Option<Self> {
         if propositions.len() != rows.len() {
             return None;
@@ -898,44 +892,30 @@ impl<'a, Available: std::borrow::Borrow<Proposition>> HypothesisRows<'a, Availab
             knowledge,
             propositions,
             rows,
-            index: arena::InlineProbeTable::new(),
+            index: arena::InlineProbeTable::with_capacity(rows.len()),
         };
-        if index_rows {
-            bucket.prepare_index();
-        }
-        Some(bucket)
-    }
-
-    fn prepare_index(&mut self) {
-        if !self.index.is_empty() || self.rows.len() <= ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD {
-            return;
-        }
-        let propositions = self.propositions;
-        self.index = arena::InlineProbeTable::with_capacity(self.rows.len());
         for (position, available) in propositions.iter().enumerate() {
             let proposition = available.borrow();
-            let hash = self.hash(position);
-            self.index.insert_unique(
+            let hash = bucket.hash(position);
+            bucket.index.insert_unique(
                 hash,
                 |&prior| propositions[prior].borrow() == proposition,
                 position,
             );
         }
+        Some(bucket)
     }
 
     /// Even a verdict-only query resolves every premise by exact equality.
     /// Only consumers of retained evidence need the matching row ordinals.
     fn resolve_hashed(
-        &mut self,
+        &self,
         needed: &[Proposition],
         hashes: &[u64],
         needs_rows: bool,
     ) -> Option<Vec<terminal_check_tables::KnowledgeId>> {
         if needed.len() != hashes.len() {
             return None;
-        }
-        if needed.len() > 6 {
-            self.prepare_index();
         }
         let mut rows = if needs_rows {
             Vec::with_capacity(needed.len())
@@ -961,12 +941,11 @@ impl<'a, Available: std::borrow::Borrow<Proposition>> HypothesisRows<'a, Availab
     }
 
     pub(super) fn position(&self, needed: &Proposition, hash: u64) -> Option<usize> {
-        let matches = |position: usize| self.propositions[position].borrow() == needed;
-        if self.index.is_empty() {
-            (0..self.rows.len()).find(|&position| self.hash(position) == hash && matches(position))
-        } else {
-            self.index.get(hash, |&position| matches(position)).copied()
-        }
+        self.index
+            .get(hash, |&position| {
+                self.propositions[position].borrow() == needed
+            })
+            .copied()
     }
 
     pub(super) fn resolve(
@@ -1005,24 +984,8 @@ pub(super) fn resolve_hypothesis_rows_for_certificate(
         } else {
             Vec::new()
         };
-        if available_rows.len() <= ARRIVAL_HYPOTHESIS_INLINE_THRESHOLD {
-            for wanted in needed {
-                let position = available_propositions
-                    .iter()
-                    .position(|present| present.borrow() == wanted)?;
-                if needs_rows {
-                    resolved.push(available_rows[position]);
-                }
-            }
-            return Some(resolved);
-        }
         use std::hash::BuildHasher;
-        let bucket = HypothesisRows::new(
-            knowledge,
-            available_propositions,
-            available_rows,
-            needed.len() > 2,
-        )?;
+        let bucket = HypothesisRows::new(knowledge, available_propositions, available_rows)?;
         for wanted in needed {
             let hash = arena::BuildIndexHasher.hash_one(wanted) | 1;
             let row = bucket.resolve(wanted, hash)?;
@@ -1148,7 +1111,6 @@ impl VerifiedArrivalEvidence {
             knowledge,
             &hypotheses.assumptions,
             &hypotheses.assumption_rows,
-            false,
         )?
         .resolve_hashed(
             self.premises.assumptions(),
@@ -1156,7 +1118,7 @@ impl VerifiedArrivalEvidence {
             needs_rows,
         )?;
         let axiom_rows =
-            HypothesisRows::new(knowledge, &hypotheses.axioms, &hypotheses.axiom_rows, false)?
+            HypothesisRows::new(knowledge, &hypotheses.axioms, &hypotheses.axiom_rows)?
                 .resolve_hashed(
                     self.premises.axioms(),
                     self.premises.axiom_hashes(),
@@ -4672,7 +4634,7 @@ mod arrival_resolution_tests {
             .iter()
             .map(|prop| arena::BuildIndexHasher.hash_one(prop) | 1)
             .collect();
-        HypothesisRows::new(None, available, rows, false)?.resolve_hashed(needed, &hashes, true)
+        HypothesisRows::new(None, available, rows)?.resolve_hashed(needed, &hashes, true)
     }
     use semantic_vocabulary::{Proposition, PropositionId};
     use terminal_check_tables::KnowledgeId;
@@ -4750,7 +4712,7 @@ mod arrival_resolution_tests {
         let propositions = [atom(1)];
         let rows = [knowledge(1)];
         assert!(
-            HypothesisRows::new(None, &propositions, &rows, false)
+            HypothesisRows::new(None, &propositions, &rows)
                 .unwrap()
                 .resolve_hashed(&propositions, &[], false)
                 .is_none()
@@ -4802,7 +4764,7 @@ mod arrival_resolution_tests {
     fn verdict_only_lookup_checks_every_indexed_premise_without_retaining_rows() {
         let available: Vec<_> = (1..=32).map(atom).collect();
         let row_ids: Vec<_> = (101..=132).map(knowledge).collect();
-        let mut bucket = HypothesisRows::new(None, &available, &row_ids, false).unwrap();
+        let bucket = HypothesisRows::new(None, &available, &row_ids).unwrap();
         let needed = &available[..8];
         let hashes: Vec<_> = needed
             .iter()

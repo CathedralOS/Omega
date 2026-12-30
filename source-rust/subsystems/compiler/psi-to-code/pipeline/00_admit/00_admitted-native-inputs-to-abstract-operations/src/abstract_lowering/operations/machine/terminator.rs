@@ -362,12 +362,6 @@ fn fast_matching_structural_return(
                 .structural_parameters
                 .get(position as usize)
                 .filter(|parameter| parameter.position == position)
-                .or_else(|| {
-                    machine
-                        .structural_parameters
-                        .iter()
-                        .find(|parameter| parameter.position == position)
-                })
             else {
                 return false;
             };

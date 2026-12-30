@@ -199,12 +199,6 @@ fn preserve_live_units_inner(
                             .last()
                             .filter(|row| row.instruction == instruction)
                     })
-                    .or_else(|| {
-                        block
-                            .instructions
-                            .iter()
-                            .find(|row| row.instruction == instruction)
-                    })
                     .ok_or(RuntimeSpillError::SourceMismatch)?;
                 &row.unit_live_out
             }
