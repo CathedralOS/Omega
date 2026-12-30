@@ -4,6 +4,7 @@
 // `admit_native_inputs_to_abstract_operations`.
 
 use lowered_to_admitted_input.omg as bridge;
+use lowering/types_and_layouts.omg as layouts;
 use {admit_native_pipeline}/admit_pipeline.omg;
 use {backend_target}/alpha_abi.omg;
 use {backend_target}/target_profile.omg;
@@ -766,6 +767,143 @@ public machine test_structs_sums_arrays_slices_borrows_and_core_resident(
     |bridge|::admitted_input_tables_release(move alpha_tables);
 
     |lowered_ir|::lowered_program_release(move prog);
+}
+
+// A reference to Outer must reach the second field past Inner { u8, u128 }.
+// The same wide value has different field and standalone alignments.
+public machine test_projections_past_wide_fields(
+    bufs: @mutable BridgeTestBufs
+)
+    satisfies LoweredToAdmittedInputTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    check_projection(bufs, |lowered_types|::REF_ACCESS_SHARED, false, true, |bridge|::BRIDGE_OK);
+    check_projection(bufs, |lowered_types|::REF_ACCESS_MUTABLE, true, true, |bridge|::BRIDGE_OK);
+    check_projection(bufs, |lowered_types|::REF_ACCESS_SHARED, true, true, |bridge|::BRIDGE_ERR_INVALID_OPERAND);
+    check_projection(bufs, |lowered_types|::REF_ACCESS_MUTABLE, false, false, |bridge|::BRIDGE_ERR_INVALID_OPERAND);
+
+    machine verify_layouts(
+        program: @|lowered_ir|::LoweredProgram,
+        inner: u32,
+        reference: u32,
+        array_type: u32,
+        sum: u32,
+        known: bool8
+    )
+        reaches none
+        crashes? Trap
+    {
+        match known {
+            true -> {
+                let member: |layouts|::FieldLayout = |layouts|::compute_struct_field_layout(program, inner, 1u64);
+                require_ok(member.ok && member.byte_offset == 16u64 && member.byte_size == 16u64 && member.byte_align == 16u64);
+                let tail: |layouts|::FieldLayout = |layouts|::compute_struct_field_layout(program, reference, 1u64);
+                require_ok(tail.ok && tail.byte_offset == 32u64);
+
+                let array: |layouts|::TypeLayout = |layouts|::compute_type_layout(program, array_type, |layouts|::LAYOUT_RECURSION_LIMIT);
+                require_ok(array.ok && array.byte_size == 32u64 && array.byte_align == 8u64);
+                let tag: |layouts|::CaseTagLookup = |layouts|::lookup_sum_case(program, sum, 41u64);
+                let payload: |layouts|::FieldLayout = |layouts|::compute_case_field_layout(program, sum, tag, 1u64);
+                require_ok(tag.found && tag.payload_offset == 16u64 && payload.ok && payload.byte_offset == 32u64);
+            },
+            false -> {
+                let missing: |layouts|::FieldLayout = |layouts|::compute_struct_field_layout(program, reference, 1u64);
+                require_ok(!missing.ok);
+                let tag: |layouts|::CaseTagLookup = |layouts|::lookup_sum_case(program, sum, 41u64);
+                require_ok(!tag.found);
+            }
+        };
+    }
+
+    machine check_projection(
+        bufs: @mutable BridgeTestBufs,
+        access: u32,
+        write: bool8,
+        known: bool8,
+        expected: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable program: |lowered_ir|::LoweredProgram = create_seeded_program();
+        let wide: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0u32, 128u32, 0u32);
+        let inner: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 20u32, 0u32, 0u32);
+        let outer: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 30u32, 0u32, 0u32);
+        let reference: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, outer, access, 0u32);
+        require_ok(|lowered_ir|::append_field(@mutable program, |lowered_ir|::SourceField { symbol: 21u32, type_id: |lowered_types|::TYPE_U8,.. }));
+        require_ok(|lowered_ir|::append_field(@mutable program, |lowered_ir|::SourceField { symbol: 22u32, type_id: wide,.. }));
+        require_ok(|lowered_ir|::append_field(@mutable program, |lowered_ir|::SourceField { symbol: 31u32, type_id: inner,.. }));
+        require_ok(|lowered_ir|::append_field(@mutable program, |lowered_ir|::SourceField { symbol: 32u32, type_id: |lowered_types|::TYPE_U64,.. }));
+        |lowered_ir|::set_record_at(@mutable program, 19u64, |lowered_ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+        |lowered_ir|::set_record_at(@mutable program, 29u64, |lowered_ir|::SourceRecord::Fields { first: 2u32, count: 2u32 });
+        let slot: u64 = (wide as u64) -| 1u64;
+        let homes: @mutable [|lowered_types|::PrimitiveGeometry] = |lowered_types|::pool_standalone_mut_slice(@mutable program.types.pool);
+        match slot < homes.length {
+            true -> {
+                homes[slot] = |lowered_types|::PrimitiveGeometry::Known { size: 16u64, align: 8u64 };
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        let sum: u32 = push_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
+        require_ok(|lowered_ir|::append_case(@mutable program, |lowered_ir|::SourceCase { symbol: 41u32, first: 0u32, count: 2u32,.. }));
+        |lowered_ir|::set_record_at(@mutable program, 39u64, |lowered_ir|::SourceRecord::Cases { first: 0u32, count: 1u32 });
+        let array_type: u32 = push_array_type(@mutable program.types.pool, wide, 2u64);
+        let geometry: |lowered_types|::PrimitiveGeometry = match known {
+            true -> |lowered_types|::PrimitiveGeometry::Known { size: 16u64, align: 16u64 },
+            false -> |lowered_types|::PrimitiveGeometry::Unknown
+        };
+        let fields: @mutable [|lowered_types|::PrimitiveGeometry] = |lowered_types|::pool_fields_mut_slice(@mutable program.types.pool);
+        match slot < fields.length {
+            true -> {
+                fields[slot] = geometry;
+            },
+            false -> {
+                crash Trap;
+            }
+        };
+        verify_layouts(@program, inner, reference, array_type, sum, known);
+        let parameter: u32 = |lowered_ir|::append_local(@mutable program, 1u32, reference, true, false);
+        let block: u32 = |lowered_ir|::append_block(@mutable program);
+        let base: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_PARAM, reference, parameter, 0u32, 0u64);
+        let result: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, |lowered_types|::TYPE_U64, base, 1u32, 0u64);
+        match write {
+            true -> {
+                _ = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_WRITE, |lowered_types|::TYPE_U64, base, result, 1u64);
+            },
+            false -> {}
+        };
+        let nested: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, inner, base, 0u32, 0u64);
+        let value: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, wide, nested, 1u32, 0u64);
+        |lowered_ir|::set_block_terminator(@mutable program, block, |lowered_ir|::TERM_RETURN, value, 0u32, 0u32, 0u32);
+        _ = |lowered_ir|::append_machine(
+            @mutable program,
+            |lowered_ir|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_count: 1u32,
+                return_type: wide,
+                entry_block: block,
+                block_count: 1u32,
+                local_count: 1u32,
+                ..
+            }
+        );
+        mutable tables: |bridge|::AdmittedInputTables = create_tables();
+        let status: u8 = |bridge|::lower_program_to_admitted(@program, 1u64, |target_profile|::PROFILE_LINUX_X64, @mutable tables);
+        require_ok(status == expected);
+        match status == |bridge|::BRIDGE_OK {
+            true -> {
+                require_ok(count_ops_of_kind(@tables, |abstract_ir|::ADMIT_OP_LOAD_FIELD) == 3u64);
+                verify_stage00_admits(@tables, bufs);
+            },
+            false -> {}
+        };
+        |bridge|::admitted_input_tables_release(move tables);
+        |lowered_ir|::lowered_program_release(move program);
+    }
 }
 
 // The explicit tail terminator and a directly returned call both transfer

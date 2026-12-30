@@ -240,6 +240,13 @@ public machine classify_value_type(
         is_slice_type(@lowered.types.pool, type_id) -> VAL_KIND_SLICE,
         kind == |lowered_types|::TY_KIND_REFERENCE -> VAL_KIND_REFERENCE,
         kind == |lowered_types|::TY_KIND_MACHINE -> VAL_KIND_MACHINE,
+        kind == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_b(@lowered.types.pool, type_id) > 64u32 -> {
+            let layout: TypeLayout = wide_integer_layout(@lowered.types.pool, type_id, false);
+            match layout.ok {
+                true -> VAL_KIND_STRUCTURAL,
+                false -> VAL_KIND_UNSUPPORTED
+            }
+        },
         kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE || kind == |lowered_types|::TY_KIND_ARRAY || kind == |lowered_types|::TY_KIND_TUPLE || kind == |lowered_types|::TY_KIND_ATOMIC ->
             VAL_KIND_STRUCTURAL,
         scalar_type_for_type_id(lowered, type_id) != |abstract_ir|::SCALAR_TYPE_INVALID -> VAL_KIND_SCALAR,
@@ -399,6 +406,44 @@ machine next_live_field(
     outcome
 }
 
+// The scalar register tags stop at 64 bits. Wider values have addressable
+// storage and travel as byte chunks across structural calls and joins.
+machine wide_integer_layout(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32,
+    direct_field: bool8
+) -> TypeLayout
+    reaches none
+{
+    let failed: TypeLayout = TypeLayout { ok: false, byte_size: 0u64, byte_align: 1u64 };
+    let outcome: TypeLayout = match |lowered_types|::primitive_geometry(pool, type_id, direct_field) {
+        |lowered_types|::PrimitiveGeometry::Unknown -> failed,
+        |lowered_types|::PrimitiveGeometry::Known { size, align } ->
+            match size > 8u64 && align > 0u64 {
+                true -> TypeLayout { ok: true, byte_size: size, byte_align: align },
+                false -> failed
+            }
+    };
+    outcome
+}
+
+machine field_type_layout(
+    lowered: @|lowered_ir|::LoweredProgram,
+    field_type: u32
+) -> TypeLayout
+    reaches none
+{
+    let carrier: u32 = unwrap_layout_wrappers(@lowered.types.pool, field_type, LAYOUT_RECURSION_LIMIT);
+    let outcome: TypeLayout = match |lowered_types|::type_kind(@lowered.types.pool, carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_b(
+            @lowered.types.pool,
+            carrier
+        ) > 64u32 {
+        true -> wide_integer_layout(@lowered.types.pool, carrier, true),
+        false -> compute_type_layout(lowered, field_type, LAYOUT_RECURSION_LIMIT)
+    };
+    outcome
+}
+
 public machine compute_type_layout(
     lowered: @|lowered_ir|::LoweredProgram,
     raw_type_id: u32,
@@ -484,6 +529,13 @@ public machine compute_type_layout(
                                     0u32,
                                     budget - 1u64
                                 ),
+                            kind == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_b(@lowered.types.pool, type_id) > 64u32 -> {
+                                // Only the immediate parent determines field alignment.
+                                // Array elements use standalone geometry even in a record.
+                                let direct_field: bool8 = depth > 0u64 && stack[depth - 1u64].frame_kind == 3u8;
+                                let layout: TypeLayout = wide_integer_layout(@lowered.types.pool, type_id, direct_field);
+                                layout_step(lowered, stack, depth, max_depth, 1u8, layout, 0u32, budget - 1u64)
+                            },
                             kind == |lowered_types|::TY_KIND_ARRAY ->
                                 match depth == max_depth {
                                     true -> failed,
@@ -986,7 +1038,7 @@ public machine compute_struct_field_layout(
                             false -> walk_struct_fields(lowered, record_type_id, field_first, target_ordinal, field_index + 1u64, running_offset)
                         },
                     false -> {
-                        let layout: TypeLayout = compute_type_layout(lowered, field_ty, LAYOUT_RECURSION_LIMIT);
+                        let layout: TypeLayout = field_type_layout(lowered, field_ty);
                         match layout.ok {
                             false -> FieldLayout {
                                     ok: false,
@@ -1065,21 +1117,25 @@ public machine lookup_sum_case(
             false -> {
                 let row_slot: u64 = field_first +| field_index;
                 match row_slot >= lowered.field_count || row_slot >= lowered.fields.length {
-                    true -> max_align,
+                    true -> 0u64,
                     false -> {
                         let field_row: |lowered_ir|::SourceField = |lowered_ir|::fields_at(lowered, row_slot);
                         let next_align: u64 = match field_row.erased {
                             true -> max_align,
                             false -> {
                                 let field_ty: u32 = resolve_field_type(lowered, sum_type_id, field_row);
-                                let layout: TypeLayout = compute_type_layout(lowered, field_ty, LAYOUT_RECURSION_LIMIT);
-                                match layout.ok && layout.byte_align > max_align {
-                                    true -> layout.byte_align,
-                                    false -> max_align
+                                let layout: TypeLayout = field_type_layout(lowered, field_ty);
+                                match {
+                                    !layout.ok -> 0u64,
+                                    layout.byte_align > max_align -> layout.byte_align,
+                                    _ -> max_align
                                 }
                             }
                         };
-                        case_payload_alignment(lowered, sum_type_id, field_first, field_count, field_index + 1u64, next_align)
+                        match next_align == 0u64 {
+                            true -> 0u64,
+                            false -> case_payload_alignment(lowered, sum_type_id, field_first, field_count, field_index + 1u64, next_align)
+                        }
                     }
                 }
             }
@@ -1129,7 +1185,7 @@ public machine lookup_sum_case(
                                     false -> case_index
                                 };
                                 CaseTagLookup {
-                                    found: true,
+                                    found: payload_align != 0u64,
                                     case_index: case_index as u32,
                                     tag_value: tag_val,
                                     field_first: case_row.first,
@@ -1209,7 +1265,7 @@ public machine compute_case_field_layout(
                             false -> walk_case_fields(lowered, sum_type_id, field_first, target_ordinal, field_index + 1u64, running_offset)
                         },
                     false -> {
-                        let layout: TypeLayout = compute_type_layout(lowered, field_ty, LAYOUT_RECURSION_LIMIT);
+                        let layout: TypeLayout = field_type_layout(lowered, field_ty);
                         match layout.ok {
                             false -> FieldLayout {
                                     ok: false,
