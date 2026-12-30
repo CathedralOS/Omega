@@ -9127,6 +9127,7 @@ machine run_build_root_and_admit(
     crashes? Trap
     crashes? Abort
 {
+    slabs.bound_checked.floor_only = project.floor_only;
     let result: BuildRootOutcome = match |frontend|::application_publication_workspace_create() {
         |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
             |stderr|::ErrorConsole::write_line("omega: virtual memory allocation failed");
@@ -9327,7 +9328,6 @@ public machine plan_target(
         },
         plan.selected_target_profile != directory.target -> failure("omega: target entry mismatch"),
         plan.stage_selection.has_build_root && slabs.pages in BatchPages::Build -> {
-            slabs.pages.full.bound_checked.floor_only = project.floor_only;
             let run_t0: u64 = match project.timings.enabled {
                 true -> |time_host|::TimeHost::monotonic_ticks(),
                 false -> 0u64
