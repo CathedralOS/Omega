@@ -93,39 +93,13 @@ pub(super) fn encode_scalar_call(
                 &machine.alternative.encoded,
             )
             .map_err(Error::X86_64ScalarCall)?;
-            let target_fixup = encoded.fixup();
-            let kind = match target_fixup.kind {
-                X86_64ScalarCallFixupKind::Relative32FromNextInstructionToInternalMachineV1 => {
-                    SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
-                }
-                X86_64ScalarCallFixupKind::JumpRelative32FromNextInstructionToInternalMachineV1 => {
-                    SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
-                }
-            };
-            let state = match target_fixup.state {
-                X86_64ScalarCallFixupState::UnresolvedZeroFieldV1 => {
-                    SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1
-                }
-            };
-            let fixup = SelectedFormInternalMachineFixup {
-                kind,
-                state,
-                callee: target_fixup.callee,
-                opcode_row_offset: target_fixup.opcode_byte_offset,
-                patch_row_offset: target_fixup.patch_byte_offset,
-                reference_row_offset: target_fixup.reference_byte_offset,
-                patch_byte_width: target_fixup.patch_byte_width,
-                addend: 0,
-            };
             intern_validated_call_row(
                 store,
                 instruction,
                 machine,
                 encoded.effects(),
                 encoded.bytes(),
-                SelectedFormEncodingState::UnresolvedInternalMachineCall {
-                    fixup: std::sync::Arc::new(fixup),
-                },
+                x86_call_state(encoded.fixup()),
             )
         }
         Architecture::Aarch64 => {
@@ -472,4 +446,35 @@ fn aarch64_callback_destinations(
         }
     }
     Ok(destinations)
+}
+
+pub(in super::super) fn x86_call_state(
+    target_fixup: isa_x86_64::X86_64ScalarCallFixup,
+) -> SelectedFormEncodingState {
+    let kind = match target_fixup.kind {
+                X86_64ScalarCallFixupKind::Relative32FromNextInstructionToInternalMachineV1 => {
+                    SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
+                }
+                X86_64ScalarCallFixupKind::JumpRelative32FromNextInstructionToInternalMachineV1 => {
+                    SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
+                }
+            };
+    let state = match target_fixup.state {
+        X86_64ScalarCallFixupState::UnresolvedZeroFieldV1 => {
+            SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1
+        }
+    };
+    let fixup = SelectedFormInternalMachineFixup {
+        kind,
+        state,
+        callee: target_fixup.callee,
+        opcode_row_offset: target_fixup.opcode_byte_offset,
+        patch_row_offset: target_fixup.patch_byte_offset,
+        reference_row_offset: target_fixup.reference_byte_offset,
+        patch_byte_width: target_fixup.patch_byte_width,
+        addend: 0,
+    };
+    SelectedFormEncodingState::UnresolvedInternalMachineCall {
+        fixup: std::sync::Arc::new(fixup),
+    }
 }

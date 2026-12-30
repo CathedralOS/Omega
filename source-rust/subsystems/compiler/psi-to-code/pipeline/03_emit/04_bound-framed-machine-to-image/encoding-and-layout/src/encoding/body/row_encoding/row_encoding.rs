@@ -91,6 +91,7 @@ macro_rules! intern_encoded_form {
 }
 
 mod calls;
+pub(super) use calls::x86_call_state;
 mod instructions;
 
 use calls::{encode_normalized_foreign_call, encode_scalar_call};

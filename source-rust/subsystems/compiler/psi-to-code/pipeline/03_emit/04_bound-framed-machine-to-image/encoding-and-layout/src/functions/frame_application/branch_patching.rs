@@ -270,12 +270,16 @@ pub(super) fn x86_64_loop_header_blocks(
     headers
 }
 
+pub(crate) struct PatchedSpans {
+    pub(crate) monotonic: bool,
+    pub(crate) foreign_calls: bool,
+}
 pub(crate) fn patch_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
     controls: &crate::pgo_layout::ResolvedControls<'_>,
-) -> Result<(), FunctionFragmentFrameApplicationError> {
+) -> Result<PatchedSpans, FunctionFragmentFrameApplicationError> {
     enum BranchTargets {
         Jump(SelectedBlockId),
         Conditional {
@@ -302,10 +306,21 @@ pub(crate) fn patch_branches(
         blocks_sorted,
         &mut block_offsets,
     )?;
+    let mut summary = PatchedSpans {
+        monotonic: true,
+        foreign_calls: false,
+    };
+    let mut previous = 0;
     for block_index in 0..function.blocks.len() {
         for row_index in 0..function.blocks[block_index].instructions.len() {
             let targets = {
                 let row = &function.blocks[block_index].instructions[row_index];
+                summary.monotonic &= previous <= row.offset as u32;
+                previous = row.offset as u32;
+                summary.foreign_calls |= matches!(
+                    row.control,
+                    machine_code::FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+                );
                 let Some(branch) = row.branch.as_deref() else {
                     continue;
                 };
@@ -456,7 +471,7 @@ pub(crate) fn patch_branches(
             row.bytes = encoded.into();
         }
     }
-    Ok(())
+    Ok(summary)
 }
 
 // On x86-64, PC-relative displacements measure from the end of the branch

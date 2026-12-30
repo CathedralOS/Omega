@@ -40,6 +40,8 @@ use semantic_vocabulary::IntegerValue;
 use std::sync::Arc;
 use target::NativeTarget;
 
+#[path = "variable_forms.rs"]
+mod variable_forms;
 const TILE_CAPACITY: usize = 1024;
 
 #[inline(always)]
@@ -655,6 +657,7 @@ pub(crate) struct WorkerBatchState {
     scratch_offsets: Vec<u32>,
     scratch_lengths: Vec<u16>,
     // Homogeneous x86-64 kind buckets:
+    variable: variable_forms::Tile,
     copy_i64: RegPairTile,
     frame_address: RegDispTile,
     load64_frame: RegDispTile,
@@ -1083,6 +1086,7 @@ impl WorkerBatchState {
             footprints: WorkerFootprintCache::new(),
             scratch_offsets: vec![0u32; TILE_CAPACITY],
             scratch_lengths: vec![0u16; TILE_CAPACITY],
+            variable: variable_forms::Tile::new(),
             copy_i64: RegPairTile::new(),
             frame_address: RegDispTile::new(),
             load64_frame: RegDispTile::new(),
@@ -1500,7 +1504,8 @@ impl WorkerBatchState {
         Ok(())
     }
 
-    fn flush_all(&mut self) -> Result<(), Error> {
+    pub(super) fn flush_all(&mut self) -> Result<(), Error> {
+        self.variable.flush(&mut self.rows, &mut self.encoded)?;
         // Most streamed functions fill only a few tiles. Check lengths here
         // before entering the batch kernels, preserving their byte-store order.
         macro_rules! flush_tile {
@@ -1608,7 +1613,7 @@ impl WorkerBatchState {
     /// handled, `Ok(false)` when the instruction belongs to a cold/non-tiled
     /// form and must be encoded directly by `row_encoding::encode_row`.
     #[inline(always)]
-    fn try_bin_x86_64_row(
+    pub(super) fn try_bin_x86_64_row(
         &mut self,
         payloads: &selected_instructions::SelectedPayloads,
         target: NativeTarget,
@@ -3356,7 +3361,7 @@ impl WorkerBatchState {
             | selected_instructions::selected_instruction_family!(division)
             | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
         }
-        Ok(false)
+        self.try_variable_form(target, selected, machine, physical, address)
     }
 
     /// Fast zero-alloc encoding for hot canonical AArch64 instruction forms.
@@ -5723,6 +5728,7 @@ impl WorkerBatchState {
         geometry: Option<&machine_code::FunctionTargetFrameLayout>,
         physical: &ValidatedPhysicalRegisterModel,
     ) -> Result<SelectedFormEncodingCounts, Error> {
+        self.variable.reset();
         self.rows.clear();
         self.counts = SelectedFormEncodingCounts::default();
         self.encoded.clear_bytes_and_addresses();
