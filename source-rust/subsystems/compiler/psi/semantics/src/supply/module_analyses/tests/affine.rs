@@ -493,3 +493,109 @@ fn default_obligations_follow_the_referent_of_a_borrowed_parameter() {
     assert!(analyses.tile_summary(0).unwrap().default_work());
     assert!(!analyses.tile_summary(1).unwrap().default_work());
 }
+
+#[test]
+fn primitive_scalar_read_keeps_affine_local_live_across_edge_in_tiled_liveness() {
+    use semantic_vocabulary::{BlockId, EdgeId, OperationId, ScalarType, ValueId};
+    let mut module = TerminalModule::for_entry(id(ROOT));
+    let primitive_type = declared_type(
+        RECORD,
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+    );
+    module.types.structural_types = vec![primitive_type];
+
+    let local_place = PlaceId::new(1).unwrap();
+    let initial_flag = terminal_psi::Operation::unsuspended(
+        OperationId::new(1).unwrap(),
+        terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        }),
+        terminal_psi::OperationKind::BooleanConstant { value: false },
+    );
+    let establish = terminal_psi::Operation::unsuspended(
+        OperationId::new(2).unwrap(),
+        terminal_psi::OperationResult::Structural(
+            terminal_psi::StructuralOperationResult {
+                place: local_place,
+                structural_type: StructuralTypeId::new(RECORD).unwrap(),
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Default::default(),
+                projected_qualifications: Default::default(),
+                additional_input_qualifications: Default::default(),
+                qualification_establishments: Default::default(),
+                claims: Default::default(),
+            }
+            .into(),
+        ),
+        terminal_psi::OperationKind::EstablishPrimitiveLocal {
+            value: ValueId::new(1).unwrap(),
+            range_obligation: None,
+        },
+    );
+    let read = terminal_psi::Operation::unsuspended(
+        OperationId::new(3).unwrap(),
+        terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
+            id: ValueId::new(2).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+        }),
+        terminal_psi::OperationKind::PrimitiveScalarRead {
+            source: local_place,
+            path: Vec::new(),
+        },
+    );
+    let mut entry = machine(ROOT, vec![initial_flag, establish]);
+    entry.structural_places = vec![StructuralPlaceDeclaration {
+        id: local_place,
+        kind: StructuralPlaceKind::OperationResult {
+            producer: OperationId::new(2).unwrap(),
+            structural_type: StructuralTypeId::new(RECORD).unwrap(),
+        },
+    }]
+    .into();
+    let mut block_one = entry.blocks[0].clone();
+    block_one.id = BlockId::new(1).unwrap();
+    block_one.terminator = terminal_psi::Terminator::Jump {
+        edge: EdgeId::new(1).unwrap(),
+        target: BlockId::new(2).unwrap(),
+        arguments: Default::default(),
+        erased_arguments: Default::default(),
+        erased_proof_arguments: Default::default(),
+        structural_arguments: Default::default(),
+        cleanup_actions: Default::default(),
+    };
+    let mut block_two = entry.blocks[0].clone();
+    block_two.id = BlockId::new(2).unwrap();
+    block_two.operations = vec![read].into();
+    block_two.terminator = terminal_psi::Terminator::ReturnUnit {
+        edge: EdgeId::new(2).unwrap(),
+        cleanup_actions: Default::default(),
+    };
+    entry.blocks = vec![block_one, block_two].into();
+    module.machines = vec![entry];
+
+    let tiled_analyses = ModuleAnalyses::new_for_storage(&module, false).unwrap();
+    let summary = tiled_analyses.tile_summary(0).unwrap();
+    assert!(summary.initial_live_valid());
+    assert_eq!(summary.initial_live(1, 1), 1);
+
+    let tiled_plan = tiled_analyses
+        .affine(id(ROOT))
+        .unwrap()
+        .plan_for_publication(false)
+        .unwrap();
+    let untiled_plan = MachineAffine::new(&module, id(ROOT))
+        .unwrap()
+        .plan_for_publication(false)
+        .unwrap();
+    assert_eq!(tiled_plan.cleanup, untiled_plan.cleanup);
+    assert!(
+        !tiled_plan
+            .cleanup
+            .iter()
+            .any(|(edge, actions)| *edge == EdgeId::new(1).unwrap() && !actions.is_empty()),
+        "edge into block with PrimitiveScalarRead must not discard the live primitive local"
+    );
+}
