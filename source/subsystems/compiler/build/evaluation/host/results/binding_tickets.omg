@@ -1902,6 +1902,16 @@ public machine returned_to(
         && matches_owner(host, owner)
 }
 
+// Verify that an activation is still live (not yet completed/returned) and
+// owned by `owner` with sound ticket accounting, e.g. while paused at a
+// Product declaration query.
+public machine active_owner(
+    host: @Activation,
+    owner: Owner
+) -> bool8 {
+    host.active && !host.returned && owner.invocation != 0 && host.committed <= host.consumed && host.consumed <= host.issued && matches_owner(host, owner)
+}
+
 public machine returned_unsafe_atoms(
     host: @Activation,
     owner: Owner
