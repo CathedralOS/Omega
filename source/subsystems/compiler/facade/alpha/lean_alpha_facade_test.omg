@@ -1,0 +1,982 @@
+// End-to-end positive and negative tests for the wire-free in-memory Lean Pass-1
+// compiler facade (`facade/alpha/alpha.omg`), verifying default multi-file and
+// authored `InterpretedBuild` compilation directly to Alpha tapes (executed on
+// an in-test Alpha VM) and hosted native executables (ELF, PE, Mach-O).
+
+use alpha.omg as facade;
+use {standalone_request}/standalone_request.omg as request;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait LeanAlphaFacadeTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine read_le_u32(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+    reaches none
+{
+    (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
+}
+
+machine read_le_u64(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+    reaches none
+{
+    (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
+}
+
+machine write_le_u64(
+    bytes: @mutable [u8],
+    offset: u64,
+    word: u64
+)
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+    reaches none
+{
+    bytes[offset] = (word & 255u64) as u8;
+    bytes[offset + 1u64] = ((word >> 8u64) & 255u64) as u8;
+    bytes[offset + 2u64] = ((word >> 16u64) & 255u64) as u8;
+    bytes[offset + 3u64] = ((word >> 24u64) & 255u64) as u8;
+    bytes[offset + 4u64] = ((word >> 32u64) & 255u64) as u8;
+    bytes[offset + 5u64] = ((word >> 40u64) & 255u64) as u8;
+    bytes[offset + 6u64] = ((word >> 48u64) & 255u64) as u8;
+    bytes[offset + 7u64] = ((word >> 56u64) & 255u64) as u8;
+}
+
+// ---------------------------------------------------------------------------
+// Minimal Alpha VM evaluator (`bootstrap/alpha/SEMANTICS.md`) for test tapes
+// ---------------------------------------------------------------------------
+
+data AlphaVmResult [copy] {
+    halted: bool8;
+    exit_code: u64;
+}
+
+machine signed_lt_u64(
+    left: u64,
+    right: u64
+) -> bool8
+    reaches none
+{
+    let left_neg: bool8 = (left >> 63u64) != 0u64;
+    let right_neg: bool8 = (right >> 63u64) != 0u64;
+    transition {
+        left_neg && !right_neg -> true,
+        !left_neg && right_neg -> false,
+        _ -> left < right
+    }
+}
+
+machine eval_alpha_tape(
+    code: @[u8],
+    code_len: u64
+) -> AlphaVmResult
+    requires code_len <= code.length
+    reaches none
+{
+    mutable regs: [u64; 256];
+    mutable stack_mem: [u8; 2048];
+    let frame_origin: u64 = 268435456u64;
+    step_vm(code, code_len, @mutable regs[..], @mutable stack_mem[..], frame_origin, 0u64, 4096u64)
+
+    machine map_frame(
+        address: u64
+    ) -> u64
+        reaches none
+    {
+        let base: u64 = 268435456u64 - 1024u64;
+        transition address >= base && address - base < 2048u64 {
+            true -> address - base,
+            false -> 2048u64
+        }
+    }
+
+    machine step_vm(
+        tape: @[u8],
+        limit: u64,
+        registers: @mutable [u64],
+        memory: @mutable [u8],
+        stack_pointer: u64,
+        program_counter: u64,
+        budget: u64
+    ) -> AlphaVmResult
+        requires limit <= tape.length &&
+        registers.length == 256u64 && memory.length == 2048u64
+        terminates by budget
+        reaches none
+    {
+        let failed: AlphaVmResult = AlphaVmResult { halted: false, exit_code: 0u64 };
+        let outcome: AlphaVmResult = match budget == 0u64 || program_counter >= limit {
+            true -> failed,
+            false -> {
+                let opcode: u8 = tape[program_counter];
+                match opcode {
+                    0u8 ->
+                        match limit >= 2u64 && program_counter <= limit - 2u64 {
+                            false -> failed,
+                            true -> AlphaVmResult {
+                                    halted: true,
+                                    exit_code: registers[tape[program_counter + 1u64] as u64]
+                                }
+                        },
+                    1u8 ->
+                        match limit >= 10u64 && program_counter <= limit - 10u64 {
+                            false -> failed,
+                            true -> {
+                                registers[tape[program_counter + 1u64] as u64] = read_le_u64(tape, program_counter + 2u64);
+                                step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 10u64, budget - 1u64)
+                            }
+                        },
+                    2u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                registers[tape[program_counter + 1u64] as u64] = registers[tape[program_counter + 2u64] as u64];
+                                step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                            }
+                        },
+                    3u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                let dst: u64 = tape[program_counter + 1u64] as u64;
+                                let src: u64 = tape[program_counter + 2u64] as u64;
+                                registers[dst] = registers[dst] +% registers[src];
+                                step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                            }
+                        },
+                    4u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                let dst: u64 = tape[program_counter + 1u64] as u64;
+                                let src: u64 = tape[program_counter + 2u64] as u64;
+                                registers[dst] = registers[dst] -% registers[src];
+                                step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                            }
+                        },
+                    5u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                let dst: u64 = tape[program_counter + 1u64] as u64;
+                                let src: u64 = tape[program_counter + 2u64] as u64;
+                                registers[dst] = registers[dst] *% registers[src];
+                                step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                            }
+                        },
+                    6u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                let dst: u64 = tape[program_counter + 1u64] as u64;
+                                let src: u64 = tape[program_counter + 2u64] as u64;
+                                match registers[src] == 0u64 {
+                                    true -> failed,
+                                    false -> {
+                                        registers[dst] = registers[dst] / registers[src];
+                                        step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    7u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                let dst: u64 = tape[program_counter + 1u64] as u64;
+                                let src: u64 = tape[program_counter + 2u64] as u64;
+                                match registers[src] == 0u64 {
+                                    true -> failed,
+                                    false -> {
+                                        registers[dst] = registers[dst] % registers[src];
+                                        step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    8u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                let dst: u64 = tape[program_counter + 1u64] as u64;
+                                let addr: u64 = registers[tape[program_counter + 2u64] as u64];
+                                let mapped: u64 = map_frame(addr);
+                                match {
+                                    addr < limit -> {
+                                        registers[dst] = tape[addr] as u64;
+                                        step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                                    },
+                                    mapped < memory.length -> {
+                                        registers[dst] = memory[mapped] as u64;
+                                        step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                                    },
+                                    _ -> failed
+                                }
+                            }
+                        },
+                    9u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                let mapped: u64 = map_frame(registers[tape[program_counter + 1u64] as u64]);
+                                match mapped < memory.length {
+                                    false -> failed,
+                                    true -> {
+                                        memory[mapped] = (registers[tape[program_counter + 2u64] as u64] & 255u64) as u8;
+                                        step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    10u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                let dst: u64 = tape[program_counter + 1u64] as u64;
+                                let mapped: u64 = map_frame(registers[tape[program_counter + 2u64] as u64]);
+                                match mapped <= memory.length - 8u64 {
+                                    false -> failed,
+                                    true -> {
+                                        registers[dst] = read_le_u64(@memory[..], mapped);
+                                        step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    11u8 ->
+                        match limit >= 3u64 && program_counter <= limit - 3u64 {
+                            false -> failed,
+                            true -> {
+                                let mapped: u64 = map_frame(registers[tape[program_counter + 1u64] as u64]);
+                                match mapped <= memory.length - 8u64 {
+                                    false -> failed,
+                                    true -> {
+                                        write_le_u64(memory, mapped, registers[tape[program_counter + 2u64] as u64]);
+                                        step_vm(tape, limit, registers, memory, stack_pointer, program_counter + 3u64, budget - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    12u8 ->
+                        match limit >= 9u64 && program_counter <= limit - 9u64 {
+                            false -> failed,
+                            true -> step_vm(tape, limit, registers, memory, stack_pointer, read_le_u64(tape, program_counter + 1u64), budget - 1u64)
+                        },
+                    13u8 ->
+                        match limit >= 10u64 && program_counter <= limit - 10u64 {
+                            false -> failed,
+                            true -> {
+                                let next_pc: u64 = match registers[tape[program_counter + 1u64] as u64] == 0u64 {
+                                    true -> read_le_u64(tape, program_counter + 2u64),
+                                    false -> program_counter + 10u64
+                                };
+                                step_vm(tape, limit, registers, memory, stack_pointer, next_pc, budget - 1u64)
+                            }
+                        },
+                    14u8 ->
+                        match limit >= 10u64 && program_counter <= limit - 10u64 {
+                            false -> failed,
+                            true -> {
+                                let next_pc: u64 = match registers[tape[program_counter + 1u64] as u64] != 0u64 {
+                                    true -> read_le_u64(tape, program_counter + 2u64),
+                                    false -> program_counter + 10u64
+                                };
+                                step_vm(tape, limit, registers, memory, stack_pointer, next_pc, budget - 1u64)
+                            }
+                        },
+                    15u8 ->
+                        match limit >= 11u64 && program_counter <= limit - 11u64 {
+                            false -> failed,
+                            true -> {
+                                let left: u64 = registers[tape[program_counter + 1u64] as u64];
+                                let right: u64 = registers[tape[program_counter + 2u64] as u64];
+                                let next_pc: u64 = match signed_lt_u64(left, right) {
+                                    true -> read_le_u64(tape, program_counter + 3u64),
+                                    false -> program_counter + 11u64
+                                };
+                                step_vm(tape, limit, registers, memory, stack_pointer, next_pc, budget - 1u64)
+                            }
+                        },
+                    16u8 ->
+                        match limit >= 11u64 && program_counter <= limit - 11u64 {
+                            false -> failed,
+                            true -> {
+                                let left: u64 = registers[tape[program_counter + 1u64] as u64];
+                                let right: u64 = registers[tape[program_counter + 2u64] as u64];
+                                let next_pc: u64 = match left == right {
+                                    true -> read_le_u64(tape, program_counter + 3u64),
+                                    false -> program_counter + 11u64
+                                };
+                                step_vm(tape, limit, registers, memory, stack_pointer, next_pc, budget - 1u64)
+                            }
+                        },
+                    19u8 ->
+                        match limit >= 9u64 && program_counter <= limit - 9u64 && stack_pointer >= 8u64 {
+                            false -> failed,
+                            true -> {
+                                let next_sp: u64 = stack_pointer - 8u64;
+                                let mapped: u64 = map_frame(next_sp);
+                                match mapped <= memory.length - 8u64 {
+                                    false -> failed,
+                                    true -> {
+                                        write_le_u64(memory, mapped, program_counter + 9u64);
+                                        step_vm(tape, limit, registers, memory, next_sp, read_le_u64(tape, program_counter + 1u64), budget - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                    20u8 -> {
+                        let mapped: u64 = map_frame(stack_pointer);
+                        match mapped <= memory.length - 8u64 {
+                            false -> failed,
+                            true -> step_vm(tape, limit, registers, memory, stack_pointer +| 8u64, read_le_u64(@memory[..], mapped), budget - 1u64)
+                        }
+                    },
+                    _ -> failed
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hosted container magic header validators
+// ---------------------------------------------------------------------------
+
+machine verify_elf_header(
+    bytes: @[u8],
+    written: u64
+)
+    crashes? Trap
+{
+    require_ok(written >= 64u64 && written <= bytes.length);
+    require_ok(bytes[0u64] == 0x7Fu8 && bytes[1u64] == 0x45u8 && bytes[2u64] == 0x4Cu8 && bytes[3u64] == 0x46u8);
+}
+
+machine verify_pe_header(
+    bytes: @[u8],
+    written: u64
+)
+    crashes? Trap
+{
+    require_ok(written >= 128u64 && written <= bytes.length);
+    require_ok(bytes[0u64] == 0x4Du8 && bytes[1u64] == 0x5Au8);
+    let pe_offset: u64 = read_le_u32(bytes, 0x3Cu64) as u64;
+    require_ok(pe_offset <= written - 4u64);
+    require_ok(bytes[pe_offset] == 0x50u8 && bytes[pe_offset + 1u64] == 0x45u8 && bytes[pe_offset + 2u64] == 0x00u8 && bytes[pe_offset + 3u64] == 0x00u8);
+}
+
+machine verify_macho_header(
+    bytes: @[u8],
+    written: u64
+)
+    crashes? Trap
+{
+    require_ok(written >= 64u64 && written <= bytes.length);
+    require_ok(read_le_u32(bytes, 0u64) == 0xFEEDFACFu32);
+}
+
+// ---------------------------------------------------------------------------
+// Fixture builder backed by DynamicBuffer
+// ---------------------------------------------------------------------------
+
+data FacadeFixture [linear] {
+    arena: |dynamic_buffer|::DynamicBuffer<u8>;
+    files: |dynamic_buffer|::DynamicBuffer<|facade|::SourceFile>;
+    product_edges: |dynamic_buffer|::DynamicBuffer<|facade|::ProductEdge>;
+    build_edges: |dynamic_buffer|::DynamicBuffer<|facade|::ProductEdge>;
+    owners: |dynamic_buffer|::DynamicBuffer<|facade|::ManifestOwner>;
+    keys: |dynamic_buffer|::DynamicBuffer<[u8; 32]>;
+    order: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+machine fixture_open(
+) -> FacadeFixture
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let built: FacadeFixture = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as arena } -> open_files(move arena)
+    };
+    move built
+
+    machine open_files(
+        arena: |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> FacadeFixture
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let built: FacadeFixture = match |dynamic_buffer|::allocate::<|facade|::SourceFile>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u8>(move arena);
+                crash Trap;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as files } -> open_edges(move arena, move files)
+        };
+        move built
+    }
+
+    machine open_edges(
+        arena: |dynamic_buffer|::DynamicBuffer<u8>,
+        files: |dynamic_buffer|::DynamicBuffer<|facade|::SourceFile>
+    ) -> FacadeFixture
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let built: FacadeFixture = match |dynamic_buffer|::allocate::<|facade|::ProductEdge>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|facade|::SourceFile>(move files);
+                |dynamic_buffer|::release::<u8>(move arena);
+                crash Trap;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as product_edges } ->
+                match |dynamic_buffer|::allocate::<|facade|::ProductEdge>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|facade|::ProductEdge>(move product_edges);
+                        |dynamic_buffer|::release::<|facade|::SourceFile>(move files);
+                        |dynamic_buffer|::release::<u8>(move arena);
+                        crash Trap;
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as build_edges } -> open_owners(move arena, move files, move product_edges, move build_edges)
+                }
+        };
+        move built
+    }
+
+    machine open_owners(
+        arena: |dynamic_buffer|::DynamicBuffer<u8>,
+        files: |dynamic_buffer|::DynamicBuffer<|facade|::SourceFile>,
+        product_edges: |dynamic_buffer|::DynamicBuffer<|facade|::ProductEdge>,
+        build_edges: |dynamic_buffer|::DynamicBuffer<|facade|::ProductEdge>
+    ) -> FacadeFixture
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let built: FacadeFixture = match |dynamic_buffer|::allocate::<|facade|::ManifestOwner>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|facade|::ProductEdge>(move build_edges);
+                |dynamic_buffer|::release::<|facade|::ProductEdge>(move product_edges);
+                |dynamic_buffer|::release::<|facade|::SourceFile>(move files);
+                |dynamic_buffer|::release::<u8>(move arena);
+                crash Trap;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owners } ->
+                match |dynamic_buffer|::allocate::<[u8; 32]>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|facade|::ManifestOwner>(move owners);
+                        |dynamic_buffer|::release::<|facade|::ProductEdge>(move build_edges);
+                        |dynamic_buffer|::release::<|facade|::ProductEdge>(move product_edges);
+                        |dynamic_buffer|::release::<|facade|::SourceFile>(move files);
+                        |dynamic_buffer|::release::<u8>(move arena);
+                        crash Trap;
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as keys } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<[u8; 32]>(move keys);
+                                |dynamic_buffer|::release::<|facade|::ManifestOwner>(move owners);
+                                |dynamic_buffer|::release::<|facade|::ProductEdge>(move build_edges);
+                                |dynamic_buffer|::release::<|facade|::ProductEdge>(move product_edges);
+                                |dynamic_buffer|::release::<|facade|::SourceFile>(move files);
+                                |dynamic_buffer|::release::<u8>(move arena);
+                                crash Trap;
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as order } ->
+                                FacadeFixture {
+                                    arena: move arena,
+                                    files: move files,
+                                    product_edges: move product_edges,
+                                    build_edges: move build_edges,
+                                    owners: move owners,
+                                    keys: move keys,
+                                    order: move order
+                                }
+                        }
+                }
+        };
+        move built
+    }
+}
+
+machine fixture_close(
+    fixture: FacadeFixture
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        arena,
+        files,
+        product_edges,
+        build_edges,
+        owners,
+        keys,
+        order
+    } = move fixture;
+    |dynamic_buffer|::release::<u32>(move order);
+    |dynamic_buffer|::release::<[u8; 32]>(move keys);
+    |dynamic_buffer|::release::<|facade|::ManifestOwner>(move owners);
+    |dynamic_buffer|::release::<|facade|::ProductEdge>(move build_edges);
+    |dynamic_buffer|::release::<|facade|::ProductEdge>(move product_edges);
+    |dynamic_buffer|::release::<|facade|::SourceFile>(move files);
+    |dynamic_buffer|::release::<u8>(move arena);
+}
+
+machine fixture_push_bytes(
+    fixture: @mutable FacadeFixture,
+    bytes: @[u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(@fixture.arena);
+    require_ok(|dynamic_buffer|::extend_bytes_in_place(@mutable fixture.arena, bytes));
+    start
+}
+
+machine fixture_add_file(
+    fixture: @mutable FacadeFixture,
+    package_index: u32,
+    path: @[u8],
+    source: @[u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let path_start: u64 = fixture_push_bytes(fixture, path);
+    let source_start: u64 = fixture_push_bytes(fixture, source);
+    let index: u64 = |dynamic_buffer|::len::<|facade|::SourceFile>(@fixture.files);
+    require_ok(|dynamic_buffer|::push_in_place::<|facade|::SourceFile>(
+        @mutable fixture.files,
+        |facade|::source_file(package_index, path_start, path.length, source_start, source.length)
+    ));
+    index
+}
+
+machine fixture_add_product_edge(
+    fixture: @mutable FacadeFixture,
+    requester: u32,
+    alias: @[u8],
+    target: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let alias_start: u64 = fixture_push_bytes(fixture, alias);
+    require_ok(|dynamic_buffer|::push_in_place::<|facade|::ProductEdge>(
+        @mutable fixture.product_edges,
+        |facade|::product_edge(requester, alias_start, alias.length, target)
+    ));
+}
+
+machine fixture_add_build_edge(
+    fixture: @mutable FacadeFixture,
+    requester: u32,
+    alias: @[u8],
+    target: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let alias_start: u64 = fixture_push_bytes(fixture, alias);
+    require_ok(|dynamic_buffer|::push_in_place::<|facade|::ProductEdge>(
+        @mutable fixture.build_edges,
+        |facade|::product_edge(requester, alias_start, alias.length, target)
+    ));
+}
+
+machine fixture_add_package(
+    fixture: @mutable FacadeFixture,
+    package_index: u32,
+    seed_byte: u8,
+    has_build_file: bool8,
+    build_file_index: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable key: [u8; 32];
+    key[0u64] = seed_byte;
+    require_ok(|dynamic_buffer|::push_in_place::<[u8; 32]>(@mutable fixture.keys, key));
+    require_ok(|dynamic_buffer|::push_in_place::<|facade|::ManifestOwner>(
+        @mutable fixture.owners,
+        |facade|::manifest_owner(package_index, has_build_file, build_file_index)
+    ));
+    require_ok(|dynamic_buffer|::push_in_place::<u32>(@mutable fixture.order, package_index));
+}
+
+machine alloc_workspace_or_trap(
+) -> |facade|::Workspace
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |facade|::Workspace = match |facade|::allocate_workspace() {
+        |facade|::WorkspaceOutcome::Failed -> {
+            crash Trap;
+        },
+        |facade|::WorkspaceOutcome::Ok { workspace } -> move workspace
+    };
+    move allocated
+}
+
+machine alloc_output_or_trap(
+    byte_count: u64
+) -> |facade|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let allocated: |facade|::ByteBuffer = match |facade|::allocate_byte_buffer(byte_count) {
+        |facade|::ByteBufferOutcome::Failed -> {
+            crash Trap;
+        },
+        |facade|::ByteBufferOutcome::Ok { buffer } -> move buffer
+    };
+    move allocated
+}
+
+// ---------------------------------------------------------------------------
+// 1. Default multi-file compile -> Alpha VM (exit 42) + PE / ELF / Mach-O
+// ---------------------------------------------------------------------------
+
+public machine test_default_multi_file_alpha_and_hosted_native()
+    satisfies LeanAlphaFacadeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable workspace: |facade|::Workspace = alloc_workspace_or_trap();
+    mutable output_buf: |facade|::ByteBuffer = alloc_output_or_trap(262144u64);
+    mutable fixture: FacadeFixture = fixture_open();
+
+    _ = fixture_add_file(@mutable fixture, 0u32, "helper.omg", "public machine base() -> u8 { 30u8 }");
+    let main_idx: u64 = fixture_add_file(@mutable fixture, 1u32, "main.omg", "use {dep}/helper.omg;\nmachine main() -> u8 { |helper|::base() +% 12u8 }\n");
+    fixture_add_product_edge(@mutable fixture, 1u32, "dep", 0u32);
+    fixture_add_package(@mutable fixture, 0u32, 11u8, false, 0u64);
+    fixture_add_package(@mutable fixture, 1u32, 22u8, false, 0u64);
+
+    let out_mut: @mutable [u8] = |facade|::byte_buffer_mut_slice(@mutable output_buf);
+
+    // 1a. Alpha tape -> execute on Alpha VM -> exit 42.
+    let alpha_out: |facade|::Outcome = |facade|::compile_default_target(
+        |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
+        main_idx,
+        |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE,
+        |facade|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable workspace,
+        out_mut
+    );
+    match alpha_out {
+        |facade|::Outcome::Complete { written } -> {
+            require_ok(written > 31u64 && written <= out_mut.length);
+            let vm_res: AlphaVmResult = eval_alpha_tape(@out_mut[..], written);
+            require_ok(vm_res.halted && vm_res.exit_code == 42u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 1b. Hosted Windows x86_64 PE.
+    let win_out: |facade|::Outcome = |facade|::compile_default_target(
+        |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
+        main_idx,
+        |request|::PRODUCT_NATIVE_ARTIFACT,
+        |facade|::PROFILE_WINDOWS_X64,
+        @mutable workspace,
+        out_mut
+    );
+    match win_out {
+        |facade|::Outcome::Complete { written } -> verify_pe_header(@out_mut[..], written),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 1c. Hosted Linux x86_64 ELF.
+    let linux_out: |facade|::Outcome = |facade|::compile_default_target(
+        |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
+        main_idx,
+        |request|::PRODUCT_NATIVE_ARTIFACT,
+        |facade|::PROFILE_LINUX_X64,
+        @mutable workspace,
+        out_mut
+    );
+    match linux_out {
+        |facade|::Outcome::Complete { written } -> verify_elf_header(@out_mut[..], written),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 1d. Hosted macOS arm64 Mach-O.
+    let macos_out: |facade|::Outcome = |facade|::compile_default_target(
+        |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
+        main_idx,
+        |request|::PRODUCT_NATIVE_ARTIFACT,
+        |facade|::PROFILE_MACOS_ARM64,
+        @mutable workspace,
+        out_mut
+    );
+    match macos_out {
+        |facade|::Outcome::Complete { written } -> verify_macho_header(@out_mut[..], written),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    fixture_close(move fixture);
+    |facade|::release_byte_buffer(move output_buf);
+    |facade|::release_workspace(move workspace);
+}
+
+// ---------------------------------------------------------------------------
+// 2. Authored InterpretedBuild (build.omg -> product.omg with bind,
+//    select_provider, bind_native) -> Alpha VM + hosted native ELF & PE
+// ---------------------------------------------------------------------------
+
+public machine test_authored_interpreted_build_alpha_and_hosted()
+    satisfies LeanAlphaFacadeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable workspace: |facade|::Workspace = alloc_workspace_or_trap();
+    mutable output_buf: |facade|::ByteBuffer = alloc_output_or_trap(262144u64);
+    mutable fixture: FacadeFixture = fixture_open();
+
+    // Package 0: omega build declarations marker.
+    _ = fixture_add_file(@mutable fixture, 0u32, "build/native_bindings.omg", "");
+
+    // Package 1: application with InterpretedBuild (`build.omg` -> `product.omg`).
+    let build_idx: u64 = fixture_add_file(
+        @mutable fixture,
+        1u32,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::InterpretedBuild { entry: \"product.omg\" };\n}\n"
+    );
+    _ = fixture_add_file(
+        @mutable fixture,
+        1u32,
+        "product.omg",
+        "use entry_mod.omg;\nuse svc.omg;\nuse impl_alpha.omg;\nuse impl_hosted.omg;\nuse sys_io.omg;\nuse {omega}/build/native_bindings.omg as native;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"demo\" };\n    Build::select_provider::<|svc|::Greeter, |impl_alpha|::AlphaGreeter>(builder, alpha_bootstrap);\n    Build::select_provider::<|svc|::Greeter, |impl_hosted|::HostedGreeter>(builder, linux_x86_64);\n    Build::select_provider::<|svc|::Greeter, |impl_hosted|::HostedGreeter>(builder, windows_x86_64);\n    Build::bind_native::<|sys_io|::RawIo::ping>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 39u64 });\n    Build::bind_native::<|sys_io|::RawIo::ping>(builder, windows_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: \"kernel32.dll\", export: \"GetCurrentProcessId\" } });\n    Build::bind(builder, alpha_bootstrap::ProgramEntry, |entry_mod|::start);\n    Build::bind(builder, linux_x86_64::ProgramEntry, |entry_mod|::start);\n    Build::bind(builder, windows_x86_64::ProgramEntry, |entry_mod|::start);\n}\n"
+    );
+    _ = fixture_add_file(@mutable fixture, 1u32, "svc.omg", "public boundary trait Greeter {\n    machine answer() -> u8 reaches none;\n}\n");
+    _ = fixture_add_file(
+        @mutable fixture,
+        1u32,
+        "impl_alpha.omg",
+        "use svc.omg;\npublic AlphaGreeter satisfies |svc|::Greeter {\n    machine answer() -> u8 reaches none { 41u8 }\n}\n"
+    );
+    _ = fixture_add_file(
+        @mutable fixture,
+        1u32,
+        "impl_hosted.omg",
+        "use svc.omg;\npublic HostedGreeter satisfies |svc|::Greeter {\n    machine answer() -> u8 reaches none { 42u8 }\n}\n"
+    );
+    _ = fixture_add_file(@mutable fixture, 1u32, "sys_io.omg", "public boundary trait RawIo {\n    machine ping() -> u64 reaches none;\n}\n");
+    _ = fixture_add_file(@mutable fixture, 1u32, "entry_mod.omg", "use svc.omg;\nmachine start() -> u8 {\n    |svc|::Greeter::answer() +% 1u8\n}\n");
+    fixture_add_build_edge(@mutable fixture, 1u32, "omega", 0u32);
+    fixture_add_package(@mutable fixture, 0u32, 1u8, false, 0u64);
+    fixture_add_package(@mutable fixture, 1u32, 2u8, true, build_idx);
+
+    let out_mut: @mutable [u8] = |facade|::byte_buffer_mut_slice(@mutable output_buf);
+
+    // 2a. Alpha tape: AlphaGreeter returns 41, start adds 1 -> Alpha VM halts with 42.
+    let alpha_res: |facade|::Outcome = |facade|::compile_authored_target(
+        |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.build_edges),
+        |dynamic_buffer|::as_slice::<|facade|::ManifestOwner>(@fixture.owners),
+        |dynamic_buffer|::as_slice::<u32>(@fixture.order),
+        1u32,
+        |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE,
+        |facade|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable workspace,
+        out_mut
+    );
+    match alpha_res {
+        |facade|::Outcome::Complete { written } -> {
+            require_ok(written > 31u64 && written <= out_mut.length);
+            let vm_res: AlphaVmResult = eval_alpha_tape(@out_mut[..], written);
+            require_ok(vm_res.halted && vm_res.exit_code == 42u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 2b. Hosted Linux x86_64 ELF.
+    let linux_res: |facade|::Outcome = |facade|::compile_authored_target(
+        |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.build_edges),
+        |dynamic_buffer|::as_slice::<|facade|::ManifestOwner>(@fixture.owners),
+        |dynamic_buffer|::as_slice::<u32>(@fixture.order),
+        1u32,
+        |request|::PRODUCT_NATIVE_ARTIFACT,
+        |facade|::PROFILE_LINUX_X64,
+        @mutable workspace,
+        out_mut
+    );
+    match linux_res {
+        |facade|::Outcome::Complete { written } -> verify_elf_header(@out_mut[..], written),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 2c. Hosted Windows x86_64 PE.
+    let win_res: |facade|::Outcome = |facade|::compile_authored_target(
+        |dynamic_buffer|::as_slice::<u8>(@fixture.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@fixture.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@fixture.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.product_edges),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@fixture.build_edges),
+        |dynamic_buffer|::as_slice::<|facade|::ManifestOwner>(@fixture.owners),
+        |dynamic_buffer|::as_slice::<u32>(@fixture.order),
+        1u32,
+        |request|::PRODUCT_NATIVE_ARTIFACT,
+        |facade|::PROFILE_WINDOWS_X64,
+        @mutable workspace,
+        out_mut
+    );
+    match win_res {
+        |facade|::Outcome::Complete { written } -> verify_pe_header(@out_mut[..], written),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    fixture_close(move fixture);
+    |facade|::release_byte_buffer(move output_buf);
+    |facade|::release_workspace(move workspace);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Negative twins: missing entry, syntax error, target/product mismatch
+// ---------------------------------------------------------------------------
+
+public machine test_negative_twins_missing_entry_syntax_and_mismatch()
+    satisfies LeanAlphaFacadeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable workspace: |facade|::Workspace = alloc_workspace_or_trap();
+    mutable output_buf: |facade|::ByteBuffer = alloc_output_or_trap(65536u64);
+    let out_mut: @mutable [u8] = |facade|::byte_buffer_mut_slice(@mutable output_buf);
+
+    // 3a. Missing entry in authored build -> Outcome::MissingEntry.
+    mutable missing_fx: FacadeFixture = fixture_open();
+    let missing_build: u64 = fixture_add_file(
+        @mutable missing_fx,
+        0u32,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"empty\" };\n}\n"
+    );
+    fixture_add_package(@mutable missing_fx, 0u32, 3u8, true, missing_build);
+    let missing_out: |facade|::Outcome = |facade|::compile_authored_target(
+        |dynamic_buffer|::as_slice::<u8>(@missing_fx.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@missing_fx.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@missing_fx.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@missing_fx.product_edges),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@missing_fx.build_edges),
+        |dynamic_buffer|::as_slice::<|facade|::ManifestOwner>(@missing_fx.owners),
+        |dynamic_buffer|::as_slice::<u32>(@missing_fx.order),
+        0u32,
+        |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE,
+        |facade|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable workspace,
+        out_mut
+    );
+    require_ok(missing_out in |facade|::Outcome::MissingEntry);
+    fixture_close(move missing_fx);
+
+    // 3b. Bad syntax in source -> Outcome::SyntaxRefused.
+    mutable bad_src: FacadeFixture = fixture_open();
+    let bad_main: u64 = fixture_add_file(@mutable bad_src, 0u32, "main.omg", "machine main( {");
+    fixture_add_package(@mutable bad_src, 0u32, 4u8, false, 0u64);
+    let syntax_out: |facade|::Outcome = |facade|::compile_default_target(
+        |dynamic_buffer|::as_slice::<u8>(@bad_src.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@bad_src.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@bad_src.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@bad_src.product_edges),
+        bad_main,
+        |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE,
+        |facade|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable workspace,
+        out_mut
+    );
+    require_ok(syntax_out in |facade|::Outcome::SyntaxRefused);
+
+    // 3c. Unsupported target/product mismatch -> Outcome::Incomplete.
+    let mismatch_alpha_linux: |facade|::Outcome = |facade|::compile_default_target(
+        |dynamic_buffer|::as_slice::<u8>(@bad_src.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@bad_src.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@bad_src.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@bad_src.product_edges),
+        bad_main,
+        |request|::PRODUCT_ALPHA_BOOTSTRAP_TAPE,
+        |facade|::PROFILE_LINUX_X64,
+        @mutable workspace,
+        out_mut
+    );
+    require_ok(mismatch_alpha_linux in |facade|::Outcome::Incomplete);
+
+    let mismatch_native_alpha: |facade|::Outcome = |facade|::compile_default_target(
+        |dynamic_buffer|::as_slice::<u8>(@bad_src.arena),
+        |dynamic_buffer|::as_slice::<|facade|::SourceFile>(@bad_src.files),
+        |dynamic_buffer|::as_slice::<[u8; 32]>(@bad_src.keys),
+        |dynamic_buffer|::as_slice::<|facade|::ProductEdge>(@bad_src.product_edges),
+        bad_main,
+        |request|::PRODUCT_NATIVE_ARTIFACT,
+        |facade|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable workspace,
+        out_mut
+    );
+    require_ok(mismatch_native_alpha in |facade|::Outcome::Incomplete);
+    fixture_close(move bad_src);
+
+    |facade|::release_byte_buffer(move output_buf);
+    |facade|::release_workspace(move workspace);
+}

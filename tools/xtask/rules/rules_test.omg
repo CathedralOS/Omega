@@ -1189,11 +1189,15 @@ public machine test_alpha_application_imports()
     |subset|::check_alpha_hosted_imports("source/application/hosted_bad.omg", @hosted_tokens, @mutable subset_violations);
     |text_list|::text_list_release(move hosted_tokens);
     require_equal_u64(|text_list|::text_list_count(@subset_violations), 6u64);
+    let lean_deny_tokens: |text_list|::TextList = |subset|::import_tokens("use {hardware}/x86_64.omg; use {psi_artifact_wire}/wire.omg; use {psi_artifact_codec}/codec.omg; use {checked_program_to_psi}/emit.omg; use {psiart_to_admitted_input}/decode.omg; use {psi_declaration_encoding}/wire.omg; use {lowered_program_to_checked_program}/verdict.omg; use {checked_program}/verdict.omg; use {omega_interpreter}/run.omg; use {interpreter_storage_access}/mem.omg; use {native_pcc_verifier}/pcc.omg; use {native_pcc_witness}/wit.omg; use {backend_wasm}/emit.omg; use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg; use alpha_native_pipeline.omg; use source_to_psi_envelope.omg;");
+    |subset|::check_alpha_hosted_imports("source/application/lean_bad.omg", @lean_deny_tokens, @mutable subset_violations);
+    |text_list|::text_list_release(move lean_deny_tokens);
+    require_equal_u64(|text_list|::text_list_count(@subset_violations), 22u64);
     |subset|::check_free_machine_overloads(
         "source/application/dup_bad.omg",
         "public machine helper() -> u8 { 0u8 } public machine helper(v: u8) -> u8 { v }",
         @mutable subset_violations
     );
-    require_equal_u64(|text_list|::text_list_count(@subset_violations), 7u64);
+    require_equal_u64(|text_list|::text_list_count(@subset_violations), 23u64);
     |text_list|::text_list_release(move subset_violations);
 }

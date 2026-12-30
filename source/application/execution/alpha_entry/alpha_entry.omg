@@ -23,7 +23,6 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::COMPILER_REQUEST_STAGING_LIMIT_BYTES + 1u64;
-public const ALPHA_PSIART_CAPACITY: u64 = |compiler|::ARTIFACT_CAPACITY;
 public const ALPHA_RESPONSE_CAPACITY: u64 = |compiler|::ALPHA_TAPE_CODE_REGION_BYTES;
 
 public const ALPHA_EXIT_COMPLETE: i32 = 0i32;
@@ -1587,12 +1586,14 @@ machine extract_compiler_request_subject_in(
     }
 }
 
-machine compile_extracted_subject_to_alpha(
+machine compile_extracted_subject(
     request_bytes: @[u8],
     keys: @[[u8; 32]],
     file_count: u64,
     edge_count: u64,
     entry_file_index: u64,
+    product_kind: u32,
+    target_profile: u8,
     workspace: @mutable AlphaCompileWorkspace,
     response_output: @mutable [u8]
 ) -> StandaloneDispatchOutcome
@@ -1606,12 +1607,14 @@ machine compile_extracted_subject_to_alpha(
     let selected_outcome: StandaloneDispatchOutcome = match file_count > files.length || edge_count > edges.length {
         true -> unsupported_request(response_output),
         false -> {
-            let outcome: |compiler|::Outcome = |compiler|::compile(
+            let outcome: |compiler|::Outcome = |compiler|::compile_default_target(
                 request_bytes,
                 @files[..file_count],
                 keys,
                 @edges[..edge_count],
                 entry_file_index,
+                product_kind,
+                target_profile,
                 @mutable workspace.compilation,
                 response_output
             );
@@ -1621,11 +1624,93 @@ machine compile_extracted_subject_to_alpha(
     selected_outcome
 }
 
-// The authored Build owns the bytes until the backend returns.
-public machine emit_published(
-    artifact: @[u8],
-    written: u64,
-    workspace: @mutable |compiler|::Workspace,
+machine copy_catalog_sources(
+    catalog_files: @[|compiler|::SourceFile],
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
+    file_index: u64
+) -> bool8
+    requires file_index <= catalog_files.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by catalog_files.length - file_index
+{
+    let outcome: bool8 = match file_index == catalog_files.length {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::push_in_place::<|compiler|::SourceFile>(destination, catalog_files[file_index]) {
+                false -> false,
+                true -> copy_catalog_sources(catalog_files, destination, file_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine collect_authored_owners_and_builds(
+    request_bytes: @[u8],
+    owners: @[BuildRange],
+    package_index: u64,
+    all_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
+    manifest_owners: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::ManifestOwner>,
+    keys: @mutable |dynamic_buffer|::DynamicBuffer<[u8; 32]>
+) -> bool8
+    requires package_index <= owners.length && owners.length <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+    terminates by owners.length - package_index
+{
+    let outcome: bool8 = match package_index == owners.length {
+        true -> true,
+        false -> {
+            let owner_row: BuildRange = owners[package_index];
+            match !|dynamic_buffer|::push_in_place::<[u8; 32]>(keys, owner_row.key) {
+                true -> false,
+                false -> {
+                    let step_ok: bool8 = match owner_row.entry {
+                        |member|::EntryPath::Missing ->
+                            |dynamic_buffer|::push_in_place::<|compiler|::ManifestOwner>(
+                                manifest_owners,
+                                |compiler|::manifest_owner(package_index as u32, false, 0u64)
+                            ),
+                        |member|::EntryPath::Main { .. } ->
+                            |dynamic_buffer|::push_in_place::<|compiler|::ManifestOwner>(
+                                manifest_owners,
+                                |compiler|::manifest_owner(package_index as u32, false, 0u64)
+                            ),
+                        |member|::EntryPath::Build { file } ->
+                            match file.start <= file.end && file.end <= request_bytes.length && file.body <= file.limit && file.limit <= request_bytes.length {
+                                false -> false,
+                                true -> {
+                                    let build_file_index: u64 = all_files.length;
+                                    let build_source: |compiler|::SourceFile = |compiler|::source_file(
+                                        package_index as u32,
+                                        file.start,
+                                        file.end - file.start,
+                                        file.body,
+                                        file.limit - file.body
+                                    );
+                                    |dynamic_buffer|::push_in_place::<|compiler|::SourceFile>(all_files, build_source) && |dynamic_buffer|::push_in_place::<|compiler|::ManifestOwner>(
+                                        manifest_owners,
+                                        |compiler|::manifest_owner(package_index as u32, true, build_file_index)
+                                    )
+                                }
+                            }
+                    };
+                    match step_ok {
+                        false -> false,
+                        true -> collect_authored_owners_and_builds(request_bytes, owners, package_index + 1u64, all_files, manifest_owners, keys)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine activate_compile_borrowed(
+    request_bytes: @[u8],
+    subject: BuildSubject,
+    workspace: @mutable AlphaCompileWorkspace,
+    all_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
+    manifest_owners: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::ManifestOwner>,
+    keys: @mutable |dynamic_buffer|::DynamicBuffer<[u8; 32]>,
     response_output: @mutable [u8]
 ) -> StandaloneDispatchOutcome
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
@@ -1633,8 +1718,125 @@ public machine emit_published(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: |compiler|::Outcome = |compiler|::emit_from_artifact(artifact, written, @mutable workspace.backend, response_output);
-    dispatch_compilation(outcome, response_output)
+    let catalog_files: @[|compiler|::SourceFile] = |dynamic_buffer|::as_slice::<|compiler|::SourceFile>(@workspace.catalog_files);
+    let owners: @[BuildRange] = |dynamic_buffer|::as_slice::<BuildRange>(@workspace.builds.owners);
+    let product_edges: @[|compiler|::ProductEdge] = |dynamic_buffer|::as_slice::<|compiler|::ProductEdge>(@workspace.builds.product_edges);
+    let build_edges: @[|compiler|::ProductEdge] = |dynamic_buffer|::as_slice::<|compiler|::ProductEdge>(@workspace.builds.build_edges);
+    let order: @[u32] = |dynamic_buffer|::as_slice::<u32>(@workspace.activation_order);
+    let valid_subject: bool8 = subject.package_count > 0u64 && subject.package_count <= 4294967295u64 && subject.package_count <= owners.length
+        && subject.package_count <= order.length && subject.file_count <= catalog_files.length && subject.product_edge_count <= product_edges.length
+        && subject.build_edge_count <= build_edges.length && order[subject.package_count - 1u64] == subject.root;
+    let outcome: StandaloneDispatchOutcome = match !valid_subject {
+        true -> unsupported_request(response_output),
+        false -> {
+            let assembled: bool8 = copy_catalog_sources(@catalog_files[..subject.file_count], all_files, 0u64) && collect_authored_owners_and_builds(
+                request_bytes,
+                @owners[..subject.package_count],
+                0u64,
+                all_files,
+                manifest_owners,
+                keys
+            );
+            match !assembled {
+                true -> unsupported_request(response_output),
+                false -> {
+                    let compile_outcome: |compiler|::Outcome = |compiler|::compile_authored_target(
+                        request_bytes,
+                        |dynamic_buffer|::as_slice::<|compiler|::SourceFile>(all_files),
+                        |dynamic_buffer|::as_slice::<[u8; 32]>(keys),
+                        @product_edges[..subject.product_edge_count],
+                        @build_edges[..subject.build_edge_count],
+                        |dynamic_buffer|::as_slice::<|compiler|::ManifestOwner>(manifest_owners),
+                        @order[..subject.package_count],
+                        subject.root,
+                        subject.product,
+                        subject.target_profile,
+                        @mutable workspace.compilation,
+                        response_output
+                    );
+                    dispatch_compilation(compile_outcome, response_output)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine activate_alloc_keys(
+    request_bytes: @[u8],
+    subject: BuildSubject,
+    workspace: @mutable AlphaCompileWorkspace,
+    all_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
+    owned_owners: |dynamic_buffer|::DynamicBuffer<|compiler|::ManifestOwner>,
+    response_output: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+    ensures result.response_length <= response_output.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable manifest_owners: |dynamic_buffer|::DynamicBuffer<|compiler|::ManifestOwner> = move owned_owners;
+    let outcome: StandaloneDispatchOutcome = match |dynamic_buffer|::allocate::<[u8; 32]>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> unsupported_request(response_output),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_keys } -> {
+            mutable keys: |dynamic_buffer|::DynamicBuffer<[u8; 32]> = move raw_keys;
+            let result: StandaloneDispatchOutcome = activate_compile_borrowed(
+                request_bytes,
+                subject,
+                workspace,
+                all_files,
+                @mutable manifest_owners,
+                @mutable keys,
+                response_output
+            );
+            |dynamic_buffer|::release::<[u8; 32]>(move keys);
+            result
+        }
+    };
+    |dynamic_buffer|::release::<|compiler|::ManifestOwner>(move manifest_owners);
+    outcome
+}
+
+machine activate_alloc_owners(
+    request_bytes: @[u8],
+    subject: BuildSubject,
+    workspace: @mutable AlphaCompileWorkspace,
+    owned_files: |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
+    response_output: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+    ensures result.response_length <= response_output.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable all_files: |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile> = move owned_files;
+    let outcome: StandaloneDispatchOutcome = match |dynamic_buffer|::allocate::<|compiler|::ManifestOwner>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> unsupported_request(response_output),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_owners } ->
+            activate_alloc_keys(request_bytes, subject, workspace, @mutable all_files, move raw_owners, response_output)
+    };
+    |dynamic_buffer|::release::<|compiler|::SourceFile>(move all_files);
+    outcome
+}
+
+// Evaluates authored Build manifests and compiles the selected Product entry
+// directly in memory with zero PSIART envelope.
+public machine activate(
+    request_bytes: @[u8],
+    subject: BuildSubject,
+    workspace: @mutable AlphaCompileWorkspace,
+    response_output: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+    ensures result.response_length <= response_output.length
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: StandaloneDispatchOutcome = match |dynamic_buffer|::allocate::<|compiler|::SourceFile>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> unsupported_request(response_output),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_files } -> activate_alloc_owners(request_bytes, subject, workspace, move raw_files, response_output)
+    };
+    outcome
 }
 
 machine dispatch_compilation(
@@ -1674,6 +1876,7 @@ machine dispatch_compilation(
             );
             dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
         },
+        |compiler|::Outcome::MissingEntry -> missing_entry(response_output),
         |compiler|::Outcome::InvalidPublication -> unsupported_request(response_output),
         |compiler|::Outcome::Incomplete -> {
             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
@@ -1718,8 +1921,8 @@ machine dispatch_compilation(
     selected_outcome
 }
 
-// The active prefixes belong to one validated request. Only the application
-// coordinator can execute the captured Builds and select a Product entry.
+// The active prefixes belong to one validated request. Authored Builds run
+// through `activate(...)` to evaluate manifests and select the Product entry.
 public data BuildSubject [copy] {
     package_count: u64;
     root: u32;
@@ -1727,6 +1930,8 @@ public data BuildSubject [copy] {
     file_count: u64;
     product_edge_count: u64;
     build_edge_count: u64;
+    product: u32;
+    target_profile: u8;
 }
 
 public data Dispatch [copy] {
@@ -1737,6 +1942,7 @@ public data Dispatch [copy] {
 public machine missing_entry(
     response: @mutable [u8]
 ) -> StandaloneDispatchOutcome
+    ensures result.response_length <= response.length
     reaches none
 {
     let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
@@ -1773,16 +1979,35 @@ public machine unsupported_request(
     dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response.length)
 }
 
+machine invocation_target_profile(
+    bytes: @[u8],
+    structure: |standalone|::RequestStructureResult
+) -> u8
+    reaches none
+{
+    let start: u64 = structure.target_start;
+    let end: u64 = structure.target_end;
+    let outcome: u8 = match start <= end && end <= bytes.length && structure.root_role == |standalone|::ROLE_APPLICATION && structure.admission_count == 0u32 {
+        false -> |compiler|::PROFILE_NONE,
+        true -> {
+            let profile: u8 = |compiler|::profile_from_target_name(@bytes[start..end]);
+            match {
+                structure.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && profile == |compiler|::PROFILE_ALPHA_BOOTSTRAP -> profile,
+                structure.product == |standalone|::PRODUCT_NATIVE_ARTIFACT && |compiler|::is_hosted_profile(profile) -> profile,
+                _ -> |compiler|::PROFILE_NONE
+            }
+        }
+    };
+    outcome
+}
+
 machine supports_invocation(
     bytes: @[u8],
     structure: |standalone|::RequestStructureResult
 ) -> bool8
     reaches none
 {
-    let start: u64 = structure.target_start;
-    let end: u64 = structure.target_end;
-    start <= end && end <= bytes.length && structure.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && structure.root_role == |standalone|::ROLE_APPLICATION
-        && structure.admission_count == 0u32 && (byte_order(@bytes[start..end], "alpha_bootstrap") in ByteOrder::Equal)
+    invocation_target_profile(bytes, structure) != |compiler|::PROFILE_NONE
 }
 
 machine malformed_request(
@@ -1967,15 +2192,18 @@ machine dispatch_with_identities(
                 @mutable workspace.builds,
                 @mutable workspace.activation_order
             );
+            let target_profile: u8 = invocation_target_profile(request_bytes, structure);
             match {
                 extracted.status == EXTRACT_OK ->
                     Dispatch::Respond {
-                        outcome: compile_extracted_subject_to_alpha(
+                        outcome: compile_extracted_subject(
                             request_bytes,
                             @identities[..structure.package_count as u64],
                             extracted.file_count,
                             extracted.edge_count,
                             extracted.entry_file_index,
+                            structure.product,
+                            target_profile,
                             workspace,
                             response_output
                         )
@@ -1988,7 +2216,9 @@ machine dispatch_with_identities(
                             member_count: extracted.member_count,
                             file_count: extracted.file_count,
                             product_edge_count: extracted.edge_count,
-                            build_edge_count: extracted.build_edge_count
+                            build_edge_count: extracted.build_edge_count,
+                            product: structure.product,
+                            target_profile: target_profile
                         }
                     },
                 extracted.status == EXTRACT_MALFORMED || extracted.status == EXTRACT_REJECT_SUBJECT ->

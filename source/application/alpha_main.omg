@@ -1,4 +1,3 @@
-use project_build/queries/standalone.omg;
 use {alpha_entry}/alpha_entry.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
@@ -61,8 +60,8 @@ machine run_entry_with_buffers(
     };
 }
 
-// Keep the stream buffers in the caller. The request workspace and the
-// authored Product each need their own addressable frame.
+// Keep the stream buffers in the caller. Both default and authored requests
+// run directly in memory through `alpha_entry` with zero PSIART envelope.
 machine compile_request(
     request: @[u8],
     truncated: bool8,
@@ -85,7 +84,7 @@ machine compile_request(
                     ready
                 },
                 |alpha_entry|::Dispatch::Activate { subject } -> {
-                    let outcome: |alpha_entry|::StandaloneDispatchOutcome = activate_workspace(request, subject, @mutable workspace, response);
+                    let outcome: |alpha_entry|::StandaloneDispatchOutcome = |alpha_entry|::activate(request, subject, @mutable workspace, response);
                     |alpha_entry|::release_compile_workspace(move workspace);
                     outcome
                 }
@@ -93,57 +92,4 @@ machine compile_request(
         }
     };
     selected_outcome
-}
-
-machine activate_workspace(
-    request: @[u8],
-    subject: |alpha_entry|::BuildSubject,
-    workspace: @mutable |alpha_entry|::AlphaCompileWorkspace,
-    response: @mutable [u8]
-) -> |alpha_entry|::StandaloneDispatchOutcome
-    requires response.length >= |alpha_entry|::ALPHA_RESPONSE_CAPACITY
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-    terminates?
-{
-    // Demand-zeroed OS page buffer keeps the 138 MiB PSIART envelope off the stack.
-    let selected_outcome: |alpha_entry|::StandaloneDispatchOutcome = match |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_PSIART_CAPACITY) {
-        |alpha_entry|::AlphaByteBufferOutcome::Failed -> |alpha_entry|::unsupported_request(response),
-        |alpha_entry|::AlphaByteBufferOutcome::Ok { buffer as owned_artifact } -> {
-            mutable artifact_buffer: |alpha_entry|::AlphaByteBuffer = move owned_artifact;
-            let outcome: |alpha_entry|::StandaloneDispatchOutcome = activate_with_artifact(request, subject, workspace, @mutable artifact_buffer, response);
-            |alpha_entry|::release_byte_buffer(move artifact_buffer);
-            outcome
-        }
-    };
-    selected_outcome
-}
-
-machine activate_with_artifact(
-    request: @[u8],
-    subject: |alpha_entry|::BuildSubject,
-    workspace: @mutable |alpha_entry|::AlphaCompileWorkspace,
-    artifact_buffer: @mutable |alpha_entry|::AlphaByteBuffer,
-    response: @mutable [u8]
-) -> |alpha_entry|::StandaloneDispatchOutcome
-    requires response.length >= |alpha_entry|::ALPHA_RESPONSE_CAPACITY
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-    terminates?
-{
-    let artifact: @mutable [u8] = |alpha_entry|::byte_buffer_mut_slice(artifact_buffer);
-    let outcome: |alpha_entry|::StandaloneDispatchOutcome = match |standalone|::activate(
-            request,
-            subject,
-            @workspace.builds,
-            |alpha_entry|::activation_order_slice(workspace),
-            artifact
-        ) {
-        |standalone|::Result::MissingEntry -> |alpha_entry|::missing_entry(response),
-        |standalone|::Result::Published { written } -> |alpha_entry|::emit_published(@artifact[..], written, @mutable workspace.compilation, response),
-        |standalone|::Result::Incomplete -> |alpha_entry|::unsupported_request(response)
-    };
-    outcome
 }

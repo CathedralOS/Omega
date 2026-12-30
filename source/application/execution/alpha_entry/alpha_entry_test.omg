@@ -247,9 +247,10 @@ machine put_named_workspace_identity(
     outcome
 }
 
-machine put_compiler_request_header_and_invocation(
+machine put_compiler_request_header_and_product(
     buffer: @mutable [u8],
     subject_end: u64,
+    product_kind: u32,
     target_name: @[u8]
 ) -> u64
     requires buffer.length >= 2048u64 && subject_end >= 16u64 && subject_end <= 1800u64 && target_name.length <= 64u64
@@ -266,7 +267,7 @@ machine put_compiler_request_header_and_invocation(
     buffer[5u64] = 1u8;
     buffer[6u64] = 0u8;
     buffer[7u64] = 0u8;
-    let after_product: u64 = put_u32_checked(buffer, subject_end, |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE);
+    let after_product: u64 = put_u32_checked(buffer, subject_end, product_kind);
     let after_target: u64 = put_len_bytes(buffer, after_product, target_name);
     let after_admissions: u64 = put_u32_checked(buffer, after_target, 0u32);
     let digest: [u8; 32] = |standalone|::subject_commitment(@buffer[16u64..subject_end]);
@@ -277,10 +278,24 @@ machine put_compiler_request_header_and_invocation(
     total_end
 }
 
-machine build_single_file_compiler_request(
+machine put_compiler_request_header_and_invocation(
+    buffer: @mutable [u8],
+    subject_end: u64,
+    target_name: @[u8]
+) -> u64
+    requires buffer.length >= 2048u64 && subject_end >= 16u64 && subject_end <= 1800u64 && target_name.length <= 64u64
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
+    put_compiler_request_header_and_product(buffer, subject_end, |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE, target_name)
+}
+
+machine build_single_file_compiler_request_with_product(
     buffer: @mutable [u8],
     include_source_file: bool8,
     source_bytes: @[u8],
+    product_kind: u32,
     target_name: @[u8]
 ) -> u64
     requires buffer.length >= 2048u64 && source_bytes.length <= 512u64 && target_name.length <= 64u64
@@ -305,7 +320,21 @@ machine build_single_file_compiler_request(
     let after_root_package: u64 = put_u32_checked(buffer, after_edges, 0u32);
     let subject_end: u64 = put_u32_checked(buffer, after_root_package, |standalone|::ROLE_APPLICATION);
     require_ok(subject_end >= 16u64 && subject_end <= 1800u64);
-    put_compiler_request_header_and_invocation(buffer, subject_end, target_name)
+    put_compiler_request_header_and_product(buffer, subject_end, product_kind, target_name)
+}
+
+machine build_single_file_compiler_request(
+    buffer: @mutable [u8],
+    include_source_file: bool8,
+    source_bytes: @[u8],
+    target_name: @[u8]
+) -> u64
+    requires buffer.length >= 2048u64 && source_bytes.length <= 512u64 && target_name.length <= 64u64
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap
+{
+    build_single_file_compiler_request_with_product(buffer, include_source_file, source_bytes, |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE, target_name)
 }
 
 machine build_two_snapshot_compiler_request(
@@ -683,9 +712,9 @@ machine check_framing_multi_and_fib(
     require_ok(fib_compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
     require_compiled_tape(@response[..], fib_compiled, false, 20u8, 0u8);
 
-    // 10. Negative twin: syntactically valid program failing Stage 06 checking (non-tail runtime recursion)
+    // 10. Negative twin: syntactically valid program failing Pass-1 Stage 03 type checking
     //     fails closed with OCOUT V1 Reject code 90 (exit 1), never emitting a partial tape.
-    let bad_check_source: @[u8] = "machine fib(count: u8) -> u8 terminates by count { let selected_output: u8 = match count <= 1u8 { true -> count, false -> fib(count - 1u8) +% fib(count - 2u8) }; selected_output }\nmachine main() -> u8 { fib(10u8) }";
+    let bad_check_source: @[u8] = "machine main() -> u8 { let wrong: bool8 = true; wrong }";
     let bad_check_length: u64 = build_single_file_compiler_request(request_buffer, true, bad_check_source, "alpha_bootstrap");
     let bad_check: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..bad_check_length], false, workspace, response);
     require_ok(bad_check.encoded && bad_check.exit_code == |entry|::ALPHA_EXIT_REJECT);
@@ -1119,13 +1148,7 @@ machine check_cross_package_and_refusals(
         true
     );
     let cross_package_response: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..cross_package_request_length], false, workspace, response);
-    require_ok(cross_package_response.encoded);
-    require_ok(cross_package_response.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
-    require_ok(cross_package_response.response_length > 31u64);
-    require_ok(cross_package_response.response_length <= response.length);
-    require_ok(response[0u64] == 1u8);
-    require_ok(response[20u64] == 19u8);
-    require_ok(response[cross_package_response.response_length - 1u64] == 20u8);
+    require_compiled_tape(@response[..], cross_package_response, false, 20u8, 0u8);
 
     // Both scopes contribute edges even though the supplier key is shared.
     let workspace_key: [u8; 32] = [
@@ -1415,7 +1438,7 @@ public machine test_alpha_entry_requires_the_root_callable(
         && response_slice[12] == 90);
 }
 
-public machine test_alpha_entry_publication_span(
+public machine test_alpha_entry_hosted_and_authored_e2e(
     bufs: @mutable AlphaEntryTestBufs
 )
     satisfies AlphaEntryAggregateTests::run
@@ -1424,29 +1447,100 @@ public machine test_alpha_entry_publication_span(
 {
     let response_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable bufs.response);
     require_ok(response_slice.length >= |entry|::ALPHA_RESPONSE_CAPACITY);
-    let capacity: u64 = |entry|::ALPHA_PSIART_CAPACITY;
-    match |dynamic_buffer|::allocate_zeroed::<u8>(capacity) {
-        |dynamic_buffer|::CreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_pub } -> {
-            mutable pub_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move owned_pub;
-            let publication: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable pub_buffer);
-            require_ok(capacity > 0u64);
-            require_ok(publication.length == capacity);
-            publication[capacity - 1u64] = 42u8;
-            let view: @[u8] = @publication[..];
-            require_ok(view.length == capacity);
-            require_ok(view[capacity - 1u64] == 42u8);
-            let short: |entry|::StandaloneDispatchOutcome = |entry|::emit_published(@view[..1], 2, @mutable bufs.workspace.compilation, response_slice);
-            require_ok(short.encoded && short.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && short.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
-            require_ok(response_slice[8] == |standalone|::HALT_INCOMPLETE && response_slice[9] == |standalone|::SPACE_NONE && response_slice[12] == 25u8);
-            let oversized: |entry|::StandaloneDispatchOutcome = |entry|::emit_published(view, capacity + 1, @mutable bufs.workspace.compilation, response_slice);
-            require_ok(oversized.encoded && oversized.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && oversized.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
-            require_ok(response_slice[8] == |standalone|::HALT_INCOMPLETE && response_slice[9] == |standalone|::SPACE_NONE && response_slice[12] == 25u8);
-            |dynamic_buffer|::release::<u8>(move pub_buffer);
-        }
-    };
+    let valid_source: @[u8] = "machine main() -> u8 { 42u8 }";
+
+    // 1. Hosted native ELF (`PRODUCT_NATIVE_ARTIFACT`, `linux_x86_64`) -> Complete + \x7fELF.
+    let linux_len: u64 = build_single_file_compiler_request_with_product(
+        @mutable bufs.request_buffer[..],
+        true,
+        valid_source,
+        |standalone|::PRODUCT_NATIVE_ARTIFACT,
+        "linux_x86_64"
+    );
+    let linux_out: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..linux_len], false, @mutable bufs.workspace, response_slice);
+    require_ok(linux_out.encoded && linux_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
+    require_ok(linux_out.response_length >= 64u64 && linux_out.response_length <= response_slice.length);
+    require_ok(response_slice[0u64] == 0x7Fu8 && response_slice[1u64] == 0x45u8 && response_slice[2u64] == 0x4Cu8 && response_slice[3u64] == 0x46u8);
+
+    // 2. Hosted native PE (`PRODUCT_NATIVE_ARTIFACT`, `windows_x86_64`) -> Complete + MZ / PE\0\0.
+    let win_len: u64 = build_single_file_compiler_request_with_product(
+        @mutable bufs.request_buffer[..],
+        true,
+        valid_source,
+        |standalone|::PRODUCT_NATIVE_ARTIFACT,
+        "windows_x86_64"
+    );
+    let win_out: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..win_len], false, @mutable bufs.workspace, response_slice);
+    require_ok(win_out.encoded && win_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
+    require_ok(win_out.response_length >= 128u64 && win_out.response_length <= response_slice.length);
+    require_ok(response_slice[0u64] == 0x4Du8 && response_slice[1u64] == 0x5Au8);
+    let pe_offset: u64 = (response_slice[0x3Cu64] as u64) | ((response_slice[0x3Du64] as u64) << 8u64) | ((response_slice[0x3Eu64] as u64) << 16u64) | ((response_slice[0x3Fu64] as u64) << 24u64);
+    require_ok(pe_offset <= win_out.response_length - 4u64);
+    require_ok(response_slice[pe_offset] == 0x50u8 && response_slice[pe_offset + 1u64] == 0x45u8 && response_slice[pe_offset + 2u64] == 0x00u8
+        && response_slice[pe_offset + 3u64] == 0x00u8);
+
+    // 3. Mismatched `(PRODUCT_NATIVE_ARTIFACT, "alpha_bootstrap")` fails closed with Incomplete code 25.
+    let mismatch_len: u64 = build_single_file_compiler_request_with_product(
+        @mutable bufs.request_buffer[..],
+        true,
+        valid_source,
+        |standalone|::PRODUCT_NATIVE_ARTIFACT,
+        "alpha_bootstrap"
+    );
+    let mismatch_out: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..mismatch_len], false, @mutable bufs.workspace, response_slice);
+    require_ok(mismatch_out.encoded && mismatch_out.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && mismatch_out.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(response_slice[8u64] == |standalone|::HALT_INCOMPLETE && response_slice[9u64] == |standalone|::SPACE_NONE && response_slice[12u64] == 25u8);
+
+    // 4. Authored `build.omg` request compiled end-to-end via `dispatch` -> `activate` -> Alpha tape.
+    let authored_len: u64 = build_two_snapshot_compiler_request(
+        @mutable bufs.request_buffer[..],
+        |standalone|::BUILD_LOCAL,
+        |standalone|::SNAPSHOT_REGULAR_FILE,
+        "build.omg",
+        "use main.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n    Build::bind(builder, alpha_bootstrap::ProgramEntry, |main|::start);\n}\n",
+        "main.omg",
+        "machine start() -> u8 { 42u8 }"
+    );
+    let authored_sub: |entry|::BuildSubject = authored_subject(@bufs.request_buffer[..authored_len], @mutable bufs.workspace, response_slice);
+    require_ok(authored_sub.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && authored_sub.target_profile == |compiler|::PROFILE_ALPHA_BOOTSTRAP);
+    let activated_out: |entry|::StandaloneDispatchOutcome = |entry|::activate(
+        @bufs.request_buffer[..authored_len],
+        authored_sub,
+        @mutable bufs.workspace,
+        response_slice
+    );
+    require_compiled_tape(@response_slice[..], activated_out, true, 42u8, 0u8);
+
+    // 5. Authored `build.omg` without a bound entry rejects with code 11 (`missing_entry`).
+    let missing_entry_len: u64 = build_two_snapshot_compiler_request(
+        @mutable bufs.request_buffer[..],
+        |standalone|::BUILD_LOCAL,
+        |standalone|::SNAPSHOT_REGULAR_FILE,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"app\" };\n}\n",
+        "main.omg",
+        "machine start() -> u8 { 42u8 }"
+    );
+    let missing_sub: |entry|::BuildSubject = authored_subject(@bufs.request_buffer[..missing_entry_len], @mutable bufs.workspace, response_slice);
+    let missing_out: |entry|::StandaloneDispatchOutcome = |entry|::activate(
+        @bufs.request_buffer[..missing_entry_len],
+        missing_sub,
+        @mutable bufs.workspace,
+        response_slice
+    );
+    require_ok(missing_out.encoded && missing_out.exit_code == |entry|::ALPHA_EXIT_REJECT && missing_out.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(response_slice[8u64] == |standalone|::HALT_REJECT && response_slice[9u64] == |standalone|::SPACE_NONE && response_slice[12u64] == 11u8);
+
+    // 6. Malformed BuildSubject passed to `activate` fails closed with Incomplete code 25.
+    let bad_subject: |entry|::BuildSubject = |entry|::BuildSubject { package_count: 0u64, .. };
+    let bad_sub_out: |entry|::StandaloneDispatchOutcome = |entry|::activate(
+        @bufs.request_buffer[..missing_entry_len],
+        bad_subject,
+        @mutable bufs.workspace,
+        response_slice
+    );
+    require_ok(bad_sub_out.encoded && bad_sub_out.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && bad_sub_out.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
+    require_ok(response_slice[8u64] == |standalone|::HALT_INCOMPLETE && response_slice[9u64] == |standalone|::SPACE_NONE && response_slice[12u64] == 25u8);
 }
 
 public machine test_alpha_entry_record_two_word_return(

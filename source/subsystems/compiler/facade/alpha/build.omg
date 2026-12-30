@@ -1,6 +1,7 @@
+use lean_alpha_facade_test.omg as lean_facade_tests;
+use manifest_eval_test.omg as manifest_eval_tests;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use manifest_eval_test.omg as manifest_eval_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -8,7 +9,26 @@ machine build(
     builder.product = BuildProduct::Package { name: "compiler_alpha" };
     let system_allowed: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_allowed[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }), @system_allowed[..]);
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/lowered-program" }),
+        @system_allowed[..]
+    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../lowered_to_admitted_input" }), @system_allowed[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../standalone_request" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/representations/abstract-operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/representations/machine-forms" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline"
+        }),
+        @system_allowed[..]
+    );
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/driver/alpha_native_pipeline" }), @system_allowed[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/driver/lean_native_pipeline" }), @system_allowed[..]);
     _ = builder.tests.group::<|manifest_eval_tests|::ManifestEvalTests::run>();
+    _ = builder.tests.group::<|lean_facade_tests|::LeanAlphaFacadeTests::run>();
 }
