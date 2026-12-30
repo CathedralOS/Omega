@@ -213,7 +213,9 @@ machine pass_access(
                     let home: |local_records|::Place = locals.slots[place - 1];
                     let index: u64 = path.segments[0].value;
                     match {
-                        source.access == |tags|::ACCESS_SHARED_BORROW && home.record_element != 0 && home.fields_per_element > 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && home.requirements.end == 0 && home.live && index < home.extent -> {
+                        // Selecting a shared element borrows the array just
+                        // as a runtime index does. The owner stays live.
+                        source.access == |tags|::ACCESS_SHARED_BORROW && home.record_element != 0 && home.fields_per_element > 0 && home.requirements.end == 0 && index < home.extent && home.extent <= (locals.scalars.length -| home.first) / home.fields_per_element && |local_records|::pass_record(locals, place, source.access) -> {
                             input.projection = |inputs|::Projection {
                                 position: index *| home.fields_per_element +| 1,
                                 owner_width: home.extent *| home.fields_per_element,
@@ -634,9 +636,7 @@ public machine read_inputs(
                         // An owned edge copies the literal descriptor before
                         // cleanup retires its home. Its bytes remain in the module.
                         transfer && home.byte_literal && source.path.len == 0 && source.access == |tags|::ACCESS_OWNED ->
-                            home.byte_view && !home.view_mutable && home.count == 2 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
-                                && |sets|::contains (locals.copies, source.place) && !|local_records|::open_view_aliases(locals, source.place, true)
-                                && |local_records|::pass_record(locals, source.place, |tags|::ACCESS_SHARED_BORROW),
+                            |local_records|::copy_literal_descriptor(locals, source.place),
                         transfer && source.path.len == 0 && source.access == |tags|::ACCESS_OWNED && |local_records|::is_open_view(locals, source.place) -> {
                             let ok_view_transfer: bool8 = (home.view_mutable || |local_records|::stable_view_backing(locals, source.place) || (|sets|::contains (
                                 locals.writable_parameters,

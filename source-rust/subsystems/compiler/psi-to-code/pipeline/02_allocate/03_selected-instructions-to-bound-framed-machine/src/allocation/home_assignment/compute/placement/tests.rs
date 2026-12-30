@@ -464,6 +464,7 @@ pub(super) fn synthetic_selected_function(
     let block = SelectedBlockId(0);
     SelectedFunction {
         contracts: std::sync::Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: target_vocabulary::TerminalPsiProvenance::default(),

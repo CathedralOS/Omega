@@ -961,8 +961,11 @@ mod tests {
             VirtualRegisterId(4),
         );
         let (use_a, def_a) = (RegisterOperandAccess::Use, RegisterOperandAccess::Def);
+        let mut payloads = selected_instructions::SelectedPayloads::default();
+        let handle = payloads.exact_facts.push(accepted_fact);
         let selected_fn = SelectedFunction {
             contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                payloads,
                 machine,
                 attachment: None,
                 provenance: TerminalPsiProvenance::default(),
@@ -1035,7 +1038,7 @@ mod tests {
                         3,
                         SelectedInstructionKind::ExactAddI64 {
                             obligation,
-                            accepted_fact,
+                            accepted_fact: handle,
                         },
                         keys.add_i64,
                         vec![

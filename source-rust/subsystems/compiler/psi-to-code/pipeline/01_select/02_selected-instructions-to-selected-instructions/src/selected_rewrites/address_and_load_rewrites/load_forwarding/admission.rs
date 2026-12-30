@@ -884,9 +884,9 @@ fn forwarding_source(
             place_store_value(instruction, environment)
         }
         SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => {
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
             if byte_offset != forwarded.byte_offset || forwarded.byte_count != 8 {
                 return Err(reject());
             }
@@ -1274,7 +1274,9 @@ mod barrier_tests {
                     write: false,
                     bytes: 4,
                 },
-                contract: [0; 32],
+                contract: selected_instructions::SelectedPayloads::default()
+                    .accessor_contracts
+                    .push([0; 32]),
                 byte_offset: 0,
             },
             SelectedInstructionKind::AccessorScalarAccess {
@@ -1282,7 +1284,9 @@ mod barrier_tests {
                     write: true,
                     bytes: 4,
                 },
-                contract: [0; 32],
+                contract: selected_instructions::SelectedPayloads::default()
+                    .accessor_contracts
+                    .push([0; 32]),
                 byte_offset: 4,
             },
             SelectedInstructionKind::PortWrite {
@@ -1293,8 +1297,8 @@ mod barrier_tests {
             SelectedInstructionKind::RegisterAccess {
                 operation: selected_instructions::RegisterOperation::PortWrite,
             },
-            SelectedInstructionKind::SaveFloatingControl { slot },
-            SelectedInstructionKind::RestoreFloatingControl { slot },
+            SelectedInstructionKind::SaveFloatingControl { slot: slot.into() },
+            SelectedInstructionKind::RestoreFloatingControl { slot: slot.into() },
             SelectedInstructionKind::Crash,
             SelectedInstructionKind::PrivilegedCrash,
             SelectedInstructionKind::BranchIfZeroI64,

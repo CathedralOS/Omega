@@ -1,0 +1,20 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+
+let cell<const Offset: u64>(bytes: @[u8; 8], value: u8): |proof|::Strict<0> =
+    bytes[Offset] == value;
+
+machine read<const Offset: u64>(bytes: @[u8; 8]) -> u8
+    requires Offset <= 5
+    ensures cell::<Offset + 2>(bytes, result)
+{
+    bytes[Offset + 2]
+}
+
+machine main() crashes? Trap {
+    let bytes: [u8; 8] = [10, 11, 12, 13, 14, 15, 16, 17];
+    let selected: u8 = read::<3>(@bytes);
+    transition {
+        selected == 15 -> {},
+        _ -> { crash Trap; }
+    }
+}

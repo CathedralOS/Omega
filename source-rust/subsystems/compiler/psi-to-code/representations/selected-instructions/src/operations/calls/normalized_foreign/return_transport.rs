@@ -383,7 +383,7 @@ pub fn resolve(
         let restore = block.instructions.get(cursor)?;
         if restore.kind
             != (SelectedInstructionKind::RestoreFloatingControl {
-                slot: LocalStorageSlotId::Boundary { operation },
+                slot: LocalStorageSlotId::Boundary { operation }.into(),
             })
             || restore.provenance.operations_slice() != [operation]
         {
@@ -525,7 +525,7 @@ fn result_buffer_address(
     };
     if instruction.kind
         != (SelectedInstructionKind::FrameAddress {
-            slot: Local(LocalStorageSlotId::BoundaryResult { operation }),
+            slot: Local(LocalStorageSlotId::BoundaryResult { operation }).into(),
             byte_offset: 0,
         })
         || output.access != RegisterOperandAccess::Def
@@ -679,14 +679,15 @@ pub fn save_position(
         .iter()
         .enumerate()
         .filter(|(_, instruction)| {
-            instruction.kind == SelectedInstructionKind::SaveFloatingControl { slot }
+            instruction.kind == SelectedInstructionKind::SaveFloatingControl { slot: slot.into() }
         });
     let (position, save) = saves.next()?;
     if saves.next().is_some()
         || block.instructions[call_position..]
             .iter()
             .any(|instruction| {
-                instruction.kind == SelectedInstructionKind::SaveFloatingControl { slot }
+                instruction.kind
+                    == SelectedInstructionKind::SaveFloatingControl { slot: slot.into() }
             })
         || save.provenance.operations_slice() != [operation]
         || !save.provenance.edges_slice().is_empty()
@@ -802,9 +803,12 @@ fn private_transport(
                 })
         }
         SelectedInstructionKind::Store64 {
-            slot: Local(slot @ LocalStorageSlotId::Spill { .. }),
+            slot: packed,
             byte_offset: 0,
         } => {
+            let Local(slot @ LocalStorageSlotId::Spill { .. }) = packed.expand() else {
+                return false;
+            };
             let [input, scratch] = instruction.operands.as_slice() else {
                 return false;
             };
@@ -815,9 +819,12 @@ fn private_transport(
                 && word_spill(function, slot)
         }
         SelectedInstructionKind::FrameAddress {
-            slot: Local(slot @ LocalStorageSlotId::Spill { .. }),
+            slot: packed,
             byte_offset: 0,
         } => {
+            let Local(slot @ LocalStorageSlotId::Spill { .. }) = packed.expand() else {
+                return false;
+            };
             let [output] = instruction.operands.as_slice() else {
                 return false;
             };
@@ -833,9 +840,12 @@ fn private_transport(
                 && word_spill(function, slot)
         }
         SelectedInstructionKind::StoreFloat64Frame {
-            slot: Local(slot @ LocalStorageSlotId::Spill { .. }),
+            slot: packed,
             byte_offset: 0,
         } => {
+            let Local(slot @ LocalStorageSlotId::Spill { .. }) = packed.expand() else {
+                return false;
+            };
             float_transfer(
                 function,
                 instruction,
@@ -844,13 +854,16 @@ fn private_transport(
             ) && word_spill(function, slot)
         }
         SelectedInstructionKind::LoadFloat64Frame {
-            slot: Local(slot @ LocalStorageSlotId::Spill { register }),
+            slot: packed,
             byte_offset: 0,
         }
         | SelectedInstructionKind::Load64Frame {
-            slot: Local(slot @ LocalStorageSlotId::Spill { register }),
+            slot: packed,
             byte_offset: 0,
         } => {
+            let Local(slot @ LocalStorageSlotId::Spill { register }) = packed.expand() else {
+                return false;
+            };
             let float = matches!(
                 instruction.kind,
                 SelectedInstructionKind::LoadFloat64Frame { .. }

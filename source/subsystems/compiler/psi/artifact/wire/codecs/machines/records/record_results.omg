@@ -14,6 +14,9 @@ use {wire}/cursor.omg;
 public data Span [copy] {
     first: u64;
     count: u64;
+    // One-based checked scalar result. The linker transfers this handle
+    // together with field guarantees only for a verified nonrecursive call.
+    scalar_result: u64;
 }
 
 public data Table {
@@ -68,7 +71,7 @@ public machine prove(
                 _ -> {
                     table.returns.count = first + count;
                     cursor_position.offset = end;
-                    Span { first: first, count: count }
+                    Span { first: first, count: count, .. }
                 }
             }
         }

@@ -408,7 +408,8 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                 kind: SelectedInstructionKind::PackedLoad128Frame {
                     slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
                         register: vec_register,
-                    }),
+                    })
+                    .into(),
                     byte_offset: 0,
                 },
                 constraint: load_frame_key,
@@ -439,6 +440,7 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
 
         let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),
@@ -641,6 +643,7 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
     let untouched_block = SelectedBlockId(11);
     let build_function = |settlements: Vec<SelectedBoundarySettlement>| SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -796,7 +799,9 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
 
     let write_instruction = SelectedInstruction {
         id: SelectedInstructionId(1),
-        kind: SelectedInstructionKind::HostedWriteByteI32 { slot: write_slot },
+        kind: SelectedInstructionKind::HostedWriteByteI32 {
+            slot: write_slot.into(),
+        },
         constraint: keys.hosted_write_byte_i32.unwrap(),
         operands: (vec![SelectedOperand {
             operand: 0,
@@ -847,6 +852,7 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
 
     let function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),

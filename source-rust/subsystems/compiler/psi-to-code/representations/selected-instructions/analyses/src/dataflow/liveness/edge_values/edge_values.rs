@@ -634,11 +634,12 @@ fn spill_reload_slot(
     let load_instruction = &block.instructions[load_pos];
     let spill_slot = if let (
         SelectedInstructionKind::Load64Frame {
-            slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Spill { .. }),
+            slot: packed,
             byte_offset: 0,
         },
         [output],
     ) = (load_instruction.kind, load_instruction.operands.as_slice())
+        && let FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Spill { .. }) = packed.expand()
         && output.virtual_register == pointer
         && output.access == RegisterOperandAccess::Def
     {
@@ -657,9 +658,13 @@ fn spill_reload_slot(
             .iter()
             .position(|inst| inst.id == instruction)?;
         let SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Spill { .. }),
+            slot: packed,
             byte_offset: 0,
         } = block.instructions[address_position].kind
+        else {
+            return None;
+        };
+        let FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Spill { .. }) = packed.expand()
         else {
             return None;
         };
@@ -710,9 +715,9 @@ fn spill_reload_slot(
                             matches!(
                                 def.kind,
                                 SelectedInstructionKind::FrameAddress {
-                                    slot: FrameStorageSlotId::Local(written),
+                                    slot,
                                     ..
-                                } if written == spill_slot
+                                } if slot.expand() == FrameStorageSlotId::Local(spill_slot)
                             )
                         })
                 });

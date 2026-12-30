@@ -29,18 +29,6 @@ public machine macho_isa_from_format(
     outcome
 }
 
-public machine macho_isa_target_profile(
-    isa: u8
-) -> u8
-    reaches none
-{
-    transition isa {
-        1u8 -> |target_profile|::PROFILE_MACOS_ARM64,
-        2u8 -> |target_profile|::PROFILE_MACOS_X64,
-        _ -> |target_profile|::PROFILE_NONE
-    }
-}
-
 public machine macho_isa_target_profile_for_platform(
     isa: u8,
     macho_platform: u8

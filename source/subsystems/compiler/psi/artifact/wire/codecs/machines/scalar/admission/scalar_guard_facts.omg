@@ -6,6 +6,7 @@ use codecs/layout/place_set.omg as sets;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
 use codecs/machines/records/edge_predicates.omg as guarantees;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use codecs/machines/scalar/calls/normal_returns.omg;
 use codecs/machines/structural_cases.omg as cases;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
@@ -835,47 +836,65 @@ public machine branch_bound_witness(
     let outcome: |guarantees|::Witness = match {
         fact.value == 0 || comparison_slot >= op_count || comparison_slot >= operations.length -> invalid,
         _ -> {
-            let scalar_operation: |scalar|::ScalarOperation = operations[comparison_slot];
-            let excluded: bool8 = scalar_operation.kind == |scalar|::INTEGER_EQUAL && !fact.expected;
-            let rel: u8 = match excluded {
-                true -> |proposition|::EQUAL,
-                false -> |range_evidence|::edge_relation(scalar_operation.kind, fact.expected)
+            let operation: |scalar|::ScalarOperation = operations[comparison_slot];
+            let test: |normal_returns|::Predicate = |normal_returns|::Predicate {
+                kind: operation.kind,
+                left: operation.left,
+                right: operation.right,
+                expected: fact.expected
             };
-            let left_op: u64 = producer(operations, comparison_slot, scalar_operation.left);
-            let right_op: u64 = producer(operations, comparison_slot, scalar_operation.right);
-            let left_const: bool8 = left_op < operations.length && operations[left_op].kind == |scalar|::INTEGER_CONSTANT;
-            let right_const: bool8 = right_op < operations.length && operations[right_op].kind == |scalar|::INTEGER_CONSTANT;
-            match {
-                rel == 0 || (left_const == right_const) -> invalid,
-                _ -> {
-                    let variable_id: u64 = match right_const {
-                        true -> scalar_operation.left,
-                        false -> scalar_operation.right
-                    };
-                    let constant_operation: |scalar|::ScalarOperation = match right_const {
-                        true -> operations[right_op],
-                        false -> operations[left_op]
-                    };
-                    // `var < C` (true) => upper; `var < C` (false, i.e. C <= var) => lower.
-                    // `C < var` (true) => lower; `C < var` (false, i.e. var <= C) => upper.
-                    let upper: bool8 = match rel == |proposition|::EQUAL {
-                        true -> true,
-                        false -> right_const == fact.expected
-                    };
-                    mutable witness: |guarantees|::Witness = match_actual(
-                        formals,
-                        actuals,
-                        variable_id,
-                        rel,
-                        upper,
-                        constant_operation.constant,
-                        constant_operation.result.scalar_type,
-                        0
-                    );
-                    witness.excludes_literal = excluded;
-                    witness
-                }
-            }
+            comparison_witness(operations, comparison_slot, test, formals, actuals)
+        }
+    };
+    outcome
+}
+
+machine comparison_witness(
+    operations: @[|scalar|::ScalarOperation],
+    comparison_slot: u64,
+    test: |normal_returns|::Predicate,
+    formals: @[|scalar|::ScalarValue],
+    actuals: @[u64]
+) -> |guarantees|::Witness {
+    let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
+    let excluded: bool8 = test.kind == |scalar|::INTEGER_EQUAL && !test.expected;
+    let rel: u8 = match excluded {
+        true -> |proposition|::EQUAL,
+        false -> |range_evidence|::edge_relation(test.kind, test.expected)
+    };
+    let left_op: u64 = producer(operations, comparison_slot, test.left);
+    let right_op: u64 = producer(operations, comparison_slot, test.right);
+    let left_const: bool8 = left_op < operations.length && operations[left_op].kind == |scalar|::INTEGER_CONSTANT;
+    let right_const: bool8 = right_op < operations.length && operations[right_op].kind == |scalar|::INTEGER_CONSTANT;
+    let outcome: |guarantees|::Witness = match {
+        rel == 0 || (left_const == right_const) -> invalid,
+        _ -> {
+            let variable_id: u64 = match right_const {
+                true -> test.left,
+                false -> test.right
+            };
+            let constant_operation: |scalar|::ScalarOperation = match right_const {
+                true -> operations[right_op],
+                false -> operations[left_op]
+            };
+            // `var < C` (true) => upper; `var < C` (false, i.e. C <= var) => lower.
+            // `C < var` (true) => lower; `C < var` (false, i.e. var <= C) => upper.
+            let upper: bool8 = match rel == |proposition|::EQUAL {
+                true -> true,
+                false -> right_const == test.expected
+            };
+            mutable witness: |guarantees|::Witness = match_actual(
+                formals,
+                actuals,
+                variable_id,
+                rel,
+                upper,
+                constant_operation.constant,
+                constant_operation.result.scalar_type,
+                0
+            );
+            witness.excludes_literal = excluded;
+            witness
         }
     };
     outcome
@@ -1065,6 +1084,7 @@ public machine field_arrival(
             let source: u64 = match edge.edge == 0 {
                 true ->
                     |range_evidence|::guard_predecessor(
+                        operations,
                         @table.cases,
                         block_rows,
                         block_parameters,
@@ -1166,13 +1186,43 @@ public machine field_arrival(
                             result,
                         _ -> {
                             let bound: |ranges|::ScalarInterval = match branch.value != 0 && row.op_count != 0 {
-                                true -> field_bound(table, record_rows, runtime_indices, record_results, operations, start, end, branch, actual, field, ty),
+                                true ->
+                                    field_bound(
+                                        table,
+                                        block_rows,
+                                        arguments,
+                                        record_rows,
+                                        runtime_indices,
+                                        record_results,
+                                        operations,
+                                        start,
+                                        end,
+                                        branch,
+                                        actual,
+                                        field,
+                                        ty
+                                    ),
                                 false -> |ranges|::ScalarInterval { .. }
                             };
                             // A short-circuit arm may forward the comparison
                             // instead of testing it in the reading block.
                             let forwarded: |ranges|::ScalarInterval = match supplied.value != 0 && row.op_count != 0 {
-                                true -> field_bound(table, record_rows, runtime_indices, record_results, operations, start, end, supplied, actual, field, ty),
+                                true ->
+                                    field_bound(
+                                        table,
+                                        block_rows,
+                                        arguments,
+                                        record_rows,
+                                        runtime_indices,
+                                        record_results,
+                                        operations,
+                                        start,
+                                        end,
+                                        supplied,
+                                        actual,
+                                        field,
+                                        ty
+                                    ),
                                 false -> |ranges|::ScalarInterval { .. }
                             };
                             let constrained: |ranges|::ScalarInterval = match {
@@ -1246,6 +1296,8 @@ public machine field_arrival(
 
     machine field_bound(
         table: @|scalar|::ScalarBlocks,
+        blocks: @[|scalar|::ScalarBlock],
+        arguments: @[u64],
         record_rows: @[|inputs|::Input],
         runtime_indices: @[|scalar|::RuntimeIndex],
         record_results: @[|inputs|::RecordResult],
@@ -1263,8 +1315,9 @@ public machine field_arrival(
         let outcome: |ranges|::ScalarInterval = match {
             comparison < start || comparison >= end || comparison >= operations.length -> unknown,
             _ -> {
-                let left: u64 = producer(operations, comparison, operations[comparison].left);
-                let right: u64 = producer(operations, comparison, operations[comparison].right);
+                let test: |normal_returns|::Predicate = |normal_returns|::integer_test(table, blocks, arguments, @operations[comparison], fact.expected);
+                let left: u64 = producer(operations, comparison, test.left);
+                let right: u64 = producer(operations, comparison, test.right);
                 let position: u64 = match left < comparison && left < operations.length && operations[left].kind == |scalar|::INTEGER_CONSTANT {
                     true -> right,
                     false -> left
@@ -1279,7 +1332,7 @@ public machine field_arrival(
                         let read: |scalar|::ScalarValue = operations[position].result;
                         let formals: [|scalar|::ScalarValue; 1] = [read];
                         let actuals: [u64; 1] = [read.id];
-                        let bound: |guarantees|::Witness = branch_bound_witness(operations, end, fact, @formals[..], @actuals[..]);
+                        let bound: |guarantees|::Witness = comparison_witness(operations, comparison, test, @formals[..], @actuals[..]);
                         match read.id != 0 && bound.has_bound {
                             true -> constrain_actual(|ranges|::full_range(ty), bound, read.id),
                             false -> unknown

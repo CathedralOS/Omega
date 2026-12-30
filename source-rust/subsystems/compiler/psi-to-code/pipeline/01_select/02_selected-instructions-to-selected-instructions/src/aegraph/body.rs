@@ -220,7 +220,7 @@ impl IndependentRoots {
     ) -> bool {
         use SelectedInstructionKind as Kind;
         if let Kind::MaterializeI64 { value } = inst.kind {
-            let Some(bits) = integer_value_to_u64(value) else {
+            let Some(bits) = integer_value_to_u64(value.into_integer_value()) else {
                 return false;
             };
             if inst.operands.len() != 1 || (architecture == Architecture::X86_64 && bits == 0) {
@@ -574,7 +574,7 @@ impl AeGraphBodyScratch {
                 if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                     && inst.operands.len() == 1
                     && inst.operands[0].access == RegisterOperandAccess::Def
-                    && let Some(c) = integer_value_to_u64(value)
+                    && let Some(c) = integer_value_to_u64(value.into_integer_value())
                 {
                     let idx = inst.operands[0].virtual_register.0 as usize;
                     if idx < vreg_cap {
@@ -1077,6 +1077,7 @@ impl AeGraphBodyScratch {
                 let mut capture = byte_capture::Capture::default();
                 #[cfg(feature = "dag-bytes")]
                 capture.begin(
+                    &function.payloads,
                     architecture,
                     region_slice,
                     total_uses,
@@ -1193,6 +1194,7 @@ impl AeGraphBodyScratch {
                 previous_end = end;
                 #[cfg(feature = "dag-bytes")]
                 capture.finish(
+                    &function.payloads,
                     model.arch,
                     (visit, block_index, start),
                     region_slice,
@@ -1352,7 +1354,7 @@ mod tests {
         SelectedOperand, SelectedTerminator,
     };
     use semantic_vocabulary::{
-        BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, OperationId, ScalarType,
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType,
     };
     use std::sync::Arc;
     use target::NativeTarget;
@@ -1395,6 +1397,7 @@ mod tests {
             };
             SelectedFunction {
                 contracts: Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     structural_block_parameters: Vec::new(),
                     machine: MachineId::new(1).unwrap(),
                     attachment: None,
@@ -1425,7 +1428,7 @@ mod tests {
                     instructions: vec![SelectedInstruction {
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(42),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(42),
                         },
                         constraint: keys.materialize_i64,
                         operands: (vec![SelectedOperand {
@@ -1510,6 +1513,7 @@ mod tests {
         // v2 starts with InstructionScratch { instruction: 2, operand: 2 } and must sync to operand: 1.
         let mut func = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
@@ -1565,7 +1569,7 @@ mod tests {
                     SelectedInstruction {
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(7),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(7),
                         },
                         constraint: keys.materialize_i64,
                         operands: (vec![SelectedOperand {
@@ -1697,6 +1701,7 @@ mod tests {
         // positions 2 and 3 after two input operands.
         let mut func = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
@@ -1774,7 +1779,7 @@ mod tests {
                     SelectedInstruction {
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(7),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(7),
                         },
                         constraint: keys.materialize_i64,
                         operands: (vec![SelectedOperand {

@@ -219,7 +219,7 @@ fn selected_group_rewinds_one_full_group_and_keeps_exact_memory_widths() {
         let rewind = function.block(when_less.block).unwrap();
         assert!(
             matches!(rewind.instructions.as_slice(), [instruction] if matches!(instruction.kind,
-            SelectedInstructionKind::WrappingSubtractI64Immediate { immediate: IntegerValue::Unsigned(16) }))
+            SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } if immediate.into_integer_value() == IntegerValue::Unsigned(16)))
         );
         assert!(matches!(rewind.terminator, SelectedTerminator::Jump { .. }));
         assert_ne!(when_not_less.block, group.id);
@@ -284,7 +284,10 @@ fn fixed_group_tests_the_first_invalid_start_in_bytes() {
         *compare = build_inst(
             compare.id,
             SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(end.into()),
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Unsigned(end.into()),
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             constraints.compare_i64_immediate,
             &[compare.operands[0].virtual_register],
@@ -321,7 +324,10 @@ fn fixed_group_tests_the_first_invalid_start_in_bytes() {
         assert_eq!(
             backedge.kind,
             SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(cutoff)
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Unsigned(cutoff)
+                )
+                .expect("selected immediate fits 64 bits")
             }
         );
         let entry = function

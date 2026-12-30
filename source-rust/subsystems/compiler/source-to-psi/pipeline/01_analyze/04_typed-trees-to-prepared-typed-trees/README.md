@@ -11,10 +11,20 @@ Layout queries read the Stage 03 type for each operand. A missing type leaves th
 Record reflection pairs each closed visit with the field specializations selected for its visitor in `PreparedSideTable::record_visitors`. Reused specializations retain the same association as newly created ones.
 
 The product driver calls
-[`prepare_syntax_side_table_with_options`](src/side_table_preparation.rs)
+[`prepare_product_side_table`](src/side_table_preparation.rs)
 to evaluate constants and close generic calls over frozen syntax. Stage 05 reads the
 resulting [`PreparedSideTable`](../../../representations/prepared-source/side_table.rs)
 and still refuses missing specializations, unresolved fields and unsupported shapes.
+
+A callback argument such as `Channel<Cursor, State>` can first become
+concrete inside a generic caller. [Resolve its nested parameters](src/side_table_preparation/static_arguments.rs)
+in the caller's scope. When the concrete application has no type row
+yet, parallel planning defers the call to serial commitment.
+[NewApplications](src/side_table_preparation/applications.rs) interns
+the missing rows for that wave, including shared nested arguments.
+The product appends them in reservation order before preparing the
+next wave. Existing IDs stay valid. Read-only queries and borrowed
+build prefixes cannot extend the pool.
 
 Specialization keys contain constant IDs. During folding, the prepared table
 indexes integers and nullary cases by their full value so repeated arguments

@@ -47,8 +47,14 @@ pub(crate) use ::wire::digest_encoder;
 pub mod analysis;
 pub mod effects;
 pub mod operations;
+mod payloads;
 pub mod program;
 pub mod slab;
+pub use payloads::{AccessorContractHandle, ExactFactHandle, ImageAddressHandle, SelectedPayloads};
+mod compact_slots;
+pub use compact_slots::{SelectedFrameSlot, SelectedLocalSlot};
+mod immediate;
+pub use immediate::SelectedInt64Immediate;
 pub use slab::{FunctionOptFlags, SelBlock, SelInst, SelOperand, SelSlab, SelSucc};
 pub mod test_support;
 

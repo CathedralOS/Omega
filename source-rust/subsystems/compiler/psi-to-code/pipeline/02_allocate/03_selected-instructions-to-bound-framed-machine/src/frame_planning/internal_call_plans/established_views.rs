@@ -297,7 +297,7 @@ fn local_location(
     if instructions.next().is_some()
         || instruction.kind
             != (SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             })
         || match origin {
@@ -435,6 +435,7 @@ mod tests {
         let loop_header_source = BlockId::new(2).unwrap();
         let function = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),

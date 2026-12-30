@@ -9,7 +9,7 @@ use selected_instructions::{
     SelectedInstructionKind, SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedTerminator,
     SelectedValueBinding, VirtualRegisterId,
 };
-use semantic_vocabulary::{IntegerValue, ObligationId, OperationId, PlaceId};
+use semantic_vocabulary::{ObligationId, OperationId, PlaceId};
 
 #[test]
 fn indexed_subscript_requires_one_unchanged_literal_carrier() {
@@ -23,7 +23,7 @@ fn indexed_subscript_requires_one_unchanged_literal_carrier() {
     let literal = instruction(
         literal_id,
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(7),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(7),
         },
         environment.constraint(keys.materialize_i64).unwrap(),
         &[carrier],
@@ -124,7 +124,7 @@ fn inlined_callees_disable_value_id_constant_resolution_and_flag_inlined_origins
     let literal = instruction(
         literal_id,
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(7),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(7),
         },
         environment.constraint(keys.materialize_i64).unwrap(),
         &[carrier],

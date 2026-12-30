@@ -381,12 +381,22 @@ pub fn floating_control_request(
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     let semantic = match kind {
-        SelectedInstructionKind::SaveFloatingControl {
-            slot: selected_instructions::LocalStorageSlotId::Boundary { .. },
-        } => selected_instructions::MachineSemanticKind::SaveFloatingControl,
-        SelectedInstructionKind::RestoreFloatingControl {
-            slot: selected_instructions::LocalStorageSlotId::Boundary { .. },
-        } => selected_instructions::MachineSemanticKind::RestoreFloatingControl,
+        SelectedInstructionKind::SaveFloatingControl { slot }
+            if matches!(
+                slot.expand(),
+                selected_instructions::LocalStorageSlotId::Boundary { .. }
+            ) =>
+        {
+            selected_instructions::MachineSemanticKind::SaveFloatingControl
+        }
+        SelectedInstructionKind::RestoreFloatingControl { slot }
+            if matches!(
+                slot.expand(),
+                selected_instructions::LocalStorageSlotId::Boundary { .. }
+            ) =>
+        {
+            selected_instructions::MachineSemanticKind::RestoreFloatingControl
+        }
         _ => return None,
     };
     if physical.identity() != canonical_identity

@@ -91,6 +91,7 @@ macro_rules! intern_encoded_form {
 }
 
 mod calls;
+pub(super) use calls::x86_call_state;
 mod instructions;
 
 use calls::{encode_normalized_foreign_call, encode_scalar_call};
@@ -301,6 +302,7 @@ impl ControlFormTable {
 }
 
 pub(super) struct RowEncodingInputs<'a, 'm> {
+    pub(super) payloads: &'a selected_instructions::SelectedPayloads,
     pub(super) target: NativeTarget,
     pub(super) selected: &'a SelectedInstruction,
     pub(super) machine: &'a PostAllocationMachineInstruction<'m>,
@@ -320,6 +322,7 @@ pub(super) fn encode_row(
     scratch: &mut RowEncodingScratch<'_>,
 ) -> Result<SelectedFormEncodingRow, Error> {
     let RowEncodingInputs {
+        payloads: _,
         target,
         selected,
         machine,
@@ -380,7 +383,10 @@ fn image_address(
     encode_scalar(inputs, HostedChannel::None, scratch)?.retagged(
         SelectedFormEncodingState::UnresolvedImageAddress {
             fixup: std::sync::Arc::new(SelectedFormImageAddressFixup {
-                reference,
+                reference: inputs
+                    .payloads
+                    .image(reference)
+                    .ok_or(Error::ArtifactMismatch)?,
                 fields: image_address_fields(inputs.target.architecture)?,
             }),
         },

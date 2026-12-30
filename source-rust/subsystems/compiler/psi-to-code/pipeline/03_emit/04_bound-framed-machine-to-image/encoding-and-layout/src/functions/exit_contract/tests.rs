@@ -887,9 +887,9 @@ fn floating_control_exit_admission_requires_frame_memory_and_unchanged_stack() {
     };
     for restore in [false, true] {
         let kind = if restore {
-            SelectedInstructionKind::RestoreFloatingControl { slot }
+            SelectedInstructionKind::RestoreFloatingControl { slot: slot.into() }
         } else {
-            SelectedInstructionKind::SaveFloatingControl { slot }
+            SelectedInstructionKind::SaveFloatingControl { slot: slot.into() }
         };
         let semantic = if restore {
             MachineSemanticKind::RestoreFloatingControl

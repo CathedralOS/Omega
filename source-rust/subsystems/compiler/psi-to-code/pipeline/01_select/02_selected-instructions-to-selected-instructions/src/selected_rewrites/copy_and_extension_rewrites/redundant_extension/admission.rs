@@ -9,7 +9,6 @@ use selected_instructions::{
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, VirtualRegisterId, VirtualRegisterOrigin,
 };
-use semantic_vocabulary::IntegerValue;
 
 use super::RedundantExtensionError;
 use crate::selected_rewrites::ValidatedSelectedAnalysis;
@@ -86,11 +85,7 @@ fn producer_normalization(
             Normalization::ZeroExtended { width: 1 }
         }
         SelectedInstructionKind::MaterializeI64 { value } => {
-            let pattern = match value {
-                IntegerValue::Signed(value) => i64::try_from(value).ok()? as u64,
-                IntegerValue::Unsigned(value) => u64::try_from(value).ok()?,
-            };
-            Normalization::Pattern(pattern)
+            Normalization::Pattern(value.to_bits())
         }
         _ => return None,
     })
@@ -441,33 +436,24 @@ mod tests {
     }
 
     #[test]
-    fn producer_normalization_rejects_out_of_range_128_bit_materialize_i64() {
-        assert_eq!(
-            producer_normalization(
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(u128::from(u64::MAX) + 1),
-                },
-                0,
-            ),
-            None
-        );
-        assert_eq!(
-            producer_normalization(
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Signed(i128::from(i64::MAX) + 1),
-                },
-                0,
-            ),
-            None
-        );
-        assert_eq!(
-            producer_normalization(
-                SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(255),
-                },
-                0,
-            ),
-            Some(Normalization::Pattern(255))
-        );
+    fn materialize_rejects_wide_values_and_normalizes_register_bits() {
+        use selected_instructions::SelectedInt64Immediate;
+        use semantic_vocabulary::IntegerValue;
+        for value in [
+            IntegerValue::Unsigned(u128::from(u64::MAX) + 1),
+            IntegerValue::Signed(i128::from(i64::MAX) + 1),
+        ] {
+            assert!(SelectedInt64Immediate::from_integer_value(value).is_none());
+        }
+        for (value, bits) in [
+            (SelectedInt64Immediate::unsigned(255), 255),
+            (SelectedInt64Immediate::signed(i64::MIN), 1_u64 << 63),
+            (SelectedInt64Immediate::unsigned(u64::MAX), u64::MAX),
+        ] {
+            assert_eq!(
+                producer_normalization(SelectedInstructionKind::MaterializeI64 { value }, 0),
+                Some(Normalization::Pattern(bits))
+            );
+        }
     }
 }

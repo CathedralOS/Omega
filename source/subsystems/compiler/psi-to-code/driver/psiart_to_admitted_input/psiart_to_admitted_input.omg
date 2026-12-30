@@ -60,31 +60,33 @@ public machine arch_for_profile(
     outcome
 }
 
-machine contains_machine(
+// Summaries follow the checked, strictly increasing declaration IDs.
+// Keep the dense case constant time and handle sparse machine identities.
+machine machine_position(
     machines: @[|scalar_inspection|::MachineSummary],
-    wanted_id: u64,
-    limit: u64
-) -> bool8
-    requires limit <= machines.length
-{
-    transition wanted_id > 0u64 && wanted_id <= limit && machines[wanted_id - 1u64].id == wanted_id {
-        true -> true,
-        false -> scan(machines, wanted_id, 0u64, limit)
+    wanted_id: u64
+) -> u64 {
+    transition {
+        wanted_id == 0 -> machines.length,
+        wanted_id <= machines.length && machines[wanted_id - 1].id == wanted_id -> wanted_id - 1,
+        _ -> lookup(machines, wanted_id, 0, machines.length)
     }
 
-    machine scan(
+    machine lookup(
         machines: @[|scalar_inspection|::MachineSummary],
         wanted_id: u64,
-        index: u64,
-        limit: u64
-    ) -> bool8
-        requires index <= limit && limit <= machines.length
-        terminates by limit - index
+        first: u64,
+        end: u64
+    ) -> u64
+        requires first <= end && end <= machines.length
+        terminates by end - first
     {
+        let middle: u64 = first + (end - first) / 2;
         transition {
-            index == limit -> false,
-            machines[index].id == wanted_id -> true,
-            _ -> scan(machines, wanted_id, index + 1u64, limit)
+            first == end -> machines.length,
+            machines[middle].id == wanted_id -> middle,
+            machines[middle].id < wanted_id -> lookup(machines, wanted_id, middle + 1, end),
+            _ -> lookup(machines, wanted_id, first, middle)
         }
     }
 }
@@ -2339,6 +2341,8 @@ machine translate_blocks(
     import_entries: @[|publication|::ExternalImportEntry],
     import_params: @[u8],
     machine_id: u64,
+    machines: @[|scalar_inspection|::MachineSummary],
+    recursive_group: u64,
     operations: @[|scalar_body|::ScalarOperation],
     arguments: @[u64],
     first_block: u64,
@@ -2405,73 +2409,73 @@ machine translate_blocks(
                 false -> {
                     let operation_start: u64 = local_operation_start;
                     let in_entry_block: bool8 = record_entry != 0u64 && current_block.id == record_entry;
-                    mutable entry_operation_cursor: u64 = operation_cursor;
-                    let prematerialized: bool8 = match in_entry_block && first_block <= block_rows.length && block_count <= block_rows.length - first_block {
-                        false -> true,
-                        true ->
-                            |record_fields|::prematerialize_indexed_parameters(
-                                blocks_table,
-                                block_rows,
-                                rt_rows,
-                                operations,
-                                first_block,
-                                0u64,
-                                block_count,
-                                locals,
-                                zext,
-                                fields_buffer,
-                                homes_buffer,
-                                arrays_buffer,
-                                admitted_operations,
-                                @mutable entry_operation_cursor
-                            )
-                    };
                     let literal_limit: u64 = match blocks_table.literal_count <= block_literals.length {
                         true -> blocks_table.literal_count,
                         false -> block_literals.length
                     };
-                    let operations_output: ScalarOpEmitOutcome = match prematerialized && entry_operation_cursor <= admitted_operations.length {
-                        false -> ScalarOpEmitOutcome { ok: false, error_code: 0u32, next_dest: operation_cursor },
-                        true ->
-                            translate_scalar_ops(
-                                types,
-                                @blocks_table.proofs,
-                                proof_rows,
-                                @blocks_table.runtime_indices,
-                                rt_rows,
-                                @blocks_table.record_results,
-                                rr_rows,
-                                machine_id,
-                                operations,
-                                @blocks_table.records,
-                                record_rows,
-                                @block_literals[..literal_limit],
-                                external_imports,
-                                import_entries,
-                                import_params,
-                                arguments,
-                                operation_start,
-                                entry_operation_cursor,
-                                0u64,
-                                operation_count,
-                                locals,
-                                zext,
-                                fields_buffer,
-                                homes_buffer,
-                                arrays_buffer,
-                                in_entry_block,
-                                output_input,
-                                admitted_types,
-                                admitted_bindings,
-                                admitted_arguments,
-                                admitted_evidence_index,
-                                admitted_evidence_rows,
-                                admitted_functions,
-                                admitted_blocks,
-                                admitted_operations
-                            )
-                    };
-                    match !operations_output.ok || operations_output.next_dest < operation_cursor || operations_output.next_dest > admitted_operations.length {
+                    let operations_output: ScalarOpEmitOutcome = translate_scalar_ops(
+                        types,
+                        @blocks_table.proofs,
+                        proof_rows,
+                        @blocks_table.runtime_indices,
+                        rt_rows,
+                        @blocks_table.record_results,
+                        rr_rows,
+                        machine_id,
+                        operations,
+                        @blocks_table.records,
+                        record_rows,
+                        @block_literals[..literal_limit],
+                        external_imports,
+                        import_entries,
+                        import_params,
+                        arguments,
+                        operation_start,
+                        operation_cursor,
+                        0u64,
+                        operation_count,
+                        locals,
+                        zext,
+                        fields_buffer,
+                        homes_buffer,
+                        arrays_buffer,
+                        in_entry_block,
+                        output_input,
+                        admitted_types,
+                        admitted_bindings,
+                        admitted_arguments,
+                        admitted_evidence_index,
+                        admitted_evidence_rows,
+                        admitted_functions,
+                        admitted_blocks,
+                        admitted_operations
+                    );
+                    // An entry operation can move a parameter into a fresh local.
+                    // Give that local an address after the move and before the
+                    // first branch so every indexed use sees the same storage.
+                    let next_entry: u64 = next_entry_block(record_entry, current_block);
+                    let next_offset: u64 = block_offset + 1;
+                    let following: u64 = first_block +| next_offset;
+                    let continues: bool8 = next_entry != 0 && next_offset < block_count && following < block_rows.length && block_rows[following].id == next_entry;
+                    mutable exit_start: u64 = operations_output.next_dest;
+                    let ready: bool8 = operations_output.ok && exit_start >= operation_cursor && exit_start <= admitted_operations.length && (!in_entry_block
+                        || next_offset >= block_count || continues || |record_fields|::materialize_indexed_records(
+                        blocks_table,
+                        block_rows,
+                        rt_rows,
+                        operations,
+                        first_block,
+                        next_offset,
+                        block_count,
+                        locals,
+                        zext,
+                        fields_buffer,
+                        homes_buffer,
+                        arrays_buffer,
+                        admitted_operations,
+                        @mutable exit_start
+                    ));
+                    match !ready || exit_start > admitted_operations.length {
                         true ->
                             BlockTranslationStatus {
                                 ok: false,
@@ -2509,7 +2513,7 @@ machine translate_blocks(
                                             ..
                                         },
                                         destination_block_cursor,
-                                        operations_output.next_dest,
+                                        exit_start,
                                         locals,
                                         zext,
                                         fields_buffer,
@@ -2527,8 +2531,18 @@ machine translate_blocks(
                                     )
                                 },
                                 _ -> {
-                                    mutable post_operation_cursor: u64 = operations_output.next_dest;
-                                    let call_index: u64 = |scalar_body|::final_call(operations, operation_start, operation_start +| operation_count);
+                                    mutable post_operation_cursor: u64 = exit_start;
+                                    // Only edges within the same recursive component can fold.
+                                    // Every other edge must still bind its join parameter, even
+                                    // when every incoming arm ends with a call.
+                                    let call_index: u64 = match recursive_group != 0 {
+                                        true -> |scalar_body|::final_call(operations, operation_start, operation_start +| operation_count),
+                                        false -> operations.length
+                                    };
+                                    let target: u64 = match call_index < operations.length {
+                                        true -> machine_position(machines, operations[call_index].callee),
+                                        false -> machines.length
+                                    };
                                     mutable block: |abstract_ir|::AdmittedBlockInput = lower_block_exit(
                                         output_input.target_arch,
                                         blocks_table,
@@ -2538,7 +2552,7 @@ machine translate_blocks(
                                         first_block,
                                         block_count,
                                         arguments,
-                                        match call_index < operations.length {
+                                        match call_index < operations.length && target < machines.length && machines[target].recursive_group == recursive_group {
                                             true ->
                                                 |scalar_body|::return_path(
                                                     block_rows,
@@ -2604,6 +2618,8 @@ machine translate_blocks(
                                         import_entries,
                                         import_params,
                                         machine_id,
+                                        machines,
+                                        recursive_group,
                                         operations,
                                         arguments,
                                         first_block,
@@ -2611,7 +2627,7 @@ machine translate_blocks(
                                         block_offset + 1u64,
                                         block_count,
                                         translated.total_ops,
-                                        next_entry_block(record_entry, current_block),
+                                        next_entry,
                                         locals,
                                         zext,
                                         fields_buffer,
@@ -2969,6 +2985,8 @@ machine translate_machines(
                                         import_entries,
                                         import_params,
                                         machine_summary.id,
+                                        @machines[..machine_count],
+                                        machine_summary.recursive_group,
                                         @ops[machine_op_base..machine_op_base + machine_op_count],
                                         arguments,
                                         first_block,
@@ -4033,7 +4051,8 @@ public machine translate_input_with_buffers(
                                 error_site: machine_count,
                                 ..
                             },
-                        !contains_machine(machines, id, machine_count) -> BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: id, .. },
+                        machine_position(@machines[..machine_count], id) == machine_count ->
+                            BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: id, .. },
                         // ScalarBlocks assigns one immutable byte range per literal across
                         // all functions. Alpha addresses those ranges in the final image.
                         literal_count > block_literals.length || literal_count > 4294967295u64 ->

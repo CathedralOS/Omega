@@ -21,16 +21,20 @@ fn evaluate(function: &SelectedFunction, input: u64) -> u64 {
                 (Kind::CopyI64, 2) => read(),
                 (
                     Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(value),
+                        value: packed_value,
                     },
                     1,
-                ) => *value as u64,
+                ) if let IntegerValue::Unsigned(value) = packed_value.into_integer_value() => {
+                    value as u64
+                }
                 (
                     Kind::MaterializeI64 {
-                        value: IntegerValue::Signed(value),
+                        value: packed_value,
                     },
                     1,
-                ) => *value as u64,
+                ) if let IntegerValue::Signed(value) = packed_value.into_integer_value() => {
+                    value as u64
+                }
                 (Kind::BitwiseAndI64Mask { width }, 2) => read() & ((1u64 << *width) - 1),
                 (Kind::ZeroExtendU8, 2) => u64::from(read() as u8),
                 (Kind::ZeroExtendU16, 2) => u64::from(read() as u16),

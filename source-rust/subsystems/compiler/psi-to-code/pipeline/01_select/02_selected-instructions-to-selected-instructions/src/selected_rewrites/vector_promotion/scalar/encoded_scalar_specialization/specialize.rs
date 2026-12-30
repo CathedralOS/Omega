@@ -74,12 +74,13 @@ pub(crate) fn observe_encoded_scalar_function(
     for block in &function.blocks {
         for inst in &block.instructions {
             match inst.kind {
-                SelectedInstructionKind::ImageAddress {
-                    reference:
+                SelectedInstructionKind::ImageAddress { reference }
+                    if let Some(
                         selected_instructions::SelectedImageAddressReference::PrivateFunction {
                             identity,
                         },
-                } => {
+                    ) = function.payloads.image(reference) =>
+                {
                     if let Some(placement_index) = identity.callback_thunk_placement_index()
                         && placement_index < function_count
                     {
@@ -88,12 +89,13 @@ pub(crate) fn observe_encoded_scalar_function(
                         take_all = true;
                     }
                 }
-                SelectedInstructionKind::ImageAddress {
-                    reference:
+                SelectedInstructionKind::ImageAddress { reference }
+                    if let Some(
                         selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
                             machine,
                         },
-                } => {
+                    ) = function.payloads.image(reference) =>
+                {
                     if let Ok(function_index) = ordered_machines.binary_search(&machine) {
                         taken_indices.push(function_index);
                     }
@@ -409,9 +411,9 @@ impl EncodedScalarPlan {
                         out.push(SelectedInstruction {
                             id: mat_id,
                             kind: SelectedInstructionKind::MaterializeI64 {
-                                value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                                value: selected_instructions::SelectedInt64Immediate::from_integer_value(semantic_vocabulary::IntegerValue::Unsigned(u128::from(
                                     codec,
-                                )),
+                                ))).expect("selected immediate fits 64 bits"),
                             },
                             constraint: keys.materialize_i64,
                             operands: make_operands(mat_row, &[const_vreg]).into(),
@@ -536,12 +538,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
         for block in &function.blocks {
             for inst in &block.instructions {
                 match inst.kind {
-                    SelectedInstructionKind::ImageAddress {
-                        reference:
-                            selected_instructions::SelectedImageAddressReference::PrivateFunction {
-                                identity,
-                            },
-                    } => {
+                SelectedInstructionKind::ImageAddress {reference} if let Some(selected_instructions::SelectedImageAddressReference::PrivateFunction { identity }) = function.payloads.image(reference) => {
                         if let Some(placement_index) = identity.callback_thunk_placement_index()
                             && placement_index < function_count
                         {
@@ -550,12 +547,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
                             take_all = true;
                         }
                     }
-                    SelectedInstructionKind::ImageAddress {
-                        reference:
-                            selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
-                                machine,
-                            },
-                    } => {
+                SelectedInstructionKind::ImageAddress {reference} if let Some(selected_instructions::SelectedImageAddressReference::NativeCodeLayout { machine }) = function.payloads.image(reference) => {
                         if let Some(&function_index) = machine_to_index.get(&machine) {
                             taken_indices.push(function_index);
                         }
@@ -837,9 +829,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
                         out.push(SelectedInstruction {
                             id: mat_id,
                             kind: SelectedInstructionKind::MaterializeI64 {
-                                value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                                value: selected_instructions::SelectedInt64Immediate::from_integer_value(semantic_vocabulary::IntegerValue::Unsigned(u128::from(
                                     codec,
-                                )),
+                                ))).expect("selected immediate fits 64 bits"),
                             },
                             constraint: keys.materialize_i64,
                             operands: make_operands(mat_row, &[const_vreg]).into(),
@@ -952,7 +944,7 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
                     let destination = inst.operands[0].virtual_register;
                     if !multi_def.contains(&destination)
-                        && let Some(raw) = integer_value_to_u64(value)
+                        && let Some(raw) = integer_value_to_u64(value.into_integer_value())
                     {
                         const_gpr.insert(destination, raw);
                     }
@@ -1000,9 +992,11 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     out.push(inst);
                 }
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
-                } if inst.operands.len() == 1 => {
+                } if let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+                    && inst.operands.len() == 1 =>
+                {
                     let destination = inst.operands[0].virtual_register;
                     if !multi_def.contains(&destination) {
                         local_pointer.insert(destination, (slot, byte_offset));
@@ -1038,21 +1032,23 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     out.push(inst);
                 }
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
                 }
                 | SelectedInstructionKind::Store32Frame {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
                 }
                 | SelectedInstructionKind::Store16Frame {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
                 }
                 | SelectedInstructionKind::Store8Frame {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
-                } if inst.operands.len() == 1 => {
+                } if let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+                    && inst.operands.len() == 1 =>
+                {
                     let byte_size = match inst.kind {
                         SelectedInstructionKind::Store8Frame { .. } => 1,
                         SelectedInstructionKind::Store16Frame { .. } => 2,
@@ -1145,9 +1141,11 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     out.push(inst);
                 }
                 SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset,
-                } if inst.operands.len() == 1 => {
+                } if let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+                    && inst.operands.len() == 1 =>
+                {
                     let destination = inst.operands[0].virtual_register;
                     if !multi_def.contains(&destination)
                         && let Some(&target_loc) = slot_stored_pointer.get(&(slot, byte_offset))

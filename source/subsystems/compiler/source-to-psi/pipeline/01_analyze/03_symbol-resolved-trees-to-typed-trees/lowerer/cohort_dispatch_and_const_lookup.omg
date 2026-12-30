@@ -1,6 +1,4 @@
 // 1:1 port of Stage 03 `lowerer/lowerer.rs` and `lowerer/progress.rs`:
-// - `lower_const_initializer_evidence`: O(1) lockstep ordinal const lookup with
-//   linear fallback
 // - `type_resolved_cohort`: fast-path machine dispatch skipping retained scan
 //   when `completed_machines` is empty
 // - `lower_evidence_forwarding`: saturating statement index adjustment
@@ -13,7 +11,6 @@ public const SHADOW_ERR_CONFLICT: u8 = 2u8;
 public data ConstLookupOutcome [copy] {
     found: bool8;
     handle_index: u64;
-    used_ordinal_fast_path: bool8;
 }
 
 public data CohortMachineDispatchPlan [copy] {
@@ -28,48 +25,53 @@ public data ProofOutputCallRow [copy] {
     source_statement_index: u64;
 }
 
-machine linear_const_scan(
-    typed_const_symbols: @[u32],
-    target_symbol: u32,
-    cursor: u64
-) -> ConstLookupOutcome
-    requires cursor <= typed_const_symbols.length
-    terminates by typed_const_symbols.length - cursor
+// Build once after typing. Slots store one-based handles so zero denotes absence.
+// The caller supplies the symbol domain. Reused slots are checked against the
+// current rows on lookup, including when a symbol has been removed.
+public machine index_typed_constants(
+    symbols: @[u32],
+    positions: @mutable [u64]
+) -> bool8
+    reaches none
 {
-    let outcome: ConstLookupOutcome = match cursor == typed_const_symbols.length {
-        true -> ConstLookupOutcome {
-                found: false,
-                handle_index: 0u64,
-                used_ordinal_fast_path: false
-            },
-        false -> {
-            match typed_const_symbols[cursor] == target_symbol {
-                true -> ConstLookupOutcome {
-                        found: true,
-                        handle_index: cursor,
-                        used_ordinal_fast_path: false
-                    },
-                false -> linear_const_scan(typed_const_symbols, target_symbol, cursor + 1u64)
+    index_rows(symbols, positions, symbols.length)
+
+    machine index_rows(
+        symbols: @[u32],
+        positions: @mutable [u64],
+        remaining: u64
+    ) -> bool8
+        requires remaining <= symbols.length
+        reaches none
+        terminates by remaining
+    {
+        let indexed: bool8 = match {
+            remaining == 0u64 -> true,
+            (symbols[remaining - 1u64] as u64) >= positions.length -> false,
+            _ -> {
+                positions[symbols[remaining - 1u64] as u64] = remaining;
+                index_rows(symbols, positions, remaining - 1u64)
             }
-        }
-    };
-    outcome
+        };
+        indexed
+    }
 }
 
-// Mirrors `lower_const_initializer_evidence`: checks the 1:1 lockstep ordinal
-// slot in O(1) first, falling back to linear scan only if the symbol differs.
-public machine lookup_typed_const_by_ordinal(
-    typed_const_symbols: @[u32],
-    ordinal: u64,
+public machine lookup_typed_constant(
+    symbols: @[u32],
+    positions: @[u64],
     target_symbol: u32
-) -> ConstLookupOutcome {
-    transition ordinal < typed_const_symbols.length && typed_const_symbols[ordinal] == target_symbol {
-        true -> ConstLookupOutcome {
-                found: true,
-                handle_index: ordinal,
-                used_ordinal_fast_path: true
-            },
-        false -> linear_const_scan(typed_const_symbols, target_symbol, 0u64)
+) -> ConstLookupOutcome
+    reaches none
+{
+    let slot: u64 = target_symbol as u64;
+    let handle: u64 = match slot < positions.length {
+        true -> positions[slot],
+        false -> 0u64
+    };
+    transition handle > 0u64 && handle <= symbols.length && symbols[handle - 1u64] == target_symbol {
+        true -> ConstLookupOutcome { found: true, handle_index: handle - 1u64 },
+        false -> ConstLookupOutcome { found: false, handle_index: 0u64 }
     }
 }
 

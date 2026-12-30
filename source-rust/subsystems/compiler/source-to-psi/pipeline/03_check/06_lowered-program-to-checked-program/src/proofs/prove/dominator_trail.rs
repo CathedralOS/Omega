@@ -1787,15 +1787,18 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             let Proposition::Conjunction(parts) = arm else {
                 return None;
             };
-            parts.iter().find_map(|part| match part {
-                Proposition::Equal(
+            parts.iter().find_map(|part| {
+                let Proposition::Equal(
                     subject @ ScalarTerm::Value {
                         id,
                         scalar_type: ScalarType::BooleanBits(_),
                     },
                     ScalarTerm::Boolean(value),
-                ) if *id == result && *value != truth => Some(subject),
-                _ => None,
+                ) = part
+                else {
+                    return None;
+                };
+                (*id == result && *value != truth).then_some(subject)
             })
         })?;
         let observed = Proposition::Equal(subject.clone(), ScalarTerm::Boolean(truth));

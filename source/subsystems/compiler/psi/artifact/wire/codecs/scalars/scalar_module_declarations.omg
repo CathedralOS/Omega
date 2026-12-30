@@ -1509,7 +1509,10 @@ public machine decode_declaration_graph_with_scratch(
             boundaries.length > scratch.length || total > declared.length -> false,
             !declarations(bytes, position, identities, parameters, graph, graph_rows, @mutable declared[..total], 0) || !count_is(bytes, position, count_u32) ->
                 false,
-            |foundation|::require_unique_nonempty_identities(@declared[..total], scratch) != |foundation|::ERR_OK -> false,
+            // Specializations may share a source callable. Each machine must
+            // still bind its own declaration ordinal in associations. Each
+            // boundary binds a distinct catalog identity to its exact ID.
+            graph.count > total || |foundation|::require_unique_nonempty_identities(@declared[graph.count..total], scratch) != |foundation|::ERR_OK -> false,
             !headers(bytes, position, graph, graph_rows, identities, @declared[..total], 0) || !count_is(bytes, position, count_u32) -> false,
             !associations(bytes, position, graph, graph_rows, boundaries, @mutable declared[..total], @mutable scratch[..boundaries.length], 0) || !proof_plan(bytes, position, machines, graph, graph_rows) ->
                 false,

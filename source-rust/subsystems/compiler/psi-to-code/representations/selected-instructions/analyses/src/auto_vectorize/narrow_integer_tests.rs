@@ -165,7 +165,7 @@ fn runtime_byte_loop_reuses_the_element_index_and_stops_at_the_first_incomplete_
         .find(|instruction| {
             instruction.kind
                 == Kind::WrappingSubtractI64Immediate {
-                    immediate: IntegerValue::Unsigned(15),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(15),
                 }
                 && instruction.vreg_uses().eq([end])
         })

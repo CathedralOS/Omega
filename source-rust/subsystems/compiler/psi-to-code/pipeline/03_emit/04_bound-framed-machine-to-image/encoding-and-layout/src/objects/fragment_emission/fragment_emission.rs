@@ -270,10 +270,11 @@ pub(super) fn emit_functions(
             .bytes(&protocol.bytes)
             .ok_or(FrameError::InvalidProtocolSpan(function.machine))?;
         let writer = FrameWriter::new(function.machine, resolved.byte_count, prologue, epilogue)?;
-        let (mut fragment, mut frame) = emit_function_from_selected(function, resolved, writer)?;
+        let (mut fragment, mut frame) =
+            emit_function_from_selected(function, resolved, Vec::new(), writer)?;
         let original = if retain_original {
             let writer = FrameWriter::new(function.machine, resolved.byte_count, &[], &[])?;
-            Some(emit_function_from_selected(function, resolved, writer)?.0)
+            Some(emit_function_from_selected(function, resolved, Vec::new(), writer)?.0)
         } else {
             None
         };
@@ -459,11 +460,13 @@ fn collect_selected_direct_callees(
 pub(crate) fn emit_function_from_selected(
     selected: &selected_instructions::SelectedFunction,
     resolved: &ResolvedSelectedFunctionLayout,
+    mut blocks: Vec<FunctionFragmentBlockSpan>,
     mut writer: FrameWriter<'_>,
 ) -> Result<(FunctionFragment, machine_code::FunctionAppliedFrameProtocol), FunctionTextLayoutError>
 {
     let mut cursor = encoding_admission::fragment_origins::FunctionOriginCursor::new(selected);
-    let mut blocks = Vec::with_capacity(resolved.blocks.len());
+    blocks.truncate(resolved.blocks.len());
+    blocks.reserve(resolved.blocks.len() - blocks.len());
     let mut block_position_index: Option<Vec<(selected_instructions::SelectedBlockId, usize)>> =
         None;
     for (block_index, resolved_block) in resolved.blocks.iter().enumerate() {
@@ -500,7 +503,20 @@ pub(crate) fn emit_function_from_selected(
         let block_start = writer.bytes.len() as u64;
         let terminal = selected_instructions::terminator_instruction(&selected_block.terminator);
         let terminal_id = terminal.id;
-        let mut instructions = Vec::with_capacity(resolved_block.instructions.len());
+        if blocks.len() == block_index {
+            blocks.push(FunctionFragmentBlockSpan {
+                block: resolved_block.block,
+                offset: block_start,
+                byte_count: 0,
+                instructions: Vec::new(),
+            });
+        }
+        let output = &mut blocks[block_index];
+        output.block = resolved_block.block;
+        output.offset = block_start;
+        let instructions = &mut output.instructions;
+        instructions.clear();
+        instructions.reserve(resolved_block.instructions.len());
         let mut sel_iter = selected_block
             .instructions
             .iter()
@@ -563,7 +579,12 @@ pub(crate) fn emit_function_from_selected(
                             reference,
                         } = instruction.kind
                         {
-                            Some(reference)
+                            Some(
+                                selected
+                                    .payloads
+                                    .image(reference)
+                                    .ok_or(ResolvedFragmentEmissionError::RootMismatch)?,
+                            )
                         } else {
                             None
                         };
@@ -714,12 +735,7 @@ pub(crate) fn emit_function_from_selected(
         {
             return Err(ResolvedFragmentEmissionError::RootMismatch.into());
         }
-        blocks.push(FunctionFragmentBlockSpan {
-            block: resolved_block.block,
-            offset: block_start,
-            byte_count: writer.bytes.len() as u64 - block_start,
-            instructions,
-        });
+        output.byte_count = writer.bytes.len() as u64 - block_start;
     }
     if writer.source_offset != resolved.byte_count {
         return Err(ResolvedFragmentEmissionError::RootMismatch.into());

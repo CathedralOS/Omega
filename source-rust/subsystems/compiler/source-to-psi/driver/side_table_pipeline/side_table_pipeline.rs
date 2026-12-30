@@ -6,7 +6,7 @@
 //     symbols into `ResolvedSideTable` and optionally injects pre-verified
 //     Section 6 upstream interface summaries without lexing upstream bodies.
 //   - Stage 03 (`type_resolved_syntax_program`): populates `TypedSideTable`.
-//   - Stage 04 (`prepare_syntax_side_table_with_options`): builds
+//   - Stage 04 (`prepare_product_side_table`): builds
 //     `PreparedSideTable`, settles compile-time constants via
 //     `settle_stage04_side_table_constants`, and evaluates any fixed-layout or
 //     domain-access policies.
@@ -49,9 +49,7 @@ use prepared_typed_trees_to_lowered_program::{
 };
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use terminal_check_tables::{PreparedCompilation, RootPurpose, TerminalCompilation};
-use typed_trees_to_prepared_typed_trees::{
-    SpecializationRequest, prepare_syntax_side_table_with_options,
-};
+use typed_trees_to_prepared_typed_trees::{SpecializationRequest, prepare_product_side_table};
 
 use crate::driver::frontend_stats::FrontendStageStats;
 
@@ -733,17 +731,17 @@ fn lower_syntax(
         return Err(resolution_diagnostics(&resolved_program, files.as_deref()));
     }
 
-    let typed_program =
+    let mut typed_program =
         symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);
     stats.record_typed_side_table(&typed_program.typed);
     if !typed_program.is_ok() {
         return Err(typed_program.typing_diagnostics());
     }
-    let mut prepared = prepare_syntax_side_table_with_options(
+    let mut prepared = prepare_product_side_table(
         &typed_program.ast,
         &typed_program.dense_index,
         &typed_program.resolved,
-        &typed_program.typed,
+        &mut typed_program.typed,
         typed_trees_to_prepared_typed_trees::PreparationOptions {
             specialization_requests: &request.specialization_requests,
             explicit_provider_bindings: &policies.providers,

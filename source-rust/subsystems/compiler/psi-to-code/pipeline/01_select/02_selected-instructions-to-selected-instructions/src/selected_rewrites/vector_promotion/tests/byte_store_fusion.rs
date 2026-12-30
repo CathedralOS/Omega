@@ -360,7 +360,8 @@ fn repeated_descriptor_loads_must_come_from_the_same_untouched_slot() {
         slot: FrameStorageSlotId::Local(LocalStorageSlotId::StructuralBlockParameter {
             block: BlockId::new(1).unwrap(),
             place: PlaceId::new(place).unwrap(),
-        }),
+        })
+        .into(),
         byte_offset: 0,
     };
     let position = VirtualRegisterId(0);

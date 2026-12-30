@@ -1,3 +1,4 @@
+use {compiler_compile_time_candidates_and_scopes}/candidates_and_scopes.omg as candidates;
 use demands.omg as demand_types;
 use typed_invocation.omg as invocation_lifecycle;
 use frontier.omg as frontier_engine;
@@ -6,15 +7,6 @@ use specialized_scopes.omg as scopes;
 public trait DemandsAndFrontierTests {
     machine run()
         crashes? Trap;
-}
-
-data TestTargetScratch {
-    targets: [|demand_types|::SymbolKey; 8];
-}
-
-data TestLayoutCandidateScratch {
-    layout_symbols: [|demand_types|::SymbolKey; 8];
-    instance_symbols: [|demand_types|::SymbolKey; 8];
 }
 
 data TestClosureScratch {
@@ -102,57 +94,31 @@ public machine test_reflect_callable_targets_positive_and_negative()
     satisfies DemandsAndFrontierTests::run
     crashes? Trap
 {
-    let callable_machine: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
-    let callable_state_first: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
-    let callable_state_second: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
-    let ordinary_machine: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
-    let ordinary_state_first: |demand_types|::SymbolKey = make_symbol(21u32, 1u32);
-    let ordinary_state_second: |demand_types|::SymbolKey = make_symbol(22u32, 1u32);
-
-    let state_symbols: [|demand_types|::SymbolKey; 4] = [
-        callable_state_first,
-        callable_state_second,
-        ordinary_state_first,
-        ordinary_state_second
-    ];
-    let positive_machines: [|demand_types|::MachineVocabularyRow; 2] = [
-        |demand_types|::MachineVocabularyRow {
-            machine_symbol: ordinary_machine,
-            vocabulary: |demand_types|::CoreVocabularyKind::None,
-            state_start: 2u64,
-            state_count: 2u64
+    let states: [u32; 4] = [11u32, 12u32, 21u32, 22u32];
+    mutable machines: [|candidates|::MachineDesc; 2] = [
+        |candidates|::MachineDesc {
+            symbol: 20u32,
+            is_reflect_callable: false,
+            state_start: 2u32,
+            state_count: 2u32
         },
-        |demand_types|::MachineVocabularyRow {
-            machine_symbol: callable_machine,
-            vocabulary: |demand_types|::CoreVocabularyKind::ReflectionCallable,
-            state_start: 0u64,
-            state_count: 2u64
+        |candidates|::MachineDesc {
+            symbol: 10u32,
+            is_reflect_callable: true,
+            state_start: 0u32,
+            state_count: 2u32
         }
     ];
-    mutable target_scratch: TestTargetScratch = TestTargetScratch { .. };
-    let positive_count: u64 = |demand_types|::collect_reflect_callable_targets(@positive_machines[..], @state_symbols[..], @mutable target_scratch.targets[..]);
-    assert_true(positive_count == 3u64);
-    assert_true(|demand_types|::symbol_key_equals(target_scratch.targets[0u64], callable_machine));
-    assert_true(|demand_types|::symbol_key_equals(target_scratch.targets[1u64], callable_state_first));
-    assert_true(|demand_types|::symbol_key_equals(target_scratch.targets[2u64], callable_state_second));
+    mutable targets: [u32; 4];
+    let positive: |candidates|::ReflectTargetsOutcome = |candidates|::collect_reflect_callable_targets_checked(@machines[..], @states[..], @mutable targets[..]);
+    assert_true(positive.ok && positive.count == 3u64);
+    assert_true(targets[0u64] == 10u32);
+    assert_true(targets[1u64] == 11u32);
+    assert_true(targets[2u64] == 12u32);
 
-    // Negative twin: no reflect::callable machine present -> empty target list.
-    let negative_machines: [|demand_types|::MachineVocabularyRow; 2] = [
-        |demand_types|::MachineVocabularyRow {
-            machine_symbol: ordinary_machine,
-            vocabulary: |demand_types|::CoreVocabularyKind::None,
-            state_start: 2u64,
-            state_count: 2u64
-        },
-        |demand_types|::MachineVocabularyRow {
-            machine_symbol: callable_machine,
-            vocabulary: |demand_types|::CoreVocabularyKind::FixedLayoutPlan,
-            state_start: 0u64,
-            state_count: 2u64
-        }
-    ];
-    let negative_count: u64 = |demand_types|::collect_reflect_callable_targets(@negative_machines[..], @state_symbols[..], @mutable target_scratch.targets[..]);
-    assert_true(negative_count == 0u64);
+    machines[1u64].is_reflect_callable = false;
+    let negative: |candidates|::ReflectTargetsOutcome = |candidates|::collect_reflect_callable_targets_checked(@machines[..], @states[..], @mutable targets[..]);
+    assert_true(negative.ok && negative.count == 0u64);
 }
 
 public machine test_layout_storage_candidates_positive_and_negative()
@@ -161,7 +127,6 @@ public machine test_layout_storage_candidates_positive_and_negative()
 {
     let layout_storage_symbol: |demand_types|::SymbolKey = make_symbol(100u32, 1u32);
     let closed_instance_symbol: |demand_types|::SymbolKey = make_symbol(101u32, 1u32);
-    let ordinary_data_symbol: |demand_types|::SymbolKey = make_symbol(102u32, 1u32);
     let unrelated_named_symbol: |demand_types|::SymbolKey = make_symbol(103u32, 1u32);
 
     // Type references:
@@ -184,72 +149,67 @@ public machine test_layout_storage_candidates_positive_and_negative()
         type_ref_row(|demand_types|::TypeReferenceKind::Unit, |demand_types|::NO_SYMBOL_KEY, 0u64, 0u64)
     ];
 
-    let positive_definitions: [|demand_types|::DataDefinitionIndexRow; 3] = [
-        |demand_types|::DataDefinitionIndexRow {
-            symbol: layout_storage_symbol,
-            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::LayoutStorageData,
-            supply_mode: |demand_types|::DataSupplyModeKind::BoundaryOpaque,
-            has_generic_instance: false,
-            generic_instance_reference: 0u64
+    mutable definitions: [|candidates|::DataDefDesc; 3] = [
+        |candidates|::DataDefDesc {
+            symbol: layout_storage_symbol.arena_index,
+            is_layout_storage_data: true,
+            ..
         },
-        |demand_types|::DataDefinitionIndexRow {
-            symbol: closed_instance_symbol,
-            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::None,
-            supply_mode: |demand_types|::DataSupplyModeKind::Ordinary,
+        |candidates|::DataDefDesc {
+            symbol: closed_instance_symbol.arena_index,
             has_generic_instance: true,
-            generic_instance_reference: 0u64
+            instance_is_generic: true,
+            instance_base_symbol: layout_storage_symbol.arena_index,
+            ..
         },
-        |demand_types|::DataDefinitionIndexRow {
-            symbol: ordinary_data_symbol,
-            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::LayoutStorageData,
-            supply_mode: |demand_types|::DataSupplyModeKind::Ordinary,
-            has_generic_instance: false,
-            generic_instance_reference: 0u64
-        }
+        |candidates|::DataDefDesc { symbol: 102u32, is_layout_storage_data: false, .. }
     ];
-    mutable candidate_scratch: TestLayoutCandidateScratch = TestLayoutCandidateScratch { .. };
-    let counts: |demand_types|::LayoutStorageCandidateCounts = |demand_types|::build_layout_storage_candidates(
-        @positive_definitions[..],
-        @type_references[..],
-        @mutable candidate_scratch.layout_symbols[..],
-        @mutable candidate_scratch.instance_symbols[..]
+    mutable flags: [bool8; 103];
+    mutable layouts: [u32; 3];
+    mutable instances: [u32; 3];
+    let counts: |candidates|::CandidateCounts = |candidates|::build_layout_storage_candidates_indexed(
+        @definitions[..],
+        @mutable flags[..],
+        @mutable layouts[..],
+        @mutable instances[..]
     );
-    assert_true(!counts.overflowed);
-    assert_true(!|demand_types|::layout_candidates_is_empty(counts));
-    assert_true(counts.layout_data_count == 1u64);
+    assert_true(counts.ok);
+    assert_true(counts.layout_count == 1u64);
     assert_true(counts.instance_count == 1u64);
-    assert_true(|demand_types|::symbol_key_equals(candidate_scratch.layout_symbols[0u64], layout_storage_symbol));
-    assert_true(|demand_types|::symbol_key_equals(candidate_scratch.instance_symbols[0u64], closed_instance_symbol));
+    let layout_keys: [|demand_types|::SymbolKey; 1] = [make_symbol(layouts[0u64], 1u32)];
+    let instance_keys: [|demand_types|::SymbolKey; 1] = [make_symbol(instances[0u64], 1u32)];
+    assert_true(|demand_types|::symbol_key_equals(layout_keys[0u64], layout_storage_symbol));
+    assert_true(|demand_types|::symbol_key_equals(instance_keys[0u64], closed_instance_symbol));
 
     // Positive matches: Generic(0 lifetimes), Constrained(Generic), Named(instance), Constrained(Named).
     assert_true(|demand_types|::layout_candidate_may_match(
-        @candidate_scratch.layout_symbols[..],
-        counts.layout_data_count,
-        @candidate_scratch.instance_symbols[..],
+        @layout_keys[..],
+        counts.layout_count,
+        @instance_keys[..],
         counts.instance_count,
         @type_references[..],
         0u64
     ));
     assert_true(|demand_types|::layout_candidate_may_match(
-        @candidate_scratch.layout_symbols[..],
-        counts.layout_data_count,
-        @candidate_scratch.instance_symbols[..],
+        @layout_keys[..],
+        counts.layout_count,
+        @instance_keys[..],
         counts.instance_count,
         @type_references[..],
         1u64
     ));
     assert_true(|demand_types|::layout_candidate_may_match(
-        @candidate_scratch.layout_symbols[..],
-        counts.layout_data_count,
-        @candidate_scratch.instance_symbols[..],
+        @layout_keys[..],
+        counts.layout_count,
+        @instance_keys[..],
         counts.instance_count,
         @type_references[..],
         3u64
     ));
     assert_true(|demand_types|::layout_candidate_may_match(
-        @candidate_scratch.layout_symbols[..],
-        counts.layout_data_count,
-        @candidate_scratch.instance_symbols[..],
+        @layout_keys[..],
+        counts.layout_count,
+        @instance_keys[..],
         counts.instance_count,
         @type_references[..],
         4u64
@@ -257,67 +217,51 @@ public machine test_layout_storage_candidates_positive_and_negative()
 
     // Negative matches: Generic with lifetime argument, unrelated Named, FixedArray, Unit.
     assert_true(!|demand_types|::layout_candidate_may_match(
-        @candidate_scratch.layout_symbols[..],
-        counts.layout_data_count,
-        @candidate_scratch.instance_symbols[..],
+        @layout_keys[..],
+        counts.layout_count,
+        @instance_keys[..],
         counts.instance_count,
         @type_references[..],
         2u64
     ));
     assert_true(!|demand_types|::layout_candidate_may_match(
-        @candidate_scratch.layout_symbols[..],
-        counts.layout_data_count,
-        @candidate_scratch.instance_symbols[..],
+        @layout_keys[..],
+        counts.layout_count,
+        @instance_keys[..],
         counts.instance_count,
         @type_references[..],
         5u64
     ));
     assert_true(!|demand_types|::layout_candidate_may_match(
-        @candidate_scratch.layout_symbols[..],
-        counts.layout_data_count,
-        @candidate_scratch.instance_symbols[..],
+        @layout_keys[..],
+        counts.layout_count,
+        @instance_keys[..],
         counts.instance_count,
         @type_references[..],
         6u64
     ));
     assert_true(!|demand_types|::layout_candidate_may_match(
-        @candidate_scratch.layout_symbols[..],
-        counts.layout_data_count,
-        @candidate_scratch.instance_symbols[..],
+        @layout_keys[..],
+        counts.layout_count,
+        @instance_keys[..],
         counts.instance_count,
         @type_references[..],
         7u64
     ));
 
-    // Negative twin: Ordinary supply_mode LayoutStorageData is NOT collected -> empty candidates.
-    let ordinary_only: [|demand_types|::DataDefinitionIndexRow; 2] = [
-        |demand_types|::DataDefinitionIndexRow {
-            symbol: layout_storage_symbol,
-            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::LayoutStorageData,
-            supply_mode: |demand_types|::DataSupplyModeKind::Ordinary,
-            has_generic_instance: false,
-            generic_instance_reference: 0u64
-        },
-        |demand_types|::DataDefinitionIndexRow {
-            symbol: closed_instance_symbol,
-            sealed_intrinsic: |demand_types|::SealedIntrinsicKind::None,
-            supply_mode: |demand_types|::DataSupplyModeKind::Ordinary,
-            has_generic_instance: true,
-            generic_instance_reference: 0u64
-        }
-    ];
-    let empty_counts: |demand_types|::LayoutStorageCandidateCounts = |demand_types|::build_layout_storage_candidates(
-        @ordinary_only[..],
-        @type_references[..],
-        @mutable candidate_scratch.layout_symbols[..],
-        @mutable candidate_scratch.instance_symbols[..]
+    definitions[0u64].is_layout_storage_data = false;
+    let empty_counts: |candidates|::CandidateCounts = |candidates|::build_layout_storage_candidates_indexed(
+        @definitions[..],
+        @mutable flags[..],
+        @mutable layouts[..],
+        @mutable instances[..]
     );
-    assert_true(|demand_types|::layout_candidates_is_empty(empty_counts));
+    assert_true(empty_counts.ok && empty_counts.layout_count == 0u64);
     assert_true(empty_counts.instance_count == 0u64);
     assert_true(!|demand_types|::layout_candidate_may_match(
-        @candidate_scratch.layout_symbols[..],
-        empty_counts.layout_data_count,
-        @candidate_scratch.instance_symbols[..],
+        @layout_keys[..],
+        empty_counts.layout_count,
+        @instance_keys[..],
         empty_counts.instance_count,
         @type_references[..],
         0u64

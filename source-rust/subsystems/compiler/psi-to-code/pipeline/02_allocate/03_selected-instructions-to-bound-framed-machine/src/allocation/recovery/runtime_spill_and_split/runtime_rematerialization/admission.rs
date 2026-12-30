@@ -285,7 +285,7 @@ pub(crate) fn candidate_tier(
             return None;
         }
         if let Kind::WrappingSubtractI64Immediate { immediate } = kind
-            && !matches!(immediate, semantic_vocabulary::IntegerValue::Unsigned(value)
+            && !matches!(immediate.into_integer_value(), semantic_vocabulary::IntegerValue::Unsigned(value)
                 if value <= i32::MAX as u128)
         {
             return None;
@@ -402,10 +402,13 @@ fn admit_inner<'source>(
         }
         RematTier::CheapAddress if remat_class == RematerializationClass::LocalFrameAddress => {
             let SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: packed_slot,
                 byte_offset,
             } = defined_instruction.kind
             else {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            };
+            let FrameStorageSlotId::Local(slot) = packed_slot.expand() else {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             };
             frame_address_alignment_is_one = function

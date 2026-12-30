@@ -18,21 +18,29 @@ pub(super) fn local_frame_store_target(
     // Targeted integer local-frame store recognizer; non-integer stores return None.
     match kind {
         SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, byte_offset, 8)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, byte_offset, 8))
+        }
         SelectedInstructionKind::Store32Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, byte_offset, 4)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, byte_offset, 4))
+        }
         SelectedInstructionKind::Store16Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, byte_offset, 2)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, byte_offset, 2))
+        }
         SelectedInstructionKind::Store8Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: packed_slot,
             byte_offset,
-        } => Some((slot, byte_offset, 1)),
+        } if let FrameStorageSlotId::Local(slot) = packed_slot.expand() => {
+            Some((slot, byte_offset, 1))
+        }
         _ => None,
     }
 }
@@ -48,31 +56,45 @@ pub(super) fn local_frame_load_matches(
         (
             8,
             SelectedInstructionKind::Load64Frame {
-                slot: FrameStorageSlotId::Local(load_slot),
+                slot: packed_slot,
                 byte_offset: load_off,
             },
-        ) => load_slot == slot && load_off == byte_offset,
+        ) if let FrameStorageSlotId::Local(load_slot) = packed_slot.expand() => {
+            load_slot == slot && load_off == byte_offset
+        }
         (
             4,
             SelectedInstructionKind::Load32Frame {
-                slot: FrameStorageSlotId::Local(load_slot),
+                slot: packed_slot,
                 byte_offset: load_off,
             },
-        ) if stored_is_bool_01 => load_slot == slot && load_off == byte_offset,
+        ) if let FrameStorageSlotId::Local(load_slot) = packed_slot.expand()
+            && stored_is_bool_01 =>
+        {
+            load_slot == slot && load_off == byte_offset
+        }
         (
             2,
             SelectedInstructionKind::Load16Frame {
-                slot: FrameStorageSlotId::Local(load_slot),
+                slot: packed_slot,
                 byte_offset: load_off,
             },
-        ) if stored_is_bool_01 => load_slot == slot && load_off == byte_offset,
+        ) if let FrameStorageSlotId::Local(load_slot) = packed_slot.expand()
+            && stored_is_bool_01 =>
+        {
+            load_slot == slot && load_off == byte_offset
+        }
         (
             1,
             SelectedInstructionKind::Load8Frame {
-                slot: FrameStorageSlotId::Local(load_slot),
+                slot: packed_slot,
                 byte_offset: load_off,
             },
-        ) if stored_is_bool_01 => load_slot == slot && load_off == byte_offset,
+        ) if let FrameStorageSlotId::Local(load_slot) = packed_slot.expand()
+            && stored_is_bool_01 =>
+        {
+            load_slot == slot && load_off == byte_offset
+        }
         _ => false,
     }
 }
@@ -91,7 +113,7 @@ pub(super) fn lookup_const_01(
                 && inst.operands[0].tied_to.is_none()
                 && !inst.provenance.has_any_obligations()
             {
-                return match value {
+                return match value.into_integer_value() {
                     IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => Some(0),
                     IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => Some(1),
                     IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => None,
@@ -355,7 +377,7 @@ fn integer_inputs(
             immediate,
             ..
         } => {
-            let value = match immediate {
+            let value = match immediate.into_integer_value() {
                 IntegerValue::Signed(value) => value,
                 IntegerValue::Unsigned(value) => i128::try_from(value).ok()?,
             };
@@ -734,7 +756,7 @@ pub(super) fn is_pure_select_chain_inst(instruction: &SelectedInstruction) -> bo
         || matches!(
             instruction.kind,
             SelectedInstructionKind::MaterializeI64 { value }
-                if is_small_select_chain_immediate(value)
+                if is_small_select_chain_immediate(value.into_integer_value())
         )
 }
 

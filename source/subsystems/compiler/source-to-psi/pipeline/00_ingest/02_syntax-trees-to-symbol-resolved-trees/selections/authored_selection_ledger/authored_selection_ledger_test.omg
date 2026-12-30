@@ -154,12 +154,14 @@ public machine test_expression_candidate_grouping_and_position_conflict_refusal(
             symbol_or_late_binding: 0u32
         }
     };
+    mutable group_slots: [u32; 2];
     mutable groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 4];
 
-    let merged: |selection_reconciliation_and_groups|::GroupingResult = |selection_reconciliation_and_groups|::group_expression_candidates(
+    let merged: |selection_reconciliation_and_groups|::GroupingResult = |selection_reconciliation_and_groups|::group_expression_candidates_indexed(
         @custody[..],
         @candidates[..],
-        @mutable groups[..]
+        @mutable groups[..],
+        @mutable group_slots[..]
     );
     assert_equal_u32(merged.status, |selection_reconciliation_and_groups|::GROUP_STATUS_OK);
     assert_equal_u32(merged.group_count, 1u32);
@@ -177,10 +179,11 @@ public machine test_expression_candidate_grouping_and_position_conflict_refusal(
         top_level_static_position: 2u32,
         target: candidates[1u64].target
     };
-    let conflict: |selection_reconciliation_and_groups|::GroupingResult = |selection_reconciliation_and_groups|::group_expression_candidates(
+    let conflict: |selection_reconciliation_and_groups|::GroupingResult = |selection_reconciliation_and_groups|::group_expression_candidates_indexed(
         @custody[..],
         @candidates[..],
-        @mutable groups[..]
+        @mutable groups[..],
+        @mutable group_slots[..]
     );
     assert_equal_u32(conflict.status, |selection_reconciliation_and_groups|::GROUP_STATUS_POSITION_CONFLICT);
     assert_equal_u32(conflict.failing_expression_id, 102u32);
@@ -301,6 +304,8 @@ public machine test_normalized_static_operand_finalization_and_custody_refusal()
     satisfies Stage02AuthoredSelectionLedgerTests::run
     crashes? Trap
 {
+    mutable heads: [u32; 1];
+    mutable links: [u32; 1];
     mutable occurrences: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 1];
     occurrences[0u64] = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
         source_span_key: 888u64,
@@ -321,9 +326,11 @@ public machine test_normalized_static_operand_finalization_and_custody_refusal()
         resolved_entry_symbol: 905u32
     };
 
-    let upgraded: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |selection_reconciliation_and_groups|::finalize_normalized_static_operands(
+    let upgraded: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |selection_reconciliation_and_groups|::finalize_normalized_static_operands_indexed(
         @mutable occurrences[..],
-        @operands[..]
+        @operands[..],
+        @mutable heads[..],
+        @mutable links[..]
     );
     assert_equal_u32(upgraded.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_OK);
     assert_equal_u32(upgraded.finalized_count, 1u32);
@@ -338,9 +345,11 @@ public machine test_normalized_static_operand_finalization_and_custody_refusal()
         compiler_partition: 0u32,
         resolved_entry_symbol: 906u32
     };
-    let conflict: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |selection_reconciliation_and_groups|::finalize_normalized_static_operands(
+    let conflict: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |selection_reconciliation_and_groups|::finalize_normalized_static_operands_indexed(
         @mutable occurrences[..],
-        @operands[..]
+        @operands[..],
+        @mutable heads[..],
+        @mutable links[..]
     );
     assert_equal_u32(conflict.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_CONFLICTING_TARGET);
 }
@@ -592,11 +601,13 @@ public machine test_rejects_group_and_trait_closure_capacity_truncation()
             target: target
         }
     ];
+    mutable group_slots: [u32; 2];
     mutable tiny_groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 1];
-    let g_res: |selection_reconciliation_and_groups|::GroupingResult = |selection_reconciliation_and_groups|::group_expression_candidates(
+    let g_res: |selection_reconciliation_and_groups|::GroupingResult = |selection_reconciliation_and_groups|::group_expression_candidates_indexed(
         @custody[..],
         @candidates[..],
-        @mutable tiny_groups[..]
+        @mutable tiny_groups[..],
+        @mutable group_slots[..]
     );
     assert_equal_u32(g_res.status, |selection_reconciliation_and_groups|::GROUP_STATUS_CAPACITY_EXCEEDED);
     assert_equal_u32(g_res.failing_expression_id, 20u32);
@@ -649,12 +660,14 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
     fill_custody(@mutable custody[..], 0u64);
     fill_candidates(@mutable candidates[..], 0u64);
 
-    // Reference linear grouping
+    // Group with two slots per unique candidate.
+    mutable group_slots: [u32; 122];
     mutable reference_groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 61];
-    let reference_result: |selection_reconciliation_and_groups|::GroupingResult = |authored_selection_ledger|::authored_selection_group_expression_candidates(
+    let reference_result: |selection_reconciliation_and_groups|::GroupingResult = |authored_selection_ledger|::authored_selection_group_expression_candidates_indexed(
         @custody[..],
         @candidates[..],
-        @mutable reference_groups[..]
+        @mutable reference_groups[..],
+        @mutable group_slots[..]
     );
     assert_equal_u32(reference_result.status, |selection_reconciliation_and_groups|::GROUP_STATUS_OK);
     assert_equal_u32(reference_result.group_count, 61u32);
@@ -696,15 +709,19 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
     assert_equal_u32(position_conflict.failing_expression_id, 1000u32);
 
     // O(M + O) static-operand finalization: 72 occurrences (64 static + 8 non-static distractors),
-    // prime 29-bucket head table + dirty scratch, verifying exact parity with linear finalization.
+    // prime 29-bucket head table + dirty scratch, verifying exact parity with one bucket per occurrence.
+    mutable heads: [u32; 72];
+    mutable links: [u32; 72];
     mutable reference_occs: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 72];
     mutable index_occs: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 72];
     mutable operands: [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow; 64];
     fill_static_occurrences(@mutable reference_occs[..], @mutable index_occs[..], @mutable operands[..], 0u64);
 
-    let reference_finalization: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |authored_selection_ledger|::authored_selection_finalize_normalized_static_operands(
+    let reference_finalization: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |authored_selection_ledger|::authored_selection_finalize_normalized_static_operands_indexed(
         @mutable reference_occs[..],
-        @operands[..]
+        @operands[..],
+        @mutable heads[..],
+        @mutable links[..]
     );
     assert_equal_u32(reference_finalization.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_OK);
     assert_equal_u32(reference_finalization.finalized_count, 64u32);

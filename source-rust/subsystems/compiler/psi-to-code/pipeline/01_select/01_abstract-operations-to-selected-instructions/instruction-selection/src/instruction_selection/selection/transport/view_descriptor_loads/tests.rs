@@ -78,7 +78,10 @@ impl TestInstructions {
         self.with_operands(
             id,
             SelectedInstructionKind::MaterializeI64 {
-                value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    semantic_vocabulary::IntegerValue::Unsigned(value),
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             vec![def_op(0, destination)],
         )
@@ -94,7 +97,7 @@ impl TestInstructions {
         self.with_operands(
             id,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset,
             },
             vec![def_op(0, destination)],
@@ -221,6 +224,7 @@ pub(super) fn make_view_function(
     };
     SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -1020,7 +1024,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
         VIEW.with_operands(
             1,
             SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: FrameStorageSlotId::Local(slot).into(),
                 byte_offset: 0,
             },
             vec![use_op(0, 0)],
@@ -1056,7 +1060,7 @@ fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
             VIEW.with_operands(
                 1,
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 vec![use_op(0, 0)],
@@ -1533,7 +1537,7 @@ fn forward_local_slot_loads_forwards_clean_join_and_blocks_written_join() {
             VIEW.with_operands(
                 1,
                 SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 vec![use_op(0, 0)],
@@ -1572,7 +1576,7 @@ fn forward_local_slot_loads_forwards_clean_join_and_blocks_written_join() {
                     VIEW.with_operands(
                         7,
                         SelectedInstructionKind::Store64 {
-                            slot: FrameStorageSlotId::Local(slot),
+                            slot: FrameStorageSlotId::Local(slot).into(),
                             byte_offset: 0,
                         },
                         vec![use_op(0, 3)],
@@ -2349,14 +2353,18 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
         ];
         let mut instructions = vec![VIEW.wrap_add(0, 0, 1, 2), VIEW.wrap_add(1, 0, 1, 3)];
         if with_trap_after_second {
-            instructions.push(VIEW.with_operands(
-                2,
-                SelectedInstructionKind::ExactRemainderI64 {
-                    obligation: ObligationId::new(1).unwrap(),
-                    accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
-                },
-                vec![use_op(0, 2), use_op(1, 3), def_op(2, 4)],
-            ));
+            instructions.push(
+                VIEW.with_operands(
+                    2,
+                    SelectedInstructionKind::ExactRemainderI64 {
+                        obligation: ObligationId::new(1).unwrap(),
+                        accepted_fact: selected_instructions::SelectedPayloads::default()
+                            .exact_facts
+                            .push(AcceptedObligationFactIdentity::from_bytes([1; 32])),
+                    },
+                    vec![use_op(0, 2), use_op(1, 3), def_op(2, 4)],
+                ),
+            );
         } else {
             instructions.push(VIEW.wrap_add(2, 2, 3, 4));
         }

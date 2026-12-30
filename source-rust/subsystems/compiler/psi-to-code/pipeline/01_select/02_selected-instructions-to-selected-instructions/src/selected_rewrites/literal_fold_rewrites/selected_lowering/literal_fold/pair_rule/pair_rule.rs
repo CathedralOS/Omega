@@ -632,7 +632,7 @@ impl SelectedInstructionPairRule {
         immediate: u64,
         result_scalar: Option<ScalarType>,
     ) -> Option<SelectedInstructionKind> {
-        let literal = IntegerValue::Unsigned(u128::from(immediate));
+        let literal = selected_instructions::SelectedInt64Immediate::unsigned(immediate);
         match (self.rewritten, kind) {
             (
                 MachineSemanticKind::ExactAddI64Immediate,
@@ -676,8 +676,14 @@ impl SelectedInstructionPairRule {
                 | SelectedInstructionKind::SignExtendI32
                 | SelectedInstructionKind::CopyI64),
             ) if machine_semantic_kind(kind) == self.consumer => {
-                scalar_materialize_value(immediate, result_scalar?)
-                    .map(|value| SelectedInstructionKind::MaterializeI64 { value })
+                scalar_materialize_value(immediate, result_scalar?).map(|value| {
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            value,
+                        )
+                        .expect("selected immediate fits 64 bits"),
+                    }
+                })
             }
             (MachineSemanticKind::Load8, SelectedInstructionKind::Load8Indexed) => {
                 u32::try_from(immediate)
@@ -711,8 +717,14 @@ impl SelectedInstructionPairRule {
                 | SelectedInstructionKind::SaturatingAdd { .. }
                 | SelectedInstructionKind::BitwiseAndI64),
             ) if machine_semantic_kind(kind) == self.consumer => {
-                scalar_materialize_value(immediate, result_scalar?)
-                    .map(|value| SelectedInstructionKind::MaterializeI64 { value })
+                scalar_materialize_value(immediate, result_scalar?).map(|value| {
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            value,
+                        )
+                        .expect("selected immediate fits 64 bits"),
+                    }
+                })
             }
             _ => None,
         }

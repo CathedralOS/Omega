@@ -96,7 +96,7 @@ impl<'environment> Body<'environment> {
         let key = self.environment.selected_keys().frame_address.unwrap();
         self.push(
             Kind::FrameAddress {
-                slot: slot_of(slot),
+                slot: slot_of(slot).into(),
                 byte_offset,
             },
             key,
@@ -130,7 +130,7 @@ impl<'environment> Body<'environment> {
         let key = self.environment.selected_keys().compare_i64_immediate;
         self.push(
             Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(0),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(0),
             },
             key,
             &[register],
@@ -429,6 +429,7 @@ fn function_contracts(
     memory_accesses: Vec<SelectedMemoryAccess>,
 ) -> Arc<SelectedFunctionContracts> {
     Arc::new(SelectedFunctionContracts {
+        payloads: Default::default(),
         structural_block_parameters: Vec::new(),
         machine,
         attachment: None,
@@ -660,7 +661,10 @@ fn machine_id(id: u64) -> MachineId {
 
 fn materialize_u64_kind(value: u128) -> Kind {
     Kind::MaterializeI64 {
-        value: IntegerValue::Unsigned(value),
+        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+            IntegerValue::Unsigned(value),
+        )
+        .expect("selected immediate fits 64 bits"),
     }
 }
 
@@ -798,9 +802,9 @@ fn has_store64_to_slot(block: &SelectedBlock, expected_slot: LocalStorageSlotId)
         matches!(
             instruction.kind,
             Kind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: packed,
                 byte_offset: 0,
-            } if slot == expected_slot
+            } if matches!(packed.expand(), selected_instructions::FrameStorageSlotId::Local(slot) if slot == expected_slot)
         )
     })
 }
@@ -810,9 +814,9 @@ fn has_load64_from_slot(block: &SelectedBlock, expected_slot: LocalStorageSlotId
         matches!(
             instruction.kind,
             Kind::Load64Frame {
-                slot: FrameStorageSlotId::Local(slot),
+                slot: packed,
                 ..
-            } if slot == expected_slot
+            } if matches!(packed.expand(), selected_instructions::FrameStorageSlotId::Local(slot) if slot == expected_slot)
         )
     })
 }
@@ -985,7 +989,7 @@ impl SpillFixture {
         self.instruction(
             id,
             Kind::FrameAddress {
-                slot: slot_of(slot),
+                slot: slot_of(slot).into(),
                 byte_offset,
             },
             self.keys.frame_address.unwrap(),
@@ -1021,7 +1025,7 @@ impl SpillFixture {
         self.instruction(
             id,
             Kind::Store64 {
-                slot: slot_of(slot),
+                slot: slot_of(slot).into(),
                 byte_offset: 0,
             },
             self.keys.store64.unwrap(),
@@ -1038,7 +1042,7 @@ impl SpillFixture {
         self.instruction(
             id,
             Kind::Load64Frame {
-                slot: slot_of(slot),
+                slot: slot_of(slot).into(),
                 byte_offset: 0,
             },
             self.keys.load64_frame.unwrap(),
@@ -1476,11 +1480,11 @@ fn wide_vector_pressure_uses_one_operand_frame_transfers() {
             keys.packed_load_256.unwrap(),
             keys.packed_store_256.unwrap(),
             Kind::PackedLoad256Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             Kind::PackedStore256Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
         ),
@@ -1491,11 +1495,11 @@ fn wide_vector_pressure_uses_one_operand_frame_transfers() {
             keys.packed_load_512.unwrap(),
             keys.packed_store_512.unwrap(),
             Kind::PackedLoad512Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             Kind::PackedStore512Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
         ),
@@ -1598,7 +1602,7 @@ fn seventeen_live_packed_vectors_spill_whole_through_a_sixteen_byte_slot() {
     assert!(!instructions.iter().any(|row| {
         row.kind
             == Kind::FrameAddress {
-                slot: slot_of(spill_slot),
+                slot: slot_of(spill_slot).into(),
                 byte_offset: 0,
             }
     }));
@@ -1607,7 +1611,7 @@ fn seventeen_live_packed_vectors_spill_whole_through_a_sixteen_byte_slot() {
         .find(|row| {
             row.kind
                 == Kind::PackedStore128Frame {
-                    slot: slot_of(spill_slot),
+                    slot: slot_of(spill_slot).into(),
                     byte_offset: 0,
                 }
                 && row.operands[0].virtual_register == victim
@@ -1619,7 +1623,7 @@ fn seventeen_live_packed_vectors_spill_whole_through_a_sixteen_byte_slot() {
         .find(|row| {
             row.kind
                 == Kind::PackedLoad128Frame {
-                    slot: slot_of(spill_slot),
+                    slot: slot_of(spill_slot).into(),
                     byte_offset: 0,
                 }
         })
@@ -1654,14 +1658,14 @@ fn aarch64_packed128_runtime_spill_emits_direct_frame_load_and_store() {
     assert!(!instructions.iter().any(|row| {
         row.kind
             == Kind::FrameAddress {
-                slot: slot_of(spill_slot),
+                slot: slot_of(spill_slot).into(),
                 byte_offset: 0,
             }
     }));
     assert!(instructions.iter().any(|row| {
         row.kind
             == Kind::PackedStore128Frame {
-                slot: slot_of(spill_slot),
+                slot: slot_of(spill_slot).into(),
                 byte_offset: 0,
             }
             && row.operands[0].virtual_register == victim
@@ -1669,7 +1673,7 @@ fn aarch64_packed128_runtime_spill_emits_direct_frame_load_and_store() {
     assert!(instructions.iter().any(|row| {
         row.kind
             == Kind::PackedLoad128Frame {
-                slot: slot_of(spill_slot),
+                slot: slot_of(spill_slot).into(),
                 byte_offset: 0,
             }
     }));
@@ -1831,7 +1835,7 @@ fn pointer_live_across_pressure(
     for value in 1..=values {
         body.push(
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(u128::from(value)),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(value.into()),
             },
             materialize,
             &[value],
@@ -1877,7 +1881,7 @@ fn constant_batch_preserves_sequential_victim_order_and_budget() {
     for value in 0..64 {
         body.push(
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(u128::from(value)),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(value.into()),
             },
             keys.materialize_i64,
             &[value],
@@ -2307,9 +2311,9 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
             matches!(
                 inst.kind,
                 Kind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
+                    slot: packed,
                     ..
-                } if register == victim
+                } if matches!(packed.expand(), selected_instructions::FrameStorageSlotId::Local(LocalStorageSlotId::Spill {register}) if register == victim)
             )
         })
         .count();
@@ -2849,7 +2853,7 @@ fn local_structural_case_payload_parameters_spill_across_widths_and_refuse_misma
                 edge_inst(
                     id,
                     Kind::FrameAddress {
-                        slot: slot_of(case_slot),
+                        slot: slot_of(case_slot).into(),
                         byte_offset: 0,
                     },
                     frame_address,
@@ -3467,7 +3471,7 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
             .filter(|inst| {
                 matches!(
                     inst.kind,
-                    Kind::Store64 { slot, .. } if slot == slot_of(param_slot)
+                    Kind::Store64 { slot, .. } if slot == slot_of(param_slot).into()
                 )
             })
             .collect();
@@ -3576,7 +3580,7 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
         let mut body = fixture.body();
         let copy = body.copy_i64(0, 1);
         let direct_store = Kind::Store64 {
-            slot: slot_of(slot),
+            slot: slot_of(slot).into(),
             byte_offset: 0,
         };
         let store = body.push(direct_store, fixture.keys.store64.unwrap(), &[1, 2]);
@@ -3652,7 +3656,7 @@ fn direction_a_same_slot_elision_preserves_other_surviving_origin() {
         let copy = body.copy_i64(0, 1);
         let store = body.push(
             Kind::Store64 {
-                slot: slot_of(slot),
+                slot: slot_of(slot).into(),
                 byte_offset: 0,
             },
             fixture.keys.store64.unwrap(),
@@ -4396,9 +4400,9 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                     .iter()
                     .filter_map(|inst| {
                         if let Kind::Load64Frame {
-                            slot: FrameStorageSlotId::Local(slot),
-                            ..
+                            slot: packed_slot, ..
                         } = inst.kind
+                            && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
                         {
                             Some(slot)
                         } else {
@@ -4796,7 +4800,7 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
                 fixture.instruction(
                     1,
                     Kind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(0),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(0),
                     },
                     fixture.keys.compare_i64_immediate,
                     &[v0],
@@ -5187,19 +5191,21 @@ fn check_call_pressure(with_constants: bool) {
         if matches!(row.kind, Kind::MaterializeI64 { .. }) {
             constants += 1;
         } else if let Kind::Store64 {
-            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
-            ..
+            slot: packed_slot, ..
         } = row.kind
+            && let FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }) =
+                packed_slot.expand()
         {
             assert_ne!(register, VirtualRegisterId(1), "keep the seed resident");
             stores += 1;
         } else if matches!(
-            row.kind,
-            Kind::Load64Frame {
-                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
-                ..
-            }
-        ) {
+                    row.kind,
+                    Kind::Load64Frame {
+        slot,
+                        ..
+                    } if matches!(slot.expand(), FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }))
+                )
+        {
             reloads += 1;
         }
     }
@@ -5297,15 +5303,17 @@ fn loop_pressure_spills_the_vector_used_only_after_exit() {
                 .iter()
                 .filter_map(|row| {
                     if let Kind::PackedLoad128Frame {
-                        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
-                        ..
+                        slot: packed_slot, ..
                     } = row.kind
+                        && let FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }) =
+                            packed_slot.expand()
                     {
                         Some(("reload", register.0))
                     } else if let Kind::PackedStore128Frame {
-                        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
-                        ..
+                        slot: packed_slot, ..
                     } = row.kind
+                        && let FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }) =
+                            packed_slot.expand()
                     {
                         Some(("store", register.0))
                     } else {
@@ -5334,7 +5342,7 @@ fn x86_incoming_stack_arg_load_rematerializes_without_spill_slot_across_live_fla
         abi_stack_byte_offset: 0,
     };
     let load_kind = Kind::Load64Frame {
-        slot: incoming_slot,
+        slot: incoming_slot.into(),
         byte_offset: 0,
     };
     let mut body = fixture.body();
@@ -5387,13 +5395,16 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
         parameter_index: 6,
         abi_stack_byte_offset: 0,
     };
+    let mut images = selected_instructions::SelectedPayloads::default();
     for (def_kind, def_key, with_flags, label) in [
         (
             Kind::ImageAddress {
-                reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
-                    operation: operation_id(1),
-                    place: place_id(1),
-                },
+                reference: images.push_image(
+                    selected_instructions::SelectedImageAddressReference::ByteLiteral {
+                        operation: operation_id(1),
+                        place: place_id(1),
+                    },
+                ),
             },
             fixture.keys.byte_literal_image_address.unwrap(),
             false,
@@ -5401,7 +5412,7 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
         ),
         (
             Kind::FrameAddress {
-                slot: incoming_slot,
+                slot: incoming_slot.into(),
                 byte_offset: 0,
             },
             fixture.keys.frame_address.unwrap(),
@@ -5440,7 +5451,8 @@ fn x86_byte_literal_image_address_and_incoming_frame_address_rematerialize() {
             fixture.gpr_scratch(1),
             fixture.gpr_scratch(2),
         ];
-        let selected = fixture.single_block(Vec::new(), registers, body, Vec::new());
+        let mut selected = fixture.single_block(Vec::new(), registers, body, Vec::new());
+        Arc::make_mut(&mut selected.plan).functions[0].payloads = images.clone();
         let remat = fixture
             .rematerialize(&selected, VirtualRegisterId(0))
             .unwrap_or_else(|err| panic!("{label} must rematerialize cleanly: {err:?}"));
@@ -6108,9 +6120,9 @@ fn multi_def_instruction_result_with_pre_origin_use_admits_spill_and_refuses_und
                 matches!(
                     inst.kind,
                     Kind::Store64 {
-                        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+slot,
                         ..
-                    }
+                    } if matches!(slot.expand(), FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }))
                 )
             })
             .count()
@@ -6430,7 +6442,7 @@ fn apply_runtime_spills_batch_rejects_clobbered_shared_spill_slot_reload() {
     let def1 = body.materialize_u64(2, 1);
     body.push(
         Kind::Store64 {
-            slot: slot_of(shared_slot),
+            slot: slot_of(shared_slot).into(),
             byte_offset: 0,
         },
         fixture.keys.store64.unwrap(),

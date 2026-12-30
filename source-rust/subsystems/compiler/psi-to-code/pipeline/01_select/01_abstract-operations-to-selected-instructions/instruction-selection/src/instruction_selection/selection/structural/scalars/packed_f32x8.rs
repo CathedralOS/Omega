@@ -700,7 +700,7 @@ pub(super) fn emit_f32x8(
                 let sign_gpr = push_typed_scratch(builder, mat_key, 0, gpr_u64_scalar_type())?;
                 builder.emit(
                     SelectedInstructionKind::MaterializeI64 {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(0x8000_0000),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(0x8000_0000),
                     },
                     mat_key,
                     &[sign_gpr],

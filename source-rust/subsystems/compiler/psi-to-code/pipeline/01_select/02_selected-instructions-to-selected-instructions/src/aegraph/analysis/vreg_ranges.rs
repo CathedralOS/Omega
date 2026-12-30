@@ -60,11 +60,11 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
         #[allow(clippy::wildcard_enum_match_arm)]
         // Only pure, side-effect-free single-def scalar/vector ops propagate ranges.
         match inst.kind {
-            SelectedInstructionKind::MaterializeI64 { value } => {
-                scalar(integer_value_to_u64(value).and_then(|constant| {
+            SelectedInstructionKind::MaterializeI64 { value } => scalar(
+                integer_value_to_u64(value.into_integer_value()).and_then(|constant| {
                     ValueRange::new(i128::from(constant), i128::from(constant))
-                }))
-            }
+                }),
+            ),
             SelectedInstructionKind::CopyI64 => scalar(get(0)),
             SelectedInstructionKind::PackedCopy128Reg => {
                 let register_index = inst.operands.first()?.virtual_register.0 as usize;
@@ -581,7 +581,7 @@ pub(in crate::aegraph) fn known_flag_outcome_from_compare(
         {
             let register_index = instruction.operands[0].virtual_register.0 as usize;
             let constant = known_consts.get(register_index).copied().flatten()?;
-            let immediate_value = integer_value_to_u64(immediate)?;
+            let immediate_value = integer_value_to_u64(immediate.into_integer_value())?;
             Some(KnownFlagOutcome {
                 lhs: constant,
                 rhs: immediate_value,

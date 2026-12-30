@@ -101,7 +101,10 @@ impl TestFixture {
 
     fn full_materialize_u64(&self, id: u32, value: u128, destination: u32) -> SelectedInstruction {
         let kind = Kind::MaterializeI64 {
-            value: IntegerValue::Unsigned(value),
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(value),
+            )
+            .expect("selected immediate fits 64 bits"),
         };
         self.full_instruction(id, kind, self.keys.materialize_i64, &[destination])
     }
@@ -114,7 +117,12 @@ impl TestFixture {
     ) -> SelectedInstruction {
         self.full_instruction(
             id,
-            Kind::CompareI64Immediate { immediate },
+            Kind::CompareI64Immediate {
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    immediate,
+                )
+                .expect("selected immediate fits 64 bits"),
+            },
             self.keys.compare_i64_immediate,
             &[register],
         )
@@ -206,7 +214,10 @@ impl TestFixture {
     ) -> SelectedInstruction {
         self.full_instruction(
             id,
-            Kind::FrameAddress { slot, byte_offset },
+            Kind::FrameAddress {
+                slot: slot.into(),
+                byte_offset,
+            },
             self.keys.frame_address.unwrap(),
             &[destination],
         )
@@ -303,7 +314,10 @@ impl TestFixture {
     ) -> SelectedInstruction {
         self.instruction(
             id,
-            Kind::FrameAddress { slot, byte_offset },
+            Kind::FrameAddress {
+                slot: slot.into(),
+                byte_offset,
+            },
             self.keys.frame_address.unwrap(),
             &[destination],
         )
@@ -594,13 +608,15 @@ fn compact_and_renumber(function: &mut SelectedFunction) {
 
 #[test]
 fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let obligation_1 = ObligationId::new(1).unwrap();
     let obligation_2 = ObligationId::new(2).unwrap();
     let obligation_3 = ObligationId::new(3).unwrap();
-    let accepted_fact =
-        optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"test");
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"test"));
     let operation_id = OperationId::new(1).unwrap();
     let work_settlement = WorkSettlement {
         site: PsiProvenance::Operation(operation_id),
@@ -619,7 +635,7 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
         fixture.plain_with_provenance(
             0,
             Kind::ExactAddI64Immediate {
-                immediate: IntegerValue::Unsigned(48),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(48),
                 obligation: obligation_1,
                 accepted_fact,
             },
@@ -630,7 +646,7 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
         fixture.plain_with_provenance(
             1,
             Kind::ExactAddI64Immediate {
-                immediate: IntegerValue::Unsigned(96),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(96),
                 obligation: obligation_2,
                 accepted_fact,
             },
@@ -651,7 +667,7 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
         fixture.plain_with_provenance(
             3,
             Kind::FrameAddress {
-                slot: FrameStorageSlotId::Local(inlined_slot(0, 0)),
+                slot: FrameStorageSlotId::Local(inlined_slot(0, 0)).into(),
                 byte_offset: 16,
             },
             keys.frame_address.unwrap(),
@@ -708,12 +724,14 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
 
 #[test]
 fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let inlined_obligation = ObligationId::new(1).unwrap();
     let inlined_machine = semantic_vocabulary::MachineId::new(9).unwrap();
-    let accepted_fact =
-        optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"ct");
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"ct"));
     let mut dead_provenance = SelectedInstructionProvenance::default();
     dead_provenance.push_inlined_obligation(inlined_machine, inlined_obligation);
 
@@ -727,14 +745,19 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
         block_from_raw_ids(
             block_id,
             source_block,
-            vec![fixture.plain_only_instruction(
-                materialize_id,
-                Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(value),
-                },
-                keys.materialize_i64,
-                &[destination],
-            )],
+            vec![
+                fixture.plain_only_instruction(
+                    materialize_id,
+                    Kind::MaterializeI64 {
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            IntegerValue::Unsigned(value),
+                        )
+                        .expect("selected immediate fits 64 bits"),
+                    },
+                    keys.materialize_i64,
+                    &[destination],
+                ),
+            ],
             fixture.return_unit(return_id, edge),
         )
     };
@@ -754,7 +777,7 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
                     fixture.plain_with_provenance(
                         0,
                         Kind::ExactAddI64Immediate {
-                            immediate: IntegerValue::Unsigned(1),
+                            immediate: selected_instructions::SelectedInt64Immediate::unsigned(1),
                             obligation: inlined_obligation,
                             accepted_fact,
                         },
@@ -805,6 +828,7 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
 
 #[test]
 fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let slot = LocalStorageSlotId::StructuralBlockParameter {
@@ -813,8 +837,9 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
     };
     let dead_obligation = ObligationId::new(2).unwrap();
     let dead_operation = OperationId::new(2).unwrap();
-    let accepted_fact =
-        optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"fa");
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"fa"));
     let mut dead_provenance = SelectedInstructionProvenance::default();
     dead_provenance.push_operation(dead_operation);
     dead_provenance.push_obligation(dead_obligation);
@@ -840,7 +865,7 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
                     fixture.plain_with_provenance(
                         0,
                         Kind::ExactAddI64Immediate {
-                            immediate: IntegerValue::Unsigned(1),
+                            immediate: selected_instructions::SelectedInt64Immediate::unsigned(1),
                             obligation: dead_obligation,
                             accepted_fact,
                         },
@@ -1314,6 +1339,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
 
 #[test]
 fn if_convert_refuses_load_store_call_and_division_arms() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let binding =
@@ -1339,8 +1365,8 @@ fn if_convert_refuses_load_store_call_and_division_arms() {
                 10,
                 Kind::ExactDivideU64 {
                     obligation: ObligationId::new(1).unwrap(),
-                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                        [7; 32],
+                    accepted_fact: facts.exact_facts.push(
+                        optimization_core::AcceptedObligationFactIdentity::from_bytes([7; 32]),
                     ),
                 },
                 keys.divide_u64,
@@ -1647,23 +1673,23 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
     );
     for expected in [
         Kind::Store64 {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: FrameStorageSlotId::Local(slot).into(),
             byte_offset: 8,
         },
         Kind::Store32Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: FrameStorageSlotId::Local(slot).into(),
             byte_offset: 4,
         },
         Kind::Load64Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: FrameStorageSlotId::Local(slot).into(),
             byte_offset: 8,
         },
         Kind::PackedLoad128Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: FrameStorageSlotId::Local(slot).into(),
             byte_offset: 16,
         },
         Kind::PackedStore128Frame {
-            slot: FrameStorageSlotId::Local(slot),
+            slot: FrameStorageSlotId::Local(slot).into(),
             byte_offset: 32,
         },
         // Aligned in-range AddressOffset(16) + Load64(8) folded into Load64(24).
@@ -1690,6 +1716,7 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
 
 #[test]
 fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_aarch64() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let vector_class = fixture
@@ -1712,7 +1739,9 @@ fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_a
         })
         .collect();
     let obligation = ObligationId::new(1).unwrap();
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0_u8; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([0_u8; 32]));
     let load32_key = keys.load32.unwrap();
     let instructions = vec![
         // 1. AddShiftedLeftI64(2) + Load32(0) -> Load32Indexed
@@ -1999,7 +2028,7 @@ fn fold_select_flag_reuse_sinks_compare_across_x86_flag_clobber_and_respects_red
         vec![
             Kind::WrappingSubtractI64,
             Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(1),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(1),
             },
             Kind::SelectI64 {
                 condition: SelectI64Condition::NotEqual,
@@ -2179,15 +2208,15 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
         dead_kinds,
         vec![
             Kind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
+                slot: FrameStorageSlotId::Local(local_slot).into(),
                 byte_offset: 0,
             },
             Kind::Store32Frame {
-                slot: FrameStorageSlotId::Local(local_slot),
+                slot: FrameStorageSlotId::Local(local_slot).into(),
                 byte_offset: 8,
             },
             Kind::Load64Frame {
-                slot: FrameStorageSlotId::Local(local_slot),
+                slot: FrameStorageSlotId::Local(local_slot).into(),
                 byte_offset: 0,
             },
         ]
@@ -2202,11 +2231,11 @@ fn fold_addressing_modes_folds_x86_64_frame_forms_unless_condition_flags_live() 
         live_kinds,
         vec![
             Kind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
+                slot: FrameStorageSlotId::Local(local_slot).into(),
                 byte_offset: 0,
             },
             Kind::Store32Frame {
-                slot: FrameStorageSlotId::Local(local_slot),
+                slot: FrameStorageSlotId::Local(local_slot).into(),
                 byte_offset: 8,
             },
             Kind::CompareI64Zero,
@@ -2616,6 +2645,7 @@ fn common_base_fixture(
     accesses: &[(u32, IndexedAccessForm)],
     return_first_index: bool,
 ) -> (SelectedFunction, bool) {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = TestFixture::macos_arm64();
     let keys = &fixture.keys;
     let mut instructions = Vec::new();
@@ -2627,10 +2657,12 @@ fn common_base_fixture(
         let (add_kind, add_key) = if offset <= 4095 {
             (
                 Kind::ExactAddI64Immediate {
-                    immediate: IntegerValue::Unsigned(u128::from(offset)),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                        offset.into(),
+                    ),
                     obligation: ObligationId::new(1).unwrap(),
-                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                        [0; 32],
+                    accepted_fact: facts.exact_facts.push(
+                        optimization_core::AcceptedObligationFactIdentity::from_bytes([0; 32]),
                     ),
                 },
                 keys.add_i64_immediate,
@@ -2804,7 +2836,7 @@ fn aarch64_common_base_preserves_index_add_used_by_return() {
     assert!(matches!(
         original_add.kind,
         Kind::ExactAddI64Immediate {
-            immediate: IntegerValue::Unsigned(1),
+            immediate: selected_instructions::SelectedInt64Immediate::UNSIGNED_ONE,
             ..
         }
     ));
@@ -3049,7 +3081,7 @@ fn folds_wrapping_subtract_u12_immediate_and_rejects_out_of_range() {
             .any(|instruction| matches!(
                 instruction.kind,
                 Kind::WrappingSubtractI64Immediate {
-                    immediate: IntegerValue::Unsigned(55)
+                    immediate: IMMEDIATE_55
                 }
             )),
         "expected WrappingSubtractI64(x, 55) to fold to WrappingSubtractI64Immediate(55), got {:?}",
@@ -3074,10 +3106,10 @@ fn folds_wrapping_subtract_u12_immediate_and_rejects_out_of_range() {
             shifted.blocks[0].instructions.as_slice(),
             [SelectedInstruction {
                 kind: Kind::WrappingSubtractI64Immediate {
-                    immediate: IntegerValue::Unsigned(bits),
+                    immediate: bits,
                 },
                 ..
-            }] if *bits == u128::from(factor)
+            }] if bits.into_integer_value()==IntegerValue::Unsigned(u128::from(factor))
         ));
     }
 
@@ -3334,6 +3366,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
 
 #[test]
 fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_targets() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use operation_evidence::value_ranges::ValueRange;
     use selected_instructions::{
         SelectI64Condition, SelectedInstructionProvenanceData, SelectedSuccessor,
@@ -3450,7 +3483,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
         //    is if-convert-safe and retains its obligation; a branch-guarded `ExactAddI64`
         //    with an obligation must still be refused.
         let obligation = ObligationId::new(7).unwrap();
-        let build_obligated_return_diamond = |use_shift: bool| {
+        let mut build_obligated_return_diamond = |use_shift: bool| {
             let provenance = provenance_with_obligation(obligation);
             let arm_instruction = if use_shift {
                 fixture.instruction_with_provenance(
@@ -3465,8 +3498,9 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
                     2,
                     Kind::ExactAddI64 {
                         obligation,
-                        accepted_fact:
+                        accepted_fact: facts.exact_facts.push(
                             optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                        ),
                     },
                     keys.add_i64,
                     &[0, 0, 1],
@@ -3520,7 +3554,10 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
             let mut guarded = build_obligated_return_diamond(true);
             if masked {
                 guarded.blocks[0].instructions[0].kind = Kind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(upper as u128),
+                    immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(upper as u128),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 };
                 guarded.blocks[1].instructions[0] = fixture.instruction(
                     2,
@@ -3589,7 +3626,10 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
             let [word, _shifted, _intersection, combined, salt] =
                 [0, 1, 2, 3, 4].map(VirtualRegisterId);
             guarded.blocks[0].instructions[0].kind = Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(if opposite_only { 256 } else { upper as u128 }),
+                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Unsigned(if opposite_only { 256 } else { upper as u128 }),
+                )
+                .expect("selected immediate fits 64 bits"),
             };
             let shift = &mut guarded.blocks[1].instructions[0];
             shift.kind = Kind::ShiftLeftI64Immediate { shift: 8 };
@@ -3694,7 +3734,7 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
         kinds,
         vec![
             Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(32),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(32),
             },
             Kind::ConditionalCompareI64Immediate {
                 immediate: 9,
@@ -3732,7 +3772,7 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
     // Change `v3` (id 3) from `1` to `0` and swap `sel(id 7)` operands so id 7 computes AND:
     // `(b == 13) ? (b == 9) : 0`, then id 11 computes `(b == 32) ? 1 : (AND result)`.
     mixed_fn.blocks[0].instructions[2].kind = Kind::MaterializeI64 {
-        value: IntegerValue::Unsigned(0),
+        value: selected_instructions::SelectedInt64Immediate::unsigned(0),
     };
     mixed_fn.blocks[0].instructions[6].operands[0].virtual_register = VirtualRegisterId(4);
     mixed_fn.blocks[0].instructions[6].operands[1].virtual_register = VirtualRegisterId(3);
@@ -3829,7 +3869,7 @@ fn aarch64_page_split_and_same_block_address_immediate_cse_preserve_guards() {
             },
             Kind::Load64 { byte_offset: 8 },
             Kind::MaterializeI64 {
-                value: IntegerValue::Unsigned(1),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(1),
             },
             Kind::Store {
                 byte_offset: 16,
@@ -4061,6 +4101,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
 
 #[test]
 fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across_targets() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use selected_instructions::SelectI64Condition;
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
@@ -4294,9 +4335,9 @@ fn if_convert_local_slot_diamonds_emit_cset_csel_and_eliminate_stack_stlf_across
             2,
             Kind::ExactAddI64 {
                 obligation,
-                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                    [1; 32],
-                ),
+                accepted_fact: facts
+                    .exact_facts
+                    .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
             },
             keys.add_i64,
             &[0, 1, 2],
@@ -4659,7 +4700,9 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
                         fixture.full_instruction(
                             0,
                             Kind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(u128::from(stride)),
+                                value: selected_instructions::SelectedInt64Immediate::unsigned(
+                                    stride,
+                                ),
                             },
                             keys.materialize_i64,
                             &[2],
@@ -4742,8 +4785,11 @@ fn strength_reduce_constant_multiplies_handles_madd_and_mul_and_respects_shift_l
 }
 
 fn check_immediate_products(original: &SelectedFunction, fixture: &TestFixture) {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let obligation = ObligationId::new(1).unwrap();
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([27; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([27; 32]));
     for factor in [
         -2_147_483_649i64,
         i64::from(i32::MIN),
@@ -4768,7 +4814,10 @@ fn check_immediate_products(original: &SelectedFunction, fixture: &TestFixture) 
                 let mut function = original.clone();
                 let instructions = &mut function.blocks[0].instructions;
                 instructions[0].kind = Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(u128::from(factor as u64)),
+                    value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(u128::from(factor as u64)),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 };
                 instructions[1].kind = product;
                 if constant_first {
@@ -4866,7 +4915,7 @@ fn check_immediate_products(original: &SelectedFunction, fixture: &TestFixture) 
         let mut function = original.clone();
         let instructions = &mut function.blocks[0].instructions;
         instructions[0].kind = Kind::MaterializeI64 {
-            value: IntegerValue::Unsigned(17),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(17),
         };
         if tied {
             instructions[1].operands[2].tied_to = Some(0);
@@ -4924,7 +4973,9 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                         vec![fixture.full_instruction(
                             0,
                             Kind::CompareI64Immediate {
-                                immediate: IntegerValue::Unsigned(u128::from(low)),
+                                immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                                    low,
+                                ),
                             },
                             keys.compare_i64_immediate,
                             &[0],
@@ -4941,7 +4992,9 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                         vec![fixture.full_instruction(
                             2,
                             Kind::CompareI64Immediate {
-                                immediate: IntegerValue::Unsigned(u128::from(high_exclusive)),
+                                immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                                    high_exclusive,
+                                ),
                             },
                             keys.compare_i64_immediate,
                             &[0],
@@ -4976,7 +5029,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                 .any(|instruction| matches!(
                     instruction.kind,
                     Kind::WrappingSubtractI64Immediate {
-                        immediate: IntegerValue::Unsigned(0x61)
+                        immediate: IMMEDIATE_0X61
                     }
                 ))
                 && branch_ok.blocks[0]
@@ -4985,7 +5038,7 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
                     .any(|instruction| matches!(
                         instruction.kind,
                         Kind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(0x1a)
+                            immediate: IMMEDIATE_0X1A
                         }
                     )),
             "{target:?}: expected sub #0x61 + cmp #0x1a"
@@ -5062,9 +5115,9 @@ fn fold_range_checks_collapses_branch_and_select_ranges_with_negative_guards() {
         let select_kinds = block_kinds(&select_ok, 0);
         assert!(
             select_kinds.contains(&Kind::WrappingSubtractI64Immediate {
-                immediate: IntegerValue::Unsigned(0x30)
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(0x30)
             }) && select_kinds.contains(&Kind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(0x9)
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(0x9)
             }) && select_kinds.contains(&Kind::MaterializeBooleanU64LessOrEqual)
                 && !select_kinds
                     .iter()
@@ -5300,6 +5353,7 @@ fn fold_range_checks_preserves_unique_acyclic_fallthrough_chains() {
 
 #[test]
 fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use optimization_core::AcceptedObligationFactIdentity;
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
@@ -5307,12 +5361,12 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
         let fixture = TestFixture::for_target(target);
         let keys = &fixture.keys;
 
-        let build_function = |is_rem: bool, divisor: u64| {
+        let mut build_function = |is_rem: bool, divisor: u64| {
             let mut instructions = vec![
                 fixture.full_instruction(
                     0,
                     Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(u128::from(divisor)),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(divisor),
                     },
                     keys.materialize_i64,
                     &[1],
@@ -5327,7 +5381,9 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                 (3, result_origin(3, 2)),
             ]);
             let obligation = ObligationId::new(1).unwrap();
-            let accepted_fact = AcceptedObligationFactIdentity::from_bytes([7u8; 32]);
+            let accepted_fact = facts
+                .exact_facts
+                .push(AcceptedObligationFactIdentity::from_bytes([7u8; 32]));
             let (kind, key) = if is_rem {
                 (
                     Kind::ExactRemainderU64 {
@@ -5478,7 +5534,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
                 true,
                 1,
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(0),
+                    value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                 },
                 "u64 % 1",
             ),
@@ -5521,7 +5577,10 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
             assert!(rem_2p33.blocks[0].instructions.iter().any(|instruction| {
                 instruction.kind
                     == Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned((1u128 << 33) - 1),
+                        value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                            IntegerValue::Unsigned((1u128 << 33) - 1),
+                        )
+                        .expect("selected immediate fits 64 bits"),
                     }
             }));
         }
@@ -5575,7 +5634,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
             "{target:?}: u64 / 0 must stay untouched"
         );
 
-        let build_signed = |is_rem: bool, divisor: i64| {
+        let mut build_signed = |is_rem: bool, divisor: i64| {
             let mut function = build_function(is_rem, divisor as u64);
             let last = function.blocks[0].instructions.last_mut().unwrap();
             let (obligation, accepted_fact) = if let Kind::ExactDivideU64 {
@@ -5669,6 +5728,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
 
 #[test]
 fn fuse_shifted_alu_and_adds_across_targets() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use selected_instructions::{ShiftDirection, ShiftedAluOp};
 
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
@@ -5752,7 +5812,9 @@ fn fuse_shifted_alu_and_adds_across_targets() {
         // lsl #4 + ExactAddI64 -> AddShiftedLeftI64(4) on AArch64 only (exceeds x86-64 lea scale 8).
         let exact_add = Kind::ExactAddI64 {
             obligation: ObligationId::new(1).unwrap(),
-            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([9u8; 32]),
+            accepted_fact: facts
+                .exact_facts
+                .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([9u8; 32])),
         };
         for (shift_kind, alu_kind, expected_aarch64) in [
             (
@@ -6190,7 +6252,7 @@ fn logical_immediates_fold_across_aarch64_and_x86_64() {
                     fixture.full_instruction(
                         0,
                         Kind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(u128::from(mask)),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(mask),
                         },
                         keys.materialize_i64,
                         &[1],
@@ -6505,7 +6567,7 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
             fixture.full_instruction(
                 4,
                 Kind::PackedStore128Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 frame_store_key,
@@ -6514,7 +6576,7 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
             fixture.full_instruction(
                 5,
                 Kind::PackedStore128Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 16,
                 },
                 frame_store_key,
@@ -6525,7 +6587,7 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
             fixture.full_instruction(
                 8,
                 Kind::PackedLoad128Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 0,
                 },
                 frame_load_key,
@@ -6534,7 +6596,7 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
             fixture.full_instruction(
                 9,
                 Kind::PackedLoad128Frame {
-                    slot,
+                    slot: slot.into(),
                     byte_offset: 16,
                 },
                 frame_load_key,
@@ -6560,13 +6622,13 @@ fn aarch64_pairs_consecutive_128bit_loads_stores_and_frame_transfers_with_hazard
                 streaming: false
             },
             Kind::PackedStore128FramePair {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             Kind::PackedLoad128 { byte_offset: 64 },
             Kind::PackedLoad128 { byte_offset: 96 },
             Kind::PackedLoad128FramePair {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
         ]
@@ -7155,16 +7217,17 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
             (1, scratch_origin(1, 0)),
             (2, scratch_origin(2, 2)),
         ]);
-        fixture.single_block(
+        let mut images = selected_instructions::SelectedPayloads::default();
+        let mut function = fixture.single_block(
             virtual_registers,
             vec![
                 fixture.plain_with_provenance(
                     0,
                     Kind::ImageAddress {
-                        reference: SelectedImageAddressReference::ByteLiteral {
+                        reference: images.push_image(SelectedImageAddressReference::ByteLiteral {
                             operation: first_operation,
                             place: first_place,
-                        },
+                        }),
                     },
                     image_address_key,
                     &[0],
@@ -7173,10 +7236,10 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
                 fixture.plain_with_provenance(
                     1,
                     Kind::ImageAddress {
-                        reference: SelectedImageAddressReference::ByteLiteral {
+                        reference: images.push_image(SelectedImageAddressReference::ByteLiteral {
                             operation: second_operation,
                             place: second_place,
-                        },
+                        }),
                     },
                     image_address_key,
                     &[1],
@@ -7188,7 +7251,9 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
                 fixture.plain_only_instruction(3, Kind::ReturnScalar, keys.return_i64, &[2]),
                 1,
             ),
-        )
+        );
+        std::sync::Arc::make_mut(&mut function.contracts).payloads = images;
+        function
     };
 
     let build_publication = |second_bytes: [u8; 16], first_align: u8, second_align: u8| {
@@ -7519,3 +7584,10 @@ fn promotion_matches_with_one_and_sixteen_workers_across_scratch_sizes() {
         assert_eq!(serial, run(16));
     }
 }
+
+const IMMEDIATE_55: selected_instructions::SelectedInt64Immediate =
+    selected_instructions::SelectedInt64Immediate::unsigned(55);
+const IMMEDIATE_0X61: selected_instructions::SelectedInt64Immediate =
+    selected_instructions::SelectedInt64Immediate::unsigned(0x61);
+const IMMEDIATE_0X1A: selected_instructions::SelectedInt64Immediate =
+    selected_instructions::SelectedInt64Immediate::unsigned(0x1a);

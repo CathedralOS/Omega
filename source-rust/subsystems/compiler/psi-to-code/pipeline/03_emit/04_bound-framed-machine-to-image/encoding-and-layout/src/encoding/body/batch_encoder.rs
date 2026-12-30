@@ -40,6 +40,8 @@ use semantic_vocabulary::IntegerValue;
 use std::sync::Arc;
 use target::NativeTarget;
 
+#[path = "variable_forms.rs"]
+mod variable_forms;
 const TILE_CAPACITY: usize = 1024;
 
 #[inline(always)]
@@ -655,6 +657,7 @@ pub(crate) struct WorkerBatchState {
     scratch_offsets: Vec<u32>,
     scratch_lengths: Vec<u16>,
     // Homogeneous x86-64 kind buckets:
+    variable: variable_forms::Tile,
     copy_i64: RegPairTile,
     frame_address: RegDispTile,
     load64_frame: RegDispTile,
@@ -1083,6 +1086,7 @@ impl WorkerBatchState {
             footprints: WorkerFootprintCache::new(),
             scratch_offsets: vec![0u32; TILE_CAPACITY],
             scratch_lengths: vec![0u16; TILE_CAPACITY],
+            variable: variable_forms::Tile::new(),
             copy_i64: RegPairTile::new(),
             frame_address: RegDispTile::new(),
             load64_frame: RegDispTile::new(),
@@ -1500,7 +1504,8 @@ impl WorkerBatchState {
         Ok(())
     }
 
-    fn flush_all(&mut self) -> Result<(), Error> {
+    pub(super) fn flush_all(&mut self) -> Result<(), Error> {
+        self.variable.flush(&mut self.rows, &mut self.encoded)?;
         // Most streamed functions fill only a few tiles. Check lengths here
         // before entering the batch kernels, preserving their byte-store order.
         macro_rules! flush_tile {
@@ -1608,8 +1613,9 @@ impl WorkerBatchState {
     /// handled, `Ok(false)` when the instruction belongs to a cold/non-tiled
     /// form and must be encoded directly by `row_encoding::encode_row`.
     #[inline(always)]
-    fn try_bin_x86_64_row(
+    pub(super) fn try_bin_x86_64_row(
         &mut self,
+        payloads: &selected_instructions::SelectedPayloads,
         target: NativeTarget,
         selected: &SelectedInstruction,
         machine: &PostAllocationMachineInstruction<'_>,
@@ -1697,7 +1703,7 @@ impl WorkerBatchState {
             Kind::FrameAddress { slot, byte_offset } | Kind::Load64Frame { slot, byte_offset } => {
                 let is_addr = matches!(selected.kind, Kind::FrameAddress { .. });
                 let expected_symbolic = PhysicalAddressOperation::Frame(FrameSlotAccess {
-                    slot,
+                    slot: slot.expand(),
                     byte_offset,
                     access: if is_addr {
                         FrameSlotAccessKind::Address
@@ -1714,7 +1720,7 @@ impl WorkerBatchState {
                 let Ok(disp) = i32::try_from(resolved.displacement) else {
                     return Ok(false);
                 };
-                if matches!(slot, FrameStorageSlotId::ActivationBase)
+                if matches!(slot.expand(), FrameStorageSlotId::ActivationBase)
                     && (!is_addr || byte_offset != 0 || disp != 0)
                 {
                     return Ok(false);
@@ -1785,13 +1791,13 @@ impl WorkerBatchState {
             // --- Store64 frame (91k ops) ---
             Kind::Store64 { slot, byte_offset } => {
                 if matches!(
-                    slot,
+                    slot.expand(),
                     FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. }
                 ) {
                     return Ok(false);
                 }
                 let expected_symbolic = PhysicalAddressOperation::Frame(FrameSlotAccess {
-                    slot,
+                    slot: slot.expand(),
                     byte_offset,
                     access: FrameSlotAccessKind::Store { byte_width: 8 },
                 });
@@ -1862,13 +1868,13 @@ impl WorkerBatchState {
             Kind::PackedLoad128Frame { slot, byte_offset }
             | Kind::PackedStore128Frame { slot, byte_offset } => {
                 let is_load = matches!(selected.kind, Kind::PackedLoad128Frame { .. });
-                if matches!(slot, FrameStorageSlotId::ActivationBase)
-                    || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
+                if matches!(slot.expand(), FrameStorageSlotId::ActivationBase)
+                    || (!is_load && matches!(slot.expand(), FrameStorageSlotId::Incoming { .. }))
                 {
                     return Ok(false);
                 }
                 let expected_symbolic = PhysicalAddressOperation::Frame(FrameSlotAccess {
-                    slot,
+                    slot: slot.expand(),
                     byte_offset,
                     access: if is_load {
                         FrameSlotAccessKind::Load { byte_width: 16 }
@@ -2047,13 +2053,13 @@ impl WorkerBatchState {
                         unreachable!()
                     }
                 };
-                if matches!(slot, FrameStorageSlotId::ActivationBase)
-                    || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
+                if matches!(slot.expand(), FrameStorageSlotId::ActivationBase)
+                    || (!is_load && matches!(slot.expand(), FrameStorageSlotId::Incoming { .. }))
                 {
                     return Ok(false);
                 }
                 let expected_symbolic = PhysicalAddressOperation::Frame(FrameSlotAccess {
-                    slot,
+                    slot: slot.expand(),
                     byte_offset,
                     access: if is_load {
                         FrameSlotAccessKind::Load { byte_width: width }
@@ -2151,7 +2157,7 @@ impl WorkerBatchState {
                 let Some(reg) = canonical_gpr64_code(ops[0].view) else {
                     return Ok(false);
                 };
-                let bits = match value {
+                let bits = match value.into_integer_value() {
                     IntegerValue::Signed(signed_value) => {
                         let Ok(converted) = i64::try_from(signed_value) else {
                             return Ok(false);
@@ -2640,7 +2646,7 @@ impl WorkerBatchState {
                 let Some(reg) = canonical_gpr64_code(ops[0].view) else {
                     return Ok(false);
                 };
-                let imm = match immediate {
+                let imm = match immediate.into_integer_value() {
                     IntegerValue::Unsigned(raw) if raw <= i32::MAX as u128 => raw as i32,
                     IntegerValue::Signed(raw) => {
                         let Ok(value) = i32::try_from(raw) else {
@@ -2679,6 +2685,7 @@ impl WorkerBatchState {
 
             // --- ImageAddress (12k ops) ---
             Kind::ImageAddress { reference } => {
+                let reference = payloads.image(reference).ok_or(Error::ArtifactMismatch)?;
                 if address.is_some()
                     || key
                         != (MachineAlternativeKey {
@@ -3354,7 +3361,7 @@ impl WorkerBatchState {
             | selected_instructions::selected_instruction_family!(division)
             | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
         }
-        Ok(false)
+        self.try_variable_form(target, selected, machine, physical, address)
     }
 
     /// Fast zero-alloc encoding for hot canonical AArch64 instruction forms.
@@ -3519,7 +3526,7 @@ impl WorkerBatchState {
                     return None;
                 }
                 let dst = self.aarch64.gpr64(ops[0].view)?;
-                let bits = match value {
+                let bits = match value.into_integer_value() {
                     semantic_vocabulary::IntegerValue::Signed(raw) => {
                         let Ok(s) = i64::try_from(raw) else {
                             return None;
@@ -3821,7 +3828,7 @@ impl WorkerBatchState {
                 };
                 let (family, word) = match selected.kind {
                     Kind::ExactAddI64Immediate { immediate, .. } => {
-                        let field = aarch64_add_sub_field(immediate)?;
+                        let field = aarch64_add_sub_field(immediate.into_integer_value())?;
                         (
                             Family::ExactAddI64Immediate,
                             0x9100_0000
@@ -3831,7 +3838,7 @@ impl WorkerBatchState {
                         )
                     }
                     Kind::ExactSubtractI64Immediate { immediate, .. } => {
-                        let field = aarch64_add_sub_field(immediate)?;
+                        let field = aarch64_add_sub_field(immediate.into_integer_value())?;
                         (
                             Family::ExactSubtractI64Immediate,
                             0xd100_0000
@@ -3858,7 +3865,7 @@ impl WorkerBatchState {
                         )
                     }
                     Kind::WrappingSubtractI64Immediate { immediate } => {
-                        let field = aarch64_add_sub_field(immediate)?;
+                        let field = aarch64_add_sub_field(immediate.into_integer_value())?;
                         (
                             Family::WrappingSubtractI64Immediate,
                             0xd100_0000
@@ -3985,7 +3992,7 @@ impl WorkerBatchState {
                 let (family, field) = match selected.kind {
                     Kind::CompareI64Zero => (Family::CompareI64Zero, 0u16),
                     Kind::CompareI64Immediate { immediate } => {
-                        let f = aarch64_add_sub_field(immediate)?;
+                        let f = aarch64_add_sub_field(immediate.into_integer_value())?;
                         (Family::CompareI64Immediate, f)
                     }
                     Kind::CompareI64
@@ -4275,7 +4282,7 @@ impl WorkerBatchState {
                 if addr.symbolic.form() != post_allocation_machine::instructions::AddressForm::Frame
                     || addr.frame_alignment_bytes != 1
                     || matches!(
-                        slot,
+                        slot.expand(),
                         selected_instructions::FrameStorageSlotId::ActivationBase
                     )
                     || ops.len() != 1
@@ -4379,7 +4386,7 @@ impl WorkerBatchState {
                 if addr.symbolic.form() != post_allocation_machine::instructions::AddressForm::Frame
                     || addr.frame_alignment_bytes != 1
                     || matches!(
-                        slot,
+                        slot.expand(),
                         selected_instructions::FrameStorageSlotId::ActivationBase
                             | selected_instructions::FrameStorageSlotId::Incoming { .. }
                     )
@@ -4484,7 +4491,7 @@ impl WorkerBatchState {
                 };
                 if disp > 4095
                     || (matches!(
-                        slot,
+                        slot.expand(),
                         selected_instructions::FrameStorageSlotId::ActivationBase
                     ) && (byte_offset != 0 || disp != 0))
                     || encoding_admission::admit_address(selected.kind, Some(addr.symbolic))
@@ -5662,6 +5669,7 @@ impl WorkerBatchState {
                 )?;
                 if use_x86_64_simd_batch
                     && self.try_bin_x86_64_row(
+                        &function.payloads,
                         target,
                         operation,
                         &machine_instruction,
@@ -5690,6 +5698,7 @@ impl WorkerBatchState {
                         machine: &machine_instruction,
                         physical,
                         foreign_calls: &function.normalized_foreign_calls,
+                        payloads: &function.payloads,
                         address,
                     },
                     &mut RowEncodingScratch {
@@ -5719,6 +5728,7 @@ impl WorkerBatchState {
         geometry: Option<&machine_code::FunctionTargetFrameLayout>,
         physical: &ValidatedPhysicalRegisterModel,
     ) -> Result<SelectedFormEncodingCounts, Error> {
+        self.variable.reset();
         self.rows.clear();
         self.counts = SelectedFormEncodingCounts::default();
         self.encoded.clear_bytes_and_addresses();

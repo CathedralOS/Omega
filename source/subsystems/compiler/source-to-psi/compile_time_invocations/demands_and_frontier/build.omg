@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use demands_and_frontier_test.omg as demands_and_frontier_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "source_to_psi_demands_and_frontier" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../candidates_and_scopes" }));
     _ = builder.tests.group::<|demands_and_frontier_tests|::DemandsAndFrontierTests::run>();
 }

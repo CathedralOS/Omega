@@ -2001,6 +2001,7 @@ mod tests {
                     },
                 ]),
                 contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     machine: MachineId::new(1).unwrap(),
                     attachment: None,
                     provenance: TerminalPsiProvenance::default(),

@@ -250,6 +250,28 @@ public machine latest_view_measurement(
     outcome
 }
 
+machine define_array(
+    definitions: @mutable StorageDefinitions,
+    parameters: u64,
+    slot: u64,
+    destination: u64
+) -> bool8 {
+    let fresh: bool8 = match destination > 0 && destination <= definitions.blocks.length {
+        false -> false,
+        true -> {
+            let index: u64 = destination - 1;
+            match destination > parameters && definitions.blocks[index] == 0 {
+                false -> false,
+                true -> {
+                    definitions.blocks[index] = slot +| 1;
+                    true
+                }
+            }
+        }
+    };
+    fresh
+}
+
 public machine check_array_reads(
     params: @[|scalar|::ScalarValue],
     table: @mutable |scalar|::ScalarBlocks,
@@ -325,19 +347,12 @@ public machine check_array_reads(
                     false,
                 operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.right > 0 && operation.right <= body.layout.array_elements.length && body.layout.array_elements[operation.right - 1].tag != 0 && !array_use(block_rows, body, definitions, slot, operation.right, register_array(@body.layout, operation.right)) ->
                     false,
-                construct -> {
+                construct && !array_copy -> {
                     let destination: u64 = match result {
                         true -> output,
                         false -> place
                     };
-                    match {
-                        destination == 0 || destination <= (body.layout.parameters.span.count as u64) || destination > definitions.blocks.length || definitions.blocks[destination - 1] != 0 ->
-                            false,
-                        _ -> {
-                            definitions.blocks[destination - 1] = slot + 1;
-                            true
-                        }
-                    }
+                    define_array(definitions, body.layout.parameters.span.count as u64, slot, destination)
                 },
                 !read -> true,
                 view_copy || view_replace -> {
@@ -402,6 +417,8 @@ public machine check_array_reads(
                     |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable operations[index].runtime_index_slot, updated_rt)
                         && outer_ok && |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
                 },
+                // Copying a matrix row both defines a fresh array and consumes
+                // a visible, proof-carrying index. Check both before advancing.
                 array_copy -> {
                     let carrier: |scalar|::ScalarType = |value_checks|::visible_type(
                         block_rows,
@@ -416,7 +433,12 @@ public machine check_array_reads(
                     mutable updated_rt: |scalar|::RuntimeIndex = runtime;
                     updated_rt.carrier = carrier;
                     |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable operations[index].runtime_index_slot, updated_rt)
-                        && |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
+                        && |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0 && (!result || define_array(
+                        definitions,
+                        body.layout.parameters.span.count as u64,
+                        slot,
+                        output
+                    ))
                 },
                 predicate -> {
                     let length: |scalar|::ScalarType = |value_checks|::visible_type(

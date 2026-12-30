@@ -179,10 +179,12 @@ fn local_frame_slot(rows: &[SelectedInstruction], position: usize) -> Option<Loc
         .iter()
         .rposition(|row| row.vreg_defs().any(|register| register == pointer))?;
     let Kind::FrameAddress {
-        slot: FrameStorageSlotId::Local(slot),
-        ..
+        slot: packed_slot, ..
     } = rows[definition].kind
     else {
+        return None;
+    };
+    let FrameStorageSlotId::Local(slot) = packed_slot.expand() else {
         return None;
     };
     Some(slot)

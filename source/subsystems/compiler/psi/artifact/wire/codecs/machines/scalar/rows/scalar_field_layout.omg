@@ -982,26 +982,28 @@ public machine byte_member(
         || value != 0)
 }
 
-// A copy of a member array has both a scalar element type and a
-// materialized range of leaves. They must agree with every source leaf.
+// The destination has one row. A runtime index may select any source
+// row, so check every candidate before transferring qualifications.
 public machine array_copy_matches(
     layout: @mutable |scalar|::FieldLayout,
     target: u64,
     source: u64,
     position: u64,
-    extent: u64
+    extent: u64,
+    candidates: u64
 ) -> bool8 {
     let outcome: bool8 = match {
+        candidates == 0 -> false,
         target == 0 || target > layout.array_elements.length || target > layout.first.length || target == source -> false,
         source == 0 || source > layout.array_elements.length || source > layout.first.length -> false,
         layout.array_elements[source - 1].tag != 0 ->
-            position == 0 && |scalar|::same_qualified_type(layout.array_elements[source - 1], layout.array_elements[target -1]),
+            candidates == 1 && position == 0 && |scalar|::same_qualified_type(layout.array_elements[source - 1], layout.array_elements[target -1]),
         _ -> {
             let first: u64 = layout.first[target -1] as u64;
             let carrier: |scalar|::ScalarType = layout.array_elements[target -1];
             match {
                 extent == 0 || first > layout.field_count || extent > layout.field_count - first -> false,
-                !array_fields(layout, source, position, carrier, extent) -> false,
+                candidates > layout.fields.length / extent || !array_fields(layout, source, position, carrier, extent *| candidates) -> false,
                 _ -> apply_elements(layout, carrier, carrier.qualifications, first, extent)
             }
         }

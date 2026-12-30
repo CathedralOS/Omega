@@ -61,7 +61,7 @@ pub(crate) fn capture_function(
 
 pub(crate) fn from_resolved_occurrences(
     function: &selected_instructions::SelectedFunction,
-    occurrences: Vec<Option<PhysicalCallInstructionOrigin>>,
+    occurrences: impl IntoIterator<Item = Option<PhysicalCallInstructionOrigin>>,
 ) -> PhysicalFunctionCallOrigins {
     PhysicalFunctionCallOrigins {
         machine: function.machine,

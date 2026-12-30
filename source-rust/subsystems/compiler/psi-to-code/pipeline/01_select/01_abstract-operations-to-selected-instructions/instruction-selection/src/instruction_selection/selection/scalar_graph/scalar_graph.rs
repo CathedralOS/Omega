@@ -490,6 +490,7 @@ fn select_function(
     instructions.reserve(total_inst_and_term);
     cleanup_scratch.values.pending_blocks.reserve(order.len());
     let mut builder = Builder {
+        payloads: Default::default(),
         source_machine: source.machine,
         inlined_origins,
         environment,
@@ -1388,12 +1389,7 @@ fn select_function(
                             .ok_or_else(invalid)?;
                         let provenance =
                             builder.operation_value_provenance(operation, Some(result.value));
-                        builder.emit(
-                            SelectedInstructionKind::ImageAddress { reference },
-                            key,
-                            &[output],
-                            provenance,
-                        )?;
+                        builder.emit_image(reference, key, &[output], provenance)?;
                         output
                     }
                     LegalizedScalarInstructionKind::MachineAddress { machine } => {
@@ -1412,13 +1408,10 @@ fn select_function(
                         let load_key = builder.constraints.load64.ok_or_else(invalid)?;
                         let provenance =
                             builder.operation_value_provenance(operation, Some(result.value));
-                        builder.emit(
-                            SelectedInstructionKind::ImageAddress {
-                                reference:
-                                    selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
+                        builder.emit_image(
+                            selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
                                         machine: *machine,
                                     },
-                            },
                             address_key,
                             &[image],
                             provenance.clone(),
@@ -1734,6 +1727,7 @@ fn select_function(
     let owned_copies = std::mem::take(&mut builder.transport.owned_copies);
     let mut selected = SelectedFunction {
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            payloads: builder.payloads,
             machine: source.machine,
             attachment: source.attachment,
             provenance: if defer_contracts.provenance {
@@ -2283,6 +2277,7 @@ impl DefinitionScratch {
 }
 
 pub(crate) struct Builder<'a> {
+    pub(crate) payloads: selected_instructions::SelectedPayloads,
     // Target, ABI, and pre-selection configuration (immutable during lowering).
     pub(crate) source_machine: semantic_vocabulary::MachineId,
     pub(crate) inlined_origins:
@@ -2566,7 +2561,7 @@ impl Builder<'_> {
     ) -> Result<(), SelectedInstructionError> {
         self.emit(
             SelectedInstructionKind::FrameAddress {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             },
             self.constraints
@@ -2627,7 +2622,10 @@ impl Builder<'_> {
         provenance: SelectedInstructionProvenance,
     ) -> Result<(), SelectedInstructionError> {
         self.emit(
-            SelectedInstructionKind::MaterializeI64 { value },
+            SelectedInstructionKind::MaterializeI64 {
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(value)
+                    .ok_or_else(SelectedInstructionError::custody)?,
+            },
             self.constraints.materialize_i64,
             &[destination],
             provenance,
@@ -2723,7 +2721,10 @@ impl Builder<'_> {
         provenance: SelectedInstructionProvenance,
     ) -> Result<(), SelectedInstructionError> {
         self.emit(
-            SelectedInstructionKind::Store64 { slot, byte_offset },
+            SelectedInstructionKind::Store64 {
+                slot: slot.into(),
+                byte_offset,
+            },
             self.constraints
                 .store64
                 .ok_or_else(|| SelectedInstructionError::custody())?,
@@ -2915,6 +2916,21 @@ impl Builder<'_> {
         }
     }
 
+    pub(crate) fn emit_image(
+        &mut self,
+        image: selected_instructions::SelectedImageAddressReference,
+        key: RegisterConstraintKey,
+        operands: &[VirtualRegisterId],
+        provenance: SelectedInstructionProvenance,
+    ) -> Result<(), SelectedInstructionError> {
+        let reference = self.payloads.push_image(image);
+        self.emit(
+            SelectedInstructionKind::ImageAddress { reference },
+            key,
+            operands,
+            provenance,
+        )
+    }
     pub(crate) fn emit(
         &mut self,
         kind: SelectedInstructionKind,

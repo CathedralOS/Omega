@@ -34,7 +34,10 @@ fn fixture() -> (
     let selected = SelectedInstruction {
         id: instruction,
         kind: SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(0x1122_3344_5566_7788_u64.into()),
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(0x1122_3344_5566_7788_u64.into()),
+            )
+            .expect("selected immediate fits 64 bits"),
         },
         constraint: RegisterConstraintKey {
             family: RegisterConstraintFamily::Instruction,
@@ -116,6 +119,7 @@ fn make_jump_fixture(
 fn selected_function() -> selected_instructions::SelectedFunction {
     selected_instructions::SelectedFunction {
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -148,6 +152,7 @@ fn encode_fixture_row(
     let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
     encode_row(
         &super::RowEncodingInputs {
+            payloads: &Default::default(),
             target,
             selected,
             machine: &machine_view,
@@ -945,9 +950,12 @@ fn emission_fixture(
                 .into();
             } else {
                 operation.kind = SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(
-                        (IMMEDIATE_BASE + (position * row_count + index) as u64).into(),
-                    ),
+                    value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(
+                            (IMMEDIATE_BASE + (position * row_count + index) as u64).into(),
+                        ),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 };
                 instructions.push(operation);
             }
@@ -1039,4 +1047,338 @@ fn batched_emission_preserves_rows_and_rejects_missing_instructions_in_order() {
             2
         ))
     );
+}
+
+#[test]
+fn variable_tiles_match_rows_for_every_allocatable_gpr_tuple() {
+    use super::super::batch_encoder::WorkerBatchState;
+    use selected_instructions::{
+        MachineAlternativeFamily as Family, SelectI64Condition as Condition,
+        SelectedInstructionKind as Kind, SelectedInt64Immediate,
+    };
+    let (physical, mut selected, mut machine) = fixture();
+    let target = NativeTarget::linux_x64();
+    let registers = [
+        "rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13",
+        "r14", "r15",
+    ]
+    .map(|name| physical.model().view_named(name).unwrap().id);
+    let payloads = selected_instructions::SelectedPayloads::default();
+    let foreign = selected_function();
+    let mut scratch = isa_x86_64::X86_64SelectedFormScratch::new();
+    let mut controls = super::ControlFormTable::new();
+    let mut compare = |kind: Kind,
+                       family: Family,
+                       arity: usize,
+                       call: Option<(
+        RegisterConstraintKey,
+        MachineEncodedEffects,
+        Vec<register_model::RegisterViewId>,
+    )>| {
+        selected.kind = kind;
+        let address = PhysicalAddressOperation::resolve(kind)
+            .unwrap()
+            .map(|symbolic| ResolvedPhysicalAddress {
+                symbolic,
+                displacement: i64::from(kind.indexed_memory().unwrap().byte_offset),
+                frame_alignment_bytes: 0,
+            });
+        let key = MachineAlternativeKey {
+            family,
+            variant: u32::from(
+                kind.call_target()
+                    .is_some_and(|callee| callee.indirect_code_offset().is_some()),
+            ),
+        };
+        let mut combinations = 1;
+        let mut views = registers[..arity].to_vec();
+        let effects = if let Some((constraint, effects, fixed)) = call {
+            selected.constraint = constraint;
+
+            views = fixed;
+            effects
+        } else {
+            combinations = registers.len().pow(arity as u32);
+            if let Some(resolved) = address {
+                isa_x86_64::encode_x86_64_selected_memory_form_into(
+                    physical,
+                    kind,
+                    key,
+                    &views,
+                    resolved.displacement,
+                    &mut scratch,
+                )
+            } else {
+                isa_x86_64::encode_x86_64_selected_form_into(
+                    physical,
+                    kind,
+                    key,
+                    &views,
+                    &mut scratch,
+                )
+            }
+            .unwrap();
+            scratch.encoded().clone()
+        };
+        let alternative = std::sync::Arc::make_mut(&mut machine.alternative);
+        alternative.key = key;
+        alternative.encoded = effects;
+        alternative.size = MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 1,
+            maximum_bytes: Some(24),
+        };
+        machine.address = address.map(|resolved| resolved.symbolic);
+        machine.operands.resize(arity, machine.operands[0]);
+        let mut worker = WorkerBatchState::new(combinations);
+        let mut expected = SelectedFormEncodedRowStore::new();
+        let mut rows = Vec::with_capacity(combinations);
+        for combination in 0..combinations {
+            let mut ordinal = combination;
+            for (position, operand) in machine.operands.iter_mut().enumerate() {
+                operand.operand = position as u16;
+                operand.view = if combinations == 1 {
+                    views[position]
+                } else {
+                    registers[ordinal % registers.len()]
+                };
+                ordinal /= registers.len();
+            }
+            selected.id = SelectedInstructionId(combination as u32);
+            machine.instruction = selected.id;
+            let view = machine.view();
+            let row = encode_row(
+                &super::RowEncodingInputs {
+                    payloads: &payloads,
+                    target,
+                    selected: &selected,
+                    machine: &view,
+                    physical,
+                    foreign_calls: &foreign.normalized_foreign_calls,
+                    address,
+                },
+                &mut super::RowEncodingScratch {
+                    encoded: &mut expected,
+                    control_forms: &mut controls,
+                    x86_64_scratch: &mut scratch,
+                },
+            )
+            .unwrap();
+            assert!(
+                worker
+                    .try_bin_x86_64_row(&payloads, target, &selected, &view, physical, address)
+                    .unwrap(),
+                "{kind:?}"
+            );
+            rows.push(row);
+        }
+        worker.flush_all().unwrap();
+        assert_eq!(rows.len(), worker.rows().len());
+        for (reference, actual) in rows.iter().zip(worker.rows()) {
+            assert_eq!(
+                expected.bytes(reference.code),
+                worker.encoded().bytes(actual.code),
+                "{kind:?} {:?}",
+                reference.instruction
+            );
+            assert_eq!(
+                expected.footprint(reference.footprint),
+                worker.encoded().footprint(actual.footprint)
+            );
+            assert_eq!(
+                expected.address(reference.address),
+                worker.encoded().address(actual.address)
+            );
+            assert_eq!(reference, actual);
+        }
+    };
+    let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let accepted_fact = selected_instructions::SelectedPayloads::default()
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]));
+    compare(
+        Kind::ExactAddI64 {
+            obligation,
+            accepted_fact,
+        },
+        Family::ExactAddI64,
+        3,
+        None,
+    );
+    compare(Kind::WrappingAddI64, Family::WrappingAddI64, 3, None);
+    compare(Kind::BitwiseAndI64, Family::BitwiseAndI64, 3, None);
+    compare(Kind::BitwiseOrI64, Family::BitwiseOrI64, 3, None);
+    compare(Kind::BitwiseXorI64, Family::BitwiseXorI64, 3, None);
+    compare(Kind::ZeroExtendU8, Family::ZeroExtendU8, 2, None);
+    compare(Kind::ZeroExtendU16, Family::ZeroExtendU16, 2, None);
+    compare(Kind::ZeroExtendU32, Family::ZeroExtendU32, 2, None);
+    compare(Kind::SignExtendI8, Family::SignExtendI8, 2, None);
+    compare(Kind::SignExtendI16, Family::SignExtendI16, 2, None);
+    compare(Kind::SignExtendI32, Family::SignExtendI32, 2, None);
+    for kind in [
+        Kind::Load8Indexed,
+        Kind::Load16Indexed,
+        Kind::Load32Indexed,
+        Kind::Load64Indexed,
+    ] {
+        compare(kind, kind.indexed_memory().unwrap().family, 3, None);
+    }
+    for condition in [
+        Condition::Equal,
+        Condition::NotEqual,
+        Condition::U64LessThan,
+        Condition::U64GreaterOrEqual,
+        Condition::U64LessOrEqual,
+        Condition::U64GreaterThan,
+        Condition::I64LessThan,
+        Condition::I64GreaterOrEqual,
+        Condition::I64LessOrEqual,
+        Condition::I64GreaterThan,
+    ] {
+        compare(Kind::SelectI64 { condition }, Family::SelectI64, 3, None);
+    }
+    for shift in 1..=63 {
+        compare(
+            Kind::ShiftLeftI64Immediate { shift },
+            Family::ShiftLeftI64Immediate,
+            2,
+            None,
+        );
+        compare(
+            Kind::ShiftRightU64Immediate { shift },
+            Family::ShiftRightU64Immediate,
+            2,
+            None,
+        );
+        compare(
+            Kind::ShiftRightI64Immediate { shift },
+            Family::ShiftRightI64Immediate,
+            2,
+            None,
+        );
+    }
+    for width in 1..=31 {
+        compare(
+            Kind::BitwiseAndI64Mask { width },
+            Family::BitwiseAndI64Mask,
+            2,
+            None,
+        );
+    }
+    for offset in [i32::MIN, -129, -128, -1, 0, 1, 127, 128, i32::MAX] {
+        compare(
+            Kind::WrappingAddI64Immediate { offset },
+            Family::WrappingAddI64Immediate,
+            2,
+            None,
+        );
+        if offset >= 0 {
+            compare(
+                Kind::ExactAddI64Immediate {
+                    obligation,
+                    accepted_fact,
+                    immediate: SelectedInt64Immediate::unsigned(offset as u64),
+                },
+                Family::ExactAddI64Immediate,
+                2,
+                None,
+            );
+        }
+        let mask = offset as u64;
+        compare(
+            Kind::BitwiseAndI64Immediate { mask },
+            Family::BitwiseAndI64Immediate,
+            2,
+            None,
+        );
+        compare(
+            Kind::BitwiseOrI64Immediate { mask },
+            Family::BitwiseOrI64Immediate,
+            2,
+            None,
+        );
+        compare(
+            Kind::BitwiseXorI64Immediate { mask },
+            Family::BitwiseXorI64Immediate,
+            2,
+            None,
+        );
+        for scale in [1, 2, 4, 8] {
+            for byte_size in [1, 2, 4, 8] {
+                for signed in [true, false] {
+                    if signed && byte_size == 8 {
+                        continue;
+                    }
+                    let kind = Kind::LoadIndexed {
+                        byte_offset: offset,
+                        byte_size,
+                        scale,
+                        signed,
+                    };
+                    compare(kind, kind.indexed_memory().unwrap().family, 3, None);
+                }
+                compare(
+                    Kind::StoreIndexed {
+                        byte_offset: offset,
+                        byte_size,
+                        scale,
+                    },
+                    Family::StoreIndexed,
+                    3,
+                    None,
+                );
+            }
+        }
+    }
+    let catalog = isa_x86_64::x86_64_register_constraint_catalog(physical);
+    for &constraint in isa_x86_64::x86_64_system_v_register_call_keys().iter() {
+        let row = catalog
+            .constraints
+            .iter()
+            .find(|row| row.key == constraint)
+            .unwrap();
+        let views: Vec<_> = row
+            .operands
+            .iter()
+            .map(|operand| operand.fixed_view.unwrap())
+            .collect();
+        let effects = target_x86_64::machine_effects::user_direct_call_effects(
+            row,
+            physical.model().view_named("rsp").unwrap().id,
+        );
+        if views.len() <= 7 {
+            let dynamic =
+                selected_instructions::calls::dynamic::instantiate_constraint(row, physical)
+                    .unwrap();
+            let dynamic_views: Vec<_> = dynamic
+                .operands
+                .iter()
+                .map(|operand| operand.fixed_view.unwrap())
+                .collect();
+            let dynamic_effects = selected_instructions::calls::dynamic::encoded_effects(
+                &effects,
+                Architecture::X86_64,
+            )
+            .unwrap();
+            let kind = Kind::CallScalar {
+                target: selected_instructions::SelectedCallTarget::Callable {
+                    contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+                },
+            };
+            compare(
+                kind,
+                kind.call_alternative_key().family,
+                dynamic_views.len(),
+                Some((dynamic.key, dynamic_effects, dynamic_views)),
+            );
+        }
+        let kind = Kind::CallScalar {
+            target: selected_instructions::SelectedCallTarget::Machine(MachineId::new(12).unwrap()),
+        };
+        compare(
+            kind,
+            kind.call_alternative_key().family,
+            views.len(),
+            Some((constraint, effects, views)),
+        );
+    }
 }

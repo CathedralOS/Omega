@@ -1115,7 +1115,7 @@ mod tests {
     use SelectedInstructionKind as Kind;
     use optimization_core::AcceptedObligationFactIdentity;
     use semantic_vocabulary::{
-        BoundaryMachineId, IntegerValue, MachineId, ObligationId, OperationId, PlaceId, ServiceId,
+        BoundaryMachineId, MachineId, ObligationId, OperationId, PlaceId, ServiceId,
     };
 
     const INCOMING: FrameStorageSlotId = FrameStorageSlotId::Incoming {
@@ -1263,13 +1263,16 @@ mod tests {
         let local = LocalStorageSlotId::StructuralParameter {
             place: PlaceId::new(1).unwrap(),
         };
-        let literal = SelectedImageAddressReference::ByteLiteral {
+        let mut payloads = crate::SelectedPayloads::default();
+        let literal = payloads.push_image(SelectedImageAddressReference::ByteLiteral {
             operation: OperationId::new(1).unwrap(),
             place: PlaceId::new(1).unwrap(),
-        };
+        });
         let target = SelectedCallTarget::Machine(MachineId::new(1).unwrap());
         let obligation = ObligationId::new(1).unwrap();
-        let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+        let accepted_fact = payloads
+            .exact_facts
+            .push(AcceptedObligationFactIdentity::from_bytes([1; 32]));
 
         macro_rules! payloads {
             ($( [$( $name:ident ),+] $fields:tt )+) => {
@@ -1288,7 +1291,7 @@ mod tests {
             [InstalledInterruptTablePublication] { table_bytes: 0 }
             [PortWrite] { service: ServiceId::new(1).unwrap(), port: 0, value: 0 }
             [AccessorScalarAccess]
-                { form: crate::AccessorScalarForm::ALL[0], contract: [0; 32], byte_offset: 0 }
+                { form: crate::AccessorScalarForm::ALL[0], contract: payloads.accessor_contracts.push([0; 32]), byte_offset: 0 }
             [AtomicAccess] { form: crate::AtomicForm::ALL[0] }
             [ScalarFloatCompareFlags] { format: IeeeFloatFormat::Binary32 }
             [FloatResultPolicy] { form: FloatResultPolicyForm::ALL[0] }
@@ -1334,14 +1337,14 @@ mod tests {
             [StoreIndexed] { byte_offset: 0, byte_size: 1, scale: 1 }
             [CompareMemI64] { byte_offset: 0, mem_on_left: false }
             [CompareMemI64Immediate]
-                { immediate: IntegerValue::Signed(0), byte_offset: 0, byte_size: 1 }
+                { immediate: crate::SelectedInt64Immediate::signed(0), byte_offset: 0, byte_size: 1 }
             [CompareShiftedI64, CompareShiftedI32, TestShiftedI64, TestShiftedI32]
                 { shift_kind: ShiftDirection::Left, shift: 1 }
-            [CompareI64Immediate, WrappingSubtractI64Immediate] { immediate: IntegerValue::Signed(0) }
+            [CompareI64Immediate, WrappingSubtractI64Immediate] { immediate: crate::SelectedInt64Immediate::signed(0) }
             [ConditionalCompareI64] { condition: SelectI64Condition::Equal, nzcv: 0 }
             [ConditionalCompareI64Immediate]
                 { immediate: 0, condition: SelectI64Condition::Equal, nzcv: 0 }
-            [MaterializeI64] { value: IntegerValue::Signed(0) }
+            [MaterializeI64] { value: crate::SelectedInt64Immediate::signed(0) }
             [ExactDivideU64, ExactRemainderU64, WrappingRemainderI64, WrappingDivideI64,
                 ExactDivideI64, ExactRemainderI64, ExactShiftLeftI64, ExactShiftRightI64,
                 ExactShiftRightU64, ExactAddI64, ExactSubtractI64, ExactMultiplyI64]
@@ -1354,7 +1357,7 @@ mod tests {
             [Bmi2ExactShiftI64]
                 { direction: Bmi2ShiftDirection::Left, obligation, accepted_fact }
             [ExactAddI64Immediate, ExactSubtractI64Immediate]
-                { immediate: IntegerValue::Signed(0), obligation, accepted_fact }
+                { immediate: crate::SelectedInt64Immediate::signed(0), obligation, accepted_fact }
             [ExactMultiplyI64Immediate] { immediate: 0, obligation, accepted_fact }
             [WrappingMultiplyI64Immediate] { immediate: 0 }
             [BitwiseAndI64Mask] { width: 1 }
@@ -1384,13 +1387,13 @@ mod tests {
             [PackedBroadcastGpr] { lane_bytes: 1, half_width: false }
             [PackedSseBinary128Reg] { operation: SseIntegerOp::And }
             [PackedSseUnary128Reg] { operation: SseUnaryOp::AbsDoublewords }
-            [HostedWriteByteI32, SaveFloatingControl, RestoreFloatingControl] { slot: local }
+            [HostedWriteByteI32, SaveFloatingControl, RestoreFloatingControl] { slot: local.into() }
             [Store] { byte_offset: 0, byte_size: 1 }
             [Store64, Load8Frame, Load16Frame, Load32Frame, Load64Frame, Store8Frame,
                 Store16Frame, Store32Frame, PackedLoad256Frame, PackedLoad512Frame,
                 PackedLoad128Frame, PackedStore256Frame, PackedStore512Frame,
                 PackedStore128Frame, PackedLoad128FramePair, PackedStore128FramePair,
-                LoadFloat64Frame, StoreFloat64Frame, FrameAddress] { slot: INCOMING, byte_offset: 0 }
+                LoadFloat64Frame, StoreFloat64Frame, FrameAddress] { slot: INCOMING.into(), byte_offset: 0 }
             [ImageAddress] { reference: literal }
         });
     }
@@ -1574,7 +1577,9 @@ mod tests {
     #[test]
     fn guards_require_a_representable_signed_quotient_even_for_remainder() {
         let obligation = ObligationId::new(1).unwrap();
-        let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+        let accepted_fact = crate::SelectedPayloads::default()
+            .exact_facts
+            .push(AcceptedObligationFactIdentity::from_bytes([1; 32]));
         for kind in [
             Kind::ExactDivideI64 {
                 obligation,
@@ -1748,11 +1753,11 @@ mod tests {
             (spill, RematTier::Never, RematTier::Never),
         ] {
             let frame = Kind::FrameAddress {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             };
             let read = Kind::Load64Frame {
-                slot,
+                slot: slot.into(),
                 byte_offset: 0,
             };
             assert_eq!(frame.algebraic_properties().remat_tier, address);

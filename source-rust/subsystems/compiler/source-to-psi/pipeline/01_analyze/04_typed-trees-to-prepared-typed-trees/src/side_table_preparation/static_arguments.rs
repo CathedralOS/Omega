@@ -664,6 +664,7 @@ pub(super) fn collect_static_call_args(
         {
             out.push(applied_type_argument(
                 inputs,
+                prepared,
                 application,
                 caller_type_params,
                 active_spec_args,
@@ -721,8 +722,13 @@ pub(super) fn collect_static_call_args(
                 dense_index.type_reference_slot(static_argument.type_reference)
             && let Some(arg_type) = typed.type_reference_type(type_ref_slot)
         {
-            let concrete_argument =
-                applied_type_argument(inputs, arg_type, caller_type_params, active_spec_args);
+            let concrete_argument = applied_type_argument(
+                inputs,
+                prepared,
+                arg_type,
+                caller_type_params,
+                active_spec_args,
+            );
             out.push(concrete_argument);
         } else if let Some(const_literal) = &static_argument.const_literal {
             // Encode constant integer static arguments via `encode_spec_const_value` so
@@ -916,9 +922,10 @@ fn unwrap_const_symbol_alias(
 // Resolve an applied argument before it becomes part of the callee's key.
 // In `deliver::<Wrapper<App>, ...>` the inner App belongs to the caller.
 // Reusing the open row would make its slot refer to Wrapper<App> itself.
-// Only canonical IDs already present in the frozen pool can replace a row.
+// Reuse existing canonical IDs before asking the serial wave to append.
 fn applied_type_argument(
     inputs: IndexedPreparationInputs<'_>,
+    prepared: &mut CallTable<'_>,
     application: TypeId,
     parameters: &[TypeParameter],
     scope: &[u32],
@@ -928,11 +935,19 @@ fn applied_type_argument(
     }
     // Repeated children form a DAG. Memoize nested applications locally so
     // Pair<Pair<T, T>, Pair<T, T>> visits each distinct application once.
-    close_argument(inputs, application, parameters, scope, &mut Vec::new())
+    close_argument(
+        inputs,
+        prepared,
+        application,
+        parameters,
+        scope,
+        &mut Vec::new(),
+    )
 }
 
 fn close_argument(
     inputs: IndexedPreparationInputs<'_>,
+    prepared: &mut CallTable<'_>,
     application: TypeId,
     parameters: &[TypeParameter],
     scope: &[u32],
@@ -954,7 +969,7 @@ fn close_argument(
     }
     let arguments = pool.arguments_slice(row.data_second, row.data_third);
     let mut closed = None;
-    for (index, &raw) in arguments.iter().enumerate() {
+    for (argument_index, &raw) in arguments.iter().enumerate() {
         // Children precede their application in the type pool. Other entries
         // include tagged static values and must keep their original identity.
         if raw >= application.raw() {
@@ -966,21 +981,24 @@ fn close_argument(
         let arg = if let Some(&(_, id)) = nested.iter().find(|&&(key, _)| key == raw) {
             id
         } else {
-            let id = close_argument(inputs, child, parameters, scope, nested);
+            let id = close_argument(inputs, prepared, child, parameters, scope, nested);
             if pool
                 .row(child)
-                .is_some_and(|r| r.kind == TypeKind::GenericInstance)
+                .is_some_and(|child_row| child_row.kind == TypeKind::GenericInstance)
             {
                 nested.push((raw, id));
             }
             id
         };
         if arg != raw {
-            closed.get_or_insert_with(|| arguments.to_vec())[index] = arg;
+            closed.get_or_insert_with(|| arguments.to_vec())[argument_index] = arg;
         }
     }
     closed
-        .and_then(|args| pool.generic_instance(row.data_first, &args))
+        .and_then(|arguments| {
+            pool.generic_instance(row.data_first, &arguments)
+                .or_else(|| prepared.reserve_application(pool, row.data_first, &arguments))
+        })
         .unwrap_or(application)
         .raw()
 }

@@ -865,14 +865,13 @@ pub struct ProofCallGraph<Declaration: 'static> {
         Arena<ProofApplicationCall<Declaration, HandleSpan<ProofStaticBinding<Declaration>>>>,
     pub bindings: Arena<ProofStaticBinding<Declaration>>,
     pub cleanup: Arena<Declaration>,
-    // Derived lookup index; ignored by `PartialEq` and validated against
-    // `(machines.revision(), machines.len())` before binary search.
+    // Only insert_machine can mutate the arena. Keep matching handles in
+    // insertion order among equal declarations, including before finalization.
     machine_index: Vec<(Declaration, arena::Handle<ProofCallMachine<Declaration>>)>,
-    indexed_at: Option<(u64, usize)>,
+    split_runs: bool,
 }
 
-// Ignore derived `machine_index`/`indexed_at` cache fields so an indexed graph
-// compares equal to an unindexed graph with the same arena contents.
+// The derived index does not participate in graph equality.
 impl<Declaration: PartialEq> PartialEq for ProofCallGraph<Declaration> {
     fn eq(&self, other: &Self) -> bool {
         self.machines == other.machines
@@ -948,58 +947,57 @@ impl<Declaration: Default + 'static> ProofCallGraph<Declaration> {
     pub fn machines(&self) -> &Arena<ProofCallMachine<Declaration>> {
         &self.machines
     }
+}
 
+impl<Declaration: Copy + Ord + Default + 'static> ProofCallGraph<Declaration> {
     pub fn insert_machine(
         &mut self,
         row: ProofCallMachine<Declaration>,
     ) -> arena::Handle<ProofCallMachine<Declaration>> {
-        self.machines.insert(row)
-    }
-}
-
-impl<Declaration: Copy + Ord + Default + 'static> ProofCallGraph<Declaration> {
-    pub fn index_machines(&mut self) {
-        self.machine_index.clear();
-        self.machine_index.reserve(self.machines.len());
-        self.machine_index.extend(
-            self.machines
-                .iter()
-                .map(|(handle, row)| (row.machine, handle)),
-        );
-        if self.machine_index.len() > 1
-            && !self.machine_index.is_sorted_by_key(|(machine, _)| *machine)
-        {
-            self.machine_index.sort_by_key(|(machine, _)| *machine);
+        let machine = row.machine;
+        let handle = self.machines.insert(row);
+        self.split_runs |= self
+            .machine_index
+            .last()
+            .is_some_and(|(last, _)| *last > machine);
+        self.machine_index.push((machine, handle));
+        if self.split_runs {
+            // Each set bit in the length denotes a sorted run, largest first.
+            // Coalesce only the runs affected by this append. Ordered producers
+            // never sort, and reverse-order input avoids repeated suffix shifts.
+            let length = self.machine_index.len();
+            let merged = 1usize << length.trailing_zeros();
+            self.machine_index[length - merged..].sort_by_key(|&(id, _)| id);
+            self.split_runs = merged != length;
         }
-        self.indexed_at = Some((self.machines.revision(), self.machines.len()));
+        handle
+    }
+
+    pub fn index_machines(&mut self) {
+        if self.split_runs {
+            self.machine_index.sort_by_key(|&(id, _)| id);
+            self.split_runs = false;
+        }
     }
 
     fn machine_row(&self, machine: Declaration) -> Option<&ProofCallMachine<Declaration>> {
-        // Fall back to linear scan whenever `machines` has been mutated since
-        // `index_machines()` was last called (or was never indexed).
-        if self.indexed_at != Some((self.machines.revision(), self.machines.len())) {
-            return self
-                .machines
-                .iter()
-                .map(|(_, row)| row)
-                .find(|row| row.machine == machine);
+        let mut remaining = self.machine_index.as_slice();
+        while !remaining.is_empty() {
+            let length = if self.split_runs {
+                1usize << remaining.len().ilog2()
+            } else {
+                remaining.len()
+            };
+            let (run, rest) = remaining.split_at(length);
+            let position = run.partition_point(|&(id, _)| id < machine);
+            if let Some(&(id, handle)) = run.get(position)
+                && id == machine
+            {
+                return Some(self.machines.get(handle));
+            }
+            remaining = rest;
         }
-        if self.machine_index.is_empty()
-            || machine < self.machine_index[0].0
-            || machine > self.machine_index[self.machine_index.len() - 1].0
-        {
-            return None;
-        }
-        let start = if machine == self.machine_index[0].0 {
-            0
-        } else {
-            1 + self.machine_index[1..].partition_point(|(row, _)| *row < machine)
-        };
-        self.machine_index[start..]
-            .iter()
-            .take_while(|(row, _)| *row == machine)
-            .map(|(_, handle)| self.machines.get(*handle))
-            .find(|row| row.machine == machine)
+        None
     }
 }
 
@@ -1091,7 +1089,7 @@ fn map_span<Declaration: Copy + Default, Mapped: Default, Error>(
     destination.try_insert_many(source.span_or_empty(span).iter().map(|value| map(*value)))
 }
 
-impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
+impl<Declaration: Copy + Ord + Default + 'static> ProofCallGraph<Declaration> {
     pub fn capture<
         Source: Copy + Eq + Default + 'static,
         Calls: ProofApplicationCalls<Source>,
@@ -1138,6 +1136,7 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
                 cleanup,
             });
         }
+        result.index_machines();
         Ok(result)
     }
 
@@ -1327,6 +1326,32 @@ mod tests {
         assert!(indexed_declarations.contains(&31));
         assert!(indexed_declarations.contains(&125));
         assert!(!indexed_declarations.contains(&1));
+    }
+
+    #[test]
+    fn machine_index_tracks_unordered_appends_and_first_duplicates() {
+        let mut graph = ProofCallGraph::<u32>::default();
+        let mut first = [None; 19];
+        for sequence in 0..65 {
+            let machine = (sequence * 13 + 7) % 19;
+            let cleanup = graph.cleanup.insert_many([sequence]);
+            let handle = graph.insert_machine(ProofCallMachine {
+                machine,
+                cleanup,
+                ..Default::default()
+            });
+            first[machine as usize].get_or_insert(handle);
+            if sequence % 11 == 5 {
+                graph.index_machines();
+            }
+            for (identity, expected) in first.iter().enumerate() {
+                assert_eq!(
+                    graph.machine_row(identity as u32),
+                    expected.map(|handle| graph.machines().get(handle))
+                );
+            }
+            assert!(graph.machine_row(99).is_none());
+        }
     }
 
     #[test]

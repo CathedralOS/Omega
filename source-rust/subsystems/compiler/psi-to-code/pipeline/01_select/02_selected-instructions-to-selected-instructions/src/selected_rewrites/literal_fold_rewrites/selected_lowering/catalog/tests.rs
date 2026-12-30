@@ -40,6 +40,7 @@ fn exact_subtract_preserves_right_literal_and_proofs() {
 }
 
 fn check_exact_pair(pair: SelectedInstructionPairRule, literal_operand: u16, subtract: bool) {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let shape = pair.operand_shape();
     assert_eq!(pair.victim_operand(), literal_operand);
     assert_eq!(shape.survivor_operand(), Some(1 - literal_operand));
@@ -51,7 +52,10 @@ fn check_exact_pair(pair: SelectedInstructionPairRule, literal_operand: u16, sub
     for value in 0..4096u64 {
         let immediate = IntegerValue::Unsigned(u128::from(value));
         assert!(
-            pair.matches_producer(SelectedInstructionKind::MaterializeI64 { value: immediate })
+            pair.matches_producer(SelectedInstructionKind::MaterializeI64 {
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(immediate)
+                    .expect("selected immediate fits 64 bits")
+            })
         );
         assert!(pair.admits_immediate(value));
         assert_eq!(pair.fold_immediate(value), Some(value));
@@ -61,7 +65,9 @@ fn check_exact_pair(pair: SelectedInstructionPairRule, literal_operand: u16, sub
             let obligation = ObligationId::new(u64::from(salt)).unwrap();
             let mut digest = [salt; 32];
             digest[8..16].copy_from_slice(&value.to_le_bytes());
-            let accepted_fact = AcceptedObligationFactIdentity::from_bytes(digest);
+            let accepted_fact = facts
+                .exact_facts
+                .push(AcceptedObligationFactIdentity::from_bytes(digest));
             let add = SelectedInstructionKind::ExactAddI64 {
                 obligation,
                 accepted_fact,
@@ -75,7 +81,11 @@ fn check_exact_pair(pair: SelectedInstructionPairRule, literal_operand: u16, sub
                     difference,
                     add,
                     SelectedInstructionKind::ExactSubtractI64Immediate {
-                        immediate,
+                        immediate:
+                            selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                immediate,
+                            )
+                            .expect("selected immediate fits 64 bits"),
                         obligation,
                         accepted_fact,
                     },
@@ -85,7 +95,11 @@ fn check_exact_pair(pair: SelectedInstructionPairRule, literal_operand: u16, sub
                     add,
                     difference,
                     SelectedInstructionKind::ExactAddI64Immediate {
-                        immediate,
+                        immediate:
+                            selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                immediate,
+                            )
+                            .expect("selected immediate fits 64 bits"),
                         obligation,
                         accepted_fact,
                     },
@@ -122,14 +136,24 @@ fn compare_preserves_operand_order_for_live_flag_readers() {
             assert_eq!(pair.rewritten_row_roles(), Some((true, false)));
             let immediate = IntegerValue::Unsigned(u128::from(value));
             assert!(
-                pair.matches_producer(SelectedInstructionKind::MaterializeI64 { value: immediate })
+                pair.matches_producer(SelectedInstructionKind::MaterializeI64 {
+                    value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        immediate
+                    )
+                    .expect("selected immediate fits 64 bits")
+                })
             );
             assert!(pair.matches_consumer(SelectedInstructionKind::CompareI64));
             assert_eq!(pair.fold_immediate(value), Some(value));
             let expected = if value == 0 {
                 SelectedInstructionKind::CompareI64Zero
             } else {
-                SelectedInstructionKind::CompareI64Immediate { immediate }
+                SelectedInstructionKind::CompareI64Immediate {
+                    immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        immediate,
+                    )
+                    .expect("selected immediate fits 64 bits"),
+                }
             };
             assert_eq!(
                 pair.rewrite_consumer(SelectedInstructionKind::CompareI64, value, None),
@@ -219,7 +243,7 @@ fn check_offset(
         let value = u64::from(byte_offset);
         assert!(
             pair.matches_producer(SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(u128::from(value)),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(value),
             })
         );
         assert!(pair.admits_immediate(value));
@@ -325,6 +349,7 @@ fn indexed_load_preserves_one_byte_read_and_faults() {
 
 #[test]
 fn division_and_remainder_require_the_correct_fault_discharge() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use crate::selected_rewrites::test_support::caller_and_callee;
     use Optimization::*;
     use register_environment::baseline_target_register_environment;
@@ -335,7 +360,9 @@ fn division_and_remainder_require_the_correct_fault_discharge() {
 
     let obligation = ObligationId::new(17).unwrap();
     let unrelated = ObligationId::new(18).unwrap();
-    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([37; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(AcceptedObligationFactIdentity::from_bytes([37; 32]));
     let exact = SelectedInstructionKind::ExactDivideU64 {
         obligation,
         accepted_fact,
@@ -435,11 +462,14 @@ fn division_and_remainder_require_the_correct_fault_discharge() {
                 assert_eq!(folded, 0);
                 assert_eq!(pair.rewrite_consumer(kind, folded, None), None);
                 SelectedInstructionKind::MaterializeI64 {
-                    value: if carrier.is_signed() {
-                        IntegerValue::Signed(0)
-                    } else {
-                        IntegerValue::Unsigned(0)
-                    },
+                    value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        if carrier.is_signed() {
+                            IntegerValue::Signed(0)
+                        } else {
+                            IntegerValue::Unsigned(0)
+                        },
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 }
             };
             let scalar = semantic_vocabulary::ScalarType::Integer(carrier.integer_type());

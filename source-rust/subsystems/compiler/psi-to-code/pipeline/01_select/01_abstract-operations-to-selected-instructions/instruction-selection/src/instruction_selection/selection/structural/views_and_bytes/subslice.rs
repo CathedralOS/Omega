@@ -219,10 +219,11 @@ pub(crate) fn create(
     };
     let (byte_offset, root_length) = if let Some((_, parent_offset, root_length, _)) = parent {
         let byte_offset = transport_register(builder, result.place, 0)?;
+        let handle = builder.payloads.exact_facts.push(*accepted_fact);
         builder.emit(
             SelectedInstructionKind::ExactAddI64 {
                 obligation: *obligation,
-                accepted_fact: *accepted_fact,
+                accepted_fact: handle,
             },
             builder.constraints.add_i64,
             &[parent_offset, start_offset, byte_offset],
@@ -233,10 +234,11 @@ pub(crate) fn create(
         (start_offset, *length)
     };
     let view_length = transport_register(builder, result.place, 8)?;
+    let handle = builder.payloads.exact_facts.push(*accepted_fact);
     builder.emit(
         SelectedInstructionKind::ExactSubtractI64 {
             obligation: *obligation,
-            accepted_fact: *accepted_fact,
+            accepted_fact: handle,
         },
         builder.constraints.subtract_i64,
         &[end_register, start_register, view_length],

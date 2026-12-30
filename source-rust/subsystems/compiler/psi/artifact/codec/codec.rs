@@ -2046,12 +2046,12 @@ mod tests {
         }
         assert_eq!(
             rebuilt.manifest().identity().to_string(),
-            "66e5fac4aa391a774cfea0c68b6ff8b1316aa0a3e784855c5a1a830be1eaaa18"
+            "d9e2006903c112ab1f6ba7e1cd3255902a4af6857d0e549070d99e77683a54ac"
         );
         let encoded = rebuilt.to_bytes();
         assert_eq!(
             hex(&content_identity(&encoded)),
-            "4cd916766ac33ff41643eee8bbcc174a5352e51228ccf610be609d4db90feabd"
+            "19e76f91cd7caf033f5a72719de8073bf6ac644459611645c4c2032589c45cdd"
         );
         assert!(encoded.as_slice() == bytes);
     }

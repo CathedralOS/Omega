@@ -24,14 +24,6 @@ public machine namespace_resolution_validate_owned_conformance_realization(
     )
 }
 
-public machine namespace_resolution_merge_declaration_type_scope(
-    local_parameters: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
-    owner_parameters: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
-    output: @mutable [|declaration_and_trait_scopes|::ScopedTypeParameterRow]
-) -> u32 {
-    |declaration_and_trait_scopes|::merge_declaration_type_scope(local_parameters, owner_parameters, output)
-}
-
 public machine namespace_resolution_merge_declaration_type_scope_indexed(
     local_parameters: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
     owner_parameters: @[|declaration_and_trait_scopes|::ScopedTypeParameterRow],
@@ -71,14 +63,6 @@ public machine namespace_resolution_lookup_trait_lexical_requirement(
     |declaration_and_trait_scopes|::lookup_trait_lexical_requirement(entries, owner_trait_symbol, target_name_hash)
 }
 
-public machine namespace_resolution_select_first_visible_attached_call_target(
-    candidates: @[|declaration_and_trait_scopes|::AttachedMachineCandidate],
-    owner_data_symbol: u32,
-    target_name_hash: u64
-) -> u32 {
-    |declaration_and_trait_scopes|::select_first_visible_attached_call_target(candidates, owner_data_symbol, target_name_hash)
-}
-
 public machine namespace_resolution_build_attached_call_target_index(
     candidates: @[|declaration_and_trait_scopes|::AttachedMachineCandidate],
     target_hash_slots: @mutable [u64]
@@ -93,14 +77,6 @@ public machine namespace_resolution_select_first_visible_attached_call_target_wi
     target_name_hash: u64
 ) -> u32 {
     |declaration_and_trait_scopes|::select_first_visible_attached_call_target_with_index(candidates, target_hash_slots, owner_data_symbol, target_name_hash)
-}
-
-public machine namespace_resolution_walk_nested_self_chain_type(
-    attached_data_symbol: u32,
-    fields: @[|declaration_and_trait_scopes|::DataFieldTypeRow],
-    hop_name_hashes: @[u64]
-) -> u32 {
-    |declaration_and_trait_scopes|::walk_nested_self_chain_type(attached_data_symbol, fields, hop_name_hashes)
 }
 
 public machine namespace_resolution_build_data_field_type_index(

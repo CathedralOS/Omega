@@ -686,6 +686,7 @@ mod tests {
             };
             let selected_fn = SelectedFunction {
                 contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     machine,
                     attachment: None,
                     provenance: TerminalPsiProvenance::default(),

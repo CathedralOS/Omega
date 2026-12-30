@@ -85,10 +85,12 @@ mod tests {
         // Regression: pure/read instructions previously omitted from the hand-rolled table.
         for kind in [
             SelectedInstructionKind::ImageAddress {
-                reference: SelectedImageAddressReference::ByteLiteral {
-                    operation: op1,
-                    place: place_1,
-                },
+                reference: selected_instructions::SelectedPayloads::default().push_image(
+                    SelectedImageAddressReference::ByteLiteral {
+                        operation: op1,
+                        place: place_1,
+                    },
+                ),
             },
             SelectedInstructionKind::WrappingShiftLeftI64,
             SelectedInstructionKind::LoadIndexed {
@@ -99,11 +101,11 @@ mod tests {
             },
             SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg,
             SelectedInstructionKind::Store64 {
-                slot: spill_slot,
+                slot: spill_slot.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::Store32Frame {
-                slot: spill_slot,
+                slot: spill_slot.into(),
                 byte_offset: 0,
             },
         ] {
@@ -117,23 +119,23 @@ mod tests {
         // Regression: frame/indexed/encoded stores previously missing from the Store arm.
         for kind in [
             SelectedInstructionKind::Store8Frame {
-                slot: place_slot,
+                slot: place_slot.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::Store16Frame {
-                slot: place_slot,
+                slot: place_slot.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::Store32Frame {
-                slot: place_slot,
+                slot: place_slot.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::PackedStore128Frame {
-                slot: place_slot,
+                slot: place_slot.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::StoreFloat64Frame {
-                slot: place_slot,
+                slot: place_slot.into(),
                 byte_offset: 0,
             },
             SelectedInstructionKind::StoreIndexed {
@@ -165,7 +167,9 @@ mod tests {
                     write: false,
                     bytes: 4,
                 },
-                contract: [0; 32],
+                contract: selected_instructions::SelectedPayloads::default()
+                    .accessor_contracts
+                    .push([0; 32]),
                 byte_offset: 0,
             },
             SelectedInstructionKind::AccessorScalarAccess {
@@ -173,7 +177,9 @@ mod tests {
                     write: true,
                     bytes: 4,
                 },
-                contract: [0; 32],
+                contract: selected_instructions::SelectedPayloads::default()
+                    .accessor_contracts
+                    .push([0; 32]),
                 byte_offset: 4,
             },
             SelectedInstructionKind::PortWrite {

@@ -354,11 +354,9 @@ pub(super) fn collect_victim_uses<'source>(
         matches!(
             kind,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(
-                    LocalStorageSlotId::StructuralBlockParameter { .. }
-                ),
+                slot,
                 ..
-            }
+            } if matches!(slot.expand(),FrameStorageSlotId::Local(LocalStorageSlotId::StructuralBlockParameter { .. }))
         )
     });
     let frame_address = matches!(
@@ -1592,9 +1590,11 @@ fn unwrap_local_spill_reload(
         )]
         let (addr_pos, spill_slot, expected_store_kind) = match load.kind {
             SelectedInstructionKind::Load64Frame {
-                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                slot: packed_slot,
                 byte_offset: 0,
-            } => {
+            } if let FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }) =
+                packed_slot.expand() =>
+            {
                 let Some(load64_frame) = load64_frame else {
                     return register;
                 };
@@ -1621,15 +1621,17 @@ fn unwrap_local_spill_reload(
                     load_pos,
                     spill_slot,
                     SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(spill_slot),
+                        slot: FrameStorageSlotId::Local(spill_slot).into(),
                         byte_offset: 0,
                     },
                 )
             }
             SelectedInstructionKind::LoadFloat64Frame {
-                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                slot: packed_slot,
                 byte_offset: 0,
-            } => {
+            } if let FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }) =
+                packed_slot.expand() =>
+            {
                 let Some(row) = load_float64_frame else {
                     return register;
                 };
@@ -1657,23 +1659,25 @@ fn unwrap_local_spill_reload(
                     load_pos,
                     spill_slot,
                     SelectedInstructionKind::StoreFloat64Frame {
-                        slot: FrameStorageSlotId::Local(spill_slot),
+                        slot: FrameStorageSlotId::Local(spill_slot).into(),
                         byte_offset: 0,
                     },
                 )
             }
             SelectedInstructionKind::PackedLoad128Frame {
-                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                slot: packed_slot,
                 byte_offset: 0,
             }
             | SelectedInstructionKind::PackedLoad256Frame {
-                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                slot: packed_slot,
                 byte_offset: 0,
             }
             | SelectedInstructionKind::PackedLoad512Frame {
-                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                slot: packed_slot,
                 byte_offset: 0,
-            } => {
+            } if let FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }) =
+                packed_slot.expand() =>
+            {
                 let (key, width) = match load.kind {
                     SelectedInstructionKind::PackedLoad128Frame { .. } => {
                         (keys.packed_load_128_frame, SpillWidth::Packed128)
@@ -1744,9 +1748,14 @@ fn unwrap_local_spill_reload(
                 };
                 let address = &instructions[addr_pos];
                 let SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                    slot: packed_slot,
                     byte_offset: 0,
                 } = address.kind
+                else {
+                    return register;
+                };
+                let FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }) =
+                    packed_slot.expand()
                 else {
                     return register;
                 };
@@ -1769,7 +1778,7 @@ fn unwrap_local_spill_reload(
                     addr_pos,
                     spill_slot,
                     SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(spill_slot),
+                        slot: FrameStorageSlotId::Local(spill_slot).into(),
                         byte_offset: 0,
                     },
                 )
@@ -1803,36 +1812,36 @@ fn unwrap_local_spill_reload(
             ) || matches!(
                 candidate.kind,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
                 } | SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
                 } | SelectedInstructionKind::Store8Frame {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
                 } | SelectedInstructionKind::Store16Frame {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
                 } | SelectedInstructionKind::Store32Frame {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
                 } | SelectedInstructionKind::StoreFloat64Frame {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
                 } | SelectedInstructionKind::PackedStore128Frame {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
                 } | SelectedInstructionKind::PackedStore256Frame {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
                 } | SelectedInstructionKind::PackedStore512Frame {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
                 } | SelectedInstructionKind::PackedStore128FramePair {
-                    slot: FrameStorageSlotId::Local(other),
+                    slot: packed,
                     ..
-                } if other != spill_slot
+                } if matches!(packed.expand(), FrameStorageSlotId::Local(other) if other != spill_slot)
             )
         };
         if addr_pos < load_pos
@@ -2070,6 +2079,7 @@ mod tests {
 
         let make_fn = |back_bindings: Vec<SelectedValueBinding>| SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),
@@ -2204,6 +2214,7 @@ mod tests {
         // Case 3: `pure_self_copy_chain` must reject when `victim_id` is redefined after the copy.
         let function_self_copy_redef = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),

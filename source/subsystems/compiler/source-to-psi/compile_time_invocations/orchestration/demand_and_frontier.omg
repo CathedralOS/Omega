@@ -287,6 +287,7 @@ public machine orchestrate_demand_and_frontier(
     reflect_targets: @mutable [u32],
     layout_symbols: @mutable [u32],
     instance_symbols: @mutable [u32],
+    symbol_flags: @mutable [bool8],
     scope_entries: @mutable [u32],
     value_nodes: @mutable [|domain_reflect_pkg|::ValueNode],
     field_slots: @mutable [|domain_reflect_pkg|::NamedFieldSlot]
@@ -391,6 +392,7 @@ public machine orchestrate_demand_and_frontier(
                                         reflect_targets,
                                         layout_symbols,
                                         instance_symbols,
+                                        symbol_flags,
                                         scope_entries,
                                         value_nodes,
                                         field_slots
@@ -453,6 +455,7 @@ machine orchestrate_frontier_and_domain(
     reflect_targets: @mutable [u32],
     layout_symbols: @mutable [u32],
     instance_symbols: @mutable [u32],
+    symbol_flags: @mutable [bool8],
     scope_entries: @mutable [u32],
     value_nodes: @mutable [|domain_reflect_pkg|::ValueNode],
     field_slots: @mutable [|domain_reflect_pkg|::NamedFieldSlot]
@@ -506,6 +509,7 @@ machine orchestrate_frontier_and_domain(
                                 reflect_targets,
                                 layout_symbols,
                                 instance_symbols,
+                                symbol_flags,
                                 scope_entries,
                                 value_nodes,
                                 field_slots
@@ -540,6 +544,7 @@ machine orchestrate_candidates_and_reflection(
     reflect_targets: @mutable [u32],
     layout_symbols: @mutable [u32],
     instance_symbols: @mutable [u32],
+    symbol_flags: @mutable [bool8],
     scope_entries: @mutable [u32],
     value_nodes: @mutable [|domain_reflect_pkg|::ValueNode],
     field_slots: @mutable [|domain_reflect_pkg|::NamedFieldSlot]
@@ -547,15 +552,22 @@ machine orchestrate_candidates_and_reflection(
     reaches none
 {
     // 5. Collect reflect::callable targets and layout storage candidates, then propagate specialized scope entries.
-    let reflect_target_count: u64 = |candidates_pkg|::collect_reflect_callable_targets(candidate_machines, candidate_states, reflect_targets);
-    let candidate_counts: |candidates_pkg|::CandidateCounts = |candidates_pkg|::build_layout_storage_candidates(
+    let targets: |candidates_pkg|::ReflectTargetsOutcome = |candidates_pkg|::collect_reflect_callable_targets_checked(
+        candidate_machines,
+        candidate_states,
+        reflect_targets
+    );
+    let candidate_counts: |candidates_pkg|::CandidateCounts = |candidates_pkg|::build_layout_storage_candidates_indexed(
         candidate_data_defs,
+        symbol_flags,
         layout_symbols,
         instance_symbols
     );
-    let outcome: DemandFrontierOutcome = match candidate_counts.ok {
-        false -> empty_demand_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_CANDIDATES_CAPACITY, 1u8, candidate_counts.layout_count)),
-        true -> {
+    let outcome: DemandFrontierOutcome = match {
+        !targets.ok -> empty_demand_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_CANDIDATES_CAPACITY, 0u8, targets.count)),
+        !candidate_counts.ok ->
+            empty_demand_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_CANDIDATES_CAPACITY, 1u8, candidate_counts.layout_count)),
+        _ -> {
             let _: bool8 = match candidate_type_refs.length > 0u64 {
                 true ->
                     |candidates_pkg|::candidates_may_match(
@@ -572,13 +584,14 @@ machine orchestrate_candidates_and_reflection(
                 true -> empty_demand_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY, 0u8, initial_scope_entries.length)),
                 false -> {
                     copy_initial_scope_entries(initial_scope_entries, scope_entries, 0u64, initial_scope_entries.length);
-                    let scope_prop: |candidates_pkg|::ScopePropOutcome = |candidates_pkg|::propagate_specialized_scope_entries(
+                    let scope_prop: |candidates_pkg|::ScopePropOutcome = |candidates_pkg|::propagate_specialized_scope_entries_indexed(
                         specialized_entries,
                         provider_selections,
                         captured_apps,
                         captured_instances,
                         scope_entries,
-                        initial_scope_entries.length
+                        initial_scope_entries.length,
+                        symbol_flags
                     );
                     match scope_prop.status {
                         |candidates_pkg|::SCOPE_ERR_FOREIGN_ENTRY ->
@@ -624,7 +637,7 @@ machine orchestrate_candidates_and_reflection(
                                                 settled_values: settlement.settled_count,
                                                 source_reach_count: reach_summary.source_len,
                                                 executed_reach_count: reach_summary.executed_len,
-                                                reflect_target_count: reflect_target_count,
+                                                reflect_target_count: targets.count,
                                                 layout_candidate_count: candidate_counts.layout_count,
                                                 propagated_scope_entries: scope_prop.entry_count,
                                                 authenticated_route_kind: auth_outcome.route.kind

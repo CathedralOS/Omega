@@ -139,7 +139,7 @@ fn wide_definition_is_exact(
             && selected.instructions_and_terminators().any(|address| {
                 address.kind
                     == (SelectedInstructionKind::FrameAddress {
-                        slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                        slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
                         byte_offset: 0,
                     })
                     && address.vreg_defs().eq([pointer])

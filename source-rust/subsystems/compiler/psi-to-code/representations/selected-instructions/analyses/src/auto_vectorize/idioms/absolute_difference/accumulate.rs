@@ -64,13 +64,18 @@ pub(in crate::auto_vectorize) fn byte_cutoff(
 ) -> Result<LoopLimit, VectorizationError> {
     let keys = emit.constraints;
     let maximum = emit.scratch(index, 0)?;
-    instructions.push(emit.instruction(
-        Kind::MaterializeI64 {
-            value: IntegerValue::Unsigned(BYTE_BATCH.into()),
-        },
-        keys.materialize_i64,
-        &[maximum],
-    )?);
+    instructions.push(
+        emit.instruction(
+            Kind::MaterializeI64 {
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::Unsigned(BYTE_BATCH.into()),
+                )
+                .expect("selected immediate fits 64 bits"),
+            },
+            keys.materialize_i64,
+            &[maximum],
+        )?,
+    );
     instructions.push(emit.compare(remaining, LoopLimit::Constant(BYTE_BATCH))?);
     let count = emit.scratch(index, 2)?;
     instructions.push(emit.instruction(
@@ -89,7 +94,7 @@ pub(in crate::auto_vectorize) fn byte_cutoff(
     let cutoff = emit.scratch(index, 1)?;
     instructions.push(emit.instruction(
         Kind::WrappingSubtractI64Immediate {
-            immediate: IntegerValue::Unsigned(15),
+            immediate: selected_instructions::SelectedInt64Immediate::unsigned(15),
         },
         keys.subtract_i64_immediate,
         &[end, cutoff],

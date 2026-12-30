@@ -1,3 +1,4 @@
+use bounds/element_guards_test.omg as element_tests;
 use storage_scale_test.omg as scale_tests;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -62,6 +63,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/places/reaching" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verdict" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verdict/verdict_checks" }));
+    _ = builder.tests.group::<|element_tests|::ElementGuardTests::run>();
     _ = builder.tests.group::<|check_tests|::CheckLoweredTests::run>();
     _ = builder.tests.group::<|check_tests|::CheckLoweredTests::publication_domain>();
     _ = builder.tests.group::<|check_tests|::CheckLoweredTests::primitive_contracts>();

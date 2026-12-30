@@ -210,16 +210,20 @@ fn evaluate(function: &SelectedFunction, raw: u64) -> u64 {
             (Kind::ShiftRightU64Immediate { shift }, 2) => source() >> *shift,
             (
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Signed(value),
+                    value: packed_value,
                 },
                 1,
-            ) => *value as u64,
+            ) if let IntegerValue::Signed(value) = packed_value.into_integer_value() => {
+                value as u64
+            }
             (
                 Kind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(value),
+                    value: packed_value,
                 },
                 1,
-            ) => *value as u64,
+            ) if let IntegerValue::Unsigned(value) = packed_value.into_integer_value() => {
+                value as u64
+            }
             (Kind::BitwiseNotI64, 2) => !source(),
             _ => panic!("unsupported row {:?}", row.kind),
         };

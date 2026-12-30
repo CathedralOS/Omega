@@ -419,8 +419,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                             SelectedInstructionKind::CompareI64Immediate { immediate }
                                 if cmp_final.operands.len() == 1
                                     && matches!(
-                                        immediate,
-                                        IntegerValue::Unsigned(1) | IntegerValue::Signed(1)
+                                        immediate.into_integer_value(),
+                                        semantic_vocabulary::IntegerValue::Unsigned(1)
+                                            | semantic_vocabulary::IntegerValue::Signed(1)
                                     ) =>
                             {
                                 true
@@ -649,7 +650,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                         }
                     } else if let SelectedInstructionKind::CompareI64Immediate { immediate } =
                         cmp_base.kind
-                        && let Some(imm) = integer_value_to_u64(immediate)
+                        && let Some(imm) = integer_value_to_u64(immediate.into_integer_value())
                         && let Some(bumped) = imm.checked_add(1)
                         && (!signed || bumped <= i64::MAX as u64)
                         && environment.admits_scalar_unsigned_immediate(bumped)
@@ -720,7 +721,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
                     }
                     if let Some(new_imm) = bump_imm {
                         cmp_inst.kind = SelectedInstructionKind::CompareI64Immediate {
-                            immediate: IntegerValue::Unsigned(u128::from(new_imm)),
+                            immediate: selected_instructions::SelectedInt64Immediate::unsigned(
+                                new_imm,
+                            ),
                         };
                     }
                     invert_branch

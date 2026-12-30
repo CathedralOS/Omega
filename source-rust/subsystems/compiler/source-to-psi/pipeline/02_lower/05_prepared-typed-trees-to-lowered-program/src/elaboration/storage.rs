@@ -26,7 +26,7 @@ type SumExpansion = (
 enum StorageStepPlan {
     Ready {
         plan: terminal_semantics::plain_affine::Plan,
-        precomputed_dead_successor_ok: Option<bool>,
+        effects: CleanupEffects,
     },
     ExpandSum(SumExpansion),
     ExpandDisplaced(Box<[Displacement]>),
@@ -321,7 +321,7 @@ fn finish_storage_inner(
                             graphed_machines,
                             ..Default::default()
                         },
-                        precomputed_dead_successor_ok: None,
+                        effects: CleanupEffects::default(),
                     }))
                 },
                 |walks, machine| {
@@ -341,7 +341,9 @@ fn finish_storage_inner(
                             && case_cleanup_ref.machine_may_need_cleanup(machine),
                         candidates,
                         module_tracks_native_addresses,
+                        module_has_disposable_type_parameter,
                         &type_id_has_borrowed,
+                        &type_id_is_disposable,
                         &pure_literal_or_input_machines,
                     )
                 },
@@ -360,22 +362,7 @@ fn finish_storage_inner(
                     }
                     let slot = slot_of(machine.id);
                     match plan? {
-                        StorageStepPlan::Ready {
-                            mut plan,
-                            precomputed_dead_successor_ok,
-                        } => {
-                            let plan_has_rosters = !plan.cleanup.is_empty()
-                                || plan.scheduled_roots != arena::IdSet::new();
-                            let machine_tracks_native_addresses = plan_has_rosters
-                                && module_tracks_native_addresses
-                                && machine.operations().any(|operation| {
-                                    matches!(
-                                        operation.kind,
-                                        terminal_psi::OperationKind::BorrowAt { .. }
-                                            | terminal_psi::OperationKind::StorageAddress { .. }
-                                            | terminal_psi::OperationKind::UpgradeMutability { .. }
-                                    )
-                                });
+                        StorageStepPlan::Ready { mut plan, effects } => {
                             let allow_dead_successor_invariant =
                                 !keep_retained_analyses || machine.id.get() == 1;
                             let has_borrowed =
@@ -389,14 +376,9 @@ fn finish_storage_inner(
                             ) = install_storage_plan_outcome(
                                 machine,
                                 &plan,
-                                precomputed_dead_successor_ok,
-                                machine_tracks_native_addresses,
+                                effects,
                                 allow_dead_successor_invariant,
-                                module_has_disposable_type_parameter,
-                                &type_id_has_borrowed,
-                                &type_id_is_disposable,
-                                &pure_literal_or_input_machines,
-                                if has_borrowed || machine_tracks_native_addresses {
+                                if has_borrowed || effects.tracks_native_addresses {
                                     &[]
                                 } else {
                                     &plain_cleanups
@@ -473,13 +455,13 @@ fn finish_storage_inner(
                             } else if needs_reference_end_rescan {
                                 if has_borrowed {
                                     rosters_changed_machines.push(machine.id);
-                                } else if !machine_tracks_native_addresses
+                                } else if !effects.tracks_native_addresses
                                     && outcome == lower::machine_order::ApplyOutcome::LocalOnly
                                 {
                                     outcome = lower::machine_order::ApplyOutcome::AnalysisInvariant;
                                 }
                             } else if !has_borrowed
-                                && !machine_tracks_native_addresses
+                                && !effects.tracks_native_addresses
                                 && outcome == lower::machine_order::ApplyOutcome::LocalOnly
                             {
                                 outcome = lower::machine_order::ApplyOutcome::AnalysisInvariant;
@@ -874,7 +856,9 @@ fn storage_plan(
     allow_sum_expansion: bool,
     displaced_candidates: &[Displacement],
     module_tracks_native_addresses: bool,
+    module_has_disposable_type_parameter: bool,
     type_id_has_borrowed: &(impl Fn(semantic_vocabulary::StructuralTypeId) -> bool + Sync),
+    type_id_is_disposable: &(impl Fn(semantic_vocabulary::StructuralTypeId) -> bool + Sync),
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
 ) -> Checked<StorageStepPlan> {
     let module = walks.module();
@@ -998,35 +982,54 @@ fn storage_plan(
             }
         },
     })?;
-    let precomputed_dead_successor_ok = precompute_dead_successor_ok(
+    let effects = cleanup_effects(
         machine,
         &plan,
         module_tracks_native_addresses,
+        module_has_disposable_type_parameter,
         type_id_has_borrowed,
+        type_id_is_disposable,
         pure_literal_or_input_machines,
     );
-    Ok(StorageStepPlan::Ready {
-        plan,
-        precomputed_dead_successor_ok,
-    })
+    Ok(StorageStepPlan::Ready { plan, effects })
 }
 
-/// Evaluates the read-only dead-successor taint and reachability check inside
-/// the parallel storage-planning worker so coordinator installation becomes an
-/// O(edits) in-place patcher.
-fn precompute_dead_successor_ok(
+#[derive(Default, Clone, Copy)]
+struct CleanupEffects {
+    tracks_native_addresses: bool,
+    borrowed_successor: bool,
+    needs_reference_end_rescan: bool,
+    invoke_owned: bool,
+    disposable_param: bool,
+}
+
+// Unchecked machines may use sparse or reordered IDs. Keep the rows sorted
+// and use the direct slot for dense IDs without allocating up to the largest ID.
+fn indexed_slot<Id: arena::NumericId, Value>(rows: &[(Id, Value)], id: Id) -> Option<usize> {
+    if let Ok(slot) = usize::try_from(id.get() - 1)
+        && rows.get(slot).is_some_and(|row| row.0 == id)
+    {
+        return Some(slot);
+    }
+    rows.binary_search_by_key(&id, |row| row.0).ok()
+}
+
+/// Classify the exact roster edits in the planning worker. Installation only
+/// patches the rosters and consumes these facts, so it needs no second index.
+fn cleanup_effects(
     machine: &terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
     module_tracks_native_addresses: bool,
+    module_has_disposable_type_parameter: bool,
     type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
+    type_id_is_disposable: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
     pure_literal_or_input_machines: &arena::IdSet<MachineId>,
-) -> Option<bool> {
-    let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
-    let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
-    if !update_rosters {
-        return Some(true);
+) -> CleanupEffects {
+    use terminal_psi::TerminalAffineCleanupAction;
+    if plan.scheduled_roots == arena::IdSet::new() && plan.cleanup.is_empty() {
+        return CleanupEffects::default();
     }
-    let machine_tracks_native_addresses = module_tracks_native_addresses
+    let tracks_native_addresses = module_tracks_native_addresses
         && machine.operations().any(|operation| {
             matches!(
                 operation.kind,
@@ -1035,36 +1038,39 @@ fn precompute_dead_successor_ok(
                     | terminal_psi::OperationKind::UpgradeMutability { .. }
             )
         });
-    if machine_tracks_native_addresses {
-        return None;
-    }
-    let place_borrowed_flags: Vec<(semantic_vocabulary::PlaceId, bool)> = machine
-        .structural_places
-        .iter()
-        .map(|decl| {
-            (
-                decl.id,
-                machine
-                    .structural_place_type(decl.id)
-                    .is_none_or(type_id_has_borrowed),
-            )
-        })
-        .collect();
-    let place_has_borrowed = |place: semantic_vocabulary::PlaceId| -> bool {
-        usize::try_from(place.get() - 1)
-            .ok()
-            .and_then(|slot| place_borrowed_flags.get(slot))
-            .filter(|&&(id, _)| id == place)
-            .or_else(|| place_borrowed_flags.iter().find(|&&(id, _)| id == place))
-            .is_none_or(|&(_, flag)| flag)
+    let mut effects = CleanupEffects {
+        tracks_native_addresses,
+        ..Default::default()
     };
-    let mut successor_borrowed_candidates: Vec<(
-        semantic_vocabulary::BlockId,
-        semantic_vocabulary::PlaceId,
-    )> = Vec::new();
-    let mut successor_edges: Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::BlockId)> =
-        Vec::new();
-    let mut edge_borrowed_places: Vec<semantic_vocabulary::PlaceId> = Vec::new();
+    let mut places = Vec::new();
+    if !tracks_native_addresses || module_has_disposable_type_parameter {
+        places.extend(machine.structural_places.iter().map(|decl| {
+            let ty = if matches!(decl.kind, semantic_vocabulary::StructuralPlaceKind::Result) {
+                machine
+                    .result
+                    .structural()
+                    .filter(|result| result.place == decl.id)
+                    .map(|result| result.structural_type)
+            } else {
+                decl.kind.produced_structural_type()
+            };
+            (decl.id, ty)
+        }));
+        places.sort_unstable_by_key(|row| row.0);
+        for parameter in machine
+            .block_structural_parameters()
+            .chain(machine.structural_parameters.iter())
+        {
+            if let Some(slot) = indexed_slot(&places, parameter.place) {
+                places[slot].1 = Some(parameter.structural_type);
+            }
+        }
+    }
+    let place_type = |place| indexed_slot(&places, place).and_then(|slot| places[slot].1);
+    let place_has_borrowed =
+        |place| tracks_native_addresses || place_type(place).is_none_or(type_id_has_borrowed);
+    let mut candidates = Vec::new();
+    let mut successor_edges = Vec::new();
     for block in &machine.blocks {
         successor_edges.clear();
         successor_edges.extend(block.terminator.successor_edge_iter());
@@ -1076,65 +1082,58 @@ fn precompute_dead_successor_ok(
             if !actions.is_empty() && cleanup_already_installed(actions, scheduled, plan) {
                 continue;
             }
-            let successor_target = successor_edges
+            let target = successor_edges
                 .iter()
-                .find_map(|&(succ_edge, target)| (succ_edge == edge).then_some(target));
-            let had_invoke_owned = actions.iter().any(|action| {
-                matches!(
+                .find_map(|&(successor, target)| (successor == edge).then_some(target));
+            let removed = actions
+                .iter()
+                .filter(|action| plan.scheduled_roots.contains(action.place()));
+            // Newly invoked cleanups invalidate callers separately. Removed
+            // invocations still count as removed roots for native addresses.
+            let added_roots = scheduled
+                .iter()
+                .filter(|action| !matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)));
+            let mut changed = !scheduled.is_empty();
+            for action in removed.chain(added_roots) {
+                changed = true;
+                let place = action.place();
+                if matches!(
                     action,
-                    terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                )
-            });
-            let mut edge_changed = false;
-            edge_borrowed_places.clear();
-            if has_scheduled_roots && !actions.is_empty() {
-                for action in actions {
-                    if plan.scheduled_roots.contains(action.place()) {
-                        edge_changed = true;
-                        if successor_target.is_some() && place_has_borrowed(action.place()) {
-                            edge_borrowed_places.push(action.place());
-                        }
+                    TerminalAffineCleanupAction::DiscardRoot(_)
+                        | TerminalAffineCleanupAction::DiscardResidual(_)
+                ) && module_has_disposable_type_parameter
+                    && place_type(place).is_none_or(type_id_is_disposable)
+                {
+                    effects.disposable_param = true;
+                }
+                if let Some(target) = target
+                    && place_has_borrowed(place)
+                {
+                    effects.borrowed_successor = true;
+                    if !tracks_native_addresses {
+                        candidates.push((target, place));
                     }
                 }
             }
-            if !scheduled.is_empty() {
-                for action in scheduled {
-                    if matches!(
-                        action,
-                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                    ) {
-                        return Some(true);
-                    }
-                    if successor_target.is_some() && place_has_borrowed(action.place()) {
-                        edge_borrowed_places.push(action.place());
-                    }
-                }
-                edge_changed = true;
-            }
-            if edge_changed {
-                if had_invoke_owned {
-                    return Some(true);
-                }
-                if let Some(target) = successor_target {
-                    for &place in &edge_borrowed_places {
-                        successor_borrowed_candidates.push((target, place));
-                    }
-                }
-            }
+            // An edit can shift the ordinal of an existing invocation.
+            effects.invoke_owned |= changed
+                && actions
+                    .iter()
+                    .chain(scheduled)
+                    .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)));
         }
     }
-    if successor_borrowed_candidates.is_empty() {
-        return Some(true);
-    }
-    Some(
-        successor_cleanup_places_all_dead_after_target_reason_with_plan(
-            machine,
-            Some(plan),
-            &successor_borrowed_candidates,
-            &place_has_borrowed,
-            pure_literal_or_input_machines,
-        ) == 0,
-    )
+    effects.needs_reference_end_rescan = effects.borrowed_successor
+        && (tracks_native_addresses
+            || (!effects.invoke_owned
+                && successor_cleanup_places_all_dead_after_target_reason_with_plan(
+                    machine,
+                    Some(plan),
+                    &candidates,
+                    &place_has_borrowed,
+                    pure_literal_or_input_machines,
+                ) != 0));
+    effects
 }
 
 type PlainCleanup = (semantic_vocabulary::StructuralTypeId, MachineId);
@@ -1305,37 +1304,20 @@ fn only_plain_invocations(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn install_storage_plan_outcome(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
-    precomputed_dead_successor_ok: Option<bool>,
-    module_tracks_native_addresses: bool,
+    effects: CleanupEffects,
     allow_dead_successor_invariant: bool,
-    module_has_disposable_type_parameter: bool,
-    type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
-    type_id_is_disposable: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
-    pure_literal_or_input_machines: &arena::IdSet<MachineId>,
     plain_cleanups: &[PlainCleanup],
 ) -> Checked<(lower::machine_order::ApplyOutcome, bool, bool, bool)> {
     let plain_invocations = only_plain_invocations(machine, plan, plain_cleanups);
-    let (
-        any_changed,
-        successor_borrowed_rosters_changed_for_analyses,
-        needs_reference_end_rescan,
-        invoke_owned_changed,
-        claim_roster_changed,
-    ) = install_storage_plan_detail(
-        machine,
-        plan,
-        precomputed_dead_successor_ok,
-        module_tracks_native_addresses,
-        allow_dead_successor_invariant,
-        module_has_disposable_type_parameter,
-        type_id_has_borrowed,
-        type_id_is_disposable,
-        pure_literal_or_input_machines,
-    )?;
+    let any_changed = install_storage_plan_detail(machine, plan);
+    let invoke_owned_changed = effects.invoke_owned;
+    let needs_reference_end_rescan = effects.needs_reference_end_rescan;
+    let claim_roster_changed = invoke_owned_changed || effects.disposable_param;
+    let successor_borrowed_rosters_changed_for_analyses = needs_reference_end_rescan
+        || (effects.borrowed_successor && !allow_dead_successor_invariant);
     // `StoreStructuralField::disposition`, non-`InvokeOwned` cleanup actions on
     // non-successor exit/return/crash edges, and non-`InvokeOwned` cleanup
     // actions on successor edges whose discarded roots cannot carry borrowed
@@ -1437,18 +1419,14 @@ fn successor_cleanup_places_all_dead_after_target_reason_with_plan(
         }
     }
     let block_count = machine.blocks.len();
-    let block_slot = |block_id: semantic_vocabulary::BlockId| -> Option<usize> {
-        let candidate = usize::try_from(block_id.get() - 1).ok();
-        if let Some(slot) = candidate
-            && machine
-                .blocks
-                .get(slot)
-                .is_some_and(|block| block.id == block_id)
-        {
-            return Some(slot);
-        }
-        machine.blocks.iter().position(|block| block.id == block_id)
-    };
+    let mut blocks: Vec<_> = machine
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(slot, block)| (block.id, slot))
+        .collect();
+    blocks.sort_unstable_by_key(|row| row.0);
+    let block_slot = |id| indexed_slot(&blocks, id).map(|slot| blocks[slot].1);
     let storage_use_root =
         |usage: &terminal_psi::StructuralStorageUse| -> Option<semantic_vocabulary::PlaceId> {
             match usage {
@@ -1786,96 +1764,22 @@ fn successor_cleanup_places_all_dead_after_target(
     ) == 0
 }
 
-#[allow(clippy::too_many_arguments)]
 fn install_storage_plan_detail(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
-    precomputed_dead_successor_ok: Option<bool>,
-    module_tracks_native_addresses: bool,
-    allow_dead_successor_invariant: bool,
-    module_has_disposable_type_parameter: bool,
-    type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
-    type_id_is_disposable: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
-    pure_literal_or_input_machines: &arena::IdSet<MachineId>,
-) -> Checked<(bool, bool, bool, bool, bool)> {
+) -> bool {
     let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
     let update_stores = !plan.stores.is_empty();
     let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
     if !update_stores && !update_rosters {
-        return Ok((false, false, false, false, false));
+        return false;
     }
-    let place_borrowed_flags: Vec<(semantic_vocabulary::PlaceId, bool)> =
-        if !update_rosters || module_tracks_native_addresses {
-            Vec::new()
-        } else {
-            machine
-                .structural_places
-                .iter()
-                .map(|decl| {
-                    (
-                        decl.id,
-                        machine
-                            .structural_place_type(decl.id)
-                            .is_none_or(type_id_has_borrowed),
-                    )
-                })
-                .collect()
-        };
-    let place_has_borrowed = |place: semantic_vocabulary::PlaceId| -> bool {
-        if module_tracks_native_addresses {
-            return true;
-        }
-        usize::try_from(place.get() - 1)
-            .ok()
-            .and_then(|slot| place_borrowed_flags.get(slot))
-            .filter(|&&(id, _)| id == place)
-            .or_else(|| place_borrowed_flags.iter().find(|&&(id, _)| id == place))
-            .is_none_or(|&(_, flag)| flag)
-    };
-    let disposable_param_places: Vec<(semantic_vocabulary::PlaceId, bool)> =
-        if !update_rosters || !module_has_disposable_type_parameter {
-            Vec::new()
-        } else {
-            machine
-                .structural_places
-                .iter()
-                .map(|decl| {
-                    (
-                        decl.id,
-                        machine
-                            .structural_place_type(decl.id)
-                            .is_none_or(type_id_is_disposable),
-                    )
-                })
-                .collect()
-        };
-    let place_is_disposable_param = |place: semantic_vocabulary::PlaceId| -> bool {
-        if !module_has_disposable_type_parameter {
-            return false;
-        }
-        usize::try_from(place.get() - 1)
-            .ok()
-            .and_then(|slot| disposable_param_places.get(slot))
-            .filter(|&&(id, _)| id == place)
-            .or_else(|| disposable_param_places.iter().find(|&&(id, _)| id == place))
-            .is_none_or(|&(_, flag)| flag)
-    };
     // Receiving storage may be intact or exactly vacated by a preceding
     // move. Install the mode reconstructed from the final ownership
     // frontier; source syntax alone cannot distinguish them. The checker
     // independently reconstructs these modes and the disposal schedule.
     let mut stores_changed = false;
     let mut rosters_changed = false;
-    let mut successor_borrowed_candidates: Vec<(
-        semantic_vocabulary::BlockId,
-        semantic_vocabulary::PlaceId,
-    )> = Vec::new();
-    let mut successor_borrowed_rosters_changed = false;
-    let mut invoke_owned_changed = false;
-    let mut disposable_param_cleanup_changed = false;
-    let mut successor_edges: Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::BlockId)> =
-        Vec::new();
-    let mut edge_borrowed_places: Vec<semantic_vocabulary::PlaceId> = Vec::new();
     for block in &mut machine.blocks {
         if update_stores {
             for operation in &mut block.operations {
@@ -1892,8 +1796,6 @@ fn install_storage_plan_detail(
             }
         }
         if update_rosters {
-            successor_edges.clear();
-            successor_edges.extend(block.terminator.successor_edge_iter());
             for (edge, actions) in block.terminator.cleanup_rosters_mut() {
                 let scheduled = plan
                     .cleanup
@@ -1902,113 +1804,19 @@ fn install_storage_plan_detail(
                 if !actions.is_empty() && cleanup_already_installed(actions, scheduled, plan) {
                     continue;
                 }
-                let successor_target = successor_edges
-                    .iter()
-                    .find_map(|&(succ_edge, target)| (succ_edge == edge).then_some(target));
-                let had_invoke_owned = actions.iter().any(|action| {
-                    matches!(
-                        action,
-                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                    )
-                });
-                let mut edge_changed = false;
-                edge_borrowed_places.clear();
                 if has_scheduled_roots && !actions.is_empty() {
                     let before = actions.len();
-                    actions.retain(|action| {
-                        if plan.scheduled_roots.contains(action.place()) {
-                            if matches!(
-                                action,
-                                terminal_psi::TerminalAffineCleanupAction::DiscardRoot(_)
-                                    | terminal_psi::TerminalAffineCleanupAction::DiscardResidual(_)
-                            ) && place_is_disposable_param(action.place())
-                            {
-                                disposable_param_cleanup_changed = true;
-                            }
-                            if successor_target.is_some() && place_has_borrowed(action.place()) {
-                                edge_borrowed_places.push(action.place());
-                            }
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    if actions.len() != before {
-                        edge_changed = true;
-                    }
+                    actions.retain(|action| !plan.scheduled_roots.contains(action.place()));
+                    rosters_changed |= actions.len() != before;
                 }
                 if !scheduled.is_empty() {
-                    for action in scheduled {
-                        if matches!(
-                            action,
-                            terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                        ) {
-                            invoke_owned_changed = true;
-                        } else {
-                            if matches!(
-                                action,
-                                terminal_psi::TerminalAffineCleanupAction::DiscardRoot(_)
-                                    | terminal_psi::TerminalAffineCleanupAction::DiscardResidual(_)
-                            ) && place_is_disposable_param(action.place())
-                            {
-                                disposable_param_cleanup_changed = true;
-                            }
-                            if successor_target.is_some() && place_has_borrowed(action.place()) {
-                                edge_borrowed_places.push(action.place());
-                            }
-                        }
-                    }
                     actions.extend(scheduled.iter().cloned());
-                    edge_changed = true;
-                }
-                if edge_changed {
                     rosters_changed = true;
-                    if had_invoke_owned {
-                        invoke_owned_changed = true;
-                    }
-                    if let Some(target) = successor_target
-                        && !edge_borrowed_places.is_empty()
-                    {
-                        if module_tracks_native_addresses {
-                            successor_borrowed_rosters_changed = true;
-                        } else {
-                            for &place in &edge_borrowed_places {
-                                successor_borrowed_candidates.push((target, place));
-                            }
-                        }
-                    }
                 }
             }
         }
     }
-    let has_dead_or_live_successor_candidates = !successor_borrowed_candidates.is_empty();
-    let needs_reference_end_rescan = if successor_borrowed_rosters_changed {
-        true
-    } else if !invoke_owned_changed && has_dead_or_live_successor_candidates {
-        match precomputed_dead_successor_ok {
-            Some(all_dead) => !all_dead,
-            None => {
-                successor_cleanup_places_all_dead_after_target_reason_with_plan(
-                    machine,
-                    None,
-                    &successor_borrowed_candidates,
-                    &place_has_borrowed,
-                    pure_literal_or_input_machines,
-                ) != 0
-            }
-        }
-    } else {
-        false
-    };
-    let successor_borrowed_rosters_changed_for_analyses = needs_reference_end_rescan
-        || (has_dead_or_live_successor_candidates && !allow_dead_successor_invariant);
-    Ok((
-        stores_changed || rosters_changed,
-        successor_borrowed_rosters_changed_for_analyses,
-        needs_reference_end_rescan,
-        invoke_owned_changed,
-        invoke_owned_changed || disposable_param_cleanup_changed,
-    ))
+    stores_changed || rosters_changed
 }
 
 /// Statically collect per-machine structural store candidates whose displaced
@@ -2445,19 +2253,17 @@ mod cleanup_tests {
         ));
         let install = |targets: &[PlainCleanup], expected| {
             let mut machine = caller.clone();
-            let (outcome, rescan, claims, local_call) = install_storage_plan_outcome(
-                &mut machine,
+            let effects = cleanup_effects(
+                &machine,
                 &plan,
-                None,
                 false,
-                true,
                 false,
                 &|_| false,
                 &|_| false,
                 &arena::IdSet::new(),
-                targets,
-            )
-            .unwrap();
+            );
+            let (outcome, rescan, claims, local_call) =
+                install_storage_plan_outcome(&mut machine, &plan, effects, true, targets).unwrap();
             assert!(outcome == expected);
             assert!(claims && !rescan);
             assert_eq!(local_call, expected == ApplyOutcome::LocalOnly);
@@ -2702,6 +2508,45 @@ mod cleanup_tests {
 
         let always_borrowed = |_: PlaceId| true;
         let pure_machines = arena::IdSet::new();
+
+        // The planner must resolve reordered declarations and sparse targets.
+        let mut reordered = machine.clone();
+        reordered.structural_places.swap(0, 2);
+        let sparse_target = BlockId::new(100).unwrap();
+        reordered.blocks[1].id = sparse_target;
+        if let Terminator::Jump { target, .. } = &mut reordered.blocks[0].terminator {
+            *target = sparse_target;
+        }
+        assert!(successor_cleanup_places_all_dead_after_target(
+            &reordered,
+            &[(sparse_target, p_rec)],
+            &always_borrowed,
+            &pure_machines,
+        ));
+        assert!(!successor_cleanup_places_all_dead_after_target(
+            &reordered,
+            &[(block_2, p_rec)],
+            &always_borrowed,
+            &pure_machines,
+        ));
+        let classify = |place| {
+            let mut plan = terminal_semantics::plain_affine::Plan::default();
+            plan.scheduled_roots.insert(place);
+            plan.cleanup.push((edge_1, vec![DiscardRoot(place)]));
+            cleanup_effects(
+                &reordered,
+                &plan,
+                false,
+                true,
+                &|_| false,
+                &|_| false,
+                &pure_machines,
+            )
+        };
+        let declared = classify(p_rec);
+        assert!(!declared.borrowed_successor && !declared.disposable_param);
+        let missing = classify(PlaceId::new(99).unwrap());
+        assert!(missing.borrowed_successor && missing.disposable_param);
 
         // Positive: dead literal-backed record `p_rec` is untainted and unused after `block_2`.
         assert!(successor_cleanup_places_all_dead_after_target(

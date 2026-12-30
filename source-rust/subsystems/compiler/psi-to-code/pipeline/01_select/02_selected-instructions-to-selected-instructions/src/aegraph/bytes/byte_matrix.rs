@@ -148,9 +148,11 @@ fn execute(region: &[SelectedInstruction], inputs: [u64; INPUTS]) -> [u64; REGIS
         let read = |index: usize| values[operands[index].virtual_register.0 as usize];
         #[allow(clippy::wildcard_enum_match_arm)] // Fail closed outside this scalar subset.
         let result = match instruction.kind {
-            MaterializeI64 {
-                value: IntegerValue::Unsigned(value),
-            } => u64::try_from(value).unwrap(),
+            MaterializeI64 { value }
+                if let IntegerValue::Unsigned(number) = value.into_integer_value() =>
+            {
+                u64::try_from(number).unwrap()
+            }
             CopyI64 => read(0),
             WrappingAddI64 => read(0).wrapping_add(read(1)),
             WrappingSubtractI64 => read(0).wrapping_sub(read(1)),

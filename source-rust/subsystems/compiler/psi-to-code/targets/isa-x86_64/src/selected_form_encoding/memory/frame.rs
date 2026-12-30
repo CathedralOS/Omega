@@ -219,13 +219,13 @@ fn parse_request(
     // may never target `ActivationBase` or caller-owned `Incoming` argument slots.
     match access {
         FrameAccess::Address => {
-            if matches!(slot, FrameStorageSlotId::ActivationBase) && member_offset != 0 {
+            if matches!(slot.expand(), FrameStorageSlotId::ActivationBase) && member_offset != 0 {
                 return Err(Error::EncodedFormMismatch);
             }
         }
         _ if is_store => {
             if matches!(
-                slot,
+                slot.expand(),
                 FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. }
             ) {
                 return Err(Error::EncodedFormMismatch);
@@ -238,7 +238,7 @@ fn parse_request(
         | FrameAccess::FloatStore64
         | FrameAccess::PackedLoad128
         | FrameAccess::PackedStore128 => {
-            if matches!(slot, FrameStorageSlotId::ActivationBase) {
+            if matches!(slot.expand(), FrameStorageSlotId::ActivationBase) {
                 return Err(Error::EncodedFormMismatch);
             }
         }
@@ -297,9 +297,7 @@ fn check_activation_base(kind: Kind, displacement: i64, alignment_bytes: u16) ->
     if matches!(
         kind,
         Kind::FrameAddress {
-            slot: FrameStorageSlotId::ActivationBase,
-            ..
-        }
+            slot, .. } if matches!(slot.expand(),FrameStorageSlotId::ActivationBase)
     ) && (displacement != 0 || alignment_bytes != 1)
     {
         return Err(Error::EncodedFormMismatch);

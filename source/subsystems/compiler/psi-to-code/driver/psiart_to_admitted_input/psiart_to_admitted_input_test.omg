@@ -222,7 +222,7 @@ public machine test_wire_float_catalogue_matches_all_fixed_contracts(
     }
 }
 
-public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
+public machine test_dense_and_sparse_machine_and_block_ids(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
@@ -305,7 +305,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
         ..
     };
 
-    let fast_status: |bridge|::BlockTranslationStatus = lower_test_input(
+    let dense_status: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -330,11 +330,10 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
         @mutable bufs.ad_blks[..],
         @mutable bufs.ad_ops[..]
     );
-    require_ok(fast_status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 3u64);
+    require_ok(dense_status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 3u64);
     require_ok(bufs.input_program.bindings.count == 1u64 && bufs.ad_bindings[0u64].parameter == 2u64);
 
-    // Case 2: Non-sequential machine IDs (20, 10) and sparse block IDs (50, 7)
-    // exercising both linear scan fallback paths.
+    // The same flow uses sparse machine IDs (10, 20) and block IDs (50, 7).
     bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 10u64 };
     bufs.machines[0u64].id = 10u64;
     bufs.machines[1u64].id = 20u64;
@@ -350,7 +349,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
     };
     bufs.block_rows[2u64].id = 7u64;
 
-    let fallback_status: |bridge|::BlockTranslationStatus = lower_test_input(
+    let sparse_status: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -375,7 +374,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
         @mutable bufs.ad_blks[..],
         @mutable bufs.ad_ops[..]
     );
-    require_ok(fallback_status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 3u64);
+    require_ok(sparse_status.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 3u64);
     require_ok(bufs.input_program.bindings.count == 1u64 && bufs.ad_bindings[0u64].parameter == 2u64);
 
     // Negative twin 1: Missing entry machine ID fails closed with BRIDGE_ERR_MISSING_ENTRY.
@@ -1110,6 +1109,50 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     let discarded_ret: |bridge|::BlockTranslationStatus = lower_join(bufs, imports);
     require_ok(discarded_ret.ok && bufs.input_program.function_count == 2u64 && bufs.input_program.block_count == 2u64 && bufs.input_program.operation_count == 3u64
         && bufs.ad_ops[2u64].operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+
+    // An ordinary call passes its exact result to the return join. Removing
+    // this edge would leave the return reading an undefined parameter.
+    bufs.machines[0].body.block_count = 2;
+    bufs.machines[0].body.argument_end = 2;
+    bufs.machines[1].recursive_group = 0;
+    bufs.machines[1].body.first_block = 2;
+    bufs.machines[1].body.operation_count = 0;
+    // The preceding lowerings compacted the scratch IDs in place.
+    bufs.block_params[0] = |scalar_body|::ScalarValue { id: 3, scalar_type: u64_type };
+    bufs.arguments[1] = 2;
+    bufs.block_rows[0].exit = |scalar_body|::ScalarExit::Jump {
+        successor: |scalar_body|::ScalarSuccessor { edge: 1, target: 2, argument_start: 1, argument_count: 1 }
+    };
+    bufs.block_rows[1] = |scalar_body|::ScalarBlock {
+        id: 2,
+        first_op: 2,
+        param_count: 1,
+        exit: |scalar_body|::ScalarExit::Return { edge: 2, value: 3 },
+        ..
+    };
+    bufs.block_rows[2] = |scalar_body|::ScalarBlock {
+        id: 1,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 1 },
+        ..
+    };
+    bufs.program.blocks.param_count = 1;
+    bufs.program.blocks.count = 3;
+    let ordinary: |bridge|::BlockTranslationStatus = lower_join(bufs, imports);
+    require_ok(ordinary.ok && bufs.input_program.bindings.count == 1 && bufs.ad_blks[0].terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP);
+    require_ok(bufs.ad_blks[0].scalar_edges.taken.count == 1 && bufs.ad_bindings[0].parameter == bufs.ad_blks[1].terminator_value_id);
+    require_ok((bufs.ad_bindings[0].argument as u64) == bufs.ad_ops[1].result_value_id);
+    // A recursive caller can end a branch with an ordinary helper. The
+    // callee's group decides whether this particular edge can fold.
+    bufs.machines[0].recursive_group = 4;
+    let outside_group: |bridge|::BlockTranslationStatus = lower_join(bufs, imports);
+    // The folded group starts with a stub. Its first body block still
+    // needs the argument that binds the return value in the next block.
+    require_ok(outside_group.ok && bufs.input_program.block_count == 4 && bufs.ad_blks[1].terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP);
+    require_ok(bufs.ad_blks[1].scalar_edges.taken.count == 1 && bufs.ad_bindings[0].parameter == bufs.ad_blks[2].terminator_value_id);
+    bufs.machines[0].recursive_group = 0;
+    bufs.arguments[1] = 0;
+    let missing_argument: |bridge|::BlockTranslationStatus = lower_join(bufs, imports);
+    require_ok(!missing_argument.ok);
 
     machine lower_join(
         bufs: @mutable BridgeLookupTestBufs,
@@ -2045,6 +2088,119 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
         @mutable bufs.ad_ops[..]
     );
     require_ok(!bad_step.ok);
+
+    // A move of a register-backed record creates its destination only when
+    // the entry operation executes. A store after the split cannot allocate
+    // that record on one arm and share its address with the other arm.
+    locals.layout.fields[1] = u32_type;
+    locals.layout.fields[3] = u32_type;
+    locals.fields_used = 2;
+    homes_buffer[0] = |record_fields|::RecordHome { count: 2, alignment: 4, .. };
+    homes_buffer[1] = |record_fields|::RecordHome { .. };
+    fields_buffer[0] = |record_fields|::FieldBytes { byte_size: 4, value_register: 1, written: true, .. };
+    fields_buffer[1] = |record_fields|::FieldBytes {
+        byte_size: 4,
+        byte_offset: 4,
+        value_register: 2,
+        written: true
+    };
+    let moved: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        move_operation,
+        no_rt,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(moved.ok && homes_buffer[1].address == 0 && homes_buffer[1].count == 2);
+    let index: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        field: 1,
+        extent: 2,
+        value: 3,
+        obligation: 1,
+        carrier: u64_type,
+        ..
+    };
+    let store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE,
+        projected: true,
+        left: 2,
+        right: 4,
+        runtime_index_slot: 1,
+        result: |scalar_body|::ScalarValue { id: 0, scalar_type: unit_type },
+        ..
+    };
+    let late: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        store,
+        index,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        0,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(!late.ok && homes_buffer[1].address == 0);
+    bufs.program.blocks.runtime_indices.count = 1;
+    bufs.rt_rows[0] = index;
+    bufs.operations[0] = move_operation;
+    bufs.operations[1] = store;
+    bufs.block_rows[0] = |scalar_body|::ScalarBlock { id: 1, op_count: 1, .. };
+    bufs.block_rows[1] = |scalar_body|::ScalarBlock { id: 2, first_op: 1, op_count: 1, .. };
+    mutable cursor: u64 = 0;
+    require_ok(|record_fields|::materialize_indexed_records(
+        @bufs.program.blocks,
+        @bufs.block_rows[..2],
+        @bufs.rt_rows[..1],
+        @bufs.operations[..2],
+        0,
+        1,
+        2,
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        @mutable bufs.ad_ops[..],
+        @mutable cursor
+    ));
+    require_ok(bufs.ad_ops[0].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && bufs.ad_ops[0].local_storage_bytes == 8);
+    require_ok(homes_buffer[1].address == bufs.ad_ops[0].result_value_id && homes_buffer[0].address == 0);
+    let indexed: |record_fields|::FieldStep = |record_fields|::lower(
+        @empty_records,
+        @empty_record_rows[..],
+        @empty_arguments[..],
+        @mutable locals,
+        @mutable zext[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        store,
+        index,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        cursor,
+        @bufs.input_program,
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(indexed.ok && indexed.next_dest > cursor);
 }
 
 public machine test_zeroed_record_fields_float_twins(

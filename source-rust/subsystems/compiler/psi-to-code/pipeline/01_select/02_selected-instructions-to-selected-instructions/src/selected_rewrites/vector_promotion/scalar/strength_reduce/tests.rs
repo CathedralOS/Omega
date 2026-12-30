@@ -542,6 +542,7 @@ fn fold_select_range_checks_invalidates_local_consts_on_overwrite() {
 
 #[test]
 fn shifted_alu_and_select_range_respect_inlined_obligations_traps_and_unclaimed_work() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 
     let fixture = SelectedIrFixture::linux_arm64();
@@ -610,7 +611,9 @@ fn shifted_alu_and_select_range_respect_inlined_obligations_traps_and_unclaimed_
         2,
         Kind::ExactRemainderI64 {
             obligation: ObligationId::new(2).unwrap(),
-            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+            accepted_fact: facts
+                .exact_facts
+                .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32])),
         },
         fixture.keys.add_i64,
         &[0, 1, 4],
@@ -662,54 +665,55 @@ fn shifted_alu_and_select_range_respect_inlined_obligations_traps_and_unclaimed_
 
     // 2. Select range check folding: inlined_obligations on compare or intervening trap
     //    with work-bearing compare must block folding.
-    let build_select_range =
-        |compare_provenance: SelectedInstructionProvenance, middle_trap: bool| {
-            let mut instructions = vec![
-                fixture.materialize_u64(1, 0, 2),
-                fixture.instruction_with_provenance(
-                    2,
-                    Kind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(20),
-                    },
-                    fixture.keys.compare_i64_immediate,
-                    &[0],
-                    compare_provenance,
-                ),
-                fixture.full_instruction(
-                    3,
-                    Kind::MaterializeBooleanU64LessThan,
-                    fixture.keys.materialize_boolean,
-                    &[3],
-                ),
-            ];
-            if middle_trap {
-                instructions.push(fixture.full_instruction(
-                    4,
-                    Kind::ExactRemainderI64 {
-                        obligation: ObligationId::new(3).unwrap(),
-                        accepted_fact:
-                            optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
-                    },
-                    fixture.keys.add_i64,
-                    &[0, 1, 5],
-                ));
-            }
-            instructions.push(fixture.compare_immediate(5, 0, IntegerValue::Unsigned(10)));
-            instructions.push(fixture.full_instruction(
-                6,
-                Kind::SelectI64 {
-                    condition: SelectI64Condition::U64GreaterOrEqual,
+    let mut build_select_range = |compare_provenance: SelectedInstructionProvenance,
+                                  middle_trap: bool| {
+        let mut instructions = vec![
+            fixture.materialize_u64(1, 0, 2),
+            fixture.instruction_with_provenance(
+                2,
+                Kind::CompareI64Immediate {
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(20),
                 },
-                select_key,
-                &[3, 2, 4],
+                fixture.keys.compare_i64_immediate,
+                &[0],
+                compare_provenance,
+            ),
+            fixture.full_instruction(
+                3,
+                Kind::MaterializeBooleanU64LessThan,
+                fixture.keys.materialize_boolean,
+                &[3],
+            ),
+        ];
+        if middle_trap {
+            instructions.push(fixture.full_instruction(
+                4,
+                Kind::ExactRemainderI64 {
+                    obligation: ObligationId::new(3).unwrap(),
+                    accepted_fact: facts.exact_facts.push(
+                        optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                    ),
+                },
+                fixture.keys.add_i64,
+                &[0, 1, 5],
             ));
-            single_block_unit(
-                &fixture,
-                indexed_u64_registers(&fixture, 6, 2, 50),
-                instructions,
-                99,
-            )
-        };
+        }
+        instructions.push(fixture.compare_immediate(5, 0, IntegerValue::Unsigned(10)));
+        instructions.push(fixture.full_instruction(
+            6,
+            Kind::SelectI64 {
+                condition: SelectI64Condition::U64GreaterOrEqual,
+            },
+            select_key,
+            &[3, 2, 4],
+        ));
+        single_block_unit(
+            &fixture,
+            indexed_u64_registers(&fixture, 6, 2, 50),
+            instructions,
+            99,
+        )
+    };
 
     let mut ok_select = build_select_range(claimed_work_provenance(), false);
     assert!(
@@ -747,6 +751,7 @@ fn shifted_alu_and_select_range_respect_inlined_obligations_traps_and_unclaimed_
 
 #[test]
 fn signed_remainder_by_power_of_two_preserves_scratch_operand_invariants() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = SelectedIrFixture::linux_arm64();
     let mut function = single_block_scalar(
         &fixture,
@@ -761,8 +766,8 @@ fn signed_remainder_by_power_of_two_preserves_scratch_operand_invariants() {
                 2,
                 Kind::ExactRemainderI64 {
                     obligation: ObligationId::new(1).unwrap(),
-                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                        [7; 32],
+                    accepted_fact: facts.exact_facts.push(
+                        optimization_core::AcceptedObligationFactIdentity::from_bytes([7; 32]),
                     ),
                 },
                 fixture.keys.remainder_i64,
@@ -1007,7 +1012,7 @@ fn strength_reduce_power_of_two_multiplies_to_shift_on_x86_and_aarch64() {
                 (
                     0,
                     Kind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(0),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                     },
                 ),
                 (1, Kind::CopyI64),

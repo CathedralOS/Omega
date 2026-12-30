@@ -393,7 +393,7 @@ fn build_cyclic_address_function(
             make_inst(
                 1,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s1),
+                    slot: FrameStorageSlotId::Local(s1).into(),
                     byte_offset: 0,
                 },
                 frame_key,
@@ -429,7 +429,7 @@ fn build_cyclic_address_function(
             make_inst(
                 5,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s2),
+                    slot: FrameStorageSlotId::Local(s2).into(),
                     byte_offset: 0,
                 },
                 frame_key,
@@ -483,6 +483,7 @@ fn build_cyclic_address_function(
 
     let function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance {
@@ -786,6 +787,7 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
 
     let mut function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance {
@@ -864,7 +866,7 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
                 instructions: vec![make_inst(
                     1,
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(s1),
+                        slot: FrameStorageSlotId::Local(s1).into(),
                         byte_offset: 0,
                     },
                     frame_key,
@@ -894,7 +896,7 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
                     make_inst(
                         3,
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(s2),
+                            slot: FrameStorageSlotId::Local(s2).into(),
                             byte_offset: 0,
                         },
                         frame_key,
@@ -996,7 +998,7 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
             make_inst(
                 7,
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 frame_key,
@@ -1005,7 +1007,10 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
             make_inst(
                 8,
                 SelectedInstructionKind::MaterializeI64 {
-                    value: IntegerValue::Unsigned(byte_size.into()),
+                    value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                        IntegerValue::Unsigned(byte_size.into()),
+                    )
+                    .expect("selected immediate fits 64 bits"),
                 },
                 constraints.materialize_i64,
                 &[length],
@@ -1049,7 +1054,10 @@ fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
         };
         let mut partial = function.clone();
         partial.blocks[2].instructions[3].kind = SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(u128::from(byte_size - 1)),
+            value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                IntegerValue::Unsigned(u128::from(byte_size - 1)),
+            )
+            .expect("selected immediate fits 64 bits"),
         };
         rejects(partial, &mut []);
         let mut wrong_destination = function.clone();

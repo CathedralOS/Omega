@@ -42,6 +42,7 @@ fn function() -> SelectedFunction {
     };
     SelectedFunction {
         contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
@@ -219,7 +220,7 @@ fn edge_use_and_single_occurrence_checks_cover_borrowed_case_pointer() {
     base.blocks[0].instructions.push(SelectedInstruction {
         id: SelectedInstructionId(99),
         kind: SelectedInstructionKind::MaterializeI64 {
-            value: semantic_vocabulary::IntegerValue::Unsigned(0),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(0),
         },
         constraint: register_model::RegisterConstraintKey {
             family: register_model::RegisterConstraintFamily::Instruction,
@@ -343,7 +344,7 @@ fn validate_transports_admits_matching_spill_reloads_of_borrowed_case_pointer_on
             edge_insts.push(SelectedInstruction {
                 id: SelectedInstructionId(9),
                 kind: SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(dest_slot),
+                    slot: FrameStorageSlotId::Local(dest_slot).into(),
                     byte_offset: 0,
                 },
                 constraint: key,
@@ -366,7 +367,7 @@ fn validate_transports_admits_matching_spill_reloads_of_borrowed_case_pointer_on
         edge_insts.push(SelectedInstruction {
             id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::Load64Frame {
-                slot: FrameStorageSlotId::Local(dest_slot),
+                slot: FrameStorageSlotId::Local(dest_slot).into(),
                 byte_offset: 0,
             },
             constraint: key,
@@ -392,7 +393,7 @@ fn validate_transports_admits_matching_spill_reloads_of_borrowed_case_pointer_on
                 instructions: vec![SelectedInstruction {
                     id: SelectedInstructionId(0),
                     kind: SelectedInstructionKind::Load64Frame {
-                        slot: FrameStorageSlotId::Local(spill_a),
+                        slot: FrameStorageSlotId::Local(spill_a).into(),
                         byte_offset: 0,
                     },
                     constraint: key,

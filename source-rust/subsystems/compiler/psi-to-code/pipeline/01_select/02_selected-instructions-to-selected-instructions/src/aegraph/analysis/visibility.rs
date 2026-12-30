@@ -229,7 +229,7 @@ mod tests {
                 make_instruction(
                     1,
                     SelectedInstructionKind::MaterializeI64 {
-                        value: semantic_vocabulary::IntegerValue::Unsigned(7),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(7),
                     },
                     vec![make_operand(0, 1, RegisterOperandAccess::Def)].into(),
                     prod_prov,

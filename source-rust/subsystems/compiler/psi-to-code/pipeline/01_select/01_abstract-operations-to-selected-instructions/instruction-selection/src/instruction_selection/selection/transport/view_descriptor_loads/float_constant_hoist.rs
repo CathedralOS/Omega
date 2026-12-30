@@ -467,7 +467,7 @@ pub(super) fn hoist_loop_float_constants(
                         if inst.operands.len() == 1 =>
                     {
                         if let Some(dst) = single_unpinned_def(inst)
-                            && let Some(bits) = integer_value_u64_bits(value)
+                            && let Some(bits) = integer_value_u64_bits(value.into_integer_value())
                             && usage.is_ssa_value(dst)
                             && usage.uses_of(dst) == 1
                             && !is_entry_fixed(function, dst)
@@ -1127,8 +1127,8 @@ mod tests {
         VirtualRegisterOrigin, terminator_instruction,
     };
     use semantic_vocabulary::{
-        BlockId, BoundaryMachineId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType,
-        IntegerValue, MachineId, ObligationId, OperationId, ScalarType, ValueId,
+        BlockId, BoundaryMachineId, EdgeId, IeeeFloatFormat, IntegerSign, IntegerType, MachineId,
+        ObligationId, OperationId, ScalarType, ValueId,
     };
     use std::sync::Arc;
 
@@ -1206,7 +1206,7 @@ mod tests {
         let i0 = make_inst(
             0,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(42),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(42),
             },
             vec![op(0, 2, RegisterOperandAccess::Def)],
         );
@@ -1239,7 +1239,9 @@ mod tests {
                 1,
                 SelectedInstructionKind::ExactRemainderI64 {
                     obligation: ObligationId::new(1).unwrap(),
-                    accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                    accepted_fact: selected_instructions::SelectedPayloads::default()
+                        .exact_facts
+                        .push(AcceptedObligationFactIdentity::from_bytes([1; 32])),
                 },
                 vec![
                     op(0, 0, RegisterOperandAccess::Use),
@@ -1286,6 +1288,7 @@ mod tests {
         );
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),
@@ -1403,6 +1406,7 @@ mod tests {
         ];
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: Default::default(),

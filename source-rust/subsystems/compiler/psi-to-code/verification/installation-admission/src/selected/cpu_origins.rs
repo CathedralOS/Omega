@@ -178,6 +178,7 @@ mod tests {
     fn make_function(blocks: Vec<SelectedBlock>) -> SelectedFunction {
         SelectedFunction {
             contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,

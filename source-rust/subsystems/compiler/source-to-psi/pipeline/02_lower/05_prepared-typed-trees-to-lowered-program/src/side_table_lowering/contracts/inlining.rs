@@ -1277,6 +1277,20 @@ pub(super) fn bind_definition_constants(
         let term = if let Some(literal) = &argument.const_literal {
             ScalarTerm::integer_literal(integer, literal.value_bignum().ok_or_else(invalid)?)
                 .map_err(|_| invalid())?
+        } else if argument.type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) = context
+                .syntax
+                .type_references
+                .type_reference(argument.type_reference)
+        {
+            let (term, actual) = lower_scalar_term(context, caller, *expression, Some(scalar))?;
+            // A contract may also name runtime observations. Only closed
+            // integer expressions may supply a static parameter. Keep the
+            // authored term so its formation obligations survive inlining.
+            if actual != scalar || !term.integer_big().is_some_and(|(ty, _)| ty == integer) {
+                return Err(invalid());
+            }
+            term
         } else if let [name] = argument.path.as_ref() {
             caller
                 .const_bindings

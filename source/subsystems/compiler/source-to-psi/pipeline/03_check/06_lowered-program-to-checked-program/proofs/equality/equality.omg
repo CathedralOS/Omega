@@ -178,7 +178,8 @@ public machine equality_validate_and_instantiate_law_citation_slice(
     binder_count: u64,
     law_handle: u64,
     instantiated_arguments_out: @mutable [u64],
-    bound_flags: @mutable [bool8]
+    bound_flags: @mutable [bool8],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::LawCitationResult
     requires node_count <= nodes.length
     requires original_value_count <= original_values.length
@@ -203,7 +204,8 @@ public machine equality_validate_and_instantiate_law_citation_slice(
         binder_count,
         law_handle,
         instantiated_arguments_out,
-        bound_flags
+        bound_flags,
+        terms
     )
 }
 
@@ -238,11 +240,12 @@ public machine equality_is_larger_term_slice(
     node_count: u64,
     left_term: u64,
     right_term: u64,
-    stack: @mutable [|declarations|::OrderPair]
+    stack: @mutable [|declarations|::OrderPair],
+    terms: @mutable |declarations|::TermScratch
 ) -> bool8
     requires node_count <= nodes.length
 {
-    |search|::is_larger_term_slice(nodes, node_count, left_term, right_term, stack)
+    |search|::is_larger_term_slice(nodes, node_count, left_term, right_term, stack, terms)
 }
 
 public machine equality_find_first_rewrite_slice(
@@ -252,12 +255,13 @@ public machine equality_find_first_rewrite_slice(
     rule_count: u64,
     root_term: u64,
     slots_out: @mutable [u8],
-    stack: @mutable [|declarations|::RewriteWalkFrame]
+    stack: @mutable [|declarations|::RewriteWalkFrame],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::RewriteMatch
     requires node_count <= nodes.length
     requires rule_count <= rules.length
 {
-    |search|::find_first_rewrite_slice(nodes, node_count, rules, rule_count, root_term, slots_out, stack)
+    |search|::find_first_rewrite_slice(nodes, node_count, rules, rule_count, root_term, slots_out, stack, terms)
 }
 
 public machine equality_apply_slot_rewrite_slice(
@@ -267,13 +271,14 @@ public machine equality_apply_slot_rewrite_slice(
     slots: @[u8],
     slot_count: u64,
     replacement: u64,
-    path: @mutable [|declarations|::SurroundingFrame]
+    path: @mutable [|declarations|::SurroundingFrame],
+    terms: @mutable |declarations|::TermScratch
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
     ensures result.next_len <= nodes.length
 {
-    |search|::apply_slot_rewrite_slice(nodes, node_count, root_term, slots, slot_count, replacement, path)
+    |search|::apply_slot_rewrite_slice(nodes, node_count, root_term, slots, slot_count, replacement, path, terms)
 }
 
 public machine equality_search_equality_bounded_slice(
@@ -294,7 +299,8 @@ public machine equality_search_equality_bounded_slice(
     walk_stack: @mutable [|declarations|::SubtermWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
     operands_buffer: @mutable [u64],
-    max_frontier_pops: u64
+    max_frontier_pops: u64,
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -319,7 +325,8 @@ public machine equality_search_equality_bounded_slice(
         walk_stack,
         path,
         operands_buffer,
-        max_frontier_pops
+        max_frontier_pops,
+        terms
     )
 }
 
@@ -336,7 +343,8 @@ public machine equality_settle_term_with_rules_slice(
     slots_buffer: @mutable [u8],
     walk_stack: @mutable [|declarations|::RewriteWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
-    operands_buffer: @mutable [u64]
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires rule_count <= rules.length
@@ -357,7 +365,8 @@ public machine equality_settle_term_with_rules_slice(
         slots_buffer,
         walk_stack,
         path,
-        operands_buffer
+        operands_buffer,
+        terms
     )
 }
 
@@ -378,7 +387,8 @@ public machine equality_complete_equality_bounded_slice(
     walk_stack: @mutable [|declarations|::RewriteWalkFrame],
     path: @mutable [|declarations|::SurroundingFrame],
     order_stack: @mutable [|declarations|::OrderPair],
-    operands_buffer: @mutable [u64]
+    operands_buffer: @mutable [u64],
+    terms: @mutable |declarations|::TermScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires stated_count <= stated.length
@@ -402,7 +412,8 @@ public machine equality_complete_equality_bounded_slice(
         walk_stack,
         path,
         order_stack,
-        operands_buffer
+        operands_buffer,
+        terms
     )
 }
 
@@ -423,7 +434,8 @@ public machine equality_prove_equality_licensed_slice(
     offsets: @mutable [u64],
     entries: @mutable [u64],
     one_way_scratch: @mutable [u64],
-    dirs_scratch: @mutable [u64]
+    dirs_scratch: @mutable [u64],
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -448,7 +460,8 @@ public machine equality_prove_equality_licensed_slice(
         offsets,
         entries,
         one_way_scratch,
-        dirs_scratch
+        dirs_scratch,
+        workspace
     )
 }
 
@@ -475,7 +488,8 @@ public machine equality_prove_identity_with_decomposition_slice(
     search_steps: u64,
     unproved_field_path_out: @mutable [u64],
     stack: @mutable [|declarations|::ProductDecomposeFrame],
-    max_stack_steps: u64
+    max_stack_steps: u64,
+    workspace: @mutable |declarations|::EqualityScratch
 ) -> |declarations|::IdentityProveResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
@@ -509,6 +523,7 @@ public machine equality_prove_identity_with_decomposition_slice(
         search_steps,
         unproved_field_path_out,
         stack,
-        max_stack_steps
+        max_stack_steps,
+        workspace
     )
 }

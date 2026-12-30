@@ -96,6 +96,20 @@ public machine test_signed_shift_ranges()
     check(|scalar|::WRAPPING_INTEGER_SHIFT_RIGHT, index, 16, 31, 1, 8, -128, 127);
 }
 
+public machine test_multiplication_preserves_only_representable_ranges()
+    satisfies ScalarIntervalTests::run
+    crashes? Trap
+{
+    let wide: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let highest: i128 = 18446744073709551615i128;
+    check(|scalar|::WRAPPING_INTEGER_MULTIPLY, wide, 1, 1844674407370955161i128, 10, 10, 10, 18446744073709551610i128);
+    check(|scalar|::WRAPPING_INTEGER_MULTIPLY, wide, 1, 1844674407370955162i128, 10, 10, 0, highest);
+    check(|scalar|::WRAPPING_INTEGER_MULTIPLY, wide, highest, highest, highest, highest, 0, highest);
+    check(|scalar|::SATURATING_INTEGER_MULTIPLY, wide, highest, highest, highest, highest, highest, highest);
+    check(|scalar|::SATURATING_INTEGER_MULTIPLY, wide, 2, 1, 5, 6, 0, highest);
+    check(|scalar|::WRAPPING_INTEGER_MULTIPLY, |scalar|::signed_type(64), -2000000000000000000i128, 3, -3, 4, -8000000000000000000i128, 6000000000000000000i128);
+}
+
 public machine test_divisibility_survives_exact_arithmetic_and_joins()
     satisfies ScalarIntervalTests::run
     crashes? Trap

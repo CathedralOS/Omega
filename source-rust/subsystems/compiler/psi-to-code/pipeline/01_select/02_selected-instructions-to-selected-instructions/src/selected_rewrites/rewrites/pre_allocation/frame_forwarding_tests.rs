@@ -53,15 +53,42 @@ pub(super) fn frame_accesses(
     for (index, (byte_offset, byte_count)) in stores.iter().copied().chain([load]).enumerate() {
         let read = index == stores.len();
         let kind = match (read, byte_count) {
-            (false, 1) => Kind::Store8Frame { slot, byte_offset },
-            (false, 2) => Kind::Store16Frame { slot, byte_offset },
-            (false, 4) => Kind::Store32Frame { slot, byte_offset },
-            (false, 8) => Kind::Store64 { slot, byte_offset },
-            (true, 1) => Kind::Load8Frame { slot, byte_offset },
-            (true, 2) => Kind::Load16Frame { slot, byte_offset },
-            (true, 4) => Kind::Load32Frame { slot, byte_offset },
-            (true, 8) => Kind::Load64Frame { slot, byte_offset },
-            (true, 16) => Kind::PackedLoad128Frame { slot, byte_offset },
+            (false, 1) => Kind::Store8Frame {
+                slot: slot.into(),
+                byte_offset,
+            },
+            (false, 2) => Kind::Store16Frame {
+                slot: slot.into(),
+                byte_offset,
+            },
+            (false, 4) => Kind::Store32Frame {
+                slot: slot.into(),
+                byte_offset,
+            },
+            (false, 8) => Kind::Store64 {
+                slot: slot.into(),
+                byte_offset,
+            },
+            (true, 1) => Kind::Load8Frame {
+                slot: slot.into(),
+                byte_offset,
+            },
+            (true, 2) => Kind::Load16Frame {
+                slot: slot.into(),
+                byte_offset,
+            },
+            (true, 4) => Kind::Load32Frame {
+                slot: slot.into(),
+                byte_offset,
+            },
+            (true, 8) => Kind::Load64Frame {
+                slot: slot.into(),
+                byte_offset,
+            },
+            (true, 16) => Kind::PackedLoad128Frame {
+                slot: slot.into(),
+                byte_offset,
+            },
             _ => panic!("invalid width"),
         };
         // The two original terminators own instruction IDs 1 and 2.

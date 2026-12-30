@@ -241,26 +241,53 @@ pub struct AllocationWorkerScratch {
     lowering: LoweringScratch,
     overlays: LocalOverlayScratch,
     candidates: Vec<FormCandidate>,
+    loans: Vec<selected_instructions::LocalStorageSlotId>,
+    image_origins_vec: Vec<ImageAddressOrigin>,
+    port_writes_vec: Vec<PhysicalPortWrite>,
+    foreign_calls_vec: Vec<PhysicalForeignCallPlan>,
+    callee_save_slots: Vec<frame_admission::frame_layout::CalleeSaveFrameSlot>,
+    call_occurrences: Vec<Option<machine_code::call_origins::PhysicalCallInstructionOrigin>>,
     bare_leaf: Option<(u64, PlannedFrameFunction)>,
     home_of: Vec<Option<(RegisterClassId, RegisterViewId)>>,
     seen_instruction_ids: Vec<SelectedInstructionId>,
 }
 
 impl AllocationWorkerScratch {
+    // The layout owns the finished rows through publication. Keep only the
+    // working capacity here and pass a tightly sized allocation to the layout.
+    fn frame_slots<'scratch>(
+        slots: &'scratch mut Vec<frame_admission::frame_layout::CalleeSaveFrameSlot>,
+        storage: &frame_admission::frame_layout::FunctionNonAuthoritativeCalleeSaveStorage,
+    ) -> &'scratch mut [frame_admission::frame_layout::CalleeSaveFrameSlot] {
+        slots.clear();
+        slots.extend(storage.slots.iter().map(|slot| {
+            frame_admission::frame_layout::CalleeSaveFrameSlot {
+                abstract_slot: slot.id,
+                storage_view: slot.storage_view,
+                frame_offset_bytes: slot.abstract_offset_bytes,
+                size_bytes: slot.size_bytes,
+                alignment_bytes: slot.alignment_bytes,
+            }
+        }));
+        slots.as_mut_slice()
+    }
+
     pub fn clear_function(&mut self, limit: usize) {
-        self.candidates.clear();
-        if self.candidates.capacity() * size_of::<FormCandidate>() > limit {
-            self.candidates = Vec::new();
+        fn reset<Row>(rows: &mut Vec<Row>, limit: usize) {
+            rows.clear();
+            if rows.capacity() * size_of::<Row>() > limit {
+                *rows = Vec::new();
+            }
         }
-        self.home_of.clear();
-        if self.home_of.capacity() * size_of::<Option<(RegisterClassId, RegisterViewId)>>() > limit
-        {
-            self.home_of = Vec::new();
-        }
-        self.seen_instruction_ids.clear();
-        if self.seen_instruction_ids.capacity() * size_of::<SelectedInstructionId>() > limit {
-            self.seen_instruction_ids = Vec::new();
-        }
+        reset(&mut self.loans, limit);
+        reset(&mut self.image_origins_vec, limit);
+        reset(&mut self.port_writes_vec, limit);
+        reset(&mut self.foreign_calls_vec, limit);
+        reset(&mut self.callee_save_slots, limit);
+        reset(&mut self.call_occurrences, limit);
+        reset(&mut self.candidates, limit);
+        reset(&mut self.home_of, limit);
+        reset(&mut self.seen_instruction_ids, limit);
         if self.fixed_occurrences.buffer_bytes() > limit {
             self.fixed_occurrences = Default::default();
         }
@@ -360,12 +387,12 @@ pub struct StreamedFunctionAllocationFacts {
     cpu_summary: StreamedFunctionCpuSummary,
     stack_record: Result<StreamedStackFunctionRecord, &'static str>,
     call_origins: PhysicalFunctionCallOrigins,
-    foreign_calls: Result<Vec<PhysicalForeignCallPlan>, ForeignCallPlanError>,
+    foreign_calls: Result<Box<[PhysicalForeignCallPlan]>, ForeignCallPlanError>,
     internal_calls: PhysicalFunctionInternalCalls,
     boundary_settlements: PhysicalBoundarySettlementFunction,
-    image_origins: Result<Vec<ImageAddressOrigin>, &'static str>,
+    image_origins: Result<Box<[ImageAddressOrigin]>, &'static str>,
     temporary_stack: FunctionTemporaryStack,
-    port_writes: Result<Vec<PhysicalPortWrite>, &'static str>,
+    port_writes: Result<Box<[PhysicalPortWrite]>, &'static str>,
     private_references: Vec<function_identity::MachineFunctionIdentity>,
     import_locators: Vec<NormalizedImportLocator>,
     has_aarch64_cpu_probe: bool,
@@ -849,13 +876,27 @@ impl PreparedAllocationSession {
         drop(ranges);
 
         // 4. Post-allocation machine lowering + declared-form optimization for 1 function.
-        let effects =
-            selected_instruction_analyses::PreparedFunctionEffects::for_streamed_function(
-                &final_fn,
-                &self.environment,
-                &self.effect_catalog,
-            )
-            .map_err(|error| {
+        // Preserve eager call-record validation, including duplicate records.
+        // A trusted leaf needs the checked context only for a diagnostic.
+        use selected_instruction_analyses::PreparedFunctionEffects;
+        let checked = std::cell::OnceCell::new();
+        let effects = || {
+            checked
+                .get_or_init(|| {
+                    PreparedFunctionEffects::for_streamed_function(
+                        &final_fn,
+                        &self.environment,
+                        &self.effect_catalog,
+                    )
+                })
+                .as_ref()
+                .map_err(Clone::clone)
+        };
+        if !preverified
+            || !final_fn.calls.is_empty()
+            || !final_fn.normalized_foreign_calls.is_empty()
+        {
+            effects().map_err(|error| {
                 RegisterAllocationError::PostAllocationMachine(
                     OptimizedPostAllocationMachinePipelineError::PostAllocation(
                         PostAllocationMachineError::MachineEffects(
@@ -864,6 +905,7 @@ impl PreparedAllocationSession {
                     ),
                 )
             })?;
+        }
         let (machine_rows, rule_run) = lower_single_function_rows(
             function_index,
             &final_fn,
@@ -1128,11 +1170,11 @@ impl PreparedAllocationSession {
         });
         let mut stack_acc = StreamedStackAcc::begin(self.target, final_fn.calls.len());
 
-        let mut call_occurrences = if calls_sorted && !final_fn.calls.is_empty() {
-            vec![None; final_fn.calls.len()]
-        } else {
-            Vec::new()
-        };
+        let call_occurrences = &mut scratch.call_occurrences;
+        call_occurrences.clear();
+        if calls_sorted {
+            call_occurrences.resize_with(final_fn.calls.len(), || None);
+        }
         let mut call_origin_cursor = 0usize;
 
         let is_windows_x64 = self.target == NativeTarget::windows_x64();
@@ -1140,7 +1182,8 @@ impl PreparedAllocationSession {
         let mut needs_windows_shadow = false;
         let mut writes_link_register = false;
         let mut uncommitted_stack = false;
-        let mut loans = Vec::new();
+        let loans = &mut scratch.loans;
+        loans.clear();
         let mask_contains = |mask: RegisterMask, unit: RegisterUnitId| {
             let bit = usize::from(unit.0);
             bit < RegisterMask::CAPACITY && mask.contains(bit)
@@ -1162,9 +1205,11 @@ impl PreparedAllocationSession {
             SelectedInstructionKind::Crash
         };
 
-        let mut image_origins_vec = Vec::new();
+        let image_origins_vec = &mut scratch.image_origins_vec;
+        image_origins_vec.clear();
         let mut image_origins_err: Option<&'static str> = None;
-        let mut port_writes_vec = Vec::new();
+        let port_writes_vec = &mut scratch.port_writes_vec;
+        port_writes_vec.clear();
         let mut port_writes_err: Option<&'static str> = None;
 
         let mut private_references = Vec::new();
@@ -1369,7 +1414,7 @@ impl PreparedAllocationSession {
                             final_fn,
                             block_id,
                             sel_inst,
-                            &mut image_origins_vec,
+                            image_origins_vec,
                         )
                     {
                         image_origins_err = Some(error);
@@ -1378,7 +1423,7 @@ impl PreparedAllocationSession {
                         && let Err(error) = crate::physical_facts::record_port_write_instruction(
                             machine,
                             sel_inst,
-                            &mut port_writes_vec,
+                            port_writes_vec,
                         )
                     {
                         port_writes_err = Some(error);
@@ -1398,9 +1443,9 @@ impl PreparedAllocationSession {
                 {
                     has_aarch64_cpu_probe = true;
                 }
-                if let SelectedInstructionKind::ImageAddress {
-                    reference: SelectedImageAddressReference::PrivateFunction { identity },
-                } = sel_inst.kind
+                if let SelectedInstructionKind::ImageAddress { reference } = sel_inst.kind
+                    && let Some(SelectedImageAddressReference::PrivateFunction { identity }) =
+                        final_fn.payloads.image(reference)
                 {
                     private_references.push(identity);
                 }
@@ -1480,23 +1525,16 @@ impl PreparedAllocationSession {
             private_windows_x64,
             writes_link_register,
             uses_uncommitted_stack: uncommitted_stack,
-            stable_address_loans: loans,
+            stable_address_loans: loans.to_vec(),
             local_overlays,
             local_storage_slots: machine_fn.local_storage_slots.to_vec(),
             outgoing_arguments: machine_fn.outgoing_arguments.to_vec(),
         };
 
-        let callee_save_slots = callee_save_storage
-            .slots
-            .iter()
-            .map(|slot| frame_admission::frame_layout::CalleeSaveFrameSlot {
-                abstract_slot: slot.id,
-                storage_view: slot.storage_view,
-                frame_offset_bytes: slot.abstract_offset_bytes,
-                size_bytes: slot.size_bytes,
-                alignment_bytes: slot.alignment_bytes,
-            })
-            .collect::<Vec<_>>();
+        let callee_save_slots = AllocationWorkerScratch::frame_slots(
+            &mut scratch.callee_save_slots,
+            &callee_save_storage,
+        );
         let mut layout = crate::frame_layout::function_layout(
             self.frame_constants,
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
@@ -1569,23 +1607,23 @@ impl PreparedAllocationSession {
             machine_fn.machine,
             has_foreign_calls.then_some(scratch.seen_instruction_ids.as_slice()),
         );
-        let call_origins = if final_fn.calls.is_empty() {
-            crate::call_origins::from_resolved_occurrences(final_fn, Vec::new())
-        } else if calls_sorted && ids_strictly_increasing {
-            crate::call_origins::from_resolved_occurrences(final_fn, call_occurrences)
+        let call_origins = if final_fn.calls.is_empty() || (calls_sorted && ids_strictly_increasing)
+        {
+            crate::call_origins::from_resolved_occurrences(final_fn, call_occurrences.drain(..))
         } else {
             crate::call_origins::capture_function(final_fn)
         };
-        let mut foreign_calls_vec = Vec::new();
+        let foreign_calls_vec = &mut scratch.foreign_calls_vec;
+        foreign_calls_vec.clear();
         let foreign_calls = crate::foreign_call_plans::capture_function(
             self.target,
             &self.environment,
             &self.contracts,
             final_fn,
             Some(&layout),
-            &mut foreign_calls_vec,
+            foreign_calls_vec,
         )
-        .map(|()| foreign_calls_vec);
+        .map(|()| foreign_calls_vec.drain(..).collect());
         let internal_calls = crate::internal_call_plans::capture_function(
             &self.contracts,
             &layout,
@@ -1600,12 +1638,12 @@ impl PreparedAllocationSession {
         let image_origins = if let Some(error) = image_origins_err {
             Err(error)
         } else {
-            Ok(image_origins_vec)
+            Ok(image_origins_vec.drain(..).collect())
         };
         let port_writes = if let Some(error) = port_writes_err {
             Err(error)
         } else {
-            Ok(port_writes_vec)
+            Ok(port_writes_vec.drain(..).collect())
         };
         let (fixed_activation_bindings, has_park_fixed_activation, park_boundaries) =
             if self.has_fixed_activations {
@@ -1708,17 +1746,10 @@ impl PreparedAllocationSession {
             &mut scratch.overlays,
         )
         .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
-        let callee_save_slots = callee_save_storage
-            .slots
-            .iter()
-            .map(|slot| frame_admission::frame_layout::CalleeSaveFrameSlot {
-                abstract_slot: slot.id,
-                storage_view: slot.storage_view,
-                frame_offset_bytes: slot.abstract_offset_bytes,
-                size_bytes: slot.size_bytes,
-                alignment_bytes: slot.alignment_bytes,
-            })
-            .collect::<Vec<_>>();
+        let callee_save_slots = AllocationWorkerScratch::frame_slots(
+            &mut scratch.callee_save_slots,
+            &callee_save_storage,
+        );
         let mut layout = crate::frame_layout::function_layout(
             self.frame_constants,
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
@@ -1778,16 +1809,17 @@ impl PreparedAllocationSession {
         );
         let stack_record = capture_streamed_function(self.target, final_fn, &layout, machine_fn);
         let call_origins = crate::call_origins::capture_function(final_fn);
-        let mut foreign_calls_vec = Vec::new();
+        let foreign_calls_vec = &mut scratch.foreign_calls_vec;
+        foreign_calls_vec.clear();
         let foreign_calls = crate::foreign_call_plans::capture_function(
             self.target,
             &self.environment,
             &self.contracts,
             final_fn,
             Some(&layout),
-            &mut foreign_calls_vec,
+            foreign_calls_vec,
         )
-        .map(|()| foreign_calls_vec);
+        .map(|()| foreign_calls_vec.drain(..).collect());
         let internal_calls = crate::internal_call_plans::capture_function(
             &self.contracts,
             &layout,
@@ -1799,18 +1831,19 @@ impl PreparedAllocationSession {
             machine,
             rows: crate::boundary_settlements::capture_function(final_fn),
         };
-        let mut image_origins_vec = Vec::new();
-        let image_origins =
-            crate::image_origins::capture_function(final_fn, &mut image_origins_vec)
-                .map(|()| image_origins_vec);
+        let image_origins_vec = &mut scratch.image_origins_vec;
+        image_origins_vec.clear();
+        let image_origins = crate::image_origins::capture_function(final_fn, image_origins_vec)
+            .map(|()| image_origins_vec.drain(..).collect());
         let temporary_stack = crate::physical_facts::temporary_stack_for_function(machine_fn);
-        let mut port_writes_vec = Vec::new();
+        let port_writes_vec = &mut scratch.port_writes_vec;
+        port_writes_vec.clear();
         let port_writes = crate::physical_facts::extend_port_writes_for_function(
             machine,
             final_fn.instructions(),
-            &mut port_writes_vec,
+            port_writes_vec,
         )
-        .map(|()| port_writes_vec);
+        .map(|()| port_writes_vec.drain(..).collect());
         let (private_references, import_locators, has_aarch64_cpu_probe) =
             collect_function_imports(final_fn);
         let (
@@ -2134,6 +2167,7 @@ impl PreparedAllocationSession {
         } else {
             let empty_fn = Arc::new(SelectedFunction {
                 contracts: Arc::new(SelectedFunctionContracts {
+                    payloads: Default::default(),
                     structural_block_parameters: Vec::new(),
                     machine: self.entry,
                     attachment: None,
@@ -3151,12 +3185,12 @@ struct PostAllocCollectedFacts {
     cpu_summary: StreamedFunctionCpuSummary,
     stack_record: Result<StreamedStackFunctionRecord, &'static str>,
     call_origins: PhysicalFunctionCallOrigins,
-    foreign_calls: Result<Vec<PhysicalForeignCallPlan>, ForeignCallPlanError>,
+    foreign_calls: Result<Box<[PhysicalForeignCallPlan]>, ForeignCallPlanError>,
     internal_calls: PhysicalFunctionInternalCalls,
     boundary_settlements: PhysicalBoundarySettlementFunction,
-    image_origins: Result<Vec<ImageAddressOrigin>, &'static str>,
+    image_origins: Result<Box<[ImageAddressOrigin]>, &'static str>,
     temporary_stack: FunctionTemporaryStack,
-    port_writes: Result<Vec<PhysicalPortWrite>, &'static str>,
+    port_writes: Result<Box<[PhysicalPortWrite]>, &'static str>,
     private_references: Vec<function_identity::MachineFunctionIdentity>,
     import_locators: Vec<NormalizedImportLocator>,
     has_aarch64_cpu_probe: bool,
@@ -3281,9 +3315,9 @@ fn collect_function_imports(
         {
             has_aarch64_cpu_probe = true;
         }
-        if let SelectedInstructionKind::ImageAddress {
-            reference: SelectedImageAddressReference::PrivateFunction { identity },
-        } = instruction.kind
+        if let SelectedInstructionKind::ImageAddress { reference } = instruction.kind
+            && let Some(SelectedImageAddressReference::PrivateFunction { identity }) =
+                function.payloads.image(reference)
         {
             private_references.push(identity);
         }
@@ -3556,7 +3590,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
     };
     use semantic_vocabulary::{
-        BlockId, EdgeId, IntegerValue, OperationId, ScalarType, ValueId, WorkScheduleIdentity,
+        BlockId, EdgeId, OperationId, ScalarType, ValueId, WorkScheduleIdentity,
     };
     use terminal_psi::{SemanticFingerprint, VocabularyMarker};
 
@@ -3726,12 +3760,13 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
     prov_img.push_operation(OperationId::new(12).unwrap());
 
     use selected_instructions::MachineSemanticKind as Sem;
+    let mut payloads = selected_instructions::SelectedPayloads::default();
     let insts = vec![
         // 0: MaterializeI64 into callee-saved rbx (tests callee-saved write walk + IPRA).
         make_inst(
             0,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(42),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(42),
             },
             Sem::MaterializeI64,
             &[0],
@@ -3749,7 +3784,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         make_inst(
             2,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local_slot),
+                slot: FrameStorageSlotId::Local(local_slot).into(),
                 byte_offset: 0,
             },
             Sem::FrameAddress,
@@ -3760,7 +3795,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         make_inst(
             3,
             SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(spill_slot),
+                slot: FrameStorageSlotId::Local(spill_slot).into(),
                 byte_offset: 0,
             },
             Sem::Store64,
@@ -3771,7 +3806,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         make_inst(
             4,
             SelectedInstructionKind::Load64Frame {
-                slot: FrameStorageSlotId::Local(spill_slot),
+                slot: FrameStorageSlotId::Local(spill_slot).into(),
                 byte_offset: 0,
             },
             Sem::Load64Frame,
@@ -3790,10 +3825,10 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         make_inst(
             6,
             SelectedInstructionKind::ImageAddress {
-                reference: SelectedImageAddressReference::PrivateFunction {
+                reference: payloads.push_image(SelectedImageAddressReference::PrivateFunction {
                     identity: function_identity::MachineFunctionIdentity::callback_thunk(psi, 0)
                         .unwrap(),
-                },
+                }),
             },
             Sem::ImageAddress,
             &[2],
@@ -3821,6 +3856,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
     );
     let final_fn = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads,
             structural_block_parameters: Vec::new(),
             machine,
             attachment: None,
@@ -3905,9 +3941,10 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
     .unwrap();
     use crate::post_allocation::plan::for_instruction_preverified;
     for instruction in &final_fn.blocks[0].instructions {
-        let checked = for_instruction_preverified(&effects, None, instruction, Arc::clone).unwrap();
+        let checked =
+            for_instruction_preverified(&|| Ok(&effects), None, instruction, Arc::clone).unwrap();
         let trusted = for_instruction_preverified(
-            &effects,
+            &|| Ok(&effects),
             Some(&session.effect_catalog),
             instruction,
             Arc::clone,
@@ -3923,7 +3960,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         selected_instruction_analyses::MachineEffectError::ConstraintOperandMismatch { .. }
     ));
     assert_eq!(
-        for_instruction_preverified(&effects, None, &malformed, |_| ()),
+        for_instruction_preverified(&|| Ok(&effects), None, &malformed, |_| ()),
         Err(refusal)
     );
     let mut scratch = session.new_worker_scratch();
@@ -3931,7 +3968,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         0,
         &final_fn,
         &homes,
-        &effects,
+        &|| Ok(&effects),
         None,
         physical,
         &session.view_info,
@@ -3947,6 +3984,71 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         entry: machine,
         functions: Arc::from([]),
     };
+
+    // Alternate a busy frame with a leaf on each worker. The first leaf
+    // after reuse must look exactly like one built with fresh scratch.
+    let mut leaf = final_fn.clone();
+    let mut block = leaf.blocks[0].clone();
+    block.instructions.clear();
+    leaf.blocks = vec![block].into();
+    let frames = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                worker_budget::run_units(
+                    &[(); 64],
+                    workers,
+                    || session.new_worker_scratch(),
+                    |worker, index, ()| {
+                        let function = if index % 2 == 0 { &final_fn } else { &leaf };
+                        let (rows, _) = lower_single_function_rows(
+                            0,
+                            function,
+                            &homes,
+                            &|| panic!("trusted leaf prepared effects"),
+                            Some(&session.effect_catalog),
+                            physical,
+                            &session.view_info,
+                            &session.declared_form_rules,
+                            &mut worker.lowering,
+                            &mut worker.candidates,
+                        )
+                        .unwrap();
+                        let facts = session
+                            .collect_post_allocation_facts_fused(
+                                function,
+                                &homes,
+                                3,
+                                rows.functions().at(0),
+                                false,
+                                &ipra,
+                                true,
+                                false,
+                                &semantic,
+                                true,
+                                worker,
+                            )
+                            .unwrap()
+                            .unwrap();
+                        if index % 2 == 1 {
+                            assert!(facts.demands.stable_address_loans.is_empty());
+                            assert!(facts.port_writes.as_ref().unwrap().is_empty());
+                            assert!(facts.image_origins.as_ref().unwrap().is_empty());
+                        }
+                        worker.clear_function(1 << 20);
+                        (
+                            rows,
+                            facts.layout,
+                            facts.protocol,
+                            facts.demands,
+                            facts.port_writes,
+                            facts.image_origins,
+                        )
+                    },
+                )
+            })
+    };
+    assert_eq!(frames(1), frames(16));
 
     let fused = session
         .collect_post_allocation_facts_fused(
@@ -4038,4 +4140,12 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
     assert_eq!(fused.demands.stable_address_loans, vec![local_slot]);
     assert_eq!(fused.port_writes.as_ref().unwrap().len(), 1);
     assert_eq!(fused.private_references.len(), 1);
+    scratch.call_occurrences.resize_with(64, || None);
+    scratch.clear_function(0);
+    assert_eq!(scratch.call_occurrences.capacity(), 0);
+    assert_eq!(scratch.loans.capacity(), 0);
+    assert_eq!(scratch.port_writes_vec.capacity(), 0);
+    assert_eq!(scratch.image_origins_vec.capacity(), 0);
+    assert_eq!(scratch.foreign_calls_vec.capacity(), 0);
+    assert_eq!(scratch.callee_save_slots.capacity(), 0);
 }

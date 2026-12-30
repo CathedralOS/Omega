@@ -170,14 +170,14 @@ pub(crate) fn reload(
         match admitted.width {
             SpillWidth::Word if admitted.direct_float_frame => (
                 SelectedInstructionKind::LoadFloat64Frame {
-                    slot: frame(slot),
+                    slot: frame(slot).into(),
                     byte_offset: 0,
                 },
                 operand_pair(loaded, address_scratch.as_ref().map(|register| register.id)),
             ),
             SpillWidth::Word => (
                 SelectedInstructionKind::Load64Frame {
-                    slot: frame(slot),
+                    slot: frame(slot).into(),
                     byte_offset: 0,
                 },
                 ([loaded, loaded], 1),
@@ -225,7 +225,7 @@ pub(crate) fn reload(
             crate::allocation::rewrites::instruction(
                 inst_id,
                 SelectedInstructionKind::FrameAddress {
-                    slot: frame(slot),
+                    slot: frame(slot).into(),
                     byte_offset: 0,
                 },
                 admitted.address,
@@ -359,7 +359,7 @@ pub(crate) fn store(
             address: Some(crate::allocation::rewrites::instruction(
                 address_instruction,
                 SelectedInstructionKind::FrameAddress {
-                    slot: frame(slot),
+                    slot: frame(slot).into(),
                     byte_offset: 0,
                 },
                 admitted.address,
@@ -414,7 +414,7 @@ pub(crate) fn store(
             store: crate::allocation::rewrites::instruction(
                 store_instruction,
                 SelectedInstructionKind::StoreFloat64Frame {
-                    slot: frame(slot),
+                    slot: frame(slot).into(),
                     byte_offset: 0,
                 },
                 admitted.store,
@@ -484,7 +484,7 @@ pub(crate) fn store(
         store: crate::allocation::rewrites::instruction(
             store_instruction,
             SelectedInstructionKind::Store64 {
-                slot: frame(slot),
+                slot: frame(slot).into(),
                 byte_offset: 0,
             },
             admitted.store,

@@ -134,10 +134,13 @@ impl FrameIndex {
                 frames.escape(slot);
             }
             let Kind::FrameAddress {
-                slot: Local(slot),
+                slot: packed_slot,
                 byte_offset,
             } = instruction.kind
             else {
+                continue;
+            };
+            let Local(slot) = packed_slot.expand() else {
                 continue;
             };
             if frames.bytes(slot).is_none() {
@@ -206,7 +209,7 @@ impl FrameIndex {
                         };
                         let defines_base = operand.access == Def
                             && matches!(instruction.kind,
-                            Kind::FrameAddress {slot: Local(home), ..} if home == slot);
+                            Kind::FrameAddress {slot: packed, ..} if packed.expand() == Local(slot));
                         let direct_use = operand.access == Use
                             && operand.operand == 0
                             && instruction.kind.pointer_access().is_some();

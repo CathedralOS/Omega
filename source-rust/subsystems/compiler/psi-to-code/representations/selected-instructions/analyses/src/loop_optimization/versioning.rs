@@ -252,6 +252,7 @@ mod tests {
         // bb0: probe AVX2 -> bb1 (guarded loop header), bb2 (unguarded loop header)
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: TerminalPsiProvenance {

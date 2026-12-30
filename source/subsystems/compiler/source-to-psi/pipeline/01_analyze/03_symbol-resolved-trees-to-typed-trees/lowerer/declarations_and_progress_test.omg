@@ -338,16 +338,19 @@ public machine test_lockstep_const_lookup_and_cohort_machine_dispatch()
 {
     let constant_symbols: [u32; 3] = [10u32, 20u32, 30u32];
 
-    // Lockstep hit at ordinal 1 -> O(1) fast path.
-    let fast: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_const_by_ordinal(@constant_symbols[..], 1u64, 20u32);
-    require_true(fast.found && fast.handle_index == 1u64 && fast.used_ordinal_fast_path);
+    mutable positions: [u64; 31] = zero_value::<[u64; 31]>();
+    require_true(!|cdcl|::index_typed_constants(@constant_symbols[..], @mutable positions[0u64..30u64]));
+    require_true(|cdcl|::index_typed_constants(@constant_symbols[..], @mutable positions[..]));
 
-    // Reordered slot (ordinal 0 looking for 30) -> linear fallback finds index 2.
-    let fallback: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_const_by_ordinal(@constant_symbols[..], 0u64, 30u32);
-    require_true(fallback.found && fallback.handle_index == 2u64 && !fallback.used_ordinal_fast_path);
+    let fast: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_constant(@constant_symbols[..], @positions[..], 20u32);
+    require_true(fast.found && fast.handle_index == 1u64);
+
+    // The last symbol resolves independently of lookup order.
+    let reordered: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_constant(@constant_symbols[..], @positions[..], 30u32);
+    require_true(reordered.found && reordered.handle_index == 2u64);
 
     // Missing symbol -> not found.
-    let constant_lookup_outcome: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_const_by_ordinal(@constant_symbols[..], 2u64, 99u32);
+    let constant_lookup_outcome: |cdcl|::ConstLookupOutcome = |cdcl|::lookup_typed_constant(@constant_symbols[..], @positions[..], 99u32);
     require_true(!constant_lookup_outcome.found);
 
     // Cohort machine dispatch: 0 completed skips retained scan; non-zero completed scans retained.
@@ -551,10 +554,12 @@ public machine test_wired_all_lowerer_entrypoints()
     satisfies Stage03DeclarationsAndProgressTests::run
     crashes? Trap
 {
-    // 1. cohort_dispatch_and_const_lookup.omg (positive ordinal hit vs fail-closed mismatch)
+    // 1. cohort_dispatch_and_const_lookup.omg (positive symbol hit vs fail-closed mismatch)
     let consts: [u32; 2] = [10u32, 20u32];
-    let first_constant_lookup_outcome: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@consts[..], 1u64, 20u32);
-    let second_constant_lookup_outcome: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@consts[..], 1u64, 99u32);
+    mutable positions: [u64; 21] = zero_value::<[u64; 21]>();
+    require_true(|cdcl|::index_typed_constants(@consts[..], @mutable positions[..]));
+    let first_constant_lookup_outcome: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@consts[..], @positions[..], 20u32);
+    let second_constant_lookup_outcome: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@consts[..], @positions[..], 99u32);
     require_true(first_constant_lookup_outcome.found && !second_constant_lookup_outcome.found);
 
     // 2. progress_and_ranking.omg (empty update list returns 0)
@@ -626,18 +631,23 @@ public machine test_cohort_dispatch_and_const_lookup_above_4096()
     satisfies Stage03DeclarationsAndProgressTests::run
     crashes? Trap
 {
-    // 1. `lookup_typed_const_by_ordinal` beyond old 4,096 cap (ordinal hit, fallback hit, absent negative twin).
+    // 1. `lookup_typed_constant` beyond old 4,096 cap (symbol hit, reordered hit, absent negative twin).
     mutable symbols: [u32; 4200];
     init_const_symbols_4200(@mutable symbols[..], 0u64);
 
-    let fast_hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@symbols[..], 4199u64, 4299u32);
-    require_true(fast_hit.found && fast_hit.used_ordinal_fast_path && fast_hit.handle_index == 4199u64);
+    mutable positions: [u64; 4300] = zero_value::<[u64; 4300]>();
+    require_true(|cdcl|::index_typed_constants(@symbols[..], @mutable positions[..]));
+    let fast_hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@symbols[..], @positions[..], 4299u32);
+    require_true(fast_hit.found && fast_hit.handle_index == 4199u64);
 
-    let scan_hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@symbols[..], 0u64, 4299u32);
-    require_true(scan_hit.found && !scan_hit.used_ordinal_fast_path && scan_hit.handle_index == 4199u64);
+    symbols[0u64] = 4299u32;
+    symbols[4199u64] = 100u32;
+    require_true(|cdcl|::index_typed_constants(@symbols[..], @mutable positions[..]));
+    let reordered_hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@symbols[..], @positions[..], 4299u32);
+    require_true(reordered_hit.found && reordered_hit.handle_index == 0u64);
 
-    let absent: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@symbols[..], 4199u64, 99999u32);
-    require_true(!absent.found && !absent.used_ordinal_fast_path && absent.handle_index == 0u64);
+    let absent: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_constant(@symbols[..], @positions[..], 99999u32);
+    require_true(!absent.found && absent.handle_index == 0u64);
 
     // 2. `compute_evidence_forwarding_index` beyond old 4,096 cap (exact subtraction + saturating zero twin).
     mutable proof_calls: [|cdcl|::ProofOutputCallRow; 4200];

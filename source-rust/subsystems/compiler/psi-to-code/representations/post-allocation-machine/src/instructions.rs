@@ -68,7 +68,7 @@ pub enum PhysicalAddressOperation {
         base_operand: u16,
         byte_offset: u32,
         form: selected_instructions::AccessorScalarForm,
-        contract: [u8; 32],
+        contract: selected_instructions::AccessorContractHandle,
     },
     SaveFloatingControl {
         slot: selected_instructions::LocalStorageSlotId,
@@ -242,9 +242,15 @@ impl PhysicalAddressOperation {
                 base_operand: 1,
                 byte_offset,
             },
-            Kind::HostedWriteByteI32 { slot } => Self::HostedWriteByteI32 { slot },
-            Kind::SaveFloatingControl { slot } => Self::SaveFloatingControl { slot },
-            Kind::RestoreFloatingControl { slot } => Self::RestoreFloatingControl { slot },
+            Kind::HostedWriteByteI32 { slot } => Self::HostedWriteByteI32 {
+                slot: slot.expand(),
+            },
+            Kind::SaveFloatingControl { slot } => Self::SaveFloatingControl {
+                slot: slot.expand(),
+            },
+            Kind::RestoreFloatingControl { slot } => Self::RestoreFloatingControl {
+                slot: slot.expand(),
+            },
             _ => {
                 use selected_instructions::{
                     FrameSlotAccessKind as Access, FrameStorageSlotId as Slot,
@@ -362,19 +368,19 @@ mod tests {
         };
         for kind in [
             Kind::FrameAddress {
-                slot: ActivationBase,
+                slot: ActivationBase.into(),
                 byte_offset: 1,
             },
             Kind::Load64Frame {
-                slot: ActivationBase,
+                slot: ActivationBase.into(),
                 byte_offset: 0,
             },
             Kind::Store64 {
-                slot: incoming,
+                slot: incoming.into(),
                 byte_offset: 0,
             },
             Kind::PackedLoad256Frame {
-                slot: incoming,
+                slot: incoming.into(),
                 byte_offset: 0,
             },
         ] {
@@ -382,11 +388,11 @@ mod tests {
         }
         for kind in [
             Kind::FrameAddress {
-                slot: ActivationBase,
+                slot: ActivationBase.into(),
                 byte_offset: 0,
             },
             Kind::Load64Frame {
-                slot: incoming,
+                slot: incoming.into(),
                 byte_offset: 4,
             },
         ] {

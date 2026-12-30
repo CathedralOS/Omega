@@ -331,20 +331,20 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::SwapBytesU64 => (Fam::SwapBytesU64, S::Rr(0xdac0_0c00)),
         Kind::SwapBytesU32 => (Fam::SwapBytesU32, S::Rr(0x5ac0_0800)),
         Kind::CompareI64Zero => (Fam::CompareI64Zero, S::Cmp0),
-        Kind::CompareI64Immediate { immediate } => (Fam::CompareI64Immediate, S::CmpImm(immediate)),
+        Kind::CompareI64Immediate { immediate } => (Fam::CompareI64Immediate, S::CmpImm(immediate.into_integer_value())),
         Kind::CompareI64 => (Fam::CompareI64, S::CmpReg(0xeb00_0000)),
         Kind::CompareShiftedI64 { shift_kind, shift } if shift < 64 => (Fam::CompareShiftedI64, S::CmpReg(0xeb00_0000 | shifted_register_bits(shift_kind, shift))),
         Kind::CompareShiftedI32 { shift_kind, shift } if shift < 32 => (Fam::CompareShiftedI32, S::CmpReg(0x6b00_0000 | shifted_register_bits(shift_kind, shift))),
         Kind::TestShiftedI64 { shift_kind, shift } if shift < 64 => (Fam::TestShiftedI64, S::CmpReg(0xea00_0000 | shifted_register_bits(shift_kind, shift))),
         Kind::TestShiftedI32 { shift_kind, shift } if shift < 32 => (Fam::TestShiftedI32, S::CmpReg(0x6a00_0000 | shifted_register_bits(shift_kind, shift))),
-        Kind::ExactAddI64Immediate { immediate, .. } => (Fam::ExactAddI64Immediate, S::Rri12(0x9100_0000, immediate)),
-        Kind::ExactSubtractI64Immediate { immediate, .. } => (Fam::ExactSubtractI64Immediate, S::Rri12(0xd100_0000, immediate)),
+        Kind::ExactAddI64Immediate { immediate, .. } => (Fam::ExactAddI64Immediate, S::Rri12(0x9100_0000, immediate.into_integer_value())),
+        Kind::ExactSubtractI64Immediate { immediate, .. } => (Fam::ExactSubtractI64Immediate, S::Rri12(0xd100_0000, immediate.into_integer_value())),
         Kind::WrappingAddI64Immediate { offset } => {
             let opcode = if offset < 0 { 0xd100_0000 } else { 0x9100_0000 };
             let magnitude = IntegerValue::Unsigned(u128::from(offset.unsigned_abs()));
             (Fam::WrappingAddI64Immediate, S::Rri12(opcode, magnitude))
         }
-        Kind::WrappingSubtractI64Immediate { immediate } => (Fam::WrappingSubtractI64Immediate, S::Rri12(0xd100_0000, immediate)),
+        Kind::WrappingSubtractI64Immediate { immediate } => (Fam::WrappingSubtractI64Immediate, S::Rri12(0xd100_0000, immediate.into_integer_value())),
         Kind::ShiftLeftI64Immediate { shift } if (1..=63).contains(&shift) => {
             let immr = u32::from(64 - shift);
             let imms = u32::from(63 - shift);
@@ -736,8 +736,10 @@ fn encode_words(kind: Kind, registers: &[u8]) -> Result<Vec<u8>, Error> {
             super::super::trapping_forms::append_words(&mut words, form, registers);
         }
         Kind::MaterializeI64 { value } => {
-            let (materialization_words, word_count) =
-                canonical_materialization_words(registers[0], integer_bits(value)?);
+            let (materialization_words, word_count) = canonical_materialization_words(
+                registers[0],
+                integer_bits(value.into_integer_value())?,
+            );
             words.extend_slice(&materialization_words[..word_count]);
         }
         Kind::ImageAddress { .. } => {

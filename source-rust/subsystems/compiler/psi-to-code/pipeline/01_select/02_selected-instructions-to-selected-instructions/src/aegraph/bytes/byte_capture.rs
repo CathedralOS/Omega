@@ -17,7 +17,58 @@ pub(super) struct Capture {
 // Record selected rows independently of the e-graph. Keep the signed
 // IntegerValue, exact arithmetic obligation and accepted fact in the kind.
 // The cost key remains alpha-renamed, but this witness never is.
+// Traces cross function boundaries. Preserve the original evidence in the
+// witness even though the selected row itself only owns a local index.
+pub(super) struct Witness<'a>(
+    pub SelectedInstructionKind,
+    pub &'a selected_instructions::SelectedPayloads,
+);
+impl std::fmt::Debug for Witness<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use SelectedInstructionKind as Kind;
+        macro_rules! exact {
+            ($($variant:ident $(($extra:ident))?),+ ) => {
+                match self.0 {
+                    $(Kind::$variant { $($extra,)? obligation, accepted_fact } => formatter
+                        .debug_struct(stringify!($variant))
+                        $(.field(stringify!($extra), &$extra))?
+                        .field("obligation", &obligation)
+                        .field("accepted_fact", self.1.exact_facts.get(accepted_fact).expect("selected exact fact"))
+                        .finish(),)+
+                    Kind::ImageAddress {reference} => formatter.debug_struct("ImageAddress")
+                        .field("reference", &self.1.image(reference).expect("selected image reference")).finish(),
+                    Kind::AccessorScalarAccess {form,contract,byte_offset} => formatter.debug_struct("AccessorScalarAccess")
+                        .field("form",&form).field("contract",self.1.accessor_contracts.get(contract).expect("selected accessor contract"))
+                        .field("byte_offset",&byte_offset).finish(),
+                    other => other.fmt(formatter),
+                }
+            };
+        }
+        exact!(
+            ExactDivideU64,
+            ExactRemainderU64,
+            WrappingRemainderI64,
+            WrappingDivideI64,
+            ExactDivideI64,
+            ExactRemainderI64,
+            SaturatingDivide(carrier),
+            SaturatingRemainder(carrier),
+            Bmi2ExactShiftI64(direction),
+            ExactShiftLeftI64,
+            ExactShiftRightI64,
+            ExactShiftRightU64,
+            ExactAddI64,
+            ExactSubtractI64,
+            ExactMultiplyI64,
+            ExactAddI64Immediate(immediate),
+            ExactMultiplyI64Immediate(immediate),
+            ExactSubtractI64Immediate(immediate)
+        )
+    }
+}
+
 fn instructions(
+    payloads: &selected_instructions::SelectedPayloads,
     architecture: Architecture,
     rows: &[SelectedInstruction],
     totals: &[u32],
@@ -29,7 +80,7 @@ fn instructions(
             .get(destination.virtual_register.0 as usize)
             .copied()
             .unwrap_or(0);
-        write!(result, "{}~{:?}~", row.id.0, row.kind).unwrap();
+        write!(result, "{}~{:?}~", row.id.0, Witness(row.kind, payloads)).unwrap();
         for operand in &row.operands {
             write!(
                 result,
@@ -102,6 +153,7 @@ impl Capture {
 
     pub(super) fn begin(
         &mut self,
+        payloads: &selected_instructions::SelectedPayloads,
         architecture: Architecture,
         original: &[SelectedInstruction],
         totals: &[u32],
@@ -116,7 +168,7 @@ impl Capture {
             }
         }
         incoming.push('!');
-        incoming.push_str(&instructions(architecture, original, totals));
+        incoming.push_str(&instructions(payloads, architecture, original, totals));
         self.incoming = Some(std::sync::Arc::from(incoming));
     }
 
@@ -274,6 +326,7 @@ impl Capture {
 
     pub(super) fn finish(
         self,
+        payloads: &selected_instructions::SelectedPayloads,
         arch: Architecture,
         (visit, block, start): (usize, usize, usize),
         original: &[SelectedInstruction],
@@ -286,7 +339,10 @@ impl Capture {
             );
         }
         let width = original.len();
-        let retained = rewrite.map_or_else(|| "=".into(), |rows| instructions(arch, rows, &[]));
+        let retained = rewrite.map_or_else(
+            || "=".into(),
+            |rows| instructions(payloads, arch, rows, &[]),
+        );
         let witness = format!(
             "{}!{}!{retained}",
             self.incoming.as_deref().unwrap_or_default(),

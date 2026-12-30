@@ -207,10 +207,14 @@ pub(crate) fn emit(
                 SelectedMemoryAccessRole::ReadPlace
             },
         )?;
+        let contract = builder
+            .payloads
+            .accessor_contracts
+            .push(realization.contract);
         builder.emit(
             SelectedInstructionKind::AccessorScalarAccess {
                 form,
-                contract: realization.contract,
+                contract,
                 byte_offset: 0,
             },
             constraint,

@@ -158,7 +158,7 @@ fn valid_encoding(instruction: &SelectedInstruction, emit_rows: &EmitRows<'_>) -
     let operand_count = instruction.operands.len();
     match instruction.kind {
         SelectedInstructionKind::MaterializeI64 { value } => {
-            operand_count == 1 && integer_value_to_u64(value).is_some()
+            operand_count == 1 && integer_value_to_u64(value.into_integer_value()).is_some()
         }
         SelectedInstructionKind::ShiftLeftI64Immediate { shift }
         | SelectedInstructionKind::ShiftRightU64Immediate { shift }
@@ -197,8 +197,8 @@ fn valid_encoding(instruction: &SelectedInstruction, emit_rows: &EmitRows<'_>) -
             };
             operand_count == 2
                 && row.is_some()
-                && matches!(immediate, IntegerValue::Unsigned(_))
-                && integer_value_to_u64(immediate).is_some_and(|value| {
+                && matches!(immediate.into_integer_value(), IntegerValue::Unsigned(_))
+                && integer_value_to_u64(immediate.into_integer_value()).is_some_and(|value| {
                     register_environment::admits_scalar_unsigned_immediate(emit_rows.arch, value)
                 })
         }

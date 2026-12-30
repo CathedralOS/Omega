@@ -2,6 +2,7 @@ use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/layout/record_write_frames.omg as frames;
 use codecs/layout/place_set.omg as sets;
+use codecs/sections/structure/structural_domain_catalog.omg as byte_rules;
 use codecs/machines/scalar_machine_body.omg as body;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {wire}/cursor.omg;
@@ -14,6 +15,7 @@ use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/machines/scalar/tests/scalar_test_support.omg as support;
 use codecs/machines/scalar/calls/scalar_call_operands.omg as call_operands;
+use codecs/machines/scalar/calls/normal_returns.omg;
 
 public trait ScalarLoansTests {
     machine run()
@@ -94,6 +96,82 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     |support|::require_false(accepts(@bound[..], @store, @caller, @callee, @operations[..]));
     callee.result_bound.exit_conditions.rows[0].right = |conditions|::Term::Constant { bits: 60 };
     |support|::require_true(accepts(@bound[..], @store, @caller, @callee, @operations[..]));
+
+    // When the callee's last store writes its scalar parameter, the
+    // checked entry bound must suffice even if an earlier store did not.
+    mutable updated: |body|::ScalarBodyResult = callee;
+    updated.first_block = 1;
+    updated.entry_block = 1;
+    updated.block_count = 1;
+    updated.parameter_count = 1;
+    updated.operation_count = 3;
+    updated.result_bound.exit_conditions.count = 0;
+    updated.requirements.count = 1;
+    updated.requirements.rows[0] = |conditions|::Comparison {
+        ty: word,
+        relation: 6,
+        left: |conditions|::Term::Value { id: 1 },
+        right: |conditions|::Term::Constant { bits: 60 }
+    };
+    let parameters: [|body|::ScalarValue; 1] = [|support|::scalar_value(1, word)];
+    let arguments: [u64; 1] = [1];
+    store.blocks.count = 2;
+    store.rows[1] = |support|::return_unit_block(1, 0, 3, 1);
+    mutable writes: [|body|::ScalarOperation; 3] = [
+        |support|::constant_operation(1, 2, word, |body|::INTEGER_CONSTANT, 61),
+        |support|::field_store_operation(2, |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE, 1, 0, 2),
+        |support|::field_store_operation(3, |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE, 1, 0, 1)
+    ];
+    |normal_returns|::retain(
+        9,
+        @bound[..],
+        @mutable updated,
+        @mutable store.blocks,
+        @mutable store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        @arguments[..],
+        @parameters[..],
+        @writes[..]
+    );
+    caller.parameter_count = 1;
+    caller.requirements = updated.requirements;
+    mutable linked: [|body|::ScalarOperation; 1];
+    linked[0] = operations[0];
+    linked[0].argument_count = 1;
+    linked[0].requirements.count = 1;
+    linked[0].callee = 9;
+    |support|::require_call_at(true, @bound[..], @caller, @updated, @store, @parameters[..], @linked[..], @parameters[..], @arguments[..], 0, false);
+    updated.requirements.rows[0].right = |conditions|::Term::Constant { bits: 61 };
+    |support|::require_call_at(false, @bound[..], @caller, @updated, @store, @parameters[..], @linked[..], @parameters[..], @arguments[..], 0, false);
+
+    // A later store of 61 destroys the earlier parameter assignment.
+    // Reusing the scratch body must discard its previous result handle.
+    updated.requirements = caller.requirements;
+    writes[1].right = 1;
+    writes[2].right = 2;
+    |normal_returns|::retain(
+        10,
+        @bound[..],
+        @mutable updated,
+        @mutable store.blocks,
+        @mutable store.rows[..],
+        @store.parameters[..],
+        @store.records[..],
+        @store.runtime_indices[..],
+        @store.record_results[..],
+        @arguments[..],
+        @parameters[..],
+        @writes[..]
+    );
+    linked[0].callee = 10;
+    |support|::require_true(updated.result_bound.fields.scalar_result == 0);
+    |support|::require_call_at(false, @bound[..], @caller, @updated, @store, @parameters[..], @linked[..], @parameters[..], @arguments[..], 0, false);
+    caller.parameter_count = 0;
+    caller.requirements.count = 0;
+
     caller.frame.fields = 1;
     |support|::require_false(accepts(@bound[..], @store, @caller, @callee, @operations[..]));
     caller.frame.fields = 2;
@@ -101,6 +179,28 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     |support|::require_false(accepts(@bound[..], @store, @caller, @callee, @operations[..]));
     store.records[1].primitive = formal.primitive;
     store.records[2].projection.position = 3;
+    |support|::require_false(accepts(@bound[..], @store, @caller, @callee, @operations[..]));
+
+    // The whole record now travels as a projected loan. Its own data
+    // requirement proves the second leaf even without a scalar ensures.
+    caller.frame.fields = 3;
+    callee.result_bound.exit_conditions.count = 0;
+    callee.layout.fields[1] = word;
+    callee.layout.field_keys[0] = |homes|::direct_field(1);
+    callee.layout.field_keys[1] = |homes|::direct_field(2);
+    callee.layout.parameters.span.fields = 2;
+    operations[0].record_arguments.fields = 2;
+    store.records[1] = owner;
+    store.records[2] = owner;
+    store.records[2].projection = |inputs|::Projection {
+        position: 1,
+        owner_width: 2,
+        requirements: actual.projection.requirements
+    };
+    |support|::require_false(accepts(@bound[..], @store, @caller, @callee, @operations[..]));
+    store.records[1].requirements = actual.projection.requirements;
+    |support|::require_true(accepts(@bound[..], @store, @caller, @callee, @operations[..]));
+    callee.layout.field_keys[1] = |homes|::direct_field(3);
     |support|::require_false(accepts(@bound[..], @store, @caller, @callee, @operations[..]));
 
     machine accepts(
@@ -114,6 +214,94 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
         mutable arguments: [u64; 0];
         |support|::call_at(encoded, caller, callee, store, @parameters[..], operations, @parameters[..], @arguments[..], 0, false)
     }
+}
+
+public machine test_fixed_record_element_borrows_require_a_readable_owner()
+    satisfies ScalarLoansTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.closed = true;
+    locals.readable_parameters = |sets|::single(1);
+    locals.slots[0] = |homes|::Place {
+        storage: 14,
+        count: 4,
+        record_element: 13,
+        extent: 2,
+        fields_per_element: 4,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        live: true,
+        ..
+    };
+    mutable source: |operands|::StructuralArgument = |operands|::StructuralArgument {
+        place: 1,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        path: |places|::StructuralPathList { len: 1, .. }
+    };
+    source.path.segments[0] = |places|::StructuralPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: 1, .. };
+    mutable input: |inputs|::Input;
+    |support|::require_true(|call_operands|::pass_argument(@mutable locals, @source, @mutable input));
+    |support|::require_true(input.storage == 13 && input.count == 4 && input.projection.position == 5 && input.projection.owner_width == 8);
+    source.path.segments[0].u64_a = 2;
+    |support|::require_true(!|call_operands|::pass_argument(@mutable locals, @source, @mutable input));
+    source.path.segments[0].u64_a = 1;
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+    |support|::require_true(!|call_operands|::pass_argument(@mutable locals, @source, @mutable input));
+    locals.writable_parameters = |sets|::single(1);
+    |support|::require_true(!|call_operands|::pass_argument(@mutable locals, @source, @mutable input));
+}
+
+public machine test_new_primitive_keeps_a_shared_loan_and_its_owner_live()
+    satisfies ScalarLoansTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.slots[0] = |homes|::Place {
+        producer: 1,
+        storage: 5,
+        primitive: true,
+        count: 1,
+        live: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        producer: 2,
+        storage: 9,
+        count: 1,
+        origin: 1,
+        referent: 5,
+        live: true,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[2] = |homes|::Place {
+        producer: 3,
+        storage: 5,
+        primitive: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.open_reference = 2;
+    locals.roots = |sets|::single(2);
+    locals.copies = |sets|::single(1);
+    let encoded: [u8; 9] = [1, 0, 0, 0, 0, 0, 0, 0, 0];
+    let owner: |results|::DecodeOperationResult = |support|::decoded_result(1, 5, |tags|::MULTIPLICITY_UNRESTRICTED);
+    let fresh: |results|::DecodeOperationResult = |support|::decoded_result(3, 5, |tags|::MULTIPLICITY_UNRESTRICTED);
+    let site: |body|::CallSite = |body|::CallSite { .. };
+    mutable scratch: |support|::OperandDecodeStore;
+    mutable operation: |body|::ScalarOperation = |support|::kind_operation(1, |structural|::OP_ESTABLISH_PRIMITIVE_LOCAL);
+    |support|::require_operands_from_start(false, @encoded[..], @mutable scratch, @mutable operation, site, @mutable locals, @owner, true);
+    operation = |support|::kind_operation(3, |structural|::OP_ESTABLISH_PRIMITIVE_LOCAL);
+    locals.slots[1].access = |tags|::ACCESS_MUTABLE_BORROW;
+    |support|::require_operands_from_start(false, @encoded[..], @mutable scratch, @mutable operation, site, @mutable locals, @fresh, true);
+    locals.slots[1].access = |tags|::ACCESS_SHARED_BORROW;
+    |support|::require_operands_from_start(true, @encoded[..], @mutable scratch, @mutable operation, site, @mutable locals, @fresh, true);
+    |support|::require_true(locals.slots[2].live && locals.slots[0].live && locals.open_reference == 2 && |homes|::finish_reference(@mutable locals, 2, false));
 }
 
 public machine test_moving_a_returned_loan_keeps_the_call_result_as_its_origin()
@@ -820,6 +1008,67 @@ public machine test_establish_record_with_open_mutable_view_refuses_aliased_sour
         1
     ));
     |support|::require_true(cursor_position.offset == wire.length && ok_op.record_arguments.count == 1 && records_rows[0].place == 2);
+}
+
+public machine test_record_constructor_copies_only_a_live_local_literal_descriptor()
+    satisfies ScalarLoansTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.slots[0] = |homes|::Place {
+        storage: 8,
+        count: 2,
+        byte_view: true,
+        byte_literal: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place { storage: 9, count: 2, live: true, first: 2, .. };
+    locals.member_count = 1;
+    locals.first_member[2] = 0;
+    locals.members[0] = |homes|::Member {
+        id: 1,
+        first: 2,
+        width: 2,
+        nested: true,
+        storage: 8,
+        byte_view: true,
+        ..
+    };
+    |support|::require_false(construct(@mutable locals));
+    |support|::require_true(|homes|::establish_byte_literal(@mutable locals, 1));
+    |support|::require_true(construct(@mutable locals));
+    |support|::require_false(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    locals.members[0].view_predicates = |byte_rules|::BYTE_PREDICATE_VALID_UTF8;
+    |support|::require_false(construct(@mutable locals));
+    locals.slots[0].view_predicates = |byte_rules|::BYTE_PREDICATE_VALID_UTF8;
+    |support|::require_true(construct(@mutable locals));
+    locals.result_place = 2;
+    |support|::require_false(construct(@mutable locals));
+    locals.result_place = 0;
+    locals.writable_parameters = |sets|::set(locals.writable_parameters, 2, true);
+    |support|::require_false(construct(@mutable locals));
+    locals.writable_parameters = |sets|::PlaceSet { .. };
+    locals.copies = |sets|::set(locals.copies, 1, false);
+    |support|::require_false(construct(@mutable locals));
+
+    machine construct(
+        locals: @mutable |homes|::Locals
+    ) -> bool8 {
+        mutable wire: [u8; 22];
+        wire[0] = 1;
+        wire[8] = |structural|::RECORD_FIELD_STRUCTURAL;
+        wire[9] = 1;
+        wire[17] = |tags|::ACCESS_OWNED;
+        mutable operation: |body|::ScalarOperation = |body|::ScalarOperation { left: 2, kind: |structural|::OP_ESTABLISH_RECORD, .. };
+        mutable records: |inputs|::Table;
+        mutable rows: [|inputs|::Input; 1];
+        mutable values: [u64; 2];
+        mutable position: |cursor|::Cursor;
+        |body|::read_initializers(@wire[..], @mutable position, locals, @mutable records, @mutable rows[..], @mutable operation, 2, @mutable values[..], 1)
+            && position.offset == wire.length && operation.record_arguments.count == 1 && rows[0].place == 1 && rows[0].count == 2 && operation.argument_count == 0
+    }
 }
 
 public machine test_establish_reference_with_scalar_storage_view_twins()

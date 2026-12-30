@@ -179,21 +179,21 @@ fn is_redundant_immediate_spill_store(
     matches!(
         candidate_load.kind,
         selected_instructions::SelectedInstructionKind::Load64Frame {
-            slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
+            slot: packed,
             byte_offset: 0,
         } | selected_instructions::SelectedInstructionKind::LoadFloat64Frame {
-            slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
+            slot: packed,
             byte_offset: 0,
         } | selected_instructions::SelectedInstructionKind::PackedLoad128Frame {
-            slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
+            slot: packed,
             byte_offset: 0,
         } | selected_instructions::SelectedInstructionKind::PackedLoad256Frame {
-            slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
+            slot: packed,
             byte_offset: 0,
         } | selected_instructions::SelectedInstructionKind::PackedLoad512Frame {
-            slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
+            slot: packed,
             byte_offset: 0,
-        } if load_slot == store_slot
+        } if packed.expand() == selected_instructions::FrameStorageSlotId::Local(store_slot)
     ) && candidate_load.operands.first().is_some_and(|operand| {
         operand.access == RegisterOperandAccess::Def && operand.virtual_register == expected_def
     })

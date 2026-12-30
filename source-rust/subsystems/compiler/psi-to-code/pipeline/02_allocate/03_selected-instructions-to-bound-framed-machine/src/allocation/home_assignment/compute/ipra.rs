@@ -1407,6 +1407,7 @@ mod tests {
     ) -> SelectedFunction {
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: Vec::new(),
                 machine,
                 attachment: None,
@@ -1540,7 +1541,10 @@ mod tests {
             env,
             env.selected_keys().materialize_i64,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::for_sign(IntegerSign::Unsigned, value.into()).unwrap(),
+                value: selected_instructions::SelectedInt64Immediate::from_integer_value(
+                    IntegerValue::for_sign(IntegerSign::Unsigned, value.into()).unwrap(),
+                )
+                .expect("selected immediate fits 64 bits"),
             },
             &[destination_register],
         )

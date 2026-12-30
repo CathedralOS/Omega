@@ -652,13 +652,13 @@ pub(crate) fn encode_unchecked_into(
             bytes.extend(crate::ORDINARY_RETURN_BYTES);
         }
         Kind::MaterializeI64 { value } if alternative.variant == 1 => {
-            if integer_bits(value)? != 0 {
+            if integer_bits(value.into_integer_value())? != 0 {
                 return Err(Error::AlternativeMismatch);
             }
             append_self_clear(bytes, registers[0]);
         }
         Kind::MaterializeI64 { value } => {
-            let bits = integer_bits(value)?;
+            let bits = integer_bits(value.into_integer_value())?;
             if bits <= u32::MAX as u64 {
                 append_optional_rex(bytes, false, 0, 0, registers[0]);
                 bytes.push(0xb8 | (registers[0] & 7));
@@ -767,7 +767,7 @@ pub(crate) fn encode_unchecked_into(
             ]);
         }
         Kind::CompareI64Immediate { immediate } => {
-            let imm = i32_imm(immediate)?;
+            let imm = i32_imm(immediate.into_integer_value())?;
             // TEST sets the same condition codes used by integer consumers as CMP against zero.
             if imm == 0 {
                 append_self_test(bytes, registers[0]);
@@ -983,11 +983,21 @@ pub(crate) fn encode_unchecked_into(
             bytes.extend([0x0f, 0xc8 + (destination & 7)]);
         }
         Kind::ExactAddI64Immediate { immediate, .. } => {
-            append_lea_imm(bytes, registers[0], registers[1], u12(immediate)? as i32);
+            append_lea_imm(
+                bytes,
+                registers[0],
+                registers[1],
+                u12(immediate.into_integer_value())? as i32,
+            );
         }
         Kind::ExactSubtractI64Immediate { immediate, .. }
         | Kind::WrappingSubtractI64Immediate { immediate } => {
-            append_lea_imm(bytes, registers[0], registers[1], -(u12(immediate)? as i32));
+            append_lea_imm(
+                bytes,
+                registers[0],
+                registers[1],
+                -(u12(immediate.into_integer_value())? as i32),
+            );
         }
         Kind::WrappingAddI64Immediate { offset } => {
             append_lea_imm(bytes, registers[0], registers[1], offset);

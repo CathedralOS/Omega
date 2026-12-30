@@ -877,6 +877,87 @@ public machine test_record_view_declarations_read_write_subslice_and_borrow()
     |support|::require_true(borrow_op.constant == 2u64 && |support|::runtime_index_at(@runtime_store, borrow_op.runtime_index_slot).field == 1u64);
 }
 
+public machine test_record_view_ieee_formats()
+    satisfies ScalarElementViewsTests::run
+    crashes? Trap
+{
+    |support|::require_true(stride(|places|::FLOAT_BINARY32) == 4);
+    |support|::require_true(stride(|places|::FLOAT_BINARY64) == 8);
+    |support|::require_true(stride(255) == 0);
+
+    machine stride(
+        format: u8
+    ) -> u64 {
+        // One floating field followed by the place of the borrowed record slice.
+        mutable bytes: [u8; 42];
+        bytes[0] = 1;
+        bytes[4] = 1;
+        bytes[12] = 10;
+        bytes[16] = 10;
+        bytes[20] = |structural_fields|::TAG_RELEVANCE_RELEVANT;
+        bytes[22] = |structural_fields|::TAG_FIELD_SCALAR;
+        bytes[23] = |places|::SCALAR_IEEE_FLOAT;
+        bytes[24] = format;
+        bytes[25] = 1;
+        bytes[29] = 1;
+        bytes[37] = |places|::PLACE_PARAMETER;
+        let records: [|catalog|::StructuralRow; 2] = [
+            |catalog|::StructuralRow {
+                header: |structural_types|::DeclarationHeader {
+                    type_id: 1,
+                    identity: 5,
+                    declaration_identity: 5,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: true,
+                    multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                    shape: |structural_types|::ShapeHeaderDecoded { shape_tag: |structural_types|::TAG_RECORD_PACKED, .. },
+                    ..
+                },
+                field_count: 1,
+                payload_end: 25,
+                end: 25,
+                ..
+            },
+            |catalog|::StructuralRow {
+                header: |structural_types|::DeclarationHeader {
+                    type_id: 2,
+                    no_code_affine_cleanup: true,
+                    descriptor_cleanup: true,
+                    multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                    shape: |structural_types|::ShapeHeaderDecoded {
+                        shape_tag: |structural_types|::TAG_ELEMENT_VIEW,
+                        offset: 25,
+                        ..
+                    },
+                    ..
+                },
+                payload_end: 25,
+                end: 25,
+                target_type: 1,
+                target_access: |structural_fields|::TAG_ACCESS_SHARED_BORROW,
+                ..
+            }
+        ];
+        mutable locals: |homes|::Locals;
+        mutable parameters: [|inputs|::Input; 1];
+        parameters[0] = |inputs|::Input {
+            place: 1,
+            storage: 2,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            ..
+        };
+        mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: 25 };
+        let decoded: bool8 = |homes|::declarations(@bytes[..], @mutable position, @records[..], @mutable locals, @mutable parameters[..]);
+        transition {
+            !decoded -> 0,
+            position.offset == bytes.length && locals.view_field_count == 1 && locals.view_fields[0].byte_size == locals.slots[0].view_stride && locals.slots[0].view_stride != 0 ->
+                locals.slots[0].view_stride,
+            _ -> 1
+        }
+    }
+}
+
 public machine test_record_view_whole_element_copy()
     satisfies ScalarElementViewsTests::run
     crashes? Trap

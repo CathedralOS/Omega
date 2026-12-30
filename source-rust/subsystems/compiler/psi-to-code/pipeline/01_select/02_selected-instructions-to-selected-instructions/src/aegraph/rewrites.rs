@@ -3027,9 +3027,13 @@ mod tests {
                     SelectedInstruction {
                         id: SelectedInstructionId(0),
                         kind: SelectedInstructionKind::MaterializeI64 {
-                            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
-                                true_const,
-                            )),
+                            value:
+                                selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                    semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                                        true_const,
+                                    )),
+                                )
+                                .expect("selected immediate fits 64 bits"),
                         },
                         constraint: keys.materialize_i64,
                         operands: (make_ops(mat_row, &[VirtualRegisterId(2)])).into(),
@@ -3041,9 +3045,13 @@ mod tests {
                     SelectedInstruction {
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::MaterializeI64 {
-                            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
-                                false_const,
-                            )),
+                            value:
+                                selected_instructions::SelectedInt64Immediate::from_integer_value(
+                                    semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                                        false_const,
+                                    )),
+                                )
+                                .expect("selected immediate fits 64 bits"),
                         },
                         constraint: keys.materialize_i64,
                         operands: (make_ops(mat_row, &[VirtualRegisterId(3)])).into(),

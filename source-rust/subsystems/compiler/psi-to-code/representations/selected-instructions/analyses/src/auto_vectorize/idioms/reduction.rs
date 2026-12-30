@@ -64,12 +64,15 @@ impl ForwardedBases {
         while cursor < header.instructions.len() {
             let address = &header.instructions[cursor];
             let Kind::FrameAddress {
-                slot:
-                    FrameStorageSlotId::Local(
-                        slot @ LocalStorageSlotId::StructuralBlockParameter { .. },
-                    ),
+                slot: packed,
                 byte_offset: 0,
             } = address.kind
+            else {
+                break;
+            };
+            let FrameStorageSlotId::Local(
+                slot @ LocalStorageSlotId::StructuralBlockParameter { .. },
+            ) = packed.expand()
             else {
                 break;
             };

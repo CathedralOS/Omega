@@ -249,7 +249,7 @@ impl Builder<'_> {
             Base::Pointer(pointer) => Ok(pointer),
             Base::Slot(slot) => self.emit(
                 Kind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset: 0,
                 },
                 self.keys.frame_address,

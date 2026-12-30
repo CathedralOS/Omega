@@ -3331,9 +3331,19 @@ public machine test_qualified_array_requires_exact_element_projection()
     layout.fields[4] = |body|::signed_type(32);
     layout.array_elements[1] = layout.fields[1];
     layout.array_elements[0] = |body|::unknown_type();
-    |support|::require_true(!|field_layout|::array_copy_matches(@mutable layout, 2, 1, 0, 2));
-    |support|::require_true(|field_layout|::array_copy_matches(@mutable layout, 2, 1, 1, 2));
+    |support|::require_true(!|field_layout|::array_copy_matches(@mutable layout, 2, 1, 0, 2, 1));
+    |support|::require_true(|field_layout|::array_copy_matches(@mutable layout, 2, 1, 1, 2, 1));
     |support|::require_true(layout.fields[3].qualifications == 4 && layout.fields[4].qualifications == 4);
+
+    // A single matching row cannot certify the remaining candidates.
+    // Start with a fresh destination and leave it untouched on failure.
+    layout.fields[3].qualifications = 0;
+    layout.fields[2].qualifications = 0;
+    |support|::require_true(!|field_layout|::array_copy_matches(@mutable layout, 2, 1, 1, 1, 2));
+    |support|::require_true(layout.fields[3].qualifications == 0);
+    layout.fields[2].qualifications = 4;
+    |support|::require_true(|field_layout|::array_copy_matches(@mutable layout, 2, 1, 1, 1, 2));
+    |support|::require_true(layout.fields[3].qualifications == 4);
 
     // A whole-array qualification cannot assign a scalar qualification.
     home.members[0].array_rank = 1;
@@ -3923,6 +3933,75 @@ public machine test_short_circuit_arrival_checks_the_rejected_argument()
     |support|::require_dispatch_arrival_with_runtime(false, @proof[..], @spans[..], 1, @store, @checked, @operations[..], @arguments[..]);
 }
 
+public machine test_field_guard_survives_only_a_disambiguated_boolean_join()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    let boolean: |body|::ScalarType = |body|::boolean_storage_type(8);
+    let arguments: [u64; 2] = [4, 5];
+    mutable store: |support|::ScalarBlockStore;
+    |support|::reset_block_store(@mutable store);
+    store.blocks.count = 6;
+    store.blocks.param_count = 1;
+    store.blocks.records.count = 1;
+    store.records[0] = |inputs|::Input { place: 1, count: 1, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    store.parameters[0] = |body|::ScalarValue { id: 6, scalar_type: boolean };
+    store.rows[0] = |support|::conditional_block(1, 0, 3, 3, 1, 2, 2, 3);
+    store.rows[1] = |support|::jump_block(2, 3, 1, 3, 4, 0, 1);
+    store.rows[2] = |support|::jump_block(3, 4, 1, 4, 4, 1, 1);
+    store.rows[3] = |support|::conditional_block(4, 5, 0, 6, 5, 5, 6, 6);
+    store.rows[3].param_count = 1;
+    store.rows[4] = |support|::return_unit_block(5, 5, 0, 7);
+    store.rows[5] = |support|::return_unit_block(6, 5, 0, 8);
+    mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { entry_block: 1, block_count: 6, operation_count: 5, .. };
+    caller.layout.parameters.span = |inputs|::Span { count: 1, .. };
+    mutable ops: [|body|::ScalarOperation; 5];
+    ops[0] = |support|::field_read_operation(1, 1, word, |structural|::OP_SCALAR_STRUCTURAL_FIELD, 1, 0);
+    ops[1] = |support|::constant_operation(2, 2, word, |body|::INTEGER_CONSTANT, 768);
+    ops[2] = |support|::binary_operation(3, 3, boolean, |body|::INTEGER_LESS_THAN, 1, 2);
+    ops[3] = |support|::constant_operation(4, 4, boolean, |body|::BOOLEAN_CONSTANT, 1);
+    ops[4] = |support|::constant_operation(5, 5, boolean, |body|::BOOLEAN_CONSTANT, 0);
+    let selected: |ranges|::ScalarInterval = observed(@store, @caller, @ops[..], @arguments[..], 4);
+    let rejected: |ranges|::ScalarInterval = observed(@store, @caller, @ops[..], @arguments[..], 5);
+    |support|::require_true(selected.valid && selected.hi == 767 && rejected.valid && rejected.lo == 768);
+    // Both predecessors can now reach the true arm.
+    ops[4].constant = 1;
+    let ambiguous: |ranges|::ScalarInterval = observed(@store, @caller, @ops[..], @arguments[..], 4);
+    |support|::require_true(!ambiguous.valid || ambiguous.hi > 767);
+    ops[4].constant = 0;
+    let missing: |ranges|::ScalarInterval = observed(@store, @caller, @ops[..], @arguments[..1], 4);
+    |support|::require_true(!missing.valid || missing.hi > 767);
+
+    machine observed(
+        store: @|support|::ScalarBlockStore,
+        caller: @|body|::ScalarBodyResult,
+        ops: @[|body|::ScalarOperation],
+        arguments: @[u64],
+        slot: u64
+    ) -> |ranges|::ScalarInterval {
+        let facts: [|conditions|::Comparison; 0] = [];
+        |arrivals|::incoming_field_range_with_facts(
+            @facts[..],
+            @store.parameters[..1],
+            arguments,
+            "",
+            @store.runtime_indices[..0],
+            @store.record_results[..0],
+            @store.blocks,
+            @store.rows[..6],
+            @store.records[..1],
+            caller,
+            ops,
+            slot,
+            5,
+            1,
+            0,
+            |body|::unsigned_type(64)
+        )
+    }
+}
+
 // Positive + fail-closed negative twins for collecting proved structural
 // block-parameter field invariants and narrowing unchanged reads in loop
 // headers and successor blocks without leaking across writes or non-parameters.
@@ -4155,8 +4234,11 @@ public machine test_structural_block_parameter_field_facts_and_invalidations()
     |support|::require_true(!without_facts.valid);
 
     // Positive: unchanged read inside loop header block 2 narrows to `< 5` (`hi == 4`).
+    let no_arguments: [u64; 0] = [];
     let in_header: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
         @facts[..1],
+        @store.parameters[..0],
+        @no_arguments[..],
         "",
         @store.runtime_indices[..0],
         @store.record_results[..0],
@@ -4176,6 +4258,8 @@ public machine test_structural_block_parameter_field_facts_and_invalidations()
     // Positive: unchanged read/call in successor block 3 traces back to loop header block 2 (`hi == 4`).
     let in_exit: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
         @facts[..1],
+        @store.parameters[..0],
+        @no_arguments[..],
         "",
         @store.runtime_indices[..0],
         @store.record_results[..0],
@@ -4196,6 +4280,8 @@ public machine test_structural_block_parameter_field_facts_and_invalidations()
     operations[0] = |support|::field_store_operation(1, |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE, 2, 0, 1);
     let after_header_write: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
         @facts[..1],
+        @store.parameters[..0],
+        @no_arguments[..],
         "",
         @store.runtime_indices[..0],
         @store.record_results[..0],
@@ -4214,6 +4300,8 @@ public machine test_structural_block_parameter_field_facts_and_invalidations()
     // Negative: writing in block 2 also invalidates the successor block 3 arrival!
     let after_pred_write: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
         @facts[..1],
+        @store.parameters[..0],
+        @no_arguments[..],
         "",
         @store.runtime_indices[..0],
         @store.record_results[..0],
@@ -4235,6 +4323,8 @@ public machine test_structural_block_parameter_field_facts_and_invalidations()
     operations[2] = |support|::field_store_operation(3, |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE, 2, 0, 1);
     let after_exit_write: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
         @facts[..1],
+        @store.parameters[..0],
+        @no_arguments[..],
         "",
         @store.runtime_indices[..0],
         @store.record_results[..0],
@@ -4256,6 +4346,8 @@ public machine test_structural_block_parameter_field_facts_and_invalidations()
     facts[0].left = |conditions|::Term::Field { place: 1, slot: 0 };
     let forged_place: |ranges|::ScalarInterval = |arrivals|::incoming_field_range_with_facts(
         @facts[..1],
+        @store.parameters[..0],
+        @no_arguments[..],
         "",
         @store.runtime_indices[..0],
         @store.record_results[..0],

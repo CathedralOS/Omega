@@ -52,6 +52,8 @@ use syntax_trees::visit::visit_expression_tree;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
+mod applications;
+use applications::TypeRows;
 mod build_prelude;
 pub use build_prelude::{PreparedBuildPrelude, prepare_appended_build_entry};
 mod const_eval;
@@ -81,6 +83,8 @@ const MAX_SPECIALIZATION_DEPTH: usize = 16_384;
 
 struct SpecializationWorklist {
     // Parallel LIFO columns avoid padding each 4-byte `SpecId` to 8 bytes alongside its `u16` depth.
+    extend_types: bool,
+    applications: Option<applications::NewApplications>,
     pending: Vec<SpecId>, // Dense specialization IDs awaiting call-site closure.
     depths: Vec<u16>, // Discovery-path depth for each entry in `pending`; siblings do not share budget.
     child_depth: u16, // Depth stamped onto children pushed while closing the most recently popped specialization.
@@ -89,6 +93,8 @@ struct SpecializationWorklist {
 impl SpecializationWorklist {
     fn with_capacity(capacity: usize) -> Self {
         Self {
+            extend_types: false,
+            applications: None,
             pending: Vec::with_capacity(capacity),
             depths: Vec::with_capacity(capacity),
             child_depth: 1,
@@ -180,16 +186,44 @@ pub fn prepare_syntax_side_table_with_options(
     typed: &TypedSideTable,
     options: PreparationOptions<'_>,
 ) -> PreparedSideTable {
-    prepare_indexed(syntax, dense_index, resolved, typed, options).0
+    prepare_indexed(
+        syntax,
+        dense_index,
+        resolved,
+        TypeRows::Frozen(typed),
+        options,
+    )
+    .0
+}
+
+/// Closing calls in a product can demand concrete record types which
+/// occur nowhere in the source. Keep the original type IDs and append
+/// each wave's applications before preparing its children.
+pub fn prepare_product_side_table(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &mut TypedSideTable,
+    options: PreparationOptions<'_>,
+) -> PreparedSideTable {
+    prepare_indexed(
+        syntax,
+        dense_index,
+        resolved,
+        TypeRows::Product(typed),
+        options,
+    )
+    .0
 }
 
 fn prepare_indexed(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
+    mut rows: TypeRows<'_>,
     options: PreparationOptions<'_>,
 ) -> (PreparedSideTable, DeclarationIndex) {
+    let typed = rows.table();
     let requests = options.specialization_requests;
     let callable_adapters = options.callable_adapters;
     let mut index = DeclarationIndex::build(syntax, dense_index, resolved, typed);
@@ -708,19 +742,16 @@ fn prepare_indexed(
         }
     }
     close_specializations(
-        PreparationInputs {
-            syntax,
-            dense_index,
-            resolved,
-            typed,
-        },
+        syntax,
+        dense_index,
+        resolved,
+        &mut rows,
         &mut index,
         &mut prepared,
         &mut worklist,
-        0,
-        0,
     );
 
+    let typed = rows.table();
     view_policies::settle(
         PreparationInputs {
             syntax,

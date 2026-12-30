@@ -6122,6 +6122,9 @@ machine check_instruction(
                                             let bound_domain: u32 = |lowered_types|::binding_domain_at(facts, (local.sym_id - 1u32) as u64);
                                             match bound_domain != 0u32 && !|element_bounds|::establishes_domain_element_bounds(
                                                     program,
+                                                    facts,
+                                                    workspace,
+                                                    block_local_slot,
                                                     block_idx,
                                                     instruction_id,
                                                     bound_domain,

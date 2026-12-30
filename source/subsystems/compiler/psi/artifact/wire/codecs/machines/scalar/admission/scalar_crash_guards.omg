@@ -648,11 +648,32 @@ public machine incoming_field_range(
     ty: |scalar|::ScalarType
 ) -> |ranges|::ScalarInterval {
     let none: [|conditions|::Comparison; 0] = [];
-    incoming_field_range_with_facts(@none[..], semantic, rt_rows, rr_rows, table, block_rows, record_rows, body, ops, slot, end, read_place, read_field, ty)
+    let parameters: [|scalar|::ScalarValue; 0] = [];
+    let arguments: [u64; 0] = [];
+    incoming_field_range_with_facts(
+        @none[..],
+        @parameters[..],
+        @arguments[..],
+        semantic,
+        rt_rows,
+        rr_rows,
+        table,
+        block_rows,
+        record_rows,
+        body,
+        ops,
+        slot,
+        end,
+        read_place,
+        read_field,
+        ty
+    )
 }
 
 public machine incoming_field_range_with_facts(
     parameter_facts: @[|conditions|::Comparison],
+    parameters: @[|scalar|::ScalarValue],
+    arguments: @[u64],
     semantic: @[u8],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
@@ -700,6 +721,8 @@ public machine incoming_field_range_with_facts(
                 block_rows[origin].id == body.entry_block || block_rows[origin].transfers.parameters.count == 0 ->
                     from_edge(
                         parameter_facts,
+                        parameters,
+                        arguments,
                         semantic,
                         rt_rows,
                         rr_rows,
@@ -717,6 +740,8 @@ public machine incoming_field_range_with_facts(
                 _ ->
                     join(
                         parameter_facts,
+                        parameters,
+                        arguments,
                         semantic,
                         rt_rows,
                         rr_rows,
@@ -866,6 +891,8 @@ public machine incoming_field_range_with_facts(
     // the same destination with different records.
     machine join(
         parameter_facts: @[|conditions|::Comparison],
+        parameters: @[|scalar|::ScalarValue],
+        arguments: @[u64],
         semantic: @[u8],
         rt_rows: @[|scalar|::RuntimeIndex],
         rr_rows: @[|inputs|::RecordResult],
@@ -912,6 +939,8 @@ public machine incoming_field_range_with_facts(
                 };
                 let first: |ranges|::ScalarInterval = from_edge(
                     parameter_facts,
+                    parameters,
+                    arguments,
                     semantic,
                     rt_rows,
                     rr_rows,
@@ -930,6 +959,8 @@ public machine incoming_field_range_with_facts(
                     true ->
                         from_edge(
                             parameter_facts,
+                            parameters,
+                            arguments,
                             semantic,
                             rt_rows,
                             rr_rows,
@@ -960,6 +991,8 @@ public machine incoming_field_range_with_facts(
                     false ->
                         join(
                             parameter_facts,
+                            parameters,
+                            arguments,
                             semantic,
                             rt_rows,
                             rr_rows,
@@ -983,6 +1016,8 @@ public machine incoming_field_range_with_facts(
 
     machine from_edge(
         parameter_facts: @[|conditions|::Comparison],
+        parameters: @[|scalar|::ScalarValue],
+        arguments: @[u64],
         semantic: @[u8],
         rt_rows: @[|scalar|::RuntimeIndex],
         rr_rows: @[|inputs|::RecordResult],
@@ -998,8 +1033,6 @@ public machine incoming_field_range_with_facts(
         edge: |guard_facts|::ArrivalEdge
     ) -> |ranges|::ScalarInterval {
         let none: [|ranges|::ScalarInterval; 0] = [];
-        let parameters: [|scalar|::ScalarValue; 0] = [];
-        let arguments: [u64; 0] = [];
         let arrival: |guard_facts|::FieldArrival = |guard_facts|::field_arrival(
             semantic,
             rt_rows,
@@ -1007,8 +1040,8 @@ public machine incoming_field_range_with_facts(
             @none[..],
             table,
             block_rows,
-            @parameters[..],
-            @arguments[..],
+            parameters,
+            arguments,
             |scalar|::BooleanGuard { .. },
             record_rows,
             body,

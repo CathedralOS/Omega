@@ -51,7 +51,7 @@ pub(crate) fn store(
             match base {
                 SelectedAddressBase::Local(slot) => emission.emit(
                     SelectedInstructionKind::FrameAddress {
-                        slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                        slot: selected_instructions::FrameStorageSlotId::Local(slot).into(),
                         byte_offset,
                     },
                     emission.constraints.frame_address.ok_or_else(error)?,

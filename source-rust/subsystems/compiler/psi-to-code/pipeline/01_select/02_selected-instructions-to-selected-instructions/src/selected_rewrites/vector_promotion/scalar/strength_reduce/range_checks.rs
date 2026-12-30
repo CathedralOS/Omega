@@ -477,12 +477,18 @@ pub(super) fn fold_branch_range_checks(
                     {
                         continue;
                     }
-                    let Some(bound1) = stay_bound_for_cmp_branch(v1.signed, shared_is_less_1, imm1)
-                    else {
+                    let Some(bound1) = stay_bound_for_cmp_branch(
+                        v1.signed,
+                        shared_is_less_1,
+                        imm1.into_integer_value(),
+                    ) else {
                         continue;
                     };
-                    let Some(bound2) = stay_bound_for_cmp_branch(v2.signed, shared_is_less_2, imm2)
-                    else {
+                    let Some(bound2) = stay_bound_for_cmp_branch(
+                        v2.signed,
+                        shared_is_less_2,
+                        imm2.into_integer_value(),
+                    ) else {
                         continue;
                     };
                     let Some((lower, width)) = combine_half_open_range(bound1, bound2) else {
@@ -600,7 +606,7 @@ pub(super) fn fold_branch_range_checks(
                 .push(SelectedInstruction {
                     id: sub_id,
                     kind: SelectedInstructionKind::WrappingSubtractI64Immediate {
-                        immediate: IntegerValue::Unsigned(u128::from(lower)),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(lower),
                     },
                     constraint: keys.subtract_i64_immediate,
                     operands: make_operands(sub_row, &[tested_register, tmp_vreg]).into(),
@@ -614,7 +620,7 @@ pub(super) fn fold_branch_range_checks(
                 .push(SelectedInstruction {
                     id: old_cmp1.id,
                     kind: SelectedInstructionKind::CompareI64Immediate {
-                        immediate: IntegerValue::Unsigned(u128::from(width)),
+                        immediate: selected_instructions::SelectedInt64Immediate::unsigned(width),
                     },
                     constraint: keys.compare_i64_immediate,
                     operands: make_operands(cmp_row, &[tmp_vreg]).into(),
@@ -845,7 +851,7 @@ pub(super) fn fold_select_range_checks(
                 last_cmp = Some((
                     instruction_index,
                     inst.operands[0].virtual_register,
-                    immediate,
+                    immediate.into_integer_value(),
                 ));
                 continue;
             }
@@ -1000,7 +1006,10 @@ pub(super) fn fold_select_range_checks(
                             let subtraction_instruction = SelectedInstruction {
                                 id: sub_id,
                                 kind: SelectedInstructionKind::WrappingSubtractI64Immediate {
-                                    immediate: IntegerValue::Unsigned(u128::from(lower)),
+                                    immediate:
+                                        selected_instructions::SelectedInt64Immediate::unsigned(
+                                            lower,
+                                        ),
                                 },
                                 constraint: keys.subtract_i64_immediate,
                                 operands: make_operands(sub_row, &[x1, tmp_vreg]).into(),
@@ -1013,7 +1022,7 @@ pub(super) fn fold_select_range_checks(
                             let cmp2_inst =
                                 &mut function.blocks[block_index].instructions[cmp2_idx];
                             cmp2_inst.kind = SelectedInstructionKind::CompareI64Immediate {
-                                immediate: IntegerValue::Unsigned(u128::from(width - 1)),
+                                immediate: selected_instructions::SelectedInt64Immediate::from_integer_value(IntegerValue::Unsigned(u128::from(width - 1))).expect("selected immediate fits 64 bits"),
                             };
                             cmp2_inst.constraint = keys.compare_i64_immediate;
                             cmp2_inst.operands = make_operands(cmp_row, &[tmp_vreg]).into();
@@ -1077,7 +1086,7 @@ pub(super) fn fold_select_range_checks(
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
                 && inst.operands[0].access == RegisterOperandAccess::Def
-                && let Some(constant) = integer_value_to_u64(value)
+                && let Some(constant) = integer_value_to_u64(value.into_integer_value())
             {
                 local_consts.insert(inst.operands[0].virtual_register.0, constant);
             }

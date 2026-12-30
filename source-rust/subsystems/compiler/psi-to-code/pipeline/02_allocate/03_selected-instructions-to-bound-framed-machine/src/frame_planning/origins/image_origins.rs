@@ -25,6 +25,10 @@ pub(crate) fn record_instruction(
     let SelectedInstructionKind::ImageAddress { reference } = instruction.kind else {
         return Ok(());
     };
+    let reference = function
+        .payloads
+        .image(reference)
+        .ok_or("invalid selected image handle")?;
     if !ImageAddressOrigins::indexes(reference) {
         return Ok(());
     }

@@ -161,19 +161,49 @@ fn emitted_bss_matches_relocated_storage_and_writable_segment() {
 }
 
 #[test]
+fn ios_main_stack_rejects_frames_beyond_the_loader_limit() {
+    let last = target::IOS_LOADER_STACK_LIMIT_BYTES - target::LOADER_STACK_HEADROOM_BYTES;
+    for (target, platform) in [
+        (
+            target::NativeTarget::ios_arm64(),
+            target::MachoPlatform::Ios,
+        ),
+        (
+            target::NativeTarget::ios_arm64_simulator(),
+            target::MachoPlatform::IosSimulator,
+        ),
+    ] {
+        assert_eq!(
+            target.macho_stack_size_for_platform(last, platform),
+            Some(0)
+        );
+        assert_eq!(
+            target.macho_stack_size_for_platform(last + 1, platform),
+            None
+        );
+    }
+}
+
+#[test]
 fn main_stack_rounds_once_and_validation_requires_the_planned_size() {
     let target = target::NativeTarget::macos_arm64();
+    let platform = target::MachoPlatform::Macos;
     let last = 8 * 1024 * 1024 - target::LOADER_STACK_HEADROOM_BYTES;
-    assert_eq!(target.macho_stack_size(last), Some(0));
-    assert_eq!(target.macho_stack_size(last + 1), Some(8_454_144));
-    assert_eq!(target.macho_stack_size(u64::MAX), None);
-    let output = super::emit_macho_program_for_platform(
-        storage_image(0, 0, 16),
-        None,
-        8_454_144,
-        target::MachoPlatform::Macos,
-    )
-    .unwrap();
+    assert_eq!(
+        target.macho_stack_size_for_platform(last, platform),
+        Some(0)
+    );
+    assert_eq!(
+        target.macho_stack_size_for_platform(last + 1, platform),
+        Some(8_454_144)
+    );
+    assert_eq!(
+        target.macho_stack_size_for_platform(u64::MAX, platform),
+        None
+    );
+    let output =
+        super::emit_macho_program_for_platform(storage_image(0, 0, 16), None, 8_454_144, platform)
+            .unwrap();
     assert!(
         validate_mapping(&output).is_err(),
         "a nondefault reserve must match the plan"

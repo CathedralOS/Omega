@@ -356,12 +356,18 @@ fn an_exact_temporary_needs_one_matching_typed_producer_and_two_known_inputs() {
         ),
         token,
     };
+    let mut payloads = selected_instructions::SelectedPayloads::default();
+    let handle = payloads.exact_facts.push(accepted_fact);
+    let wrong_handle = payloads
+        .exact_facts
+        .push(AcceptedObligationFactIdentity::from_bytes([4; 32]));
     let add = SelectedInstructionKind::ExactAddI64 {
         obligation,
-        accepted_fact,
+        accepted_fact: handle,
     };
-    let recover =
-        |rows: &[&ExactDefinition], kind, ty| temporary_exact_result(rows, machine, kind, ty);
+    let recover = |rows: &[&ExactDefinition], kind, ty| {
+        temporary_exact_result(&payloads, rows, machine, kind, ty)
+    };
     assert_eq!(
         recover(&[&definition], add, u64_scalar()),
         Some(definition.value)
@@ -382,15 +388,15 @@ fn an_exact_temporary_needs_one_matching_typed_producer_and_two_known_inputs() {
     for kind in [
         SelectedInstructionKind::ExactSubtractI64 {
             obligation,
-            accepted_fact,
+            accepted_fact: handle,
         },
         SelectedInstructionKind::ExactAddI64 {
             obligation: ObligationId::new(2).unwrap(),
-            accepted_fact,
+            accepted_fact: handle,
         },
         SelectedInstructionKind::ExactAddI64 {
             obligation,
-            accepted_fact: AcceptedObligationFactIdentity::from_bytes([4; 32]),
+            accepted_fact: wrong_handle,
         },
     ] {
         assert_eq!(recover(&[&definition], kind, u64_scalar()), None);

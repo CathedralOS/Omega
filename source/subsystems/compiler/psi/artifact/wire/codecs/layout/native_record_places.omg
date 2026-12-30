@@ -513,6 +513,7 @@ public data Member [copy] {
     array_rank: u8;
     array_dims: [u16; 4];
     byte_view: bool8;
+    view_predicates: u8;
     // Members without payloads share just the checked declaration.
     // Their active tags never contribute evidence for a sibling.
     tag_only: bool8;
@@ -953,7 +954,18 @@ machine view_align_up(
 machine view_scalar_bytes(
     scalar: |places|::ScalarTypeWire
 ) -> u64 {
-    let bits: u16 = scalar.width_bits;
+    // IEEE carriers encode the format in the subtype and leave width_bits zero.
+    let bits: u16 = match scalar.tag {
+        |places|::SCALAR_BOOLEAN_BITS -> scalar.width_bits,
+        |places|::SCALAR_INTEGER -> scalar.width_bits,
+        |places|::SCALAR_IEEE_FLOAT ->
+            match scalar.sub_tag {
+                |places|::FLOAT_BINARY32 -> 32u16,
+                |places|::FLOAT_BINARY64 -> 64u16,
+                _ -> 0u16
+            },
+        _ -> 0u16
+    };
     transition bits == 0 || bits > 64 {
         true -> 0,
         false -> ((bits as u64) +| 7u64) / 8u64
@@ -2434,10 +2446,10 @@ machine flat_fields(
                     local_scalar(value) && same_scalar_carrier(carrier, value)
                 },
                 |fields|::FieldType::ByteSequence { carrier } ->
-                    valid_byte_view_field(module_bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot),
+                    valid_byte_view_field(module_bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot, 0u8),
                 |fields|::FieldType::PredicateByteSequence { value } ->
                     |fields|::is_valid_nonempty_predicate_bits(value.predicate_bits) && valid_byte_view_field(module_bytes, records, @field, value.carrier)
-                        && reserve_byte_view_field(locals, @field, key, first, slot),
+                        && reserve_byte_view_field(locals, @field, key, first, slot, value.predicate_bits),
                 _ -> false
             };
             locals.members[slot].width = locals.total -| first;
@@ -3506,10 +3518,10 @@ machine read_fields(
                                 local_scalar(value) && same_scalar_carrier(carrier, value)
                             },
                             |fields|::FieldType::ByteSequence { carrier } ->
-                                valid_byte_view_field(bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot),
+                                valid_byte_view_field(bytes, records, @field, carrier) && reserve_byte_view_field(locals, @field, key, first, slot, 0u8),
                             |fields|::FieldType::PredicateByteSequence { value } ->
                                 |fields|::is_valid_nonempty_predicate_bits(value.predicate_bits) && valid_byte_view_field(bytes, records, @field, value.carrier)
-                                    && reserve_byte_view_field(locals, @field, key, first, slot),
+                                    && reserve_byte_view_field(locals, @field, key, first, slot, value.predicate_bits),
                             _ -> false
                         };
                         locals.members[slot].width = locals.total -| first;
@@ -3579,7 +3591,8 @@ machine reserve_byte_view_field(
     field: @|fields|::FieldDeclaration,
     key: FieldKey,
     first: u64,
-    member_slot: u64
+    member_slot: u64,
+    predicates: u8
 ) -> bool8 {
     let second: u64 = first +| 1;
     let outcome: bool8 = match {
@@ -3602,6 +3615,7 @@ machine reserve_byte_view_field(
             locals.keys[second] = key;
             locals.total = second + 1;
             locals.members[member_slot].byte_view = true;
+            locals.members[member_slot].view_predicates = predicates;
             match field.header.has_inline_carrier {
                 true -> {
                     locals.members[member_slot].storage = field.header.inline_carrier;
@@ -5411,31 +5425,32 @@ public machine share_reference(
     place: u64
 ) -> bool8 {
     let outcome: bool8 = match {
-        active_reference(locals, place) || !shared_scalar(locals, locals.open_reference) || !shared_scalar(locals, place) -> false,
+        active_reference(locals, place) || !shared_scalar_reference(locals, locals.open_reference) || !shared_scalar_reference(locals, place) -> false,
         _ -> {
             locals.shared_references = |sets|::set(locals.shared_references, place, true);
             true
         }
     };
     outcome
+}
 
-    machine shared_scalar(
-        locals: @Locals,
-        place: u64
-    ) -> bool8 {
-        let outcome: bool8 = match {
-            place == 0 || place > locals.count || place > locals.slots.length || !owns_root(locals, place) -> false,
-            _ -> {
-                let home: Place = locals.slots[place - 1];
-                let owner: u64 = home.origin;
-                home.live && home.referent != 0 && home.count == 1 && !home.record_loan && !home.joined_loan && !home.from_call && home.access == |tags|::ACCESS_SHARED_BORROW
-                    && home.projection.position == 0 && owner != 0 && owner <= locals.count && owner <= locals.slots.length && owner != place
-                    && !borrowed_parameter(locals, owner) && locals.slots[owner - 1].live && locals.slots[owner - 1].primitive && locals.slots[owner - 1].producer != 0
-                    && locals.slots[owner - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
-            }
-        };
-        outcome
-    }
+public machine shared_scalar_reference(
+    locals: @Locals,
+    place: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        place == 0 || place > locals.count || place > locals.slots.length || !owns_root(locals, place) -> false,
+        _ -> {
+            let home: Place = locals.slots[place - 1];
+            let owner: u64 = home.origin;
+            home.live && home.referent != 0 && home.count == 1 && !home.record_loan && !home.joined_loan && !home.from_call && home.access == |tags|::ACCESS_SHARED_BORROW
+                && home.projection.position == 0 && owner != 0 && owner <= locals.count && owner <= locals.slots.length && owner != place && !borrowed_parameter(
+                locals,
+                owner
+            ) && locals.slots[owner - 1].live && locals.slots[owner - 1].primitive && locals.slots[owner - 1].producer != 0 && locals.slots[owner - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+        }
+    };
+    outcome
 }
 
 public machine finish_reference(
@@ -5569,6 +5584,27 @@ machine copyable_argument(
 ) -> bool8 {
     stable_record(locals, place) || copyable_record_array(locals, place) || pass_array(locals, place, |tags|::ACCESS_OWNED) || (place > 0 && place <= locals.slots.length
         && live_sum(locals, place) && locals.slots[place - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
+}
+
+// Copy the two words of a live shared literal. Owning that descriptor
+// does not move or grant write access to the original bytes.
+public machine copy_literal_descriptor(
+    locals: @mutable Locals,
+    place: u64
+) -> bool8 {
+    let ok: bool8 = match place != 0 && place <= locals.count && place <= locals.slots.length {
+        false -> false,
+        true -> {
+            let home: Place = locals.slots[place - 1];
+            home.byte_literal && home.byte_view && !home.view_mutable && home.count == 2 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                && |sets|::contains (locals.copies, place) && !open_view_aliases(locals, place, true) && pass_record(
+                locals,
+                place,
+                |tags|::ACCESS_SHARED_BORROW
+            )
+        }
+    };
+    ok
 }
 
 // Unrestricted temporaries can have a RetireHome on the next jump.
@@ -6389,7 +6425,7 @@ public machine cleanup_with_loans(
                                 };
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, |sets|::set(roots, destination, false))
                             },
-                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && |sets|::contains (locals.decomposed, destination) && discard_alias_clear && locals.slots[destination - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[destination - 1].case_count == 0 && locals.slots[destination - 1].extent == 0 && !locals.slots[destination - 1].byte_view && locals.slots[destination - 1].referent == 0 -> {
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && |sets|::contains (locals.decomposed, destination) && discard_alias_clear && locals.slots[destination - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[destination - 1].decomposed_member != 0 && locals.slots[destination - 1].extent == 0 && !locals.slots[destination - 1].byte_view && locals.slots[destination - 1].referent == 0 -> {
                                 locals.decomposed = |sets|::set(locals.decomposed, destination, false);
                                 locals.slots[destination - 1].decomposed_member = 0;
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, roots)
@@ -6864,6 +6900,24 @@ public data TransferResult [copy] {
     width: u64;
 }
 
+// copy_member already checked the selected case. Only a move of its
+// sole field covers the entire payload and leaves an empty complement.
+machine whole_payload(
+    locals: @Locals,
+    home: Place,
+    path: @|places|::StructuralPathList,
+    member: Member
+) -> bool8 {
+    let outcome: bool8 = match {
+        path.len != 2 || path.segments[0].tag != |places|::SEG_CASE || path.segments[1].tag != |places|::SEG_FIELD -> false,
+        _ -> {
+            let payload: CaseFields = case_fields(locals, home, path.segments[0].u64_a, home.case_count);
+            payload.count == 1 && payload.width == member.width && payload.place_start == home.first +| member.first && member.id != 0
+        }
+    };
+    outcome
+}
+
 public machine transfer_member(
     locals: @mutable Locals,
     destination: u64,
@@ -6885,10 +6939,10 @@ public machine transfer_member(
                     invalid,
                 member.storage == 0 || !member.nested || member.storage != target.storage || member.width == 0 || member.width != target.count || member.first > value.count || member.width > value.count - member.first ->
                     invalid,
+                value.case_count != 0 && value.multiplicity == |tags|::MULTIPLICITY_AFFINE && !whole_payload(locals, value, @argument.path, member) -> invalid,
                 _ -> {
                     consume(locals, source);
-                    match value.multiplicity == |tags|::MULTIPLICITY_AFFINE && value.case_count == 0 && value.extent == 0 && !value.byte_view
-                            && value.referent == 0 {
+                    match value.multiplicity == |tags|::MULTIPLICITY_AFFINE && value.extent == 0 && !value.byte_view && value.referent == 0 {
                         true -> {
                             locals.decomposed = |sets|::set(locals.decomposed, source, true);
                             locals.slots[source - 1].decomposed_member = member.id;

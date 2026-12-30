@@ -17,14 +17,6 @@ public machine authored_selection_reconcile_copy_targets(
     |selection_reconciliation_and_groups|::reconcile_copy_targets(custody_table, retained, candidate)
 }
 
-public machine authored_selection_group_expression_candidates(
-    custody_table: @[|selection_reconciliation_and_groups|::SymbolCustodyRow],
-    candidates: @[|selection_reconciliation_and_groups|::ExpressionCandidateRow],
-    groups_out: @mutable [|selection_reconciliation_and_groups|::GroupedOccurrenceRow]
-) -> |selection_reconciliation_and_groups|::GroupingResult {
-    |selection_reconciliation_and_groups|::group_expression_candidates(custody_table, candidates, groups_out)
-}
-
 public machine authored_selection_group_expression_candidates_indexed(
     custody_table: @[|selection_reconciliation_and_groups|::SymbolCustodyRow],
     candidates: @[|selection_reconciliation_and_groups|::ExpressionCandidateRow],
@@ -56,13 +48,6 @@ public machine authored_selection_resolve_trait_operation_record_fields(
         closure_scratch,
         fields
     )
-}
-
-public machine authored_selection_finalize_normalized_static_operands(
-    occurrences: @mutable [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
-    operands: @[|selection_reconciliation_and_groups|::NormalizedStaticOperandRow]
-) -> |selection_reconciliation_and_groups|::StaticOperandFinalizeResult {
-    |selection_reconciliation_and_groups|::finalize_normalized_static_operands(occurrences, operands)
 }
 
 public machine authored_selection_finalize_normalized_static_operands_indexed(

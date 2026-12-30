@@ -373,9 +373,12 @@ fn total_high_product_speculates_without_ranges_but_memory_and_unrelated_facts_d
 
 #[test]
 fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use selected_instructions::instructions::Bmi2ShiftDirection;
     let obligation = ObligationId::new(1).unwrap();
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]));
     let direction = Bmi2ShiftDirection::RightArithmetic;
     let arm_shift = Kind::ExactShiftRightI64 {
         obligation,
@@ -515,13 +518,16 @@ fn exact_shift_speculation_requires_a_header_count_and_untied_operands() {
 
 #[test]
 fn exact_subtraction_combines_header_order_with_carrier_bounds() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     use operation_evidence::value_ranges::ValueOrder;
     use selected_instructions::SelectedValueOrder;
 
     let target = target::NativeTarget::macos_arm64();
     let subtract = Kind::ExactSubtractI64 {
         obligation: ObligationId::new(1).unwrap(),
-        accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
+        accepted_fact: facts
+            .exact_facts
+            .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32])),
     };
     let signed = signed_i64();
     let unsigned = unsigned_u64();
@@ -597,8 +603,11 @@ fn exact_subtraction_combines_header_order_with_carrier_bounds() {
 
 #[test]
 fn exact_arithmetic_speculation_checks_signed_unsigned_and_narrow_endpoints() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let obligation = ObligationId::new(1).unwrap();
-    let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]));
     let add = Kind::ExactAddI64 {
         obligation,
         accepted_fact,
@@ -608,7 +617,7 @@ fn exact_arithmetic_speculation_checks_signed_unsigned_and_narrow_endpoints() {
         accepted_fact,
     };
     let add_one = Kind::ExactAddI64Immediate {
-        immediate: IntegerValue::Unsigned(1),
+        immediate: selected_instructions::SelectedInt64Immediate::unsigned(1),
         obligation,
         accepted_fact,
     };
@@ -925,6 +934,7 @@ fn triangle_refuses_single_arm_mdef_defined_only_in_trailing_flag_group() {
 
 #[test]
 fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = SelectedIrFixture::linux_arm64();
     // Header defines d1 = 5, d2 = 99, then branches on v0.
     // Then arm: d2 = CopyI64(d1) (reads pre-branch d1 = 5), then d1 = 10.
@@ -980,9 +990,9 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
             5,
             Kind::ExactShiftRightI64 {
                 obligation,
-                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
-                    [2; 32],
-                ),
+                accepted_fact: facts
+                    .exact_facts
+                    .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32])),
             },
             fixture.keys.shift_i64,
             &[1, 0, 2],
@@ -1049,6 +1059,7 @@ fn shared_mdef_copy_elision_preserves_pre_branch_value_across_war_overwrite() {
 
 #[test]
 fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = SelectedIrFixture::linux_arm64();
     let build_case = |redefine_argument_in_join: bool, spill_parameter: bool| {
         let make_binding = || vec![register_value_binding_values(1, 2, 2, 3, signed_i64())];
@@ -1123,7 +1134,9 @@ fn diamond_refuses_substituting_multidef_or_spilled_join_parameter() {
         6,
         Kind::ExactShiftRightI64 {
             obligation,
-            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32]),
+            accepted_fact: facts
+                .exact_facts
+                .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([2; 32])),
         },
         fixture.keys.shift_i64,
         &[2, 1, 3],
@@ -1507,11 +1520,14 @@ fn if_convert_guards_header_boundary_settlements_at_trailing_flag_group() {
 
 #[test]
 fn ordered_difference_exact_subtract_if_converts_only_for_compared_pair_own_obligation() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = SelectedIrFixture::macos_arm64();
     let obligation_then = ObligationId::new(10).unwrap();
     let obligation_else = ObligationId::new(11).unwrap();
     let obligation_extra = ObligationId::new(12).unwrap();
-    let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
+    let fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([0u8; 32]));
 
     let build = |use_unrelated_operand: bool, extra_obligation: bool| {
         let mut then_provenance = SelectedInstructionProvenance::default();
@@ -1603,10 +1619,13 @@ fn ordered_difference_exact_subtract_if_converts_only_for_compared_pair_own_obli
 
 #[test]
 fn ordered_difference_exact_subtract_if_converts_narrow_u8_pair_and_rejects_mismatched_types() {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let fixture = SelectedIrFixture::macos_arm64();
     let obligation_then = ObligationId::new(20).unwrap();
     let obligation_else = ObligationId::new(21).unwrap();
-    let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
+    let fact = facts
+        .exact_facts
+        .push(optimization_core::AcceptedObligationFactIdentity::from_bytes([0u8; 32]));
     let u8_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let u16_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap());
 

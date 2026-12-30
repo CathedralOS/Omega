@@ -69,7 +69,7 @@ fn block(environment: &ValidatedTargetRegisterEnvironment, offset: u32) -> Selec
         environment,
         1,
         SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(8192),
+            value: selected_instructions::SelectedInt64Immediate::unsigned(8192),
         },
         &[2],
     ));
@@ -122,7 +122,7 @@ fn bulk_snapshot_wrong_redefined_and_unknown_counts_refuse() {
     .unwrap();
     let mut wrong = block(&environment, 0);
     wrong.instructions[0].kind = SelectedInstructionKind::MaterializeI64 {
-        value: IntegerValue::Unsigned(8191),
+        value: selected_instructions::SelectedInt64Immediate::unsigned(8191),
     };
     assert_eq!(resolve(&wrong, 0), Err(RuntimeSpillError::UnsupportedUse));
     let mut redefined = block(&environment, 0);
@@ -132,7 +132,7 @@ fn bulk_snapshot_wrong_redefined_and_unknown_counts_refuse() {
             &environment,
             3,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(8191),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(8191),
             },
             &[2],
         ),
@@ -168,7 +168,7 @@ fn bulk_snapshot_wrong_or_redefined_address_never_names_the_binding() {
             &environment,
             3,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(17),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(17),
             },
             &[5],
         ),

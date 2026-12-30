@@ -157,6 +157,13 @@ pub fn validate_row(
         return Err(Error::ArtifactMismatch);
     }
     let kind = selected.kind;
+    if let SelectedInstructionKind::AccessorScalarAccess { contract, .. } = kind {
+        selected_function
+            .payloads
+            .accessor_contracts
+            .get(contract)
+            .ok_or(Error::ArtifactMismatch)?;
+    }
     let address = encoded.address(row.address);
     admit_address(kind, address.map(|address| address.symbolic))?;
     if let Some(address) = address {
@@ -302,6 +309,10 @@ pub fn validate_row(
         }
 
         kind @ SelectedInstructionKind::ImageAddress { reference } => {
+            let reference = selected_function
+                .payloads
+                .image(reference)
+                .ok_or(Error::ArtifactMismatch)?;
             let fields = match architecture {
                 Architecture::X86_64 => ImageAddressFields::X86_64Relative32 {
                     patch_offset: u64::from(isa_x86_64::X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET),
@@ -1183,7 +1194,9 @@ mod tests {
             write: true,
             bytes: 4,
         };
-        let mut contract = [0; 32];
+        let mut payloads = selected_instructions::SelectedPayloads::default();
+        let mut bytes = [0; 32];
+        let contract = payloads.accessor_contracts.push(bytes);
         let accessor = Kind::AccessorScalarAccess {
             form,
             byte_offset: 64,
@@ -1196,7 +1209,8 @@ mod tests {
             contract,
         };
         assert!(admits(accessor, operation(contract)));
-        contract[31] = 1;
+        bytes[31] = 1;
+        let contract = payloads.accessor_contracts.push(bytes);
         assert!(!admits(accessor, operation(contract)));
         let slot_a = FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
             register: VirtualRegisterId(1),
@@ -1213,7 +1227,7 @@ mod tests {
 
         assert!(admits(
             Kind::Load64Frame {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 8,
             },
             Operation::Frame(FrameSlotAccess {
@@ -1224,7 +1238,7 @@ mod tests {
         ));
         assert!(!admits(
             Kind::Load64Frame {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 8,
             },
             Operation::Frame(FrameSlotAccess {
@@ -1235,7 +1249,7 @@ mod tests {
         ));
         assert!(!admits(
             Kind::Load64Frame {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 8,
             },
             Operation::Frame(FrameSlotAccess {
@@ -1246,7 +1260,7 @@ mod tests {
         ));
         assert!(admits(
             Kind::FrameAddress {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 4,
             },
             Operation::Frame(FrameSlotAccess {
@@ -1257,7 +1271,7 @@ mod tests {
         ));
         assert!(!admits(
             Kind::FrameAddress {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 4,
             },
             Operation::Frame(FrameSlotAccess {
@@ -1268,7 +1282,7 @@ mod tests {
         ));
         assert!(!admits(
             Kind::Store64 {
-                slot: slot_a,
+                slot: slot_a.into(),
                 byte_offset: 0,
             },
             Operation::Frame(FrameSlotAccess {
@@ -1342,11 +1356,15 @@ mod tests {
             }
         ));
         assert!(admits(
-            Kind::SaveFloatingControl { slot: boundary_a },
+            Kind::SaveFloatingControl {
+                slot: boundary_a.into()
+            },
             Operation::SaveFloatingControl { slot: boundary_a }
         ));
         assert!(!admits(
-            Kind::SaveFloatingControl { slot: boundary_a },
+            Kind::SaveFloatingControl {
+                slot: boundary_a.into()
+            },
             Operation::SaveFloatingControl { slot: boundary_b }
         ));
     }

@@ -235,23 +235,6 @@ impl<'source> CallGraph<'source> {
         if pending_bucket.len() > finalized_bucket.len() {
             finalized_bucket.resize_with(pending_bucket.len(), Vec::new);
         }
-        let workers = worker_budget::current_workers();
-        if pending_bucket.len() >= 256 && workers > 1 {
-            use worker_budget::prelude::*;
-            let chunk = pending_bucket.len().div_ceil(workers * 4).max(32);
-            pending_bucket
-                .par_chunks_mut(chunk)
-                .zip(finalized_bucket.par_chunks_mut(chunk))
-                .for_each(|(pending, finalized)| Self::finalize_rows(pending, finalized));
-        } else {
-            Self::finalize_rows(pending_bucket, finalized_bucket);
-        }
-    }
-
-    fn finalize_rows(
-        pending_bucket: &mut [PendingCallEdges<'source>],
-        finalized_bucket: &mut [CallTargets<'source>],
-    ) {
         for (pending, targets) in pending_bucket.iter_mut().zip(finalized_bucket) {
             if pending.is_empty() {
                 continue;
@@ -414,6 +397,55 @@ fn contains_sorted_boundary(
         return false;
     }
     boundaries[1..last_index].binary_search(&id).is_ok()
+}
+
+fn record_direct_invocations<'source>(
+    mut calls: CallGraph<'source>,
+    direct_invocations: Vec<DirectReachedInvocation>,
+    imported_calls: &'source DependencyCallOrigins,
+    accessor_boundaries: &[semantic_vocabulary::BoundaryMachineId],
+) -> CallGraph<'source> {
+    for row in direct_invocations {
+        let caller = Callable::Machine(row.caller);
+        let direct = row.boundary.is_some() || row.is_direct_declaration;
+        let site = direct
+            .then(|| imported_calls.get(&(row.caller, row.site)))
+            .flatten();
+        let source = if let Some(id) = row.boundary {
+            if contains_sorted_boundary(accessor_boundaries, id) {
+                continue;
+            }
+            let boundary = Callable::Boundary(id);
+            if let Some(origins) = site {
+                record_call(&mut calls, caller, boundary, origins);
+            } else {
+                calls
+                    .pending_for_caller(caller)
+                    .push((boundary, CallOrigin::Direct));
+            }
+            boundary
+        } else {
+            caller
+        };
+        if let Some(machine) = row.selected_machine {
+            let target = Callable::Machine(machine);
+            if source == caller && direct && site.is_none() {
+                calls
+                    .pending_for_caller(caller)
+                    .push((target, CallOrigin::Direct));
+                continue;
+            }
+            record_call(
+                &mut calls,
+                source,
+                target,
+                if source == caller { site } else { None }
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+    }
+    calls
 }
 
 fn record_call<'source>(
@@ -1747,48 +1779,12 @@ pub fn check_provider_reach_with_overlay(
     for &entry in entries {
         let mut calls = if let Some(iter) = direct_entries.as_mut() {
             let (calls, direct_invocations) = iter.next().expect("one direct reach row per entry");
-            let mut calls = calls;
-            for row in direct_invocations {
-                let caller = Callable::Machine(row.caller);
-                let direct = row.boundary.is_some() || row.is_direct_declaration;
-                let site = direct
-                    .then(|| imported_calls.get(&(row.caller, row.site)))
-                    .flatten();
-                let source = if let Some(id) = row.boundary {
-                    if contains_sorted_boundary(&accessor_boundaries, id) {
-                        continue;
-                    }
-                    let boundary = Callable::Boundary(id);
-                    if let Some(origins) = site {
-                        record_call(&mut calls, caller, boundary, origins);
-                    } else {
-                        calls
-                            .pending_for_caller(caller)
-                            .push((boundary, CallOrigin::Direct));
-                    }
-                    boundary
-                } else {
-                    caller
-                };
-                if let Some(machine) = row.selected_machine {
-                    let target = Callable::Machine(machine);
-                    if source == caller && direct && site.is_none() {
-                        calls
-                            .pending_for_caller(caller)
-                            .push((target, CallOrigin::Direct));
-                        continue;
-                    }
-                    record_call(
-                        &mut calls,
-                        source,
-                        target,
-                        if source == caller { site } else { None }
-                            .into_iter()
-                            .flatten(),
-                    );
-                }
-            }
-            calls
+            record_direct_invocations(
+                calls,
+                direct_invocations,
+                imported_calls,
+                &accessor_boundaries,
+            )
         } else {
             let graph = graph_holder
                 .as_ref()
@@ -2215,6 +2211,142 @@ mod tests {
     use super::*;
     use semantic_vocabulary::{BoundaryMachineId, MachineId, PackageKeyIdentity};
     use terminal_psi::{ProofDeclarationId, TerminalIdentityIndex};
+
+    #[test]
+    fn shared_reach_scans_only_reached_machines_and_preserves_admission() {
+        use crate::{SharedDirectModuleCache, logical_reach::ProviderReach};
+        use semantic_vocabulary::{
+            BlockId, ContractId, EdgeId, OperationId, dependency_reach::DependencyServiceEdge,
+        };
+        use terminal_psi::{
+            Block, MachineContract, Operation, OperationKind, OperationResult,
+            RegisterTargetApplicability, TerminalMachine, Terminator,
+        };
+        use worker_budget::prelude::*;
+
+        // A sparse caller ID exercises the formerly parallel bucket size.
+        let entry = MachineId::new(256).unwrap();
+        let leaf = MachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(entry);
+        for id in [leaf, MachineId::new(2).unwrap(), entry] {
+            let block = BlockId::new(1).unwrap();
+            let mut body = Block::plain(
+                block,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Default::default(),
+                },
+            );
+            if id == entry {
+                body.operations = vec![Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::CallUnit {
+                        callee: leaf,
+                        arguments: Default::default(),
+                        erased_arguments: Default::default(),
+                        erased_proof_arguments: Default::default(),
+                        structural_arguments: Default::default(),
+                        claim_transfers: Default::default(),
+                        requirement_obligations: Default::default(),
+                        crash_continuations: Default::default(),
+                    },
+                )]
+                .into();
+            }
+            module.machines.push(TerminalMachine {
+                id,
+                entry: block,
+                contract: MachineContract::empty(ContractId::new(id.get()).unwrap()),
+                blocks: vec![body].into(),
+                assembly_target_requirement: RegisterTargetApplicability::Any,
+                assembly_verbatim: false,
+                attachment: None,
+                ranked_scc: None,
+                structural_places: Default::default(),
+                call_formations: Default::default(),
+                block_entry_claims: Default::default(),
+                loan_completions: Default::default(),
+                content_identity_reshuffles: Default::default(),
+                content_partition_compositions: Default::default(),
+            });
+        }
+        let caller = Callable::Machine(entry);
+        let check = |reach: ProviderReach<'_>, target: &str| {
+            let imported_calls = DependencyCallOrigins::default();
+            let (mut rows, _) = try_direct_collect_reach_and_services(
+                &reach,
+                None,
+                None,
+                &[caller],
+                &[],
+                false,
+                Some(target),
+            )
+            .unwrap();
+            let (calls, invocations) = rows.pop().unwrap();
+            let mut graph = record_direct_invocations(calls, invocations, &imported_calls, &[]);
+            graph.finalize();
+            assert_eq!(graph.iter().count(), 1);
+            assert_eq!(
+                graph.targets(caller).unwrap(),
+                &[(Callable::Machine(leaf), vec![CallOrigin::Direct])]
+            );
+            let admit = |policy: &ExecutionReachPolicy| {
+                check_provider_reach(
+                    &reach,
+                    caller,
+                    &[],
+                    Some(target),
+                    SourceReach {
+                        policy,
+                        unsafe_services: &UnsafeServices::default(),
+                        imported_calls: &imported_calls,
+                    },
+                    Findings::Admission,
+                )
+            };
+            let mut policy = ExecutionReachPolicy::default();
+            assert_eq!(admit(&policy), Ok(Vec::new()));
+            // Requiring package evidence must reject the missing proof headers.
+            policy.edges.push(DependencyServiceEdge {
+                requester: None,
+                package: PackageKeyIdentity::from_digest([1; 32]).unwrap(),
+                alias: "dependency".into(),
+                max_reach: Default::default(),
+            });
+            admit(&policy).unwrap_err()
+        };
+        let targets = [
+            "linux_x86_64",
+            "linux_arm64",
+            "macos_arm64",
+            "macos_x86_64",
+            "windows_x86_64",
+            "windows_arm64",
+        ];
+        let expected = check(ProviderReach::new(&module), targets[0]);
+        assert!(!expected.is_empty());
+        for workers in [1, 4, 16] {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let cache = SharedDirectModuleCache::new(&module).unwrap();
+                    assert!(cache.scanned_positions().is_empty());
+                    for target in targets {
+                        assert_eq!(check(ProviderReach::new(&module), target), expected);
+                    }
+                    targets.par_iter().for_each(|target| {
+                        assert_eq!(
+                            check(ProviderReach::new(&module).with_shared_scan(&cache), target),
+                            expected
+                        );
+                    });
+                    assert_eq!(cache.scanned_positions(), [0, 2]);
+                });
+        }
+    }
 
     #[test]
     fn sparse_services_distinguish_empty_from_unscanned_and_missing() {

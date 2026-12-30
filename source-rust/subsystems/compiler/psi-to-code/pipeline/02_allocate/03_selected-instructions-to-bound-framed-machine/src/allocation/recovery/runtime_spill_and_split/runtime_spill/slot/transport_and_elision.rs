@@ -159,15 +159,18 @@ pub(crate) fn is_compiler_spill_store64(
         return None;
     }
     let (SelectedInstructionKind::Store64 {
-        slot:
-            selected_instructions::FrameStorageSlotId::Local(target @ LocalStorageSlotId::Spill { .. }),
+        slot: packed_slot,
         byte_offset: 0,
     }
     | SelectedInstructionKind::StoreFloat64Frame {
-        slot:
-            selected_instructions::FrameStorageSlotId::Local(target @ LocalStorageSlotId::Spill { .. }),
+        slot: packed_slot,
         byte_offset: 0,
     }) = instruction.kind
+    else {
+        return None;
+    };
+    let selected_instructions::FrameStorageSlotId::Local(target @ LocalStorageSlotId::Spill { .. }) =
+        packed_slot.expand()
     else {
         return None;
     };
@@ -194,15 +197,18 @@ pub(super) fn is_compiler_spill_load64(
         return None;
     }
     let (SelectedInstructionKind::Load64Frame {
-        slot:
-            selected_instructions::FrameStorageSlotId::Local(source @ LocalStorageSlotId::Spill { .. }),
+        slot: packed_slot,
         byte_offset: 0,
     }
     | SelectedInstructionKind::LoadFloat64Frame {
-        slot:
-            selected_instructions::FrameStorageSlotId::Local(source @ LocalStorageSlotId::Spill { .. }),
+        slot: packed_slot,
         byte_offset: 0,
     }) = instruction.kind
+    else {
+        return None;
+    };
+    let selected_instructions::FrameStorageSlotId::Local(source @ LocalStorageSlotId::Spill { .. }) =
+        packed_slot.expand()
     else {
         return None;
     };

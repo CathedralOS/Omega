@@ -450,6 +450,7 @@ mod tests {
     fn make_function(machine: u64, blocks: Vec<SelectedBlock>) -> SelectedFunction {
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(machine).expect("nonzero machine id"),
                 attachment: None,
                 provenance: TerminalPsiProvenance {

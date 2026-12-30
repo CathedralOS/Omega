@@ -30,6 +30,7 @@ impl Eq for SelectedFunction {}
 /// Contract edits detach the chunk, so one function cannot change another's facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedFunctionContracts {
+    pub payloads: crate::SelectedPayloads,
     pub machine: MachineId,
     pub attachment: Option<semantic_vocabulary::StructuralTypeId>,
     pub provenance: TerminalPsiProvenance,
@@ -78,6 +79,7 @@ impl SelectedFunction {
     /// own. Blocks stay shared, and the replaced register rows are not copied.
     pub fn with_virtual_registers(&self, virtual_registers: Vec<VirtualRegister>) -> Self {
         let SelectedFunctionContracts {
+            payloads,
             machine,
             attachment,
             provenance,
@@ -92,6 +94,7 @@ impl SelectedFunction {
             virtual_registers: _, // Replaced by the caller's rows.
         } = &*self.contracts;
         let contracts = SelectedFunctionContracts {
+            payloads: payloads.clone(),
             machine: *machine,
             attachment: *attachment,
             provenance: provenance.clone(),
@@ -763,6 +766,7 @@ mod tests {
         );
 
         let mut contracts = SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance {

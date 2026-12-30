@@ -146,7 +146,7 @@ fn record_frame_pointer_candidate(
         && !destination.early_clobber
         && instruction.implicit_defs.is_empty()
     {
-        roots.push((destination.virtual_register, slot, byte_offset));
+        roots.push((destination.virtual_register, slot.expand(), byte_offset));
     } else if matches!(
         instruction.kind,
         SelectedInstructionKind::CopyI64 | SelectedInstructionKind::AddressOffset { .. }
@@ -863,7 +863,7 @@ fn run_dce_and_copy_prop(
                                     || !frame_slot_ptr
                                         .contains_key(inst.operands[0].virtual_register.0))
                             {
-                                escaped_slots_buf.push(slot);
+                                escaped_slots_buf.push(slot.expand());
                             }
                             for (pos, op) in inst.operands.iter().enumerate() {
                                 if matches!(op.access, RegisterOperandAccess::Def) {
@@ -1402,7 +1402,7 @@ fn run_dce_and_copy_prop(
                             && !is_multi_def(destination_register)
                             && !is_fixed_entry(destination_register)
                         {
-                            let key = (slot, byte_offset, 8u8);
+                            let key = (slot.expand(), byte_offset, 8u8);
                             if let Some(prev) =
                                 known_frame_loads.lookup_or_insert(key, destination_register)
                             {
@@ -1618,10 +1618,10 @@ fn run_dce_and_copy_prop(
                 } else if let SelectedInstructionKind::Store64 { slot, byte_offset } = inst.kind {
                     if !known_frame_loads.is_empty() {
                         known_frame_loads.retain(|&(s, o, lw), _| {
-                            s != slot || disjoint_frame_range(o, lw, byte_offset, 8)
+                            s != slot.expand() || disjoint_frame_range(o, lw, byte_offset, 8)
                         });
                     }
-                    if is_escaped_slot(&slot) {
+                    if is_escaped_slot(&slot.expand()) {
                         known_ptr_loads.clear();
                     }
                     if allow_store_forwarding
@@ -1633,7 +1633,7 @@ fn run_dce_and_copy_prop(
                         let src = inst.operands[0].virtual_register;
                         let root = copy_map.get(src.0).copied().unwrap_or(src);
                         if !is_multi_def(root) && !is_fixed_entry(root) {
-                            known_frame_loads.insert((slot, byte_offset, 8), root);
+                            known_frame_loads.insert((slot.expand(), byte_offset, 8), root);
                         }
                     }
                     if !write_place_pairs.is_empty() && !known_view_loads.is_empty() {

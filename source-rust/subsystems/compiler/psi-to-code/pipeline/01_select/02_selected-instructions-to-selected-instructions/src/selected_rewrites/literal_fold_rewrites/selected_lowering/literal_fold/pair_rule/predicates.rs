@@ -231,7 +231,7 @@ fn auxiliary_zero_defined(function: &SelectedFunction, register: VirtualRegister
         matches!(
             instruction.kind,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0)
+                value: selected_instructions::SelectedInt64Immediate::UNSIGNED_ZERO
             }
         )
     }) && saw_definition

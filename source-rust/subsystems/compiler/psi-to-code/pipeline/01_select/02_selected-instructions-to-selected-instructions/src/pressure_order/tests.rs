@@ -613,7 +613,7 @@ fn scalar_schedule_keeps_edge_transfer_argument_defs_as_barriers() {
     let last_row = function.blocks[0].instructions.last_mut().unwrap();
     let argument_register = last_row.vreg_defs().next().unwrap();
     last_row.kind = Kind::MaterializeI64 {
-        value: semantic_vocabulary::IntegerValue::Unsigned(0),
+        value: selected_instructions::SelectedInt64Immediate::unsigned(0),
     };
     let def_op = *last_row.operands.last().unwrap();
     last_row.operands = selected_instructions::SelectedOperands::from_slice(&[def_op]);

@@ -26,8 +26,8 @@ use selected_instructions::{
     ShiftDirection, ShiftedAluOp, TrappingForm, VirtualRegisterId,
 };
 use semantic_vocabulary::{
-    BoundaryMachineId, IeeeFloatComparisonOperation, IntegerValue, MachineId, ObligationId,
-    OperationId, PlaceId, ServiceId,
+    BoundaryMachineId, IeeeFloatComparisonOperation, MachineId, ObligationId, OperationId, PlaceId,
+    ServiceId,
 };
 use target::{
     Aarch64FeatureSet, Aarch64TargetFeature, NativeTarget, X86FeatureSet, X86TargetFeature,
@@ -267,6 +267,10 @@ fn image_address_cse_keeps_the_fixup_on_its_producer() {
         operation,
         place: PlaceId::new(1).unwrap(),
     };
+    let mut images = selected_instructions::SelectedPayloads::default();
+    let original = images.push_image(reference);
+    let reference = images.push_image(reference);
+    assert_eq!(original, reference);
     let address = |index| {
         let kind = Kind::ImageAddress { reference };
         let key = keys.for_semantic(machine_semantic_kind(kind)).unwrap();
@@ -304,6 +308,7 @@ fn image_address_cse_keeps_the_fixup_on_its_producer() {
         vec![address(0), address(1), sum, copy],
         VirtualRegisterId(3),
     );
+    std::sync::Arc::make_mut(&mut function.contracts).payloads = images;
     assert!(super::optimize_function_aegraph(
         &mut function,
         &environment,
@@ -331,6 +336,7 @@ fn image_address_cse_keeps_the_fixup_on_its_producer() {
 // omissions, duplicates and additions to SelectedInstructionKind compile errors.
 // Only the production table decides which examples have value semantics.
 fn for_each_kind(mut check: impl FnMut(Kind)) {
+    let mut facts = selected_instructions::SelectedPayloads::default();
     let local = LocalStorageSlotId::StructuralParameter {
         place: PlaceId::new(1).unwrap(),
     };
@@ -344,7 +350,9 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
     };
     let target = SelectedCallTarget::Machine(MachineId::new(1).unwrap());
     let obligation = ObligationId::new(1).unwrap();
-    let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+    let accepted_fact = facts
+        .exact_facts
+        .push(AcceptedObligationFactIdentity::from_bytes([1; 32]));
     let float = |operation| IeeeFloatArithmeticForm {
         operation,
         format: IeeeFloatFormat::Binary32,
@@ -495,7 +503,7 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
         [InstalledInterruptTablePublication] { table_bytes: 0 }
         [PortWrite] { service: ServiceId::new(1).unwrap(), port: 0, value: 0 }
         [AccessorScalarAccess]
-            { form: AccessorScalarForm::ALL[0], contract: [0; 32], byte_offset: 0 }
+            { form: AccessorScalarForm::ALL[0], contract: selected_instructions::SelectedPayloads::default().accessor_contracts.push([0;32]), byte_offset: 0 }
         [AtomicAccess] { form: AtomicForm::ALL[0] }
         [ScalarFloatCompareFlags] { format: IeeeFloatFormat::Binary32 }
         [FloatResultPolicy] { form: FloatResultPolicyForm::ALL[0] }
@@ -550,15 +558,15 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
         [StoreIndexed] { byte_offset: 0, byte_size: 1, scale: 1 }
         [CompareMemI64] { byte_offset: 0, mem_on_left: false }
         [CompareMemI64Immediate]
-            { immediate: IntegerValue::Signed(0), byte_offset: 0, byte_size: 1 }
+            { immediate: selected_instructions::SelectedInt64Immediate::signed(0), byte_offset: 0, byte_size: 1 }
         [CompareShiftedI64, CompareShiftedI32, TestShiftedI64, TestShiftedI32]
             { shift_kind: ShiftDirection::Left, shift: 1 }
         [CompareI64Immediate, WrappingSubtractI64Immediate]
-            { immediate: IntegerValue::Unsigned(1) }
+            { immediate: selected_instructions::SelectedInt64Immediate::unsigned(1) }
         [ConditionalCompareI64] { condition: SelectI64Condition::Equal, nzcv: 0 }
         [ConditionalCompareI64Immediate]
             { immediate: 0, condition: SelectI64Condition::Equal, nzcv: 0 }
-        [MaterializeI64] { value: IntegerValue::Signed(0) }
+        [MaterializeI64] { value: selected_instructions::SelectedInt64Immediate::signed(0) }
         [
             ExactDivideU64, ExactRemainderU64, WrappingRemainderI64, WrappingDivideI64,
             ExactDivideI64, ExactRemainderI64, ExactShiftLeftI64, ExactShiftRightI64,
@@ -571,7 +579,7 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
         [Bmi2WrappingShiftI64] { direction: Bmi2ShiftDirection::Left }
         [Bmi2ExactShiftI64] { direction: Bmi2ShiftDirection::Left, obligation, accepted_fact }
         [ExactAddI64Immediate, ExactSubtractI64Immediate]
-            { immediate: IntegerValue::Signed(0), obligation, accepted_fact }
+            { immediate: selected_instructions::SelectedInt64Immediate::signed(0), obligation, accepted_fact }
         [ExactMultiplyI64Immediate] { immediate: 0, obligation, accepted_fact }
         [WrappingMultiplyI64Immediate] { immediate: 0 }
         [BitwiseAndI64Mask] { width: 1 }
@@ -600,7 +608,7 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
         [PackedBroadcastGpr] { lane_bytes: 1, half_width: false }
         [PackedSseBinary128Reg] { operation: SseIntegerOp::And }
         [PackedSseUnary128Reg] { operation: SseUnaryOp::AbsDoublewords }
-        [HostedWriteByteI32, SaveFloatingControl, RestoreFloatingControl] { slot: local }
+        [HostedWriteByteI32, SaveFloatingControl, RestoreFloatingControl] { slot: local.into() }
         [Store] { byte_offset: 0, byte_size: 1 }
         [
             Store64, Load8Frame, Load16Frame, Load32Frame, Load64Frame, Store8Frame,
@@ -608,8 +616,8 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
             PackedLoad128Frame, PackedStore256Frame, PackedStore512Frame, PackedStore128Frame,
             PackedLoad128FramePair, PackedStore128FramePair, LoadFloat64Frame, StoreFloat64Frame,
             FrameAddress,
-        ] { slot: incoming, byte_offset: 0 }
-        [ImageAddress] { reference: literal }
+        ] { slot: incoming.into(), byte_offset: 0 }
+        [ImageAddress] { reference: selected_instructions::SelectedPayloads::default().push_image(literal) }
         [ExtendIntegerWord] (IntegerWordExtension::for_integer(
             semantic_vocabulary::ClosedIntegerType::new(semantic_vocabulary::IntegerSign::Signed, 17).unwrap()
         ).unwrap())

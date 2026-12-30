@@ -352,10 +352,11 @@ impl SlotScratch {
             for inst in &block.instructions {
                 // Single pass collects FrameAddress roots, CopyI64/AddressOffset edges, and checks whether const_vregs is needed.
                 if let SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
+                    slot: packed_slot,
                     byte_offset,
                 } = &inst.kind
-                    && !escaped.contains(s)
+                    && let FrameStorageSlotId::Local(s) = packed_slot.expand()
+                    && !escaped.contains(&s)
                     && inst.operands.len() == 1
                     && !multi_def_vregs.contains(&inst.operands[0].virtual_register)
                 {
@@ -363,7 +364,7 @@ impl SlotScratch {
                     if ptr_to_slot_global.get(&destination_register).is_none() {
                         ptr_roots.push(destination_register);
                     }
-                    ptr_to_slot_global.insert(destination_register, (block_idx, *s, *byte_offset));
+                    ptr_to_slot_global.insert(destination_register, (block_idx, s, *byte_offset));
                 } else if let SelectedInstructionKind::CopyI64 = &inst.kind
                     && inst.operands.len() == 2
                 {
@@ -410,7 +411,7 @@ impl SlotScratch {
                             && let Some(destination_register) =
                                 inst.operands.first().map(|o| o.virtual_register)
                             && !multi_def_vregs.contains(&destination_register)
-                            && let Some(c) = match value {
+                            && let Some(c) = match value.into_integer_value() {
                                 IntegerValue::Signed(x) => i64::try_from(x).ok().map(|n| n as u64),
                                 IntegerValue::Unsigned(x) => u64::try_from(x).ok(),
                             }
@@ -1005,7 +1006,7 @@ mod ptr_escape_worklist_tests {
                         instruction(
                             0,
                             SelectedInstructionKind::FrameAddress {
-                                slot: FrameStorageSlotId::Local(slot),
+                                slot: FrameStorageSlotId::Local(slot).into(),
                                 byte_offset: byte_size - 16,
                             },
                             keys.frame_address.unwrap(),
@@ -1215,7 +1216,7 @@ mod ptr_escape_worklist_tests {
                 mk_inst(
                     0,
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot_case_payload),
+                        slot: FrameStorageSlotId::Local(slot_case_payload).into(),
                         byte_offset: 0,
                     },
                     frame_key,
@@ -1224,7 +1225,7 @@ mod ptr_escape_worklist_tests {
                 mk_inst(
                     1,
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot_case_borrowed),
+                        slot: FrameStorageSlotId::Local(slot_case_borrowed).into(),
                         byte_offset: 0,
                     },
                     frame_key,
@@ -1233,7 +1234,7 @@ mod ptr_escape_worklist_tests {
                 mk_inst(
                     2,
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot_direct_case_local),
+                        slot: FrameStorageSlotId::Local(slot_direct_case_local).into(),
                         byte_offset: 0,
                     },
                     frame_key,
@@ -1242,7 +1243,7 @@ mod ptr_escape_worklist_tests {
                 mk_inst(
                     3,
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot_direct_address),
+                        slot: FrameStorageSlotId::Local(slot_direct_address).into(),
                         byte_offset: 0,
                     },
                     frame_key,
@@ -1251,7 +1252,7 @@ mod ptr_escape_worklist_tests {
                 mk_inst(
                     4,
                     SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot_clean),
+                        slot: FrameStorageSlotId::Local(slot_clean).into(),
                         byte_offset: 0,
                     },
                     frame_key,
@@ -1380,6 +1381,7 @@ mod ptr_escape_worklist_tests {
         }
         let function = SelectedFunction {
             contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                payloads: Default::default(),
                 structural_block_parameters: vec![],
                 machine: semantic_vocabulary::MachineId::new(1).unwrap(),
                 attachment: None,
@@ -1495,6 +1497,7 @@ mod ptr_escape_worklist_tests {
 
         let mut func = SelectedFunction {
             contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+payloads: Default::default(),
                 structural_block_parameters: vec![],
                 machine: semantic_vocabulary::MachineId::new(1).unwrap(),
                 attachment: None,
@@ -1534,7 +1537,7 @@ mod ptr_escape_worklist_tests {
                     instructions: vec![mk_inst(
                         0,
                         SelectedInstructionKind::FrameAddress {
-                            slot: FrameStorageSlotId::Local(slot_keep),
+                            slot: FrameStorageSlotId::Local(slot_keep).into(),
                             byte_offset: 0,
                         },
                         frame_key,

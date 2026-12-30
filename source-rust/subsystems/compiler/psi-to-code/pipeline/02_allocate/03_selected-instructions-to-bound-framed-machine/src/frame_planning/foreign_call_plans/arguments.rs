@@ -17,9 +17,9 @@ fn scalar_argument_transport_context(
         matches!(
             instruction.kind,
             SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Outgoing(slot), byte_offset: 0,
-            } if slot.invocation_site == record.invocation_site
-                && slot.argument_index == argument.parameter_index
+                slot: packed, byte_offset: 0,
+            } if matches!(packed.expand(),FrameStorageSlotId::Outgoing(slot) if slot.invocation_site == record.invocation_site
+                && slot.argument_index == argument.parameter_index)
         )
     });
     let anchor = outgoing

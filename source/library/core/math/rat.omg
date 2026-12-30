@@ -21,21 +21,6 @@ public data Rat {
     den: |nat|::Nat;
 }
 
-// Compatibility constructor for a nonnegative numerator.
-public machine mk_rat(
-    numerator: |nat|::Nat,
-    denominator: |nat|::Nat
-) -> Rat
-    requires |nat|::Positive(denominator)
-{
-    let divisor: |nat|::Nat = |nat|::gcd(numerator, denominator);
-    |nat|::gcd_positive(numerator, denominator);
-    Rat {
-        num: |int|::IntPair { neg: |nat|::Nat::Zero, pos: |nat|::div(numerator, divisor) },
-        den: |nat|::div(denominator, divisor)
-    }
-}
-
 // Signed constructor. The magnitude is the sum of the two directed monus
 // coordinates after cancelling the difference pair's shared offset.
 public machine mk_signed_rat(

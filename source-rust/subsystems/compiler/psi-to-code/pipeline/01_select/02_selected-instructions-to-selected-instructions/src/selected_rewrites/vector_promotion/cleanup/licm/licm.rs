@@ -1963,7 +1963,7 @@ fn hoist_invariants_outcome(
                     ) || matches!(
                         inst.kind,
                         SelectedInstructionKind::MaterializeI64 { value }
-                            if integer_value_to_u64(value)
+                            if integer_value_to_u64(value.into_integer_value())
                                 .is_some_and(|imm| imm <= 0xffff || (!imm) <= 0xffff)
                     ) || matches!(
                         inst.kind,
@@ -1982,7 +1982,7 @@ fn hoist_invariants_outcome(
                         || matches!(
                             inst.kind,
                             SelectedInstructionKind::MaterializeI64 { value }
-                                if integer_value_to_u64(value)
+                                if integer_value_to_u64(value.into_integer_value())
                                     .is_none_or(|imm| imm > 0xffff && (!imm) > 0xffff)
                         )
                     {
@@ -2030,7 +2030,7 @@ fn hoist_invariants_outcome(
                         && let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                         && inst.operands.len() == 1
                         && inst.operands[0].access == RegisterOperandAccess::Def
-                        && let Some(imm) = integer_value_to_u64(value)
+                        && let Some(imm) = integer_value_to_u64(value.into_integer_value())
                     {
                         let dst_vreg = inst.operands[0].virtual_register;
                         if let Some(&existing) = hoisted_constants.get(&imm)
@@ -2058,10 +2058,7 @@ fn hoist_invariants_outcome(
                     if common_ok
                         && matches!(
                             inst.kind,
-                            SelectedInstructionKind::ImageAddress {
-                                reference: SelectedImageAddressReference::ByteLiteral { .. }
-                                    | SelectedImageAddressReference::InlinedByteLiteral { .. },
-                            }
+                            SelectedInstructionKind::ImageAddress {reference} if reference.is_byte_literal()
                         )
                         && inst.operands.len() == 1
                         && inst.operands[0].access == RegisterOperandAccess::Def
@@ -2170,16 +2167,13 @@ fn hoist_invariants_outcome(
                         } else if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                             && inst.operands.len() == 1
                             && inst.operands[0].access == RegisterOperandAccess::Def
-                            && let Some(imm) = integer_value_to_u64(value)
+                            && let Some(imm) = integer_value_to_u64(value.into_integer_value())
                         {
                             let _ = hoisted_constants
                                 .lookup_or_insert(imm, inst.operands[0].virtual_register);
                         } else if matches!(
                             inst.kind,
-                            SelectedInstructionKind::ImageAddress {
-                                reference: SelectedImageAddressReference::ByteLiteral { .. }
-                                    | SelectedImageAddressReference::InlinedByteLiteral { .. },
-                            }
+                            SelectedInstructionKind::ImageAddress {reference} if reference.is_byte_literal()
                         ) && inst.operands.len() == 1
                             && inst.operands[0].access == RegisterOperandAccess::Def
                         {
@@ -2212,9 +2206,7 @@ fn hoist_invariants_outcome(
                         }
                         let inlined_literal_op = matches!(
                             inst.kind,
-                            SelectedInstructionKind::ImageAddress {
-                                reference: SelectedImageAddressReference::InlinedByteLiteral { .. },
-                            }
+                            SelectedInstructionKind::ImageAddress {reference} if matches!(function.payloads.image(reference),Some(SelectedImageAddressReference::InlinedByteLiteral { .. }))
                         )
                         .then(|| inst.provenance.operations_slice().last().copied())
                         .flatten();
@@ -2226,9 +2218,11 @@ fn hoist_invariants_outcome(
                                 pending_local_provs.push(transferred);
                             }
                         }
-                        if let SelectedInstructionKind::ImageAddress {
-                            reference: SelectedImageAddressReference::ByteLiteral { operation, .. },
-                        } = inst.kind
+                        if let SelectedInstructionKind::ImageAddress { reference } = inst.kind
+                            && let Some(SelectedImageAddressReference::ByteLiteral {
+                                operation,
+                                ..
+                            }) = function.payloads.image(reference)
                         {
                             inst.provenance.extend_operations([operation]);
                         } else if let Some(operation) = inlined_literal_op {

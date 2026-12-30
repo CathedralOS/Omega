@@ -1149,9 +1149,10 @@ fn compute_base_views(
         for inst in &block.instructions {
             match inst.kind {
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: packed_slot,
                     byte_offset: 0,
-                } if inst.operands.len() == 1
+                } if let FrameStorageSlotId::Local(slot) = packed_slot.expand()
+                    && inst.operands.len() == 1
                     && inst.operands[0].access == RegisterOperandAccess::Def
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[0].tied_to.is_none()

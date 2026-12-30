@@ -76,7 +76,8 @@ public machine test_domains_scopes_and_invariant_policy()
 
     // Single-scope fast path and multi-scope disagreement / profile mismatch.
     let single_ok: [|fixed_layouts_inventory|::TargetScopeRow; 1] = [|fixed_layouts_inventory|::TargetScopeRow { target_id: 10u32, has_facts: true, facts_valid: true, facts_profile_id: 10u32, facts_hash: 999u64, checks_subject: false, entry_count: 1u64, provider_count: 0u64 }];
-    assert_eq_u8(|fixed_layouts_inventory|::validate_scope_facts(@single_ok[..]), |fixed_layouts_inventory|::SCOPE_OK);
+    mutable slots: [u64; 2050];
+    assert_eq_u8(|fixed_layouts_inventory|::validate_scope_facts(@single_ok[..], @mutable slots[..]), |fixed_layouts_inventory|::SCOPE_OK);
     assert_true(|fixed_layouts_inventory|::any_scope_requests_geometry(@single_ok[..]));
 
     let disagree: [|fixed_layouts_inventory|::TargetScopeRow; 2] = [
@@ -101,8 +102,15 @@ public machine test_domains_scopes_and_invariant_policy()
             provider_count: 0u64
         }
     ];
-    assert_eq_u8(|fixed_layouts_inventory|::validate_scope_facts(@disagree[..]), |fixed_layouts_inventory|::SCOPE_ERR_DISAGREE_FACTS);
+    assert_eq_u8(|fixed_layouts_inventory|::validate_scope_facts(@disagree[..], @mutable slots[..]), |fixed_layouts_inventory|::SCOPE_ERR_DISAGREE_FACTS);
     assert_true(!|fixed_layouts_inventory|::any_scope_requests_geometry(@disagree[..]));
+
+    mutable wide: [|fixed_layouts_inventory|::TargetScopeRow; 1025];
+    wide[0u64] = single_ok[0u64];
+    wide[1024u64] = single_ok[0u64];
+    assert_eq_u8(|fixed_layouts_inventory|::validate_scope_facts(@wide[..], @mutable slots[..]), |fixed_layouts_inventory|::SCOPE_OK);
+    wide[1024u64].facts_hash = 1000u64;
+    assert_eq_u8(|fixed_layouts_inventory|::validate_scope_facts(@wide[..], @mutable slots[..]), |fixed_layouts_inventory|::SCOPE_ERR_DISAGREE_FACTS);
 
     // Invariant const policy check: passes when const integer params are unreferenced.
     let summary: |fixed_layouts_inventory|::InvariantPolicySummary = |fixed_layouts_inventory|::InvariantPolicySummary {

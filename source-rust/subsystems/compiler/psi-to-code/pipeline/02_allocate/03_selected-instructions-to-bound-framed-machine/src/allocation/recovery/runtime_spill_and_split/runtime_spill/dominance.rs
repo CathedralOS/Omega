@@ -499,6 +499,7 @@ mod tests {
     fn mk_fn(blocks: Vec<SelectedBlock>) -> SelectedFunction {
         SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
+                payloads: Default::default(),
                 machine: MachineId::new(1).unwrap(),
                 attachment: None,
                 provenance: target_vocabulary::TerminalPsiProvenance::default(),

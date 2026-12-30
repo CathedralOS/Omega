@@ -183,7 +183,7 @@ impl Facts<'_> {
             return None;
         };
         if !self.features.contains(Feature::Bmi2)
-            || integer_value_to_u64(immediate) != Some(1)
+            || integer_value_to_u64(immediate.into_integer_value()) != Some(1)
             || input(mask, 0) != output(shift)
             || shift.operands.len() != 3
             || !matches!(

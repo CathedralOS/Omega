@@ -340,7 +340,10 @@ pub(crate) fn reduce_products_with_ranges(
                                 new_insts.push(SelectedInstruction {
                                     id: inst.id,
                                     kind: SelectedInstructionKind::MaterializeI64 {
-                                        value: IntegerValue::Unsigned(0),
+                                        value:
+                                            selected_instructions::SelectedInt64Immediate::unsigned(
+                                                0,
+                                            ),
                                     },
                                     constraint: keys.materialize_i64,
                                     operands: make_operands(mrow, &[destination]).into(),
@@ -470,7 +473,7 @@ pub(crate) fn reduce_products_with_ranges(
                         new_insts.push(SelectedInstruction {
                             id: inst.id,
                             kind: SelectedInstructionKind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(0),
+                                value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                             },
                             constraint: keys.materialize_i64,
                             operands: make_operands(materialize_row, &[destination]).into(),
@@ -602,7 +605,7 @@ pub(crate) fn reduce_products_with_ranges(
                                     new_insts.push(SelectedInstruction {
                                         id: inst.id,
                                         kind: SelectedInstructionKind::MaterializeI64 {
-                                            value: IntegerValue::Unsigned(0),
+                                            value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                                         },
                                         constraint: keys.materialize_i64,
                                         operands: make_operands(mrow, &[destination]).into(),
@@ -670,7 +673,10 @@ pub(crate) fn reduce_products_with_ranges(
                                 new_insts.push(SelectedInstruction {
                                     id: mask_inst_id,
                                     kind: SelectedInstructionKind::MaterializeI64 {
-                                        value: IntegerValue::Unsigned(u128::from(mask)),
+                                        value:
+                                            selected_instructions::SelectedInt64Immediate::unsigned(
+                                                mask,
+                                            ),
                                     },
                                     constraint: keys.materialize_i64,
                                     operands: make_operands(mrow, &[mask_vreg]).into(),
@@ -761,7 +767,7 @@ pub(crate) fn reduce_products_with_ranges(
                     new_insts.push(SelectedInstruction {
                         id: mat_id,
                         kind: SelectedInstructionKind::MaterializeI64 {
-                            value: IntegerValue::Unsigned(u128::from(magic)),
+                            value: selected_instructions::SelectedInt64Immediate::unsigned(magic),
                         },
                         constraint: keys.materialize_i64,
                         operands: make_operands(mrow, &[magic_vreg]).into(),
@@ -971,7 +977,7 @@ pub(crate) fn reduce_products_with_ranges(
                         new_insts.push(SelectedInstruction {
                             id: inst.id,
                             kind: SelectedInstructionKind::MaterializeI64 {
-                                value: IntegerValue::Unsigned(0),
+                                value: selected_instructions::SelectedInt64Immediate::unsigned(0),
                             },
                             constraint: keys.materialize_i64,
                             operands: make_operands(materialize_row, &[destination]).into(),
@@ -1156,7 +1162,9 @@ pub(crate) fn reduce_products_with_ranges(
                         new_insts.push(SelectedInstruction {
                             id: mat_id,
                             kind: SelectedInstructionKind::MaterializeI64 {
-                                value: IntegerValue::Signed(i128::from(magic_s)),
+                                value: selected_instructions::SelectedInt64Immediate::signed(
+                                    magic_s,
+                                ),
                             },
                             constraint: keys.materialize_i64,
                             operands: make_operands(mrow, &[magic_vreg]).into(),
@@ -1353,7 +1361,7 @@ pub(crate) fn reduce_products_with_ranges(
                 }
                 if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                     && inst.operands.len() == 1
-                    && let Some(constant) = integer_value_to_u64(value)
+                    && let Some(constant) = integer_value_to_u64(value.into_integer_value())
                 {
                     local_consts.insert(inst.operands[0].virtual_register.0, constant);
                 } else if matches!(inst.kind, SelectedInstructionKind::CopyI64)

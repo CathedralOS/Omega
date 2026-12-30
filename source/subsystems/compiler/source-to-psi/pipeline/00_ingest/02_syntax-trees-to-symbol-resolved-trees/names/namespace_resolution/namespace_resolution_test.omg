@@ -350,8 +350,15 @@ public machine test_declaration_type_scope_attached_call_and_self_chain()
     owner_parameters[0u64] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 2u32, name_hash: 111u64 };
     owner_parameters[1u64] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 3u32, name_hash: 222u64 };
     mutable merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 4];
-    let merged_count: u32 = |declaration_and_trait_scopes|::merge_declaration_type_scope(@local_parameters[..], @owner_parameters[..], @mutable merged[..]);
-    assert_equal_u32(merged_count, 2u32);
+    mutable slots: [u64; 2];
+    let merged_result: |declaration_and_trait_scopes|::ScopeMergeResult = |declaration_and_trait_scopes|::merge_declaration_type_scope_indexed(
+        @local_parameters[..],
+        @owner_parameters[..],
+        @mutable merged[..],
+        @mutable slots[..]
+    );
+    assert_true(!merged_result.overflow);
+    assert_equal_u32(merged_result.count, 2u32);
     assert_equal_u32(merged[0u64].symbol, 1u32);
     assert_equal_u32(merged[1u64].symbol, 3u32);
 
@@ -368,7 +375,8 @@ public machine test_declaration_type_scope_attached_call_and_self_chain()
         entry_name_hash: 888u64,
         is_visible_from_source: true
     };
-    let selected_entry: u32 = |declaration_and_trait_scopes|::select_first_visible_attached_call_target(@attached[..], 70u32, 888u64);
+    assert_true(|entry|::namespace_resolution_build_attached_call_target_index(@attached[..], @mutable slots[..]));
+    let selected_entry: u32 = |declaration_and_trait_scopes|::select_first_visible_attached_call_target_with_index(@attached[..], @slots[..], 70u32, 888u64);
     assert_equal_u32(selected_entry, 72u32);
 
     // self.pair.inner: Data 70 -> field 10 -> Data 80 -> field 20 -> Data 90.
@@ -386,7 +394,8 @@ public machine test_declaration_type_scope_attached_call_and_self_chain()
     mutable hops: [u64; 2];
     hops[0u64] = 10u64;
     hops[1u64] = 20u64;
-    let final_carrier: u32 = |declaration_and_trait_scopes|::walk_nested_self_chain_type(70u32, @fields[..], @hops[..]);
+    assert_true(|entry|::namespace_resolution_build_data_field_type_index(@fields[..], @mutable slots[..]));
+    let final_carrier: u32 = |declaration_and_trait_scopes|::walk_nested_self_chain_type_with_index(70u32, @fields[..], @slots[..], @hops[..]);
     assert_equal_u32(final_carrier, 90u32);
 }
 
@@ -585,9 +594,10 @@ public machine test_wired_all_namespace_resolution_entrypoints()
     );
     assert_equal_u32(realization_check_result.status as u32, |binder_roles_and_lexical_lookup|::REALIZATION_OK as u32);
 
+    let no_slots: [u64; 0] = [];
     let no_cands: [|declaration_and_trait_scopes|::AttachedMachineCandidate; 0] = [];
     assert_equal_u32(
-        |entry|::namespace_resolution_select_first_visible_attached_call_target(@no_cands[..], 1u32, 2u64),
+        |entry|::namespace_resolution_select_first_visible_attached_call_target_with_index(@no_cands[..], @no_slots[..], 1u32, 2u64),
         |declaration_and_trait_scopes|::SCOPE_ABSENT
     );
 
@@ -612,22 +622,18 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     mutable owners: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 61];
     fill_scope_params(@mutable locals[..], @mutable owners[..], 0u64);
 
-    mutable reference_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
     mutable index_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
     mutable local_slots: [u64; 61];
     dirty_fill_u64(@mutable local_slots[..], 0u64);
 
-    let reference_count: u32 = |entry|::namespace_resolution_merge_declaration_type_scope(@locals[..], @owners[..], @mutable reference_merged[..]);
     let index_result: |declaration_and_trait_scopes|::ScopeMergeResult = |entry|::namespace_resolution_merge_declaration_type_scope_indexed(
         @locals[..],
         @owners[..],
         @mutable index_merged[..],
         @mutable local_slots[..]
     );
-    assert_equal_u32(reference_count, 91u32);
     assert_true(!index_result.overflow);
     assert_equal_u32(index_result.count, 91u32);
-    verify_scope_parity(@reference_merged[..], @index_merged[..], 0u64);
 
     // Negative twins: undersized hash table (60 < 61) and undersized output (90 < 91) both fail closed.
     let short_hash: |declaration_and_trait_scopes|::ScopeMergeResult = |entry|::namespace_resolution_merge_declaration_type_scope_indexed(
@@ -658,7 +664,7 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     );
     assert_true(!epoch_merge_result.overflow);
     assert_equal_u32(epoch_merge_result.count, 91u32);
-    verify_scope_parity(@reference_merged[..], @ep_merged[..], 0u64);
+    verify_scope_parity(@index_merged[..], @ep_merged[..], 0u64);
     let ep_short: |declaration_and_trait_scopes|::ScopeMergeResult = |declaration_and_trait_scopes|::merge_declaration_type_scope_with_epoch(
         @locals[..],
         @owners[..],
@@ -690,9 +696,7 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     mutable field_slots: [u64; 61];
     dirty_fill_u64(@mutable field_slots[..], 0u64);
     assert_true(|entry|::namespace_resolution_build_data_field_type_index(@fields[..], @mutable field_slots[..]));
-    let reference_end: u32 = |entry|::namespace_resolution_walk_nested_self_chain_type(100u32, @fields[..], @hops[..]);
     let index_end: u32 = |entry|::namespace_resolution_walk_nested_self_chain_type_with_index(100u32, @fields[..], @field_slots[..], @hops[..]);
-    assert_equal_u32(reference_end, 161u32);
     assert_equal_u32(index_end, 161u32);
     // Negative twins: broken hop returns SCOPE_ABSENT, and undersized 60-slot index fails closed.
     hops[30u64] = 999999u64;
@@ -806,7 +810,10 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
                 let id_u32: u32 = index as u32;
                 let owner_symbol: u32 = 10u32 + (id_u32 % 5u32);
                 let name_h: u64 = 7000u64 + index;
-                let expected: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target(cands, owner_symbol, name_h);
+                let expected: u32 = match index % 2u64 == 1u64 {
+                    true -> 3000u32 + id_u32,
+                    false -> 4000u32 + id_u32
+                };
                 let actual: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target_with_index(cands, slots, owner_symbol, name_h);
                 assert_equal_u32(actual, expected);
                 verify_attached_targets(cands, slots, index + 1u64)
@@ -827,7 +834,7 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
             true -> {
                 let id_u32: u32 = index as u32;
                 let handle: u64 = 8000u64 + index * 13u64;
-                // Store fields in reverse order to stress index lookup vs linear scan.
+                // Store fields in reverse order to exercise lookup independently of traversal order.
                 fields[60u64 - index] = |declaration_and_trait_scopes|::DataFieldTypeRow {
                     owner_data_symbol: 100u32 + id_u32,
                     field_name_hash: handle,

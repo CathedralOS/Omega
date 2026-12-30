@@ -1172,6 +1172,7 @@ fn natural_and_scc_loop_depth_avoids_state_machine_inflation() {
     ];
     let function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             structural_block_parameters: Vec::new(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,

@@ -1057,9 +1057,7 @@ fn spill_and_rematerialization_keep_proved_ranges_through_home_assignment() {
         SelectedProgramContracts, SelectedTerminator, SelectedValueRanges, VirtualRegister,
         VirtualRegisterOrigin, test_support::placeholder_plan,
     };
-    use semantic_vocabulary::{
-        BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, ScalarType,
-    };
+    use semantic_vocabulary::{BlockId, EdgeId, IntegerSign, IntegerType, ScalarType};
     use std::sync::Arc;
 
     let mut plan = Arc::unwrap_or_clone(placeholder_plan(1));
@@ -1082,6 +1080,7 @@ fn spill_and_rematerialization_keep_proved_ranges_through_home_assignment() {
     };
     plan.functions = vec![SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: plan.entry,
             attachment: None,
             provenance: Default::default(),
@@ -1103,7 +1102,7 @@ fn spill_and_rematerialization_keep_proved_ranges_through_home_assignment() {
                 instruction(
                     SelectedInstructionId(0),
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(37),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(37),
                     },
                     materialize,
                     &[victim],

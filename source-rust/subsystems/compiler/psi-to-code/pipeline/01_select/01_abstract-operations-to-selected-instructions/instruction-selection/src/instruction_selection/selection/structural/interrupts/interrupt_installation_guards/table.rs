@@ -182,7 +182,7 @@ mod tests {
     use selected_instructions::{
         SelectedBlockId, SelectedBlockOrigin, SelectedInstructionKind, SelectedTerminator,
     };
-    use semantic_vocabulary::{BlockId, IntegerValue, PlaceId};
+    use semantic_vocabulary::{BlockId, PlaceId};
     use target::NativeTarget;
 
     #[test]
@@ -276,10 +276,8 @@ mod tests {
                     reason = "test dispatches over full 595+ variant SelectedInstructionKind ISA catalog"
                 )]
                 match ins.kind {
-                    SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(value),
-                    } => {
-                        registers[ins.operands[0].virtual_register.0 as usize] = value as u64;
+                    SelectedInstructionKind::MaterializeI64 { value } => {
+                        registers[ins.operands[0].virtual_register.0 as usize] = value.to_bits();
                     }
                     SelectedInstructionKind::CompareI64 => {
                         let lhs = registers[ins.operands[0].virtual_register.0 as usize];

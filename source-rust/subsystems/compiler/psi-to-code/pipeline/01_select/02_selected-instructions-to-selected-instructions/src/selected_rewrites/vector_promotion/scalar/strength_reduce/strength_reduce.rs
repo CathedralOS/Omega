@@ -313,7 +313,7 @@ fn collect_constants_and_registers(
         if let SelectedInstructionKind::MaterializeI64 { value } = instruction.kind
             && let [destination] = instruction.operands.as_slice()
             && destination.access == RegisterOperandAccess::Def
-            && let Some(constant) = integer_value_to_u64(value)
+            && let Some(constant) = integer_value_to_u64(value.into_integer_value())
         {
             literals.push((destination.virtual_register.0 as usize, constant));
         } else if instruction.kind == SelectedInstructionKind::CopyI64

@@ -27,11 +27,9 @@ pub(crate) fn establish(
         .transport
         .push_structural_local_slot(row.operation, result.place, 24, 8);
     let image = transport_register(builder, result.place, 24)?;
-    builder.emit(
-        SelectedInstructionKind::ImageAddress {
-            reference: selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
-                machine: *machine,
-            },
+    builder.emit_image(
+        selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
+            machine: *machine,
         },
         builder
             .constraints

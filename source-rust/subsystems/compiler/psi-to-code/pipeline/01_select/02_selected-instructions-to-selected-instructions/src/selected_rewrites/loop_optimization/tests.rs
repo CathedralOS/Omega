@@ -9,8 +9,8 @@ use selected_instructions::{
     VirtualRegisterOrigin, verify_selected_function_invariants_with_scratch,
 };
 use semantic_vocabulary::{
-    BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, PlaceId, ScalarType,
-    StructuralTypeId, ValueId,
+    BlockId, EdgeId, IntegerSign, IntegerType, MachineId, PlaceId, ScalarType, StructuralTypeId,
+    ValueId,
 };
 use target::NativeTarget;
 use target_vocabulary::{
@@ -301,7 +301,7 @@ fn build_vector_loop_function(
         instructions: vec![inst(
             0,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(0),
             },
             keys.materialize_i64,
             &[iv_reg],
@@ -323,7 +323,7 @@ fn build_vector_loop_function(
         Some(limit) => inst(
             2,
             SelectedInstructionKind::CompareI64Immediate {
-                immediate: IntegerValue::Unsigned(u128::from(limit)),
+                immediate: selected_instructions::SelectedInt64Immediate::unsigned(limit),
             },
             keys.compare_i64_immediate,
             &[iv_reg],
@@ -420,6 +420,7 @@ fn build_vector_loop_function(
 
     SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -741,7 +742,7 @@ fn odd_constant_bound_emits_exact_cutoff_and_keeps_tail_while_single_iteration_s
         block.instructions.iter().any(|instruction| {
             instruction.kind
                 == SelectedInstructionKind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(5),
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(5),
                 }
         })
     });
@@ -1051,7 +1052,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
         instructions: vec![inst(
             0,
             SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0),
+                value: selected_instructions::SelectedInt64Immediate::unsigned(0),
             },
             keys.materialize_i64,
             &[iv_reg],
@@ -1210,6 +1211,7 @@ fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants
 
     let mut function = SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
+            payloads: Default::default(),
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: TerminalPsiProvenance::default(),
@@ -1842,7 +1844,7 @@ fn explicit_ymm_pairs_require_zmm_features_and_lane_equivalence() {
             if limit.is_some() {
                 // Starts 0 and 16 pass the strict cutoff. IV 32 runs once in the YMM tail.
                 assert!(kinds.contains(&Kind::CompareI64Immediate {
-                    immediate: IntegerValue::Unsigned(25)
+                    immediate: selected_instructions::SelectedInt64Immediate::unsigned(25)
                 }));
             }
         } else {

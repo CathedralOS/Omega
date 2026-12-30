@@ -9,7 +9,7 @@ use selected_instructions::{
     SelectedMemoryAccessRole, SelectedScalarReferenceSource, SelectedStructuralBinding,
     SelectedStructuralTransport, VirtualRegisterId,
 };
-use semantic_vocabulary::{IntegerValue, PlaceId};
+use semantic_vocabulary::PlaceId;
 
 pub(crate) struct Snapshot {
     destination: LocalStorageSlotId, // Target block parameter's 16-byte descriptor slot.
@@ -49,7 +49,7 @@ pub(crate) fn snapshot(
         let pointer = match base {
             SelectedAddressBase::Local(slot) => emission.emit(
                 SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(slot),
+                    slot: FrameStorageSlotId::Local(slot).into(),
                     byte_offset,
                 },
                 emission.constraints.frame_address.ok_or_else(error)?,
@@ -103,7 +103,7 @@ pub(crate) fn snapshot(
             SelectedScalarReferenceSource::Canonical { codec } => {
                 let codec = emission.emit(
                     SelectedInstructionKind::MaterializeI64 {
-                        value: IntegerValue::Unsigned(u128::from(codec)),
+                        value: selected_instructions::SelectedInt64Immediate::unsigned(codec),
                     },
                     emission.constraints.materialize_i64,
                     &[],

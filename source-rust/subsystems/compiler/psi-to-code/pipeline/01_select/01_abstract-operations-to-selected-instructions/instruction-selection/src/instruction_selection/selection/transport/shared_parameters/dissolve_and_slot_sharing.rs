@@ -208,9 +208,9 @@ pub(super) fn local_slots_written_outside_entry(
         }
         for inst in &block.instructions {
             if let SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(slot),
-                ..
+                slot: packed_slot, ..
             } = inst.kind
+                && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
             {
                 written.push(slot);
             }
@@ -531,13 +531,12 @@ pub(super) fn dissolve(
     let mut pending_slots = Vec::new();
     for row in pending_edge_instructions(edge_work) {
         if let SelectedInstructionKind::FrameAddress {
-            slot: FrameStorageSlotId::Local(slot),
-            ..
+            slot: packed_slot, ..
         }
         | SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Local(slot),
-            ..
+            slot: packed_slot, ..
         } = row.kind
+            && let FrameStorageSlotId::Local(slot) = packed_slot.expand()
         {
             pending_slots.push(slot);
         }
@@ -619,8 +618,9 @@ pub(super) fn copying_only(
     // exact copy before either instruction can disappear.
     if let [count, transfer] = rows
         && let SelectedInstructionKind::MaterializeI64 {
-            value: IntegerValue::Unsigned(extent),
+            value: packed_value,
         } = count.kind
+        && let IntegerValue::Unsigned(extent) = packed_value.into_integer_value()
         && let [definition] = count.operands.as_slice()
         && let [source, destination, length, _, _] = transfer.operands.as_slice()
     {
@@ -667,8 +667,8 @@ pub(super) fn copy_unwritten(
     // Whole-value edge bindings are separate from instruction operands.
     let exposed = function.instructions_and_terminators().any(|row| {
         matches!(row.kind,
-            SelectedInstructionKind::Store64 { slot: FrameStorageSlotId::Local(local), .. }
-                if local == slot)
+            SelectedInstructionKind::Store64 { slot: packed, .. }
+                if matches!(packed.expand(), selected_instructions::FrameStorageSlotId::Local(local) if local == slot))
             || (!copy.instructions.contains(&row.id.0)
                 && row
                     .vreg_uses()
@@ -793,15 +793,15 @@ pub(super) fn rename(
     for block in function.blocks.iter_mut() {
         for instruction in block.instructions.iter_mut() {
             if let SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(local),
-                ..
+                slot: packed_slot, ..
             }
             | SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(local),
-                ..
+                slot: packed_slot, ..
             } = &mut instruction.kind
+                && let FrameStorageSlotId::Local(mut local) = packed_slot.expand()
             {
-                map(local);
+                map(&mut local);
+                *packed_slot = FrameStorageSlotId::Local(local).into();
             }
         }
         for successor in terminator_successors_mut(&mut block.terminator) {
@@ -840,8 +840,8 @@ pub(super) fn unwritten(
     );
     let stored = function.instructions_and_terminators().any(|row| {
         matches!(row.kind,
-            SelectedInstructionKind::Store64 { slot: FrameStorageSlotId::Local(local), .. }
-                if local == slot)
+            SelectedInstructionKind::Store64 { slot: packed, .. }
+                if matches!(packed.expand(), selected_instructions::FrameStorageSlotId::Local(local) if local == slot))
     });
     !stored
         && function
