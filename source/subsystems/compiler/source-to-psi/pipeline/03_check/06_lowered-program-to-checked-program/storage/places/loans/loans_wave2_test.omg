@@ -1,0 +1,740 @@
+// Comprehensive positive + fail-closed negative twin tests for Wave 2A
+// `storage/places/loans/`:
+// - Unbounded (>64 origins!) `projected_callables.omg`:
+//   - 80-origin propagation proving ZERO 64-bit bitmask cap
+//   - Inter-machine `compute_module_callable_summaries_dynamic` fixpoint
+//   - `retain_projected_callables_dynamic` positive live extension + escaping local loan refusal
+// - `retained_conflicts.omg`:
+//   - `build_cleanup_cohorts_dynamic` + `authorized_cleanup_reference_dynamic`
+//   - `returned_borrow_leaves_private_carrier` refusal
+//   - `uses_retained_loan_dynamic` (release-before-children, competing write,
+//     stored-input sparing, `reserved_before_use`, `NativeWrite`)
+//   - `successor_borrows_dynamic` borrow-vs-cleanup conflict
+// - `ancestry_pipeline.omg`:
+//   - `verify_loan_parents_dynamic` + `retain_ancestors_dynamic` (positive DAG + cyclic refusal!)
+//   - `verify_carried_loans_dynamic` & `verify_formed_loans_from_wave_tables` wired to real `WaveCheckTables`
+//   - `verify_caller_storage_retention_dynamic` local-owner escape refusal
+//   - `verify_reference_completions_dynamic` undisposed loan at return refusal
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use ancestry_pipeline.omg as pipe;
+use conflicts.omg as conf;
+use loans_verification.omg as lv;
+use projected_callables.omg as proj;
+use retained_conflicts.omg as ret;
+use sources_and_formation.omg as sf;
+
+public trait LoansWave2Tests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine seed_80_origins_loop(
+    cursor: u64,
+    out_seeds: @mutable |dynamic_buffer|::DynamicBuffer<|proj|::OriginSeedEntry>
+) -> bool8
+    requires cursor <= 80u64
+    terminates by 80u64 - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < 80u64 {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<|proj|::OriginSeedEntry>(
+                    out_seeds,
+                    |proj|::OriginSeedEntry {
+                        node_id: 0u64,
+                        origin: |proj|::CallableLoanOrigin { kind: |proj|::ORIGIN_LOCAL_LOAN, origin_id: 1000u64 + cursor }
+                    }
+                ) {
+                false -> false,
+                true -> seed_80_origins_loop(cursor + 1u64, out_seeds)
+            }
+    };
+    outcome
+}
+
+public machine test_projected_callables_80_origins_module_summary_and_escape_twins()
+    satisfies LoansWave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Prove ZERO 64-bit cap: propagate 80 distinct local loan origins across a 3-node chain!
+    match |dynamic_buffer|::allocate::<|proj|::OriginSeedEntry>(80u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as seeds_init } -> {
+            mutable seeds_buf: |dynamic_buffer|::DynamicBuffer<|proj|::OriginSeedEntry> = move seeds_init;
+            assert_true(seed_80_origins_loop(0u64, @mutable seeds_buf));
+            let edges: [|proj|::OriginFlowEdge; 2] = [
+                |proj|::OriginFlowEdge { source_node: 0u64, target_node: 1u64 },
+                |proj|::OriginFlowEdge { source_node: 1u64, target_node: 2u64 }
+            ];
+            match |dynamic_buffer|::allocate::<|proj|::OriginSetSpan>(3u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as sp_init } -> {
+                    mutable spans_buf: |dynamic_buffer|::DynamicBuffer<|proj|::OriginSetSpan> = move sp_init;
+                    match |dynamic_buffer|::allocate::<|proj|::CallableLoanOrigin>(256u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pool_init } -> {
+                            mutable pool_buf: |dynamic_buffer|::DynamicBuffer<|proj|::CallableLoanOrigin> = move pool_init;
+                            let seeds_view: @[|proj|::OriginSeedEntry] = |dynamic_buffer|::as_slice::<|proj|::OriginSeedEntry>(@seeds_buf);
+                            let graph_res: |proj|::OriginGraphResult = |proj|::propagate_origin_graph_dynamic(
+                                3u64,
+                                seeds_view,
+                                @edges[..],
+                                @mutable spans_buf,
+                                @mutable pool_buf
+                            );
+                            assert_true(graph_res.status == |proj|::PROJ_STATUS_OK);
+                            let sp_view: @[|proj|::OriginSetSpan] = |dynamic_buffer|::as_slice::<|proj|::OriginSetSpan>(@spans_buf);
+                            let pl_view: @[|proj|::CallableLoanOrigin] = |dynamic_buffer|::as_slice::<|proj|::CallableLoanOrigin>(@pool_buf);
+                            assert_true(sp_view.length == 3u64);
+                            assert_true(sp_view[2u64].length == 80u64);
+                            assert_true(|proj|::origin_set_contains_sorted(
+                                pl_view,
+                                sp_view[2u64],
+                                |proj|::CallableLoanOrigin { kind: |proj|::ORIGIN_LOCAL_LOAN, origin_id: 1000u64 }
+                            ));
+                            assert_true(|proj|::origin_set_contains_sorted(
+                                pl_view,
+                                sp_view[2u64],
+                                |proj|::CallableLoanOrigin { kind: |proj|::ORIGIN_LOCAL_LOAN, origin_id: 1079u64 }
+                            ));
+                            |dynamic_buffer|::release::<|proj|::CallableLoanOrigin>(move pool_buf);
+                        }
+                    };
+                    |dynamic_buffer|::release::<|proj|::OriginSetSpan>(move spans_buf);
+                }
+            };
+            |dynamic_buffer|::release::<|proj|::OriginSeedEntry>(move seeds_buf);
+        }
+    };
+
+    // 2. Module-wide inter-machine summary fixpoint: machine 0 calls machine 1, which returns an incoming structural origin.
+    let seed_pool: [|proj|::CallableLoanOrigin; 1] = [|proj|::CallableLoanOrigin { kind: |proj|::ORIGIN_INCOMING_STRUCTURAL, origin_id: 42u64 }];
+    let machines: [|proj|::MachineSeedSummary; 2] = [
+        |proj|::MachineSeedSummary {
+            machine_id: 10u64,
+            returned_start: 0u64,
+            returned_len: 0u64,
+            stored_start: 0u64,
+            stored_len: 0u64
+        },
+        |proj|::MachineSeedSummary {
+            machine_id: 20u64,
+            returned_start: 0u64,
+            returned_len: 1u64,
+            stored_start: 0u64,
+            stored_len: 0u64
+        }
+    ];
+    let call_edges: [|proj|::InterMachineCallEdge; 1] = [|proj|::InterMachineCallEdge { caller_machine: 0u64, callee_machine: 1u64, propagates_to_return: true, propagates_to_stored: true }];
+    match |dynamic_buffer|::allocate::<|proj|::CallableSummaryRow>(2u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as sum_init } -> {
+            mutable sum_buf: |dynamic_buffer|::DynamicBuffer<|proj|::CallableSummaryRow> = move sum_init;
+            match |dynamic_buffer|::allocate::<|proj|::CallableLoanOrigin>(8u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as pl_init } -> {
+                    mutable pl_buf: |dynamic_buffer|::DynamicBuffer<|proj|::CallableLoanOrigin> = move pl_init;
+                    let mod_res: |proj|::ModuleSummaryResult = |proj|::compute_module_callable_summaries_dynamic(
+                        @machines[..],
+                        @seed_pool[..],
+                        @call_edges[..],
+                        @mutable sum_buf,
+                        @mutable pl_buf
+                    );
+                    assert_true(mod_res.status == |proj|::PROJ_STATUS_OK && mod_res.machine_count == 2u64);
+                    let s_view: @[|proj|::CallableSummaryRow] = |dynamic_buffer|::as_slice::<|proj|::CallableSummaryRow>(@sum_buf);
+                    assert_true(s_view.length == 2u64);
+                    assert_true(s_view[0u64].returned_len == 1u64 && s_view[0u64].stored_len == 1u64);
+                    |dynamic_buffer|::release::<|proj|::CallableLoanOrigin>(move pl_buf);
+                }
+            };
+            |dynamic_buffer|::release::<|proj|::CallableSummaryRow>(move sum_buf);
+        }
+    };
+
+    // 3. Positive + Negative twins for `retain_projected_callables_dynamic`:
+    //    - Positive: non-escaping projected callable extends backward-live CFG positions (2 -> 1 -> 0).
+    //    - Negative: local loan reaching escaping node 1 fails closed with `PROJ_STATUS_LOCAL_LOAN_ESCAPED`!
+    let ret_seeds: [|proj|::OriginSeedEntry; 1] = [|proj|::OriginSeedEntry { node_id: 0u64, origin: |proj|::CallableLoanOrigin { kind: |proj|::ORIGIN_LOCAL_LOAN, origin_id: 77u64 } }];
+    let ret_flow: [|proj|::OriginFlowEdge; 1] = [|proj|::OriginFlowEdge { source_node: 0u64, target_node: 1u64 }];
+    let cfg_edges: [|proj|::BackwardCfgEdge; 2] = [
+        |proj|::BackwardCfgEdge { predecessor_pos: 0u64, successor_pos: 1u64 },
+        |proj|::BackwardCfgEdge { predecessor_pos: 1u64, successor_pos: 2u64 }
+    ];
+    let touches: [|proj|::LoanTouchPosition; 1] = [|proj|::LoanTouchPosition { carrier_node: 1u64, position_id: 2u64 }];
+    let no_escape: [u64; 0] = [];
+    let escape_node1: [u64; 1] = [1u64];
+    match |dynamic_buffer|::allocate::<u64>(4u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as esc_init } -> {
+            mutable esc_buf: |dynamic_buffer|::DynamicBuffer<u64> = move esc_init;
+            match |dynamic_buffer|::allocate::<bool8>(4u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as live_init } -> {
+                    mutable live_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move live_init;
+                    let ok_ret: |proj|::RetainProjectedCallableOutcome = |proj|::retain_projected_callables_dynamic(
+                        2u64,
+                        @ret_seeds[..],
+                        @ret_flow[..],
+                        @no_escape[..],
+                        4u64,
+                        @cfg_edges[..],
+                        @touches[..],
+                        @mutable esc_buf,
+                        @mutable live_buf
+                    );
+                    assert_true(ok_ret.status == |proj|::PROJ_STATUS_OK && ok_ret.live_extended_count == 3u64);
+                    let live_view: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@live_buf);
+                    assert_true(live_view.length == 4u64);
+                    assert_true(live_view[0u64] && live_view[1u64] && live_view[2u64] && !live_view[3u64]);
+
+                    // Negative twin: node 1 escapes -> refused!
+                    let bad_ret: |proj|::RetainProjectedCallableOutcome = |proj|::retain_projected_callables_dynamic(
+                        2u64,
+                        @ret_seeds[..],
+                        @ret_flow[..],
+                        @escape_node1[..],
+                        4u64,
+                        @cfg_edges[..],
+                        @touches[..],
+                        @mutable esc_buf,
+                        @mutable live_buf
+                    );
+                    assert_true(bad_ret.status == |proj|::PROJ_STATUS_LOCAL_LOAN_ESCAPED && bad_ret.escaped_loan_count == 1u64);
+                    |dynamic_buffer|::release::<bool8>(move live_buf);
+                }
+            };
+            |dynamic_buffer|::release::<u64>(move esc_buf);
+        }
+    };
+
+    // Fail-closed unknown operation tag classification.
+    assert_true(|proj|::classify_operation_callable_uses(|proj|::PROJ_OP_MAKE_CLOSURE) == |proj|::OP_USE_BOTH);
+    assert_true(|proj|::classify_operation_callable_uses(200u8) == |proj|::OP_USE_INVALID);
+}
+
+public machine test_retained_conflicts_cohorts_sparing_and_successor_twins()
+    satisfies LoansWave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_segs: [|conf|::PathSegment; 0] = [];
+    let empty_overlaps: [|lv|::FieldOverlapPair; 0] = [];
+    let empty_oracle: [|lv|::IndexProofEntry; 0] = [];
+    let empty_win: |lv|::WindowElementQuery = |lv|::empty_window_element_query();
+    let empty_sel: [|ret|::SelectedParentEdge; 0] = [];
+
+    let backing_place1: |lv|::BackingSpec = |lv|::BackingSpec {
+        root_place: 10u64,
+        path_start: 0u64,
+        path_length: 0u64,
+        has_native_operand: false,
+        native_operand: 0u64,
+        place_is_exact: true,
+        native_storage: false,
+        index_can_change_on_reentry: false,
+        has_window: false,
+        window_start_value: 0u64,
+        window_end_value: 0u64,
+        has_window_captured_at: false,
+        window_captured_block: 0u64,
+        window_captured_position: 0u64
+    };
+    let region_place1: |lv|::LoanRegionFullSpec = |lv|::LoanRegionFullSpec {
+        kind: |conf|::REGION_STORAGE,
+        provider_access: |conf|::STRUCT_OWNED,
+        backing: backing_place1,
+        image_origin_start: 0u64,
+        image_origin_count: 0u64
+    };
+    let parent_loan: |ret|::PostRetentionLoanRow = |ret|::PostRetentionLoanRow {
+        obligation: 1u64,
+        access: |conf|::REF_MUTABLE,
+        lender_kind: |conf|::LENDER_INCOMING,
+        parent_obligation: 0u64,
+        region: region_place1,
+        provider_id: 0u64,
+        stored_carrier_place: 0u64,
+        has_stored_carrier: false,
+        is_returned_loan: false,
+        is_private_carrier: false,
+        is_live_after_retention: true,
+        reserved_start_pos: 2u64,
+        activated_pos: 5u64,
+        has_reservation_window: true
+    };
+    let child_loan: |ret|::PostRetentionLoanRow = |ret|::PostRetentionLoanRow {
+        obligation: 2u64,
+        access: |conf|::REF_MUTABLE,
+        lender_kind: |conf|::LENDER_LOAN,
+        parent_obligation: 1u64,
+        region: region_place1,
+        provider_id: 0u64,
+        stored_carrier_place: 0u64,
+        has_stored_carrier: false,
+        is_returned_loan: false,
+        is_private_carrier: false,
+        is_live_after_retention: true,
+        reserved_start_pos: 0u64,
+        activated_pos: 0u64,
+        has_reservation_window: false
+    };
+    let loans: [|ret|::PostRetentionLoanRow; 2] = [parent_loan, child_loan];
+
+    // 1. Cleanup cohorts + authorized_cleanup_reference_dynamic:
+    //    Child loan 2 descends from parent loan 1 -> survives when not killed -> authorizes parent 1!
+    let seeds: [|ret|::CleanupCohortSeed; 2] = [
+        |ret|::CleanupCohortSeed {
+            edge_id: 9u64,
+            action_ordinal: 1u32,
+            loan_obligation: 2u64,
+            header_ended: false,
+            is_must_authorized: false,
+            is_surviving: true,
+            carrier_backing: backing_place1
+        },
+        |ret|::CleanupCohortSeed {
+            edge_id: 9u64,
+            action_ordinal: 2u32,
+            loan_obligation: 2u64,
+            header_ended: true,
+            is_must_authorized: false,
+            is_surviving: true,
+            carrier_backing: backing_place1
+        }
+    ];
+    let no_consumed: [|ret|::ConsumedCarrierPrefix; 0] = [];
+    match |dynamic_buffer|::allocate::<|ret|::CleanupCohortEntry>(4u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as coh_init } -> {
+            mutable coh_buf: |dynamic_buffer|::DynamicBuffer<|ret|::CleanupCohortEntry> = move coh_init;
+            let coh_res: |ret|::CleanupCohortsOutcome = |ret|::build_cleanup_cohorts_dynamic(
+                @seeds[..],
+                @no_consumed[..],
+                @empty_segs[..],
+                @empty_overlaps[..],
+                @mutable coh_buf
+            );
+            assert_true(coh_res.status == |ret|::RET_STATUS_OK && coh_res.entry_count == 1u64);
+            let coh_view: @[|ret|::CleanupCohortEntry] = |dynamic_buffer|::as_slice::<|ret|::CleanupCohortEntry>(@coh_buf);
+            assert_true(|ret|::authorized_cleanup_reference_dynamic(coh_view, 9u64, 1u32, 1u64, @loans[..], @empty_sel[..]));
+            assert_true(!|ret|::authorized_cleanup_reference_dynamic(coh_view, 9u64, 2u32, 1u64, @loans[..], @empty_sel[..]));
+            |dynamic_buffer|::release::<|ret|::CleanupCohortEntry>(move coh_buf);
+        }
+    };
+
+    // 2. `prepared_conflict_check`: reserved_before_use spares read at pos 3, refuses read at pos 6;
+    //    stored-input sparing spares write when spared_loan matches.
+    let read_at_3: |ret|::LoanEventRow = |ret|::LoanEventRow {
+        kind: |sf|::EVENT_OPERATION,
+        block_id: 0u64,
+        position: 3u64,
+        edge_id: 0u64,
+        action_ordinal: 0u32,
+        site_id: 30u64,
+        released_loan: 0u64,
+        touch_kind: |sf|::TOUCH_READ,
+        effect_kind: |sf|::STORAGE_EFFECT_STORAGE,
+        target_provider: 0u64,
+        target_region: region_place1,
+        has_stored_input_spare: false,
+        spared_loan: 0u64,
+        releases_view_slot: false,
+        view_slot_place: 0u64,
+        is_replacing_store: false,
+        has_active_cleanup_loan: false,
+        active_cleanup_loan: 0u64
+    };
+    assert_true(|ret|::prepared_conflict_check(read_at_3, parent_loan, @empty_segs[..], @empty_overlaps[..], empty_win, @empty_oracle[..]) == |conf|::CONFLICT_NONE);
+    let read_at_6: |ret|::LoanEventRow = |ret|::LoanEventRow {
+        kind: |sf|::EVENT_OPERATION,
+        block_id: 0u64,
+        position: 6u64,
+        edge_id: 0u64,
+        action_ordinal: 0u32,
+        site_id: 31u64,
+        released_loan: 0u64,
+        touch_kind: |sf|::TOUCH_READ,
+        effect_kind: |sf|::STORAGE_EFFECT_STORAGE,
+        target_provider: 0u64,
+        target_region: region_place1,
+        has_stored_input_spare: false,
+        spared_loan: 0u64,
+        releases_view_slot: false,
+        view_slot_place: 0u64,
+        is_replacing_store: false,
+        has_active_cleanup_loan: false,
+        active_cleanup_loan: 0u64
+    };
+    assert_true(|ret|::prepared_conflict_check(read_at_6, parent_loan, @empty_segs[..], @empty_overlaps[..], empty_win, @empty_oracle[..]) == |conf|::CONFLICT_OBSERVE_WHILE_EXCLUSIVE);
+
+    // 3. `uses_retained_loan_dynamic` release-before-children negative twin!
+    let release_parent: [|ret|::LoanEventRow; 1] = [|ret|::LoanEventRow { kind: |sf|::EVENT_RELEASE, block_id: 0u64, position: 7u64, edge_id: 0u64, action_ordinal: 0u32, site_id: 40u64, released_loan: 1u64, touch_kind: |sf|::TOUCH_READ, effect_kind: |sf|::STORAGE_EFFECT_STORAGE, target_provider: 0u64, target_region: region_place1, has_stored_input_spare: false, spared_loan: 0u64, releases_view_slot: false, view_slot_place: 0u64, is_replacing_store: false, has_active_cleanup_loan: false, active_cleanup_loan: 0u64 }];
+    let active_child: [|ret|::ActiveLoanAtSite; 1] = [|ret|::ActiveLoanAtSite { event_index: 0u64, loan_index: 1u64 }];
+    let empty_coh: [|ret|::CleanupCohortEntry; 0] = [];
+    match |dynamic_buffer|::allocate::<|ret|::RetainedConflictRecord>(4u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as conf_init } -> {
+            mutable conf_buf: |dynamic_buffer|::DynamicBuffer<|ret|::RetainedConflictRecord> = move conf_init;
+            let rel_res: |ret|::RetainedCheckOutcome = |ret|::uses_retained_loan_dynamic(
+                @release_parent[..],
+                @loans[..],
+                @empty_sel[..],
+                @active_child[..],
+                @empty_coh[..],
+                @empty_segs[..],
+                @empty_overlaps[..],
+                empty_win,
+                @empty_oracle[..],
+                @mutable conf_buf
+            );
+            assert_true(rel_res.status == |ret|::RET_STATUS_CONFLICT && rel_res.conflict_count == 1u64);
+            let conf_view: @[|ret|::RetainedConflictRecord] = |dynamic_buffer|::as_slice::<|ret|::RetainedConflictRecord>(@conf_buf);
+            assert_true(conf_view.length == 1u64 && conf_view[0u64].conflict_code == |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN);
+
+            // 4. `successor_borrows_dynamic`: live borrow vs cleanup write on same edge -> CONFLICT!
+            let succ_rows: [|ret|::SuccessorBorrowEdgeRow; 2] = [
+                |ret|::SuccessorBorrowEdgeRow {
+                    edge_id: 12u64,
+                    loan_index: 0u64,
+                    is_cleanup_action: false,
+                    cleanup_touch_kind: |sf|::TOUCH_READ,
+                    cleanup_target_region: region_place1
+                },
+                |ret|::SuccessorBorrowEdgeRow {
+                    edge_id: 12u64,
+                    loan_index: 0u64,
+                    is_cleanup_action: true,
+                    cleanup_touch_kind: |sf|::TOUCH_CHANGE,
+                    cleanup_target_region: region_place1
+                }
+            ];
+            let succ_res: |ret|::RetainedCheckOutcome = |ret|::successor_borrows_dynamic(
+                @succ_rows[..],
+                @loans[..],
+                @empty_sel[..],
+                @empty_segs[..],
+                @empty_overlaps[..],
+                @mutable conf_buf
+            );
+            assert_true(succ_res.status == |ret|::RET_STATUS_CONFLICT && succ_res.conflict_count == 1u64);
+            |dynamic_buffer|::release::<|ret|::RetainedConflictRecord>(move conf_buf);
+        }
+    };
+
+    // 5. `returned_borrow_leaves_private_carrier` negative twin!
+    let bad_private_return: |ret|::PostRetentionLoanRow = |ret|::PostRetentionLoanRow {
+        obligation: 3u64,
+        access: |conf|::REF_SHARED,
+        lender_kind: |conf|::LENDER_OWNER,
+        parent_obligation: 0u64,
+        region: region_place1,
+        provider_id: 0u64,
+        stored_carrier_place: 0u64,
+        has_stored_carrier: false,
+        is_returned_loan: true,
+        is_private_carrier: true,
+        is_live_after_retention: true,
+        reserved_start_pos: 0u64,
+        activated_pos: 0u64,
+        has_reservation_window: false
+    };
+    assert_true(|ret|::returned_borrow_leaves_private_carrier(bad_private_return));
+}
+
+public machine test_ancestry_pipeline_wave_tables_cycles_caller_storage_and_completions()
+    satisfies LoansWave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_segs: [|conf|::PathSegment; 0] = [];
+    let empty_sel: [u64; 0] = [];
+    let backing_in: |lv|::BackingSpec = |lv|::BackingSpec {
+        root_place: 5u64,
+        path_start: 0u64,
+        path_length: 0u64,
+        has_native_operand: false,
+        native_operand: 0u64,
+        place_is_exact: true,
+        native_storage: false,
+        index_can_change_on_reentry: false,
+        has_window: false,
+        window_start_value: 0u64,
+        window_end_value: 0u64,
+        has_window_captured_at: false,
+        window_captured_block: 0u64,
+        window_captured_position: 0u64
+    };
+
+    // 1. Positive DAG + `verify_loan_parents_dynamic` + `retain_ancestors_dynamic`:
+    //    Loan 2 (initial_live=true) descends from Loan 1 (initial_live=false) -> Loan 1 becomes retained!
+    let valid_loans: [|pipe|::DynamicFormedLoan; 2] = [
+        |pipe|::DynamicFormedLoan {
+            obligation: 1u64,
+            access: |conf|::REF_MUTABLE,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_INCOMING,
+            parent_obligation: 0u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            backing: backing_in,
+            is_local_stack_backing: false,
+            is_resident_access_reborrow: false,
+            has_returned_result: false,
+            stored_in_caller_carrier: false,
+            is_duration_loan: false,
+            initial_live: false,
+            has_surviving_cohort: false
+        },
+        |pipe|::DynamicFormedLoan {
+            obligation: 2u64,
+            access: |conf|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_LOAN,
+            parent_obligation: 1u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            backing: backing_in,
+            is_local_stack_backing: false,
+            is_resident_access_reborrow: false,
+            has_returned_result: true,
+            stored_in_caller_carrier: false,
+            is_duration_loan: false,
+            initial_live: true,
+            has_surviving_cohort: false
+        }
+    ];
+    let p_ok: |pipe|::PipeStepOutcome = |pipe|::verify_loan_parents_dynamic(@valid_loans[..], @empty_sel[..], @empty_segs[..]);
+    assert_true(p_ok.status == |pipe|::PIPE_OK);
+
+    match |dynamic_buffer|::allocate::<bool8>(2u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> assert_true(false),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ret_init } -> {
+            mutable ret_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move ret_init;
+            let kahn_ok: |pipe|::PipeStepOutcome = |pipe|::retain_ancestors_dynamic(@valid_loans[..], @empty_sel[..], @mutable ret_buf);
+            assert_true(kahn_ok.status == |pipe|::PIPE_OK);
+            let r_view: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@ret_buf);
+            assert_true(r_view.length == 2u64 && r_view[0u64] && r_view[1u64]);
+
+            // Negative twin: cyclic ancestry (1 -> 2 -> 1) fails closed with `PIPE_ERR_CYCLE`!
+            let cyclic_loans: [|pipe|::DynamicFormedLoan; 2] = [
+                |pipe|::DynamicFormedLoan {
+                    obligation: 1u64,
+                    access: |conf|::REF_MUTABLE,
+                    upgrades_shared: false,
+                    lender_kind: |conf|::LENDER_LOAN,
+                    parent_obligation: 2u64,
+                    selected_start: 0u64,
+                    selected_count: 0u64,
+                    backing: backing_in,
+                    is_local_stack_backing: false,
+                    is_resident_access_reborrow: false,
+                    has_returned_result: false,
+                    stored_in_caller_carrier: false,
+                    is_duration_loan: false,
+                    initial_live: true,
+                    has_surviving_cohort: false
+                },
+                |pipe|::DynamicFormedLoan {
+                    obligation: 2u64,
+                    access: |conf|::REF_MUTABLE,
+                    upgrades_shared: false,
+                    lender_kind: |conf|::LENDER_LOAN,
+                    parent_obligation: 1u64,
+                    selected_start: 0u64,
+                    selected_count: 0u64,
+                    backing: backing_in,
+                    is_local_stack_backing: false,
+                    is_resident_access_reborrow: false,
+                    has_returned_result: false,
+                    stored_in_caller_carrier: false,
+                    is_duration_loan: false,
+                    initial_live: true,
+                    has_surviving_cohort: false
+                }
+            ];
+            let kahn_cycle: |pipe|::PipeStepOutcome = |pipe|::retain_ancestors_dynamic(@cyclic_loans[..], @empty_sel[..], @mutable ret_buf);
+            assert_true(kahn_cycle.status == |pipe|::PIPE_ERR_CYCLE);
+            |dynamic_buffer|::release::<bool8>(move ret_buf);
+        }
+    };
+
+    // 2. Caller-storage retention: incoming chain passes; local `LENDER_OWNER` ancestor fails closed!
+    let caller_ok: |pipe|::CallerStorageCheckOutcome = |pipe|::verify_caller_storage_retention_dynamic(@valid_loans[..], @empty_sel[..]);
+    assert_true(caller_ok.status == |pipe|::PIPE_OK);
+
+    let bad_escape_loans: [|pipe|::DynamicFormedLoan; 2] = [
+        |pipe|::DynamicFormedLoan {
+            obligation: 1u64,
+            access: |conf|::REF_MUTABLE,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_OWNER,
+            parent_obligation: 0u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            backing: backing_in,
+            is_local_stack_backing: true,
+            is_resident_access_reborrow: false,
+            has_returned_result: false,
+            stored_in_caller_carrier: false,
+            is_duration_loan: false,
+            initial_live: false,
+            has_surviving_cohort: false
+        },
+        |pipe|::DynamicFormedLoan {
+            obligation: 2u64,
+            access: |conf|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_LOAN,
+            parent_obligation: 1u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            backing: backing_in,
+            is_local_stack_backing: false,
+            is_resident_access_reborrow: false,
+            has_returned_result: false,
+            stored_in_caller_carrier: true,
+            is_duration_loan: false,
+            initial_live: true,
+            has_surviving_cohort: false
+        }
+    ];
+    let caller_bad: |pipe|::CallerStorageCheckOutcome = |pipe|::verify_caller_storage_retention_dynamic(@bad_escape_loans[..], @empty_sel[..]);
+    assert_true(caller_bad.status == |pipe|::PIPE_ERR_LOCAL_ESCAPE_IN_CALLER_STORAGE && caller_bad.offending_obligation == 2u64);
+
+    // 3. Real `WaveCheckTables` integration: `verify_formed_loans_from_wave_tables`,
+    //    `verify_carried_loans_dynamic`, and `verify_reference_completions_dynamic` (positive + negative twins!).
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_true(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as wt_init } -> {
+            mutable wave_tables: |sym_tables|::WaveCheckTables = move wt_init;
+            let pt_entry: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                primary_id: 0u64,
+                action_ordinal: 0u32
+            };
+            // Push two `OBL_LOAN` rows (1-based IDs 1 and 2).
+            assert_true(|dynamic_buffer|::push_in_place::<|lp_obl|::ObligationRow>(
+                @mutable wave_tables.obligations.rows,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_LOAN,
+                    primary_id: 5u64,
+                    secondary_id: 1u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: pt_entry
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lp_obl|::ObligationRow>(
+                @mutable wave_tables.obligations.rows,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_LOAN,
+                    primary_id: 5u64,
+                    secondary_id: 2u64,
+                    aux_tag: 0u8,
+                    aux_id: 1u64,
+                    created_at: pt_entry
+                }
+            ));
+            // Push return edge 0 disposing obligation 1 as `FATE_DISCARDED`.
+            assert_true(|dynamic_buffer|::push_in_place::<|lp_edges|::Disposition>(
+                @mutable wave_tables.edges.dispositions,
+                |lp_edges|::Disposition {
+                    obligation: 1u64,
+                    fate: |lp_edges|::Fate { kind: |lp_edges|::FATE_DISCARDED, home: 0u64 }
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lp_edges|::EdgeRow>(
+                @mutable wave_tables.edges.edges,
+                |lp_edges|::EdgeRow {
+                    source_block: 1u32,
+                    destination: |lp_edges|::Destination { kind: |lp_edges|::DEST_RETURN, block_id: 0u64 },
+                    disposition_start: 0u32,
+                    disposition_len: 1u32,
+                    source_site: 1u32
+                }
+            ));
+
+            // Positive `verify_formed_loans_from_wave_tables`: claims both loans 1 and 2 cleanly.
+            let formed_ok: |pipe|::PipeStepOutcome = |pipe|::verify_formed_loans_from_wave_tables(@wave_tables, @valid_loans[..]);
+            assert_true(formed_ok.status == |pipe|::PIPE_OK && formed_ok.count == 2u64);
+
+            // Positive `verify_carried_loans_dynamic`: carried spec for edge 0, obl 1 matches!
+            let carried_ok_specs: [|pipe|::CarriedLoanSpec; 1] = [|pipe|::CarriedLoanSpec { edge_index: 0u64, obligation: 1u64, expected_fate_kind: |lp_edges|::FATE_DISCARDED }];
+            assert_true(|pipe|::verify_carried_loans_dynamic(@wave_tables, @carried_ok_specs[..]).status == |pipe|::PIPE_OK);
+
+            // Negative twin: missing carried disposition for obl 2 -> `PIPE_ERR_MISSING_CARRIED_DISPOSITION`!
+            let carried_bad_specs: [|pipe|::CarriedLoanSpec; 1] = [|pipe|::CarriedLoanSpec { edge_index: 0u64, obligation: 2u64, expected_fate_kind: |lp_edges|::FATE_DISCARDED }];
+            assert_true(|pipe|::verify_carried_loans_dynamic(@wave_tables, @carried_bad_specs[..]).status == |pipe|::PIPE_ERR_MISSING_CARRIED_DISPOSITION);
+
+            // Positive `verify_reference_completions_dynamic`: loan 1 disposed at return block 1, loan 2 returned.
+            let cfg_edges: [|pipe|::CfgBlockEdge; 1] = [|pipe|::CfgBlockEdge { from_block: 0u64, to_block: 1u64 }];
+            let ret_edges: [|pipe|::CfgReturnEdge; 1] = [|pipe|::CfgReturnEdge { source_block: 1u64, edge_index: 0u64 }];
+            let arrivals_ok: [|pipe|::BlockArrivalLoan; 2] = [
+                |pipe|::BlockArrivalLoan { block_id: 1u64, loan_index: 0u64 },
+                |pipe|::BlockArrivalLoan { block_id: 1u64, loan_index: 1u64 }
+            ];
+            let comp_ok: |pipe|::PipeStepOutcome = |pipe|::verify_reference_completions_dynamic(
+                @wave_tables,
+                2u64,
+                @cfg_edges[..],
+                @ret_edges[..],
+                @valid_loans[..],
+                @arrivals_ok[..]
+            );
+            assert_true(comp_ok.status == |pipe|::PIPE_OK);
+
+            // Negative twin: push a 3rd unclaimed `OBL_LOAN` -> fails closed with `PIPE_ERR_UNCLAIMED_LOAN_OBLIGATION`!
+            assert_true(|dynamic_buffer|::push_in_place::<|lp_obl|::ObligationRow>(
+                @mutable wave_tables.obligations.rows,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_LOAN,
+                    primary_id: 5u64,
+                    secondary_id: 3u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: pt_entry
+                }
+            ));
+            let formed_unclaimed: |pipe|::PipeStepOutcome = |pipe|::verify_formed_loans_from_wave_tables(@wave_tables, @valid_loans[..]);
+            assert_true(formed_unclaimed.status == |pipe|::PIPE_ERR_UNCLAIMED_LOAN_OBLIGATION && formed_unclaimed.offending_id == 3u64);
+
+            // Negative twin for `verify_reference_completions_dynamic`: undisposed loan arriving at block 0 (reaches return!).
+            let arrivals_undisposed: [|pipe|::BlockArrivalLoan; 1] = [|pipe|::BlockArrivalLoan { block_id: 0u64, loan_index: 0u64 }];
+            let comp_bad: |pipe|::PipeStepOutcome = |pipe|::verify_reference_completions_dynamic(
+                @wave_tables,
+                2u64,
+                @cfg_edges[..],
+                @ret_edges[..],
+                @valid_loans[..],
+                @arrivals_undisposed[..]
+            );
+            assert_true(comp_bad.status == |pipe|::PIPE_ERR_UNDISPOSED_AT_RETURN && comp_bad.offending_id == 1u64);
+
+            |sym_tables|::wave_check_tables_release(move wave_tables);
+        }
+    };
+}

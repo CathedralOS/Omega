@@ -1,0 +1,461 @@
+// Developer-only Stage 06 work counters and search-input overlap ledger.
+//
+// 1:1 port of `source-rust/.../06_lowered-program-to-checked-program/src/reports/profile.rs`:
+// - All 13 Stage 06 subphase counters (`prepare_machine`..`structural`) with
+//   wrapping delta computation.
+// - Explicit `ProfileInputLedger [linear]` backed by `DynamicBuffer<u64>`
+//   (zero global `Mutex`, zero fixed stack buffers, cap `PROFILE_INPUT_BUDGET = 1048576u64`).
+// - Nested overlapping windows discard both input sets and recover cleanly on
+//   outer exit (matching `profile.rs::nested_judgments_discard_both_input_sets_and_recover`).
+// - Summarizes Pass 1 vs Pass 2 search inputs via in-place heapsort + distinct
+//   count + binary-search `later_seen_before`.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const PROFILE_PHASE_PREPARE_MACHINE: u8 = 0u8;
+public const PROFILE_PHASE_MEMBERSHIP_TESTS: u8 = 1u8;
+public const PROFILE_PHASE_CHECK_JOINS: u8 = 2u8;
+public const PROFILE_PHASE_LOANS: u8 = 3u8;
+public const PROFILE_PHASE_OBLIGATIONS: u8 = 4u8;
+public const PROFILE_PHASE_STORAGE_CHECKS: u8 = 5u8;
+public const PROFILE_PHASE_SEALS: u8 = 6u8;
+public const PROFILE_PHASE_SEARCH: u8 = 7u8;
+public const PROFILE_PHASE_VERIFY: u8 = 8u8;
+public const PROFILE_PHASE_KNOWLEDGE: u8 = 9u8;
+public const PROFILE_PHASE_BYTE_CHANGES: u8 = 10u8;
+public const PROFILE_PHASE_OPTIMIZE: u8 = 11u8;
+public const PROFILE_PHASE_STRUCTURAL: u8 = 12u8;
+public const PROFILE_PHASE_COUNT: u64 = 13u64;
+
+// Diagnostic cap matching Rust `profile.rs:144` (`1_048_576`).
+public const PROFILE_INPUT_BUDGET: u64 = 1048576u64;
+
+public data ProfileCounter [copy] {
+    calls: u64;
+    worker_ns: u64;
+    units: u64;
+}
+
+public data ProfileCounterTable [linear] {
+    counters: |dynamic_buffer|::DynamicBuffer<ProfileCounter>;
+}
+
+public data ProfileCounterTableCreateOutcome {
+    case Ok(table: ProfileCounterTable);
+    case Failed;
+}
+
+public machine profile_counter_table_create(
+) -> ProfileCounterTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ProfileCounterTableCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<ProfileCounter>(PROFILE_PHASE_COUNT) {
+        |dynamic_buffer|::CreateOutcome::<ProfileCounter>::Failed -> ProfileCounterTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<ProfileCounter>::Ok { buffer as counters } ->
+            ProfileCounterTableCreateOutcome::Ok { table: ProfileCounterTable { counters: move counters } }
+    };
+    outcome
+}
+
+public machine profile_counter_table_release(
+    table: ProfileCounterTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { counters } = move table;
+    |dynamic_buffer|::release::<ProfileCounter>(move counters);
+}
+
+public machine profile_record_subphase(
+    table: @mutable ProfileCounterTable,
+    phase: u8,
+    elapsed_ns: u64,
+    units: u64
+) -> bool8
+    reaches none
+{
+    let slot: u64 = phase as u64;
+    let slice: @mutable [ProfileCounter] = |dynamic_buffer|::as_mut_slice::<ProfileCounter>(@mutable table.counters);
+    let outcome: bool8 = match slot < slice.length {
+        false -> false,
+        true -> {
+            slice[slot] = ProfileCounter {
+                calls: slice[slot].calls +% 1u64,
+                worker_ns: slice[slot].worker_ns +% elapsed_ns,
+                units: slice[slot].units +% units
+            };
+            true
+        }
+    };
+    outcome
+}
+
+public machine profile_counter_read(
+    table: @ProfileCounterTable,
+    phase: u8
+) -> ProfileCounter
+    reaches none
+{
+    let slot: u64 = phase as u64;
+    let slice: @[ProfileCounter] = |dynamic_buffer|::as_slice::<ProfileCounter>(@table.counters);
+    transition slot < slice.length {
+        true -> slice[slot],
+        false -> ProfileCounter { .. }
+    }
+}
+
+public machine profile_counter_delta(
+    before: ProfileCounter,
+    after: ProfileCounter
+) -> ProfileCounter
+    reaches none
+{
+    ProfileCounter {
+        calls: after.calls -% before.calls,
+        worker_ns: after.worker_ns -% before.worker_ns,
+        units: after.units -% before.units
+    }
+}
+
+// ============================================================================
+// Diagnostic search-input overlap ledger (`profile.rs::Ledger` + `Inputs`)
+// ============================================================================
+
+public data SearchInputSummary [copy] {
+    valid: bool8;
+    first_count: u64;
+    distinct_first: u64;
+    later_count: u64;
+    distinct_later: u64;
+    later_seen_before: u64;
+    omitted: u64;
+}
+
+public data ProfileInputLedger [linear] {
+    active_depth: u64;
+    inputs_valid: bool8;
+    has_split: bool8;
+    split_index: u64;
+    omitted: u64;
+    keys: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+public data ProfileInputLedgerCreateOutcome {
+    case Ok(ledger: ProfileInputLedger);
+    case Failed;
+}
+
+public machine profile_input_ledger_create(
+) -> ProfileInputLedgerCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ProfileInputLedgerCreateOutcome = match |dynamic_buffer|::allocate::<u64>(64u64) {
+        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> ProfileInputLedgerCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as keys } ->
+            ProfileInputLedgerCreateOutcome::Ok {
+                ledger: ProfileInputLedger {
+                    active_depth: 0u64,
+                    inputs_valid: false,
+                    has_split: false,
+                    split_index: 0u64,
+                    omitted: 0u64,
+                    keys: move keys
+                }
+            }
+    };
+    outcome
+}
+
+public machine profile_input_ledger_release(
+    ledger: ProfileInputLedger
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        active_depth as _,
+        inputs_valid as _,
+        has_split as _,
+        split_index as _,
+        omitted as _,
+        keys
+    } = move ledger;
+    |dynamic_buffer|::release::<u64>(move keys);
+}
+
+// Opens a profiling window. An overlapping nested window invalidates the single
+// pass boundary (`inputs_valid = false`) and clears accumulated keys.
+public machine profile_ledger_begin(
+    ledger: @mutable ProfileInputLedger
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u64>(@mutable ledger.keys);
+    ledger.has_split = false;
+    ledger.split_index = 0u64;
+    ledger.omitted = 0u64;
+    ledger.inputs_valid = ledger.active_depth == 0u64;
+    ledger.active_depth = ledger.active_depth +| 1u64;
+}
+
+public machine profile_ledger_record_input(
+    ledger: @mutable ProfileInputLedger,
+    input_hash: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match !ledger.inputs_valid {
+        true -> false,
+        false ->
+            match ledger.keys.length < PROFILE_INPUT_BUDGET {
+                true -> |dynamic_buffer|::push_in_place::<u64>(@mutable ledger.keys, input_hash),
+                false -> {
+                    ledger.omitted = ledger.omitted +| 1u64;
+                    true
+                }
+            }
+    };
+    outcome
+}
+
+// Marks the `original_released` Pass-1/Pass-2 boundary. A duplicate boundary
+// invalidates the input ledger (matching `profile.rs:155-161`).
+public machine profile_ledger_mark_original_released(
+    ledger: @mutable ProfileInputLedger
+)
+    reaches none
+{
+    match ledger.inputs_valid {
+        false -> {},
+        true ->
+            match ledger.has_split {
+                true -> {
+                    ledger.inputs_valid = false;
+                },
+                false -> {
+                    ledger.has_split = true;
+                    ledger.split_index = ledger.keys.length;
+                }
+            }
+    };
+}
+
+// Closes a profiling window and summarizes Pass-1 vs Pass-2 search inputs when
+// valid (non-overlapping). Recovers cleanly when `active_depth` reaches 0.
+public machine profile_ledger_end(
+    ledger: @mutable ProfileInputLedger
+) -> SearchInputSummary
+    reaches none
+{
+    let invalid: SearchInputSummary = SearchInputSummary { valid: false, .. };
+    let outcome: SearchInputSummary = match ledger.active_depth == 0u64 {
+        true -> invalid,
+        false -> {
+            ledger.active_depth = ledger.active_depth - 1u64;
+            let was_valid: bool8 = ledger.inputs_valid;
+            ledger.inputs_valid = false;
+            match !was_valid {
+                true -> {
+                    |dynamic_buffer|::clear::<u64>(@mutable ledger.keys);
+                    invalid
+                },
+                false -> {
+                    let total_len: u64 = ledger.keys.length;
+                    let split: u64 = match ledger.has_split && ledger.split_index <= total_len {
+                        true -> ledger.split_index,
+                        false -> total_len
+                    };
+                    let slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ledger.keys);
+                    sort_u64_range(slice, 0u64, split);
+                    sort_u64_range(slice, split, total_len);
+                    let first_slice: @[u64] = @slice[0u64..split];
+                    let later_slice: @[u64] = @slice[split..total_len];
+                    let summary: SearchInputSummary = SearchInputSummary {
+                        valid: true,
+                        first_count: split,
+                        distinct_first: count_distinct_sorted(first_slice),
+                        later_count: total_len - split,
+                        distinct_later: count_distinct_sorted(later_slice),
+                        later_seen_before: count_seen_before(first_slice, later_slice, 0u64, 0u64),
+                        omitted: ledger.omitted
+                    };
+                    |dynamic_buffer|::clear::<u64>(@mutable ledger.keys);
+                    summary
+                }
+            }
+        }
+    };
+    outcome
+
+    machine sift_down_subrange(
+        slice: @mutable [u64],
+        root: u64,
+        heap_len: u64
+    )
+        requires heap_len <= slice.length && root < heap_len
+        terminates by heap_len - root
+    {
+        let remaining_after: u64 = (heap_len - root) - 1u64;
+        match root < remaining_after {
+            false -> {},
+            true -> {
+                let left: u64 = (root + root) + 1u64;
+                let best_left: u64 = match slice[root] < slice[left] {
+                    true -> left,
+                    false -> root
+                };
+                let best: u64 = match left < heap_len - 1u64 {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        match slice[best_left] < slice[right] {
+                            true -> right,
+                            false -> best_left
+                        }
+                    },
+                    false -> best_left
+                };
+                match best != root && best < heap_len && heap_len - best < heap_len - root {
+                    true -> {
+                        let tmp: u64 = slice[root];
+                        slice[root] = slice[best];
+                        slice[best] = tmp;
+                        sift_down_subrange(slice, best, heap_len)
+                    },
+                    false -> {}
+                }
+            }
+        };
+    }
+
+    machine heapify_subrange(
+        slice: @mutable [u64],
+        cursor: u64,
+        count: u64
+    )
+        requires count <= slice.length && cursor <= count
+        terminates by cursor
+    {
+        match cursor > 0u64 {
+            false -> {},
+            true -> {
+                let parent: u64 = cursor - 1u64;
+                sift_down_subrange(slice, parent, count);
+                heapify_subrange(slice, parent, count)
+            }
+        };
+    }
+
+    machine extract_subrange(
+        slice: @mutable [u64],
+        end: u64
+    )
+        requires end <= slice.length
+        terminates by end
+    {
+        match end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u64 = slice[0u64];
+                slice[0u64] = slice[last];
+                slice[last] = tmp;
+                sift_down_subrange(slice, 0u64, last);
+                extract_subrange(slice, last)
+            }
+        };
+    }
+
+    machine sort_u64_range(
+        slice: @mutable [u64],
+        start: u64,
+        end: u64
+    )
+        requires start <= end && end <= slice.length
+    {
+        let count: u64 = end - start;
+        match count > 1u64 {
+            true -> {
+                let sub: @mutable [u64] = @mutable slice[start..end];
+                heapify_subrange(sub, count / 2u64, count);
+                extract_subrange(sub, count);
+            },
+            false -> {}
+        };
+    }
+
+    machine count_distinct_sorted(
+        sorted: @[u64]
+    ) -> u64 {
+        transition sorted.length == 0u64 {
+            true -> 0u64,
+            false -> scan_distinct(sorted, 1u64, 1u64)
+        }
+
+        machine scan_distinct(
+            sorted: @[u64],
+            idx: u64,
+            acc: u64
+        ) -> u64
+            requires idx <= sorted.length
+            terminates by sorted.length - idx
+        {
+            let total: u64 = match idx == sorted.length {
+                true -> acc,
+                false -> {
+                    let next_acc: u64 = match idx > 0u64 && sorted[idx] != sorted[idx - 1u64] {
+                        true -> acc +| 1u64,
+                        false -> acc
+                    };
+                    scan_distinct(sorted, idx + 1u64, next_acc)
+                }
+            };
+            total
+        }
+    }
+
+    machine bsearch_u64(
+        sorted: @[u64],
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> bool8
+        requires lo <= hi && hi <= sorted.length
+        terminates by hi - lo
+    {
+        let found: bool8 = match lo == hi {
+            true -> false,
+            false -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let val: u64 = sorted[mid];
+                match {
+                    val == target -> true,
+                    val < target -> bsearch_u64(sorted, target, mid + 1u64, hi),
+                    _ -> bsearch_u64(sorted, target, lo, mid)
+                }
+            }
+        };
+        found
+    }
+
+    machine count_seen_before(
+        first_sorted: @[u64],
+        later: @[u64],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= later.length
+        terminates by later.length - idx
+    {
+        let total: u64 = match idx == later.length {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = match bsearch_u64(first_sorted, later[idx], 0u64, first_sorted.length) {
+                    true -> acc +| 1u64,
+                    false -> acc
+                };
+                count_seen_before(first_sorted, later, idx + 1u64, next_acc)
+            }
+        };
+        total
+    }
+}

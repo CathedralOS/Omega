@@ -68,7 +68,6 @@ impl PackagePolicyRequiredOutputs {
         pool
     }
 
-    #[cfg(any(test, feature = "full-policy-recovery"))]
     pub(crate) const fn from_parts(bytes: Vec<u8>, ends: Vec<usize>) -> Self {
         Self { bytes, ends }
     }

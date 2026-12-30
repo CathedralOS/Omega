@@ -1,0 +1,1932 @@
+// Wave 2A `DynamicBuffer`-backed Stage 06 views, escaping payload backings,
+// view-cell resolution, incoming storage arrival validation, and arbitrary-depth
+// prefix-partitioned overlap verification.
+//
+// 1:1 Omega port of:
+// - `storage/places/views/view_cells.rs` (`single_view_origin`, `captured_incoming_view_cell`, `captured_access_cell`)
+// - `storage/places/views/view_writes.rs` (`record_view_writes`, `escaping_payload_backings`)
+// - `storage/places/structure/arrivals.rs` (`visit_incoming_storage`)
+// - `storage/places/lineage.rs` (`overlap` via growable `DynamicBuffer<DynamicOverlapFrame>`)
+
+use {omega_arena}/epoch_marks.omg as marks;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use alignment_and_arrivals.omg;
+use backing_and_writes.omg;
+use byte_views_and_predicates.omg;
+use view_cells.omg;
+
+public const VIEW_DYN_OK: u8 = 0u8;
+public const VIEW_DYN_FOREIGN_IDENTITY: u8 = 1u8;
+public const VIEW_DYN_UNESTABLISHED: u8 = 2u8;
+public const VIEW_DYN_UNSUPPORTED: u8 = 3u8;
+public const VIEW_DYN_OUT_OF_MEMORY: u8 = 4u8;
+
+// ---------------------------------------------------------------------------
+// Section 1: `single_view_origin`, `captured_incoming_view_cell`, `captured_access_cell`
+// ---------------------------------------------------------------------------
+
+public data SymbolicSourceOriginRow [copy] {
+    origin_kind: u64;
+    source_place: u64;
+    projection_empty: bool8;
+    query_has_exact_location: bool8;
+    backing_root_is_view_descriptor: bool8;
+    incoming_view_place: u64;
+    incoming_seg_start: u64;
+    incoming_seg_count: u64;
+    fixed_cell_resolved: bool8;
+    fixed_cell_root: u64;
+    fixed_cell_seg_start: u64;
+    fixed_cell_seg_count: u64;
+    fixed_cell_element_type: u64;
+    fixed_cell_element_spec: |view_cells|::ElementTypeSpec;
+}
+
+public data SingleViewOriginResult [copy] {
+    found: bool8;
+    origin_index: u64;
+    at_block: u64;
+    at_position: u64;
+}
+
+// 1:1 port of `view_cells.rs::Storage::single_view_origin`.
+public machine single_view_origin(
+    has_descriptor_location: bool8,
+    has_descriptor_position: bool8,
+    at_block: u64,
+    at_position: u64,
+    origin_start: u64,
+    origin_count: u64,
+    total_origins: u64
+) -> SingleViewOriginResult
+    reaches none
+{
+    let exact_one: bool8 = has_descriptor_location && has_descriptor_position && origin_count == 1u64 && origin_start < total_origins;
+    transition exact_one {
+        true -> SingleViewOriginResult {
+                found: true,
+                origin_index: origin_start,
+                at_block: at_block,
+                at_position: at_position
+            },
+        false -> SingleViewOriginResult {
+                found: false,
+                origin_index: 0u64,
+                at_block: 0u64,
+                at_position: 0u64
+            }
+    }
+}
+
+public data CapturedCellResult [copy] {
+    status: u8;
+    found: bool8;
+    root_place: u64;
+    seg_start: u64;
+    seg_count: u64;
+}
+
+machine append_backing_segments_dynamic(
+    source_pool: @[|backing_and_writes|::BackingSegment],
+    source_start: u64,
+    source_count: u64,
+    offset: u64,
+    output_segs: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment>
+) -> bool8
+    requires source_start <= source_pool.length && source_count <= source_pool.length - source_start
+    requires offset <= source_count
+    terminates by source_count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset < source_count {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<|backing_and_writes|::BackingSegment>(output_segs, source_pool[source_start + offset]) {
+                false -> false,
+                true -> append_backing_segments_dynamic(source_pool, source_start, source_count, offset + 1u64, output_segs)
+            }
+    };
+    outcome
+}
+
+// 1:1 port of `view_cells.rs::Storage::captured_incoming_view_cell`.
+public machine captured_incoming_view_cell(
+    origin: SymbolicSourceOriginRow,
+    payload_backing_count: u64,
+    payload_is_incoming_view: bool8,
+    descriptor_has_single_backing: bool8,
+    descriptor_single_backing_root: u64,
+    descriptor_single_backing_seg_start: u64,
+    descriptor_single_backing_seg_count: u64,
+    segment_pool: @[|backing_and_writes|::BackingSegment],
+    fixed_index: u64,
+    output_segs: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment>
+) -> CapturedCellResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_none: CapturedCellResult = CapturedCellResult {
+        status: VIEW_DYN_OK,
+        found: false,
+        root_place: 0u64,
+        seg_start: 0u64,
+        seg_count: 0u64
+    };
+    let origin_admitted: bool8 = match {
+        origin.origin_kind == |view_cells|::SRC_ORIGIN_INCOMING_SLOT -> true,
+        origin.origin_kind == |view_cells|::SRC_ORIGIN_INCOMING_CONTENTS -> origin.projection_empty && origin.query_has_exact_location,
+        origin.origin_kind == |view_cells|::SRC_ORIGIN_BACKING_ARG ->
+            origin.projection_empty && origin.backing_root_is_view_descriptor && payload_backing_count == 1u64 && payload_is_incoming_view,
+        _ -> false
+    };
+    let same_single_place: bool8 = origin_admitted && descriptor_has_single_backing && origin.incoming_view_place != 0u64 && descriptor_single_backing_root == origin.incoming_view_place
+        && |backing_and_writes|::segments_equal(
+        segment_pool,
+        descriptor_single_backing_seg_start,
+        descriptor_single_backing_seg_count,
+        origin.incoming_seg_start,
+        origin.incoming_seg_count
+    );
+    let outcome: CapturedCellResult = match same_single_place && origin.incoming_seg_start <= segment_pool.length && origin.incoming_seg_count <= segment_pool.length - origin.incoming_seg_start {
+        false -> empty_none,
+        true -> {
+            let out_start: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
+            let copied: bool8 = append_backing_segments_dynamic(segment_pool, origin.incoming_seg_start, origin.incoming_seg_count, 0u64, output_segs);
+            let pushed_idx: bool8 = copied && |dynamic_buffer|::push_in_place::<|backing_and_writes|::BackingSegment>(
+                output_segs,
+                |backing_and_writes|::BackingSegment {
+                    segment_kind: |backing_and_writes|::SEGMENT_FIXED_INDEX,
+                    payload: fixed_index
+                }
+            );
+            match pushed_idx {
+                false -> CapturedCellResult {
+                        status: VIEW_DYN_OUT_OF_MEMORY,
+                        found: false,
+                        root_place: 0u64,
+                        seg_start: 0u64,
+                        seg_count: 0u64
+                    },
+                true -> {
+                    let out_end: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
+                    CapturedCellResult {
+                        status: VIEW_DYN_OK,
+                        found: true,
+                        root_place: origin.incoming_view_place,
+                        seg_start: out_start,
+                        seg_count: out_end -| out_start
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public data CapturedAccessCellInput [copy] {
+    descriptor_seg_count: u64;
+    selected_seg_start: u64;
+    selected_seg_count: u64;
+    selector_has_fixed_literal: bool8;
+    selector_fixed_index: u64;
+    view_shape_kind: u64;
+    is_typed_view_descriptor: bool8;
+    is_element_view: bool8;
+    viewed_element_type: u64;
+    has_descriptor_location: bool8;
+    has_descriptor_position: bool8;
+    at_block: u64;
+    at_position: u64;
+    origin_start: u64;
+    origin_count: u64;
+    payload_backing_count: u64;
+    payload_is_incoming_view: bool8;
+    descriptor_has_single_backing: bool8;
+    descriptor_single_backing_root: u64;
+    descriptor_single_backing_seg_start: u64;
+    descriptor_single_backing_seg_count: u64;
+}
+
+// 1:1 port of `view_cells.rs::Storage::captured_access_cell`:
+// Extracts leading `RuntimeIndex` + trailing `tail` after descriptor prefix,
+// resolves `single_view_origin`, tries `array_cell_from_origin` first and falls
+// back to `captured_incoming_view_cell`, then appends `tail` segments.
+public machine captured_access_cell(
+    input: CapturedAccessCellInput,
+    origins: @[SymbolicSourceOriginRow],
+    segment_pool: @[|backing_and_writes|::BackingSegment],
+    output_segs: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment>
+) -> CapturedCellResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_none: CapturedCellResult = CapturedCellResult {
+        status: VIEW_DYN_OK,
+        found: false,
+        root_place: 0u64,
+        seg_start: 0u64,
+        seg_count: 0u64
+    };
+    let has_runtime_step: bool8 = input.selector_has_fixed_literal && input.selected_seg_count > input.descriptor_seg_count && input.selected_seg_start <= segment_pool.length
+        && input.selected_seg_count <= segment_pool.length - input.selected_seg_start;
+    let runtime_index_pos: u64 = input.selected_seg_start +| input.descriptor_seg_count;
+    let step_is_runtime: bool8 = has_runtime_step && runtime_index_pos < segment_pool.length && segment_pool[runtime_index_pos].segment_kind == |backing_and_writes|::SEGMENT_RUNTIME_INDEX;
+    let valid_view_shape: bool8 = input.view_shape_kind == |alignment_and_arrivals|::SHAPE_VIEW || (input.view_shape_kind == |alignment_and_arrivals|::SHAPE_TYPED
+        && input.is_typed_view_descriptor);
+    let single: SingleViewOriginResult = single_view_origin(
+        input.has_descriptor_location,
+        input.has_descriptor_position,
+        input.at_block,
+        input.at_position,
+        input.origin_start,
+        input.origin_count,
+        origins.length
+    );
+    let outcome: CapturedCellResult = match step_is_runtime && valid_view_shape && single.found && single.origin_index < origins.length {
+        false -> empty_none,
+        true -> {
+            let origin: SymbolicSourceOriginRow = origins[single.origin_index];
+            let tail_start: u64 = runtime_index_pos +| 1u64;
+            let tail_count: u64 = (input.selected_seg_count -| input.descriptor_seg_count) -| 1u64;
+            let array_admitted: bool8 = input.view_shape_kind == |alignment_and_arrivals|::SHAPE_TYPED && origin.fixed_cell_resolved && |view_cells|::captured_array_cell_admitted(|view_cells|::CapturedArrayCellInput {
+                is_view_descriptor: input.is_typed_view_descriptor,
+                is_element_view: input.is_element_view,
+                viewed_element_type: input.viewed_element_type,
+                origin_count: 1u64,
+                origin_kind: origin.origin_kind,
+                resolved_cell_element_type: origin.fixed_cell_element_type,
+                resolved_cell_element_spec: origin.fixed_cell_element_spec
+            });
+            let base_cell: CapturedCellResult = match array_admitted && origin.fixed_cell_seg_start <= segment_pool.length && origin.fixed_cell_seg_count <= segment_pool.length - origin.fixed_cell_seg_start {
+                true -> {
+                    let out_start: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
+                    let copied_base: bool8 = append_backing_segments_dynamic(
+                        segment_pool,
+                        origin.fixed_cell_seg_start,
+                        origin.fixed_cell_seg_count,
+                        0u64,
+                        output_segs
+                    );
+                    match copied_base {
+                        false -> CapturedCellResult {
+                                status: VIEW_DYN_OUT_OF_MEMORY,
+                                found: false,
+                                root_place: 0u64,
+                                seg_start: 0u64,
+                                seg_count: 0u64
+                            },
+                        true -> {
+                            let out_end: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
+                            CapturedCellResult {
+                                status: VIEW_DYN_OK,
+                                found: true,
+                                root_place: origin.fixed_cell_root,
+                                seg_start: out_start,
+                                seg_count: out_end -| out_start
+                            }
+                        }
+                    }
+                },
+                false ->
+                    captured_incoming_view_cell(
+                        origin,
+                        input.payload_backing_count,
+                        input.payload_is_incoming_view,
+                        input.descriptor_has_single_backing,
+                        input.descriptor_single_backing_root,
+                        input.descriptor_single_backing_seg_start,
+                        input.descriptor_single_backing_seg_count,
+                        segment_pool,
+                        input.selector_fixed_index,
+                        output_segs
+                    )
+            };
+            match base_cell.status == VIEW_DYN_OK && base_cell.found {
+                false -> base_cell,
+                true ->
+                    match tail_start <= segment_pool.length && tail_count <= segment_pool.length - tail_start {
+                        false -> CapturedCellResult {
+                                status: VIEW_DYN_FOREIGN_IDENTITY,
+                                found: false,
+                                root_place: 0u64,
+                                seg_start: 0u64,
+                                seg_count: 0u64
+                            },
+                        true -> {
+                            let tail_ok: bool8 = append_backing_segments_dynamic(segment_pool, tail_start, tail_count, 0u64, output_segs);
+                            match tail_ok {
+                                false -> CapturedCellResult {
+                                        status: VIEW_DYN_OUT_OF_MEMORY,
+                                        found: false,
+                                        root_place: 0u64,
+                                        seg_start: 0u64,
+                                        seg_count: 0u64
+                                    },
+                                true -> {
+                                    let final_end: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
+                                    CapturedCellResult {
+                                        status: VIEW_DYN_OK,
+                                        found: true,
+                                        root_place: base_cell.root_place,
+                                        seg_start: base_cell.seg_start,
+                                        seg_count: final_end -| base_cell.seg_start
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 2: `escaping_payload_backings_dynamic` & `record_view_writes_dynamic`
+// (1:1 port of `view_writes.rs` over growable `DynamicBuffer`s)
+// ---------------------------------------------------------------------------
+
+public data ExposedRegionSeed [copy] {
+    lineage_id: u64;
+    flow_position_index: u64;
+    is_escaping_pointer_without_origins: bool8;
+}
+
+public data EscapingBackingsOutcome [copy] {
+    status: u8;
+    emitted_count: u64;
+}
+
+machine check_missing_pointer_origins_step(
+    seeds: @[ExposedRegionSeed],
+    cursor: u64
+) -> bool8
+    requires cursor <= seeds.length
+    terminates by seeds.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < seeds.length {
+        false -> false,
+        true ->
+            match seeds[cursor].is_escaping_pointer_without_origins {
+                true -> true,
+                false -> check_missing_pointer_origins_step(seeds, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine build_pred_counts_step(
+    flow_count: u64,
+    succ_edges: @[|backing_and_writes|::EscapingFlowEdge],
+    cursor: u64,
+    pred_counts: @mutable [u64]
+) -> bool8
+    requires cursor <= succ_edges.length
+    requires flow_count <= pred_counts.length
+    terminates by succ_edges.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < succ_edges.length {
+        false -> true,
+        true -> {
+            let target_idx: u64 = succ_edges[cursor].target_flow_index;
+            match target_idx < flow_count {
+                true -> {
+                    pred_counts[target_idx] = pred_counts[target_idx] +| 1u64;
+                    build_pred_counts_step(flow_count, succ_edges, cursor + 1u64, pred_counts)
+                },
+                false -> build_pred_counts_step(flow_count, succ_edges, cursor + 1u64, pred_counts)
+            }
+        }
+    };
+    outcome
+}
+
+machine prefix_sum_pred_step(
+    flow_count: u64,
+    cursor: u64,
+    running: u64,
+    pred_counts: @[u64],
+    pred_offsets: @mutable [u64],
+    pred_cursors: @mutable [u64]
+) -> u64
+    requires cursor <= flow_count
+    requires flow_count <= pred_counts.length
+    requires flow_count < pred_offsets.length
+    requires flow_count <= pred_cursors.length
+    terminates by flow_count - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor < flow_count {
+        false -> {
+            pred_offsets[flow_count] = running;
+            running
+        },
+        true -> {
+            pred_offsets[cursor] = running;
+            pred_cursors[cursor] = running;
+            prefix_sum_pred_step(flow_count, cursor + 1u64, running +| pred_counts[cursor], pred_counts, pred_offsets, pred_cursors)
+        }
+    };
+    outcome
+}
+
+machine scatter_preds_for_node(
+    source_node: u64,
+    edge_cursor: u64,
+    edge_end: u64,
+    flow_count: u64,
+    succ_edges: @[|backing_and_writes|::EscapingFlowEdge],
+    pred_cursors: @mutable [u64],
+    pred_sources: @mutable [u64]
+)
+    requires edge_cursor <= edge_end && edge_end <= succ_edges.length
+    requires flow_count <= pred_cursors.length
+    terminates by edge_end - edge_cursor
+    reaches none
+{
+    match edge_cursor < edge_end {
+        false -> {},
+        true -> {
+            let target_idx: u64 = succ_edges[edge_cursor].target_flow_index;
+            match target_idx < flow_count {
+                true -> {
+                    let write_pos: u64 = pred_cursors[target_idx];
+                    match write_pos < pred_sources.length {
+                        true -> {
+                            pred_sources[write_pos] = source_node;
+                            pred_cursors[target_idx] = write_pos +| 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            scatter_preds_for_node(source_node, edge_cursor + 1u64, edge_end, flow_count, succ_edges, pred_cursors, pred_sources)
+        }
+    };
+}
+
+machine scatter_all_preds_step(
+    source_node: u64,
+    flow_count: u64,
+    succ_offsets: @[u64],
+    succ_edges: @[|backing_and_writes|::EscapingFlowEdge],
+    pred_cursors: @mutable [u64],
+    pred_sources: @mutable [u64]
+) -> bool8
+    requires source_node <= flow_count && flow_count < succ_offsets.length
+    requires flow_count <= pred_cursors.length
+    terminates by flow_count - source_node
+    reaches none
+{
+    let outcome: bool8 = match source_node < flow_count {
+        false -> true,
+        true -> {
+            let edge_start: u64 = succ_offsets[source_node];
+            let edge_end: u64 = succ_offsets[source_node + 1u64];
+            match edge_start <= edge_end && edge_end <= succ_edges.length {
+                false -> false,
+                true -> {
+                    scatter_preds_for_node(source_node, edge_start, edge_end, flow_count, succ_edges, pred_cursors, pred_sources);
+                    scatter_all_preds_step(source_node + 1u64, flow_count, succ_offsets, succ_edges, pred_cursors, pred_sources)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine seed_incoming_for_target_step(
+    target_idx: u64,
+    incoming_lineages: @[u64],
+    lineage_idx: u64,
+    output_writes: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite>
+) -> bool8
+    requires lineage_idx <= incoming_lineages.length
+    terminates by incoming_lineages.length - lineage_idx
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match lineage_idx < incoming_lineages.length {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<|backing_and_writes|::ExposedAliasWrite>(
+                    output_writes,
+                    |backing_and_writes|::ExposedAliasWrite {
+                        target_slot: target_idx,
+                        lineage_id: incoming_lineages[lineage_idx]
+                    }
+                ) {
+                false -> false,
+                true -> seed_incoming_for_target_step(target_idx, incoming_lineages, lineage_idx + 1u64, output_writes)
+            }
+    };
+    outcome
+}
+
+machine seed_incoming_aliases_step(
+    target_count: u64,
+    target_idx: u64,
+    incoming_lineages: @[u64],
+    output_writes: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite>
+) -> bool8
+    requires target_idx <= target_count
+    terminates by target_count - target_idx
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match target_idx < target_count {
+        false -> true,
+        true ->
+            match seed_incoming_for_target_step(target_idx, incoming_lineages, 0u64, output_writes) {
+                false -> false,
+                true -> seed_incoming_aliases_step(target_count, target_idx + 1u64, incoming_lineages, output_writes)
+            }
+    };
+    outcome
+}
+
+machine propagate_all_seeds_step(
+    seed_cursor: u64,
+    seeds: @[ExposedRegionSeed],
+    flow_count: u64,
+    succ_offsets: @[u64],
+    succ_edges: @[|backing_and_writes|::EscapingFlowEdge],
+    relevant: @[bool8],
+    target_slots: @[u64],
+    visited_header: @mutable |marks|::EpochMarksHeader,
+    visited_marks: @mutable [u32],
+    pending_stack: @mutable [u64],
+    scratch_writes: @mutable [|backing_and_writes|::ExposedAliasWrite],
+    output_writes: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite>
+) -> u8
+    requires seed_cursor <= seeds.length
+    requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_marks.length && flow_count <= 4294967295u64
+    requires flow_count < succ_offsets.length
+    terminates by seeds.length - seed_cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match seed_cursor < seeds.length {
+        false -> VIEW_DYN_OK,
+        true -> {
+            let current_seed: ExposedRegionSeed = seeds[seed_cursor];
+            let single_seed: [u64; 1] = [current_seed.flow_position_index];
+            let prop_result: |backing_and_writes|::EscapingPropagationResult = |backing_and_writes|::propagate_exposed_backing_to_targets(
+                flow_count,
+                succ_offsets,
+                succ_edges,
+                relevant,
+                target_slots,
+                @single_seed[..],
+                current_seed.lineage_id,
+                visited_header,
+                visited_marks,
+                pending_stack,
+                scratch_writes,
+                0u64
+            );
+            match prop_result.status == |backing_and_writes|::PAYLOAD_STATUS_OK {
+                false -> VIEW_DYN_FOREIGN_IDENTITY,
+                true -> {
+                    let appended: bool8 = append_alias_writes_step(@scratch_writes[..], 0u64, prop_result.emitted_count, output_writes);
+                    match appended {
+                        false -> VIEW_DYN_OUT_OF_MEMORY,
+                        true ->
+                            propagate_all_seeds_step(
+                                seed_cursor + 1u64,
+                                seeds,
+                                flow_count,
+                                succ_offsets,
+                                succ_edges,
+                                relevant,
+                                target_slots,
+                                visited_header,
+                                visited_marks,
+                                pending_stack,
+                                scratch_writes,
+                                output_writes
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine append_alias_writes_step(
+        source_writes: @[|backing_and_writes|::ExposedAliasWrite],
+        write_cursor: u64,
+        write_count: u64,
+        destination_writes: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite>
+    ) -> bool8
+        requires write_cursor <= write_count && write_count <= source_writes.length
+        terminates by write_count - write_cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let copy_ok: bool8 = match write_cursor < write_count {
+            false -> true,
+            true ->
+                match |dynamic_buffer|::push_in_place::<|backing_and_writes|::ExposedAliasWrite>(destination_writes, source_writes[write_cursor]) {
+                    false -> false,
+                    true -> append_alias_writes_step(source_writes, write_cursor + 1u64, write_count, destination_writes)
+                }
+        };
+        copy_ok
+    }
+}
+
+// 1:1 `DynamicBuffer`-backed port of `view_writes.rs::Storage::escaping_payload_backings`.
+// Fails closed with `VIEW_DYN_UNESTABLISHED` if any escaping pointer lacks origins,
+// or `VIEW_DYN_FOREIGN_IDENTITY` if a pending target loses its flow position.
+public machine escaping_payload_backings_dynamic(
+    flow_count: u64,
+    succ_offsets: @[u64],
+    succ_edges: @[|backing_and_writes|::EscapingFlowEdge],
+    target_flow_indices: @[u64],
+    missing_target_predecessors: @[u64],
+    incoming_lineages: @[u64],
+    exposed_seeds: @[ExposedRegionSeed],
+    output_writes: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite>
+) -> EscapingBackingsOutcome
+    requires flow_count < succ_offsets.length && flow_count <= 4294967295u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fail_unestablished: EscapingBackingsOutcome = EscapingBackingsOutcome { status: VIEW_DYN_UNESTABLISHED, emitted_count: 0u64 };
+    let fail_foreign: EscapingBackingsOutcome = EscapingBackingsOutcome { status: VIEW_DYN_FOREIGN_IDENTITY, emitted_count: 0u64 };
+    let fail_oom: EscapingBackingsOutcome = EscapingBackingsOutcome { status: VIEW_DYN_OUT_OF_MEMORY, emitted_count: 0u64 };
+    let outcome: EscapingBackingsOutcome = match check_missing_pointer_origins_step(exposed_seeds, 0u64) {
+        true -> fail_unestablished,
+        false ->
+            match target_flow_indices.length == 0u64 {
+                true -> EscapingBackingsOutcome { status: VIEW_DYN_OK, emitted_count: 0u64 },
+                false -> {
+                    let seeded_inc: bool8 = seed_incoming_aliases_step(target_flow_indices.length, 0u64, incoming_lineages, output_writes);
+                    match seeded_inc {
+                        false -> fail_oom,
+                        true ->
+                            match flow_count == 0u64 {
+                                true ->
+                                    EscapingBackingsOutcome {
+                                        status: VIEW_DYN_OK,
+                                        emitted_count: |dynamic_buffer|::len::<|backing_and_writes|::ExposedAliasWrite>(output_writes)
+                                    },
+                                false ->
+                                    run_escaping_propagation(
+                                        flow_count,
+                                        succ_offsets,
+                                        succ_edges,
+                                        target_flow_indices,
+                                        missing_target_predecessors,
+                                        exposed_seeds,
+                                        output_writes,
+                                        fail_foreign,
+                                        fail_oom
+                                    )
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine fill_target_slots_step(
+        target_indices: @[u64],
+        cursor: u64,
+        flow_count: u64,
+        target_slots: @mutable [u64]
+    )
+        requires cursor <= target_indices.length && flow_count <= target_slots.length
+        terminates by target_indices.length - cursor
+        reaches none
+    {
+        match cursor < target_indices.length {
+            false -> {},
+            true -> {
+                let flow_idx: u64 = target_indices[cursor];
+                match flow_idx < flow_count {
+                    true -> {
+                        target_slots[flow_idx] = cursor;
+                    },
+                    false -> {}
+                };
+                fill_target_slots_step(target_indices, cursor + 1u64, flow_count, target_slots)
+            }
+        };
+    }
+
+    machine run_escaping_propagation(
+        flow_count: u64,
+        succ_offsets: @[u64],
+        succ_edges: @[|backing_and_writes|::EscapingFlowEdge],
+        target_flow_indices: @[u64],
+        missing_target_predecessors: @[u64],
+        exposed_seeds: @[ExposedRegionSeed],
+        output_writes: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite>,
+        fail_foreign: EscapingBackingsOutcome,
+        fail_oom: EscapingBackingsOutcome
+    ) -> EscapingBackingsOutcome
+        requires flow_count > 0u64 && flow_count < succ_offsets.length && flow_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let alloc_counts: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(flow_count);
+        let outcome: EscapingBackingsOutcome = match alloc_counts {
+            |dynamic_buffer|::CreateOutcome::Failed -> fail_oom,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as counts_init } -> {
+                mutable pred_counts: |dynamic_buffer|::DynamicBuffer<u64> = move counts_init;
+                let alloc_offsets: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(flow_count + 1u64);
+                let out1: EscapingBackingsOutcome = match alloc_offsets {
+                    |dynamic_buffer|::CreateOutcome::Failed -> fail_oom,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as offsets_init } -> {
+                        mutable pred_offsets: |dynamic_buffer|::DynamicBuffer<u64> = move offsets_init;
+                        let alloc_cursors: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(flow_count);
+                        let out2: EscapingBackingsOutcome = match alloc_cursors {
+                            |dynamic_buffer|::CreateOutcome::Failed -> fail_oom,
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as cursors_init } -> {
+                                mutable pred_cursors: |dynamic_buffer|::DynamicBuffer<u64> = move cursors_init;
+                                let _counted: bool8 = build_pred_counts_step(
+                                    flow_count,
+                                    succ_edges,
+                                    0u64,
+                                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable pred_counts)
+                                );
+                                let total_preds: u64 = prefix_sum_pred_step(
+                                    flow_count,
+                                    0u64,
+                                    0u64,
+                                    |dynamic_buffer|::as_slice::<u64>(@pred_counts),
+                                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable pred_offsets),
+                                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable pred_cursors)
+                                );
+                                let alloc_sources: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(total_preds +| 1u64);
+                                let out3: EscapingBackingsOutcome = match alloc_sources {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> fail_oom,
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as sources_init } -> {
+                                        mutable pred_sources: |dynamic_buffer|::DynamicBuffer<u64> = move sources_init;
+                                        let scatter_ok: bool8 = scatter_all_preds_step(
+                                            0u64,
+                                            flow_count,
+                                            succ_offsets,
+                                            succ_edges,
+                                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable pred_cursors),
+                                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable pred_sources)
+                                        );
+                                        let out4: EscapingBackingsOutcome = match scatter_ok {
+                                            false -> fail_foreign,
+                                            true ->
+                                                run_mark_and_forward(
+                                                    flow_count,
+                                                    succ_offsets,
+                                                    succ_edges,
+                                                    |dynamic_buffer|::as_slice::<u64>(@pred_offsets),
+                                                    |dynamic_buffer|::as_slice::<u64>(@pred_sources),
+                                                    target_flow_indices,
+                                                    missing_target_predecessors,
+                                                    exposed_seeds,
+                                                    output_writes,
+                                                    fail_foreign,
+                                                    fail_oom
+                                                )
+                                        };
+                                        |dynamic_buffer|::release::<u64>(move pred_sources);
+                                        out4
+                                    }
+                                };
+                                |dynamic_buffer|::release::<u64>(move pred_cursors);
+                                out3
+                            }
+                        };
+                        |dynamic_buffer|::release::<u64>(move pred_offsets);
+                        out2
+                    }
+                };
+                |dynamic_buffer|::release::<u64>(move pred_counts);
+                out1
+            }
+        };
+        outcome
+    }
+
+    machine run_mark_and_forward(
+        flow_count: u64,
+        succ_offsets: @[u64],
+        succ_edges: @[|backing_and_writes|::EscapingFlowEdge],
+        pred_offsets: @[u64],
+        pred_sources: @[u64],
+        target_flow_indices: @[u64],
+        missing_target_predecessors: @[u64],
+        exposed_seeds: @[ExposedRegionSeed],
+        output_writes: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite>,
+        fail_foreign: EscapingBackingsOutcome,
+        fail_oom: EscapingBackingsOutcome
+    ) -> EscapingBackingsOutcome
+        requires flow_count > 0u64 && flow_count < succ_offsets.length && flow_count < pred_offsets.length && flow_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let stack_cap: u64 = flow_count +| succ_edges.length +| target_flow_indices.length +| missing_target_predecessors.length +| 4u64;
+        let alloc_rel: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(flow_count);
+        let outcome: EscapingBackingsOutcome = match alloc_rel {
+            |dynamic_buffer|::CreateOutcome::Failed -> fail_oom,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as rel_init } -> {
+                mutable relevant: |dynamic_buffer|::DynamicBuffer<bool8> = move rel_init;
+                let alloc_stack: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate_zeroed::<u64>(stack_cap);
+                let out1: EscapingBackingsOutcome = match alloc_stack {
+                    |dynamic_buffer|::CreateOutcome::Failed -> fail_oom,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
+                        mutable pending_stack: |dynamic_buffer|::DynamicBuffer<u64> = move stack_init;
+                        let mark_status: u64 = |backing_and_writes|::mark_relevant_flow_positions(
+                            flow_count,
+                            pred_offsets,
+                            pred_sources,
+                            target_flow_indices,
+                            missing_target_predecessors,
+                            |dynamic_buffer|::as_mut_slice::<bool8>(@mutable relevant),
+                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable pending_stack)
+                        );
+                        let out2: EscapingBackingsOutcome = match mark_status == 0u64 {
+                            false -> fail_foreign,
+                            true ->
+                                run_forward_seeds(
+                                    flow_count,
+                                    succ_offsets,
+                                    succ_edges,
+                                    |dynamic_buffer|::as_slice::<bool8>(@relevant),
+                                    target_flow_indices,
+                                    exposed_seeds,
+                                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable pending_stack),
+                                    output_writes,
+                                    fail_oom
+                                )
+                        };
+                        |dynamic_buffer|::release::<u64>(move pending_stack);
+                        out2
+                    }
+                };
+                |dynamic_buffer|::release::<bool8>(move relevant);
+                out1
+            }
+        };
+        outcome
+    }
+
+    machine run_forward_seeds(
+        flow_count: u64,
+        succ_offsets: @[u64],
+        succ_edges: @[|backing_and_writes|::EscapingFlowEdge],
+        relevant: @[bool8],
+        target_flow_indices: @[u64],
+        exposed_seeds: @[ExposedRegionSeed],
+        pending_stack: @mutable [u64],
+        output_writes: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite>,
+        fail_oom: EscapingBackingsOutcome
+    ) -> EscapingBackingsOutcome
+        requires flow_count > 0u64 && flow_count <= relevant.length && flow_count < succ_offsets.length && flow_count <= 4294967295u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let alloc_slots: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate::<u64>(flow_count);
+        let outcome: EscapingBackingsOutcome = match alloc_slots {
+            |dynamic_buffer|::CreateOutcome::Failed -> fail_oom,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_init } -> {
+                mutable target_slots: |dynamic_buffer|::DynamicBuffer<u64> = move slots_init;
+                let filled: bool8 = |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable target_slots, flow_count, |backing_and_writes|::ABSENT_INDEX);
+                let alloc_marks: |dynamic_buffer|::CreateOutcome<u32> = |dynamic_buffer|::allocate_zeroed::<u32>(flow_count);
+                let out1: EscapingBackingsOutcome = match filled {
+                    false -> {
+                        match alloc_marks {
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as dropped_marks } -> |dynamic_buffer|::release::<u32>(move dropped_marks),
+                            |dynamic_buffer|::CreateOutcome::Failed -> {}
+                        };
+                        fail_oom
+                    },
+                    true ->
+                        match alloc_marks {
+                            |dynamic_buffer|::CreateOutcome::Failed -> fail_oom,
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as marks_init } -> {
+                                mutable visited_marks: |dynamic_buffer|::DynamicBuffer<u32> = move marks_init;
+                                let scratch_cap: u64 = target_flow_indices.length +| 1u64;
+                                let alloc_scratch: |dynamic_buffer|::CreateOutcome<|backing_and_writes|::ExposedAliasWrite> = |dynamic_buffer|::allocate_zeroed::<|backing_and_writes|::ExposedAliasWrite>(scratch_cap);
+                                let out2: EscapingBackingsOutcome = match alloc_scratch {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> fail_oom,
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_init } -> {
+                                        mutable scratch_writes: |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::ExposedAliasWrite> = move scratch_init;
+                                        fill_target_slots_step(
+                                            target_flow_indices,
+                                            0u64,
+                                            flow_count,
+                                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable target_slots)
+                                        );
+                                        mutable visited_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_new_zeroed(flow_count);
+                                        let prop_status: u8 = propagate_all_seeds_step(
+                                            0u64,
+                                            exposed_seeds,
+                                            flow_count,
+                                            succ_offsets,
+                                            succ_edges,
+                                            relevant,
+                                            |dynamic_buffer|::as_slice::<u64>(@target_slots),
+                                            @mutable visited_header,
+                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable visited_marks),
+                                            pending_stack,
+                                            |dynamic_buffer|::as_mut_slice::<|backing_and_writes|::ExposedAliasWrite>(@mutable scratch_writes),
+                                            output_writes
+                                        );
+                                        |dynamic_buffer|::release::<|backing_and_writes|::ExposedAliasWrite>(move scratch_writes);
+                                        EscapingBackingsOutcome {
+                                            status: prop_status,
+                                            emitted_count: |dynamic_buffer|::len::<|backing_and_writes|::ExposedAliasWrite>(output_writes)
+                                        }
+                                    }
+                                };
+                                |dynamic_buffer|::release::<u32>(move visited_marks);
+                                out2
+                            }
+                        }
+                };
+                |dynamic_buffer|::release::<u64>(move target_slots);
+                out1
+            }
+        };
+        outcome
+    }
+}
+
+public data ViewWriteOpRow [copy] {
+    block_id: u64;
+    position: u64;
+    operation_id: u64;
+    write_route: u64;
+    direct_cell_root: u64;
+    direct_stored_value: u64;
+    is_wide_byte_write: bool8;
+    may_upgrade: bool8;
+    carried_view_referents: bool8;
+    descriptor_start: u64;
+    descriptor_count: u64;
+    unknown_contents_count: u64;
+    has_target_aliases: bool8;
+    alias_start: u64;
+    alias_count: u64;
+}
+
+public data ViewWriteDescriptorRow [copy] {
+    descriptor_place: u64;
+    backing_kind: u64;
+    backing_place: u64;
+    carries_writable_referents: bool8;
+    has_exact_referent: bool8;
+    exact_referent_place: u64;
+    has_inner_view: bool8;
+    inner_view_descriptor_index: u64;
+    missing_exact_path: bool8;
+}
+
+public data LoggedViewWriteRow [copy] {
+    block_id: u64;
+    position: u64;
+    operation_id: u64;
+    destination_place: u64;
+    backing_place: u64;
+    stored_kind: u64;
+    stored_value: u64;
+}
+
+public data RecordViewWritesOutcome [copy] {
+    status: u8;
+    write_count: u64;
+}
+
+machine expand_descriptors_worklist_step(
+    op_row: ViewWriteOpRow,
+    descriptors: @[ViewWriteDescriptorRow],
+    aliases: @[u64],
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    cursor: u64,
+    remaining_steps: u64,
+    writes_out: @mutable |dynamic_buffer|::DynamicBuffer<LoggedViewWriteRow>
+) -> u8
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let work_len: u64 = |dynamic_buffer|::len::<u64>(worklist);
+    let outcome: u8 = match cursor >= work_len {
+        true -> VIEW_DYN_OK,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> VIEW_DYN_UNSUPPORTED,
+                false -> {
+                    let desc_idx: u64 = read_u64_at(worklist, cursor);
+                    match desc_idx < descriptors.length {
+                        false -> VIEW_DYN_FOREIGN_IDENTITY,
+                        true -> {
+                            let desc: ViewWriteDescriptorRow = descriptors[desc_idx];
+                            let is_inline: bool8 = desc.backing_kind == |backing_and_writes|::PAYLOAD_BACKING_INLINE;
+                            let stored_kind: u64 = match is_inline {
+                                true -> |backing_and_writes|::STORED_WRITE_ESTABLISHED,
+                                false -> |backing_and_writes|::STORED_WRITE_VIEW_PAYLOAD
+                            };
+                            let fallback_aliases: bool8 = op_row.carried_view_referents && desc.carries_writable_referents && (!is_inline || desc.missing_exact_path);
+                            let exact_ok: bool8 = match op_row.carried_view_referents && desc.carries_writable_referents && is_inline && desc.has_exact_referent {
+                                false -> true,
+                                true ->
+                                    |dynamic_buffer|::push_in_place::<LoggedViewWriteRow>(
+                                        writes_out,
+                                        LoggedViewWriteRow {
+                                            block_id: op_row.block_id,
+                                            position: op_row.position +| 1u64,
+                                            operation_id: op_row.operation_id,
+                                            destination_place: desc.exact_referent_place,
+                                            backing_place: desc.exact_referent_place,
+                                            stored_kind: |backing_and_writes|::STORED_WRITE_ESTABLISHED,
+                                            stored_value: 0u64
+                                        }
+                                    )
+                            };
+                            let inner_ok: bool8 = exact_ok && match op_row.carried_view_referents && desc.carries_writable_referents && is_inline
+                                    && desc.has_inner_view {
+                                false -> true,
+                                true ->
+                                    match desc.inner_view_descriptor_index < descriptors.length {
+                                        false -> false,
+                                        true ->
+                                            match contains_u64(worklist, desc.inner_view_descriptor_index, 0u64) {
+                                                true -> true,
+                                                false -> |dynamic_buffer|::push_in_place::<u64>(worklist, desc.inner_view_descriptor_index)
+                                            }
+                                    }
+                            };
+                            let alias_ok: bool8 = inner_ok && match fallback_aliases {
+                                false -> true,
+                                true ->
+                                    match op_row.has_target_aliases && op_row.alias_start <= aliases.length && op_row.alias_count <= aliases.length - op_row.alias_start {
+                                        false -> false,
+                                        true ->
+                                            emit_alias_writes_step(
+                                                op_row,
+                                                desc.descriptor_place,
+                                                |backing_and_writes|::STORED_WRITE_VIEW_PAYLOAD,
+                                                aliases,
+                                                op_row.alias_start,
+                                                op_row.alias_count,
+                                                0u64,
+                                                writes_out
+                                            )
+                                    }
+                            };
+                            let primary_ok: bool8 = alias_ok && |dynamic_buffer|::push_in_place::<LoggedViewWriteRow>(
+                                writes_out,
+                                LoggedViewWriteRow {
+                                    block_id: op_row.block_id,
+                                    position: op_row.position +| 1u64,
+                                    operation_id: op_row.operation_id,
+                                    destination_place: desc.descriptor_place,
+                                    backing_place: desc.backing_place,
+                                    stored_kind: stored_kind,
+                                    stored_value: 0u64
+                                }
+                            );
+                            match primary_ok {
+                                false -> VIEW_DYN_FOREIGN_IDENTITY,
+                                true ->
+                                    expand_descriptors_worklist_step(op_row, descriptors, aliases, worklist, cursor + 1u64, remaining_steps - 1u64, writes_out)
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine read_u64_at(
+        buffer: @|dynamic_buffer|::DynamicBuffer<u64>,
+        index: u64
+    ) -> u64
+        reaches none
+    {
+        let slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(buffer);
+        transition index < slice.length {
+            true -> slice[index],
+            false -> 0u64
+        }
+    }
+
+    machine contains_u64(
+        buffer: @|dynamic_buffer|::DynamicBuffer<u64>,
+        needle: u64,
+        scan_index: u64
+    ) -> bool8
+        reaches none
+    {
+        let slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(buffer);
+        transition scan_index <= slice.length {
+            true -> scan_slice(slice, needle, scan_index),
+            false -> false
+        }
+
+        machine scan_slice(
+            items: @[u64],
+            target: u64,
+            cursor_idx: u64
+        ) -> bool8
+            requires cursor_idx <= items.length
+            terminates by items.length - cursor_idx
+            reaches none
+        {
+            let found: bool8 = match cursor_idx < items.length {
+                false -> false,
+                true ->
+                    match items[cursor_idx] == target {
+                        true -> true,
+                        false -> scan_slice(items, target, cursor_idx + 1u64)
+                    }
+            };
+            found
+        }
+    }
+
+    machine emit_alias_writes_step(
+        row: ViewWriteOpRow,
+        dest_place: u64,
+        stored_kind: u64,
+        alias_pool: @[u64],
+        alias_start: u64,
+        alias_count: u64,
+        offset: u64,
+        target_writes: @mutable |dynamic_buffer|::DynamicBuffer<LoggedViewWriteRow>
+    ) -> bool8
+        requires alias_start <= alias_pool.length && alias_count <= alias_pool.length - alias_start
+        requires offset <= alias_count
+        terminates by alias_count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let pushed_all: bool8 = match offset < alias_count {
+            false -> true,
+            true ->
+                match |dynamic_buffer|::push_in_place::<LoggedViewWriteRow>(
+                        target_writes,
+                        LoggedViewWriteRow {
+                            block_id: row.block_id,
+                            position: row.position +| 1u64,
+                            operation_id: row.operation_id,
+                            destination_place: dest_place,
+                            backing_place: alias_pool[alias_start + offset],
+                            stored_kind: stored_kind,
+                            stored_value: 0u64
+                        }
+                    ) {
+                    false -> false,
+                    true -> emit_alias_writes_step(row, dest_place, stored_kind, alias_pool, alias_start, alias_count, offset + 1u64, target_writes)
+                }
+        };
+        pushed_all
+    }
+}
+
+// 1:1 `DynamicBuffer`-backed port of `view_writes.rs::Storage::record_view_writes`.
+public machine record_view_writes_dynamic(
+    op_rows: @[ViewWriteOpRow],
+    descriptors: @[ViewWriteDescriptorRow],
+    aliases: @[u64],
+    writes_out: @mutable |dynamic_buffer|::DynamicBuffer<LoggedViewWriteRow>
+) -> RecordViewWritesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let alloc_work: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate::<u64>(0u64);
+    let outcome: RecordViewWritesOutcome = match alloc_work {
+        |dynamic_buffer|::CreateOutcome::Failed -> RecordViewWritesOutcome { status: VIEW_DYN_OUT_OF_MEMORY, write_count: 0u64 },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
+            mutable worklist: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+            let status: u8 = process_ops_step(op_rows, 0u64, descriptors, aliases, @mutable worklist, writes_out);
+            |dynamic_buffer|::release::<u64>(move worklist);
+            RecordViewWritesOutcome {
+                status: status,
+                write_count: |dynamic_buffer|::len::<LoggedViewWriteRow>(writes_out)
+            }
+        }
+    };
+    outcome
+
+    machine seed_initial_descriptors_step(
+        start_idx: u64,
+        count: u64,
+        offset: u64,
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let seeded: bool8 = match offset < count {
+            false -> true,
+            true ->
+                match |dynamic_buffer|::push_in_place::<u64>(worklist, start_idx +| offset) {
+                    false -> false,
+                    true -> seed_initial_descriptors_step(start_idx, count, offset + 1u64, worklist)
+                }
+        };
+        seeded
+    }
+
+    machine emit_unknown_aliases_for_one_step(
+        row: ViewWriteOpRow,
+        aliases_pool: @[u64],
+        alias_start: u64,
+        alias_count: u64,
+        alias_cursor: u64,
+        target_writes: @mutable |dynamic_buffer|::DynamicBuffer<LoggedViewWriteRow>
+    ) -> bool8
+        requires alias_start <= aliases_pool.length && alias_count <= aliases_pool.length - alias_start
+        requires alias_cursor <= alias_count
+        terminates by alias_count - alias_cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let done_one: bool8 = match alias_cursor < alias_count {
+            false -> true,
+            true ->
+                match |dynamic_buffer|::push_in_place::<LoggedViewWriteRow>(
+                        target_writes,
+                        LoggedViewWriteRow {
+                            block_id: row.block_id,
+                            position: row.position +| 1u64,
+                            operation_id: row.operation_id,
+                            destination_place: row.direct_cell_root,
+                            backing_place: aliases_pool[alias_start + alias_cursor],
+                            stored_kind: |backing_and_writes|::STORED_WRITE_UNKNOWN_PAYLOAD,
+                            stored_value: 0u64
+                        }
+                    ) {
+                    false -> false,
+                    true -> emit_unknown_aliases_for_one_step(row, aliases_pool, alias_start, alias_count, alias_cursor + 1u64, target_writes)
+                }
+        };
+        done_one
+    }
+
+    machine emit_unknown_contents_step(
+        row: ViewWriteOpRow,
+        aliases_pool: @[u64],
+        alias_start: u64,
+        alias_count: u64,
+        unknown_cursor: u64,
+        target_writes: @mutable |dynamic_buffer|::DynamicBuffer<LoggedViewWriteRow>
+    ) -> bool8
+        requires alias_start <= aliases_pool.length && alias_count <= aliases_pool.length - alias_start
+        requires unknown_cursor <= row.unknown_contents_count
+        terminates by row.unknown_contents_count - unknown_cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let done_ok: bool8 = match unknown_cursor < row.unknown_contents_count {
+            false -> true,
+            true ->
+                match emit_unknown_aliases_for_one_step(row, aliases_pool, alias_start, alias_count, 0u64, target_writes) {
+                    false -> false,
+                    true -> emit_unknown_contents_step(row, aliases_pool, alias_start, alias_count, unknown_cursor + 1u64, target_writes)
+                }
+        };
+        done_ok
+    }
+
+    machine process_ops_step(
+        rows: @[ViewWriteOpRow],
+        cursor: u64,
+        descs: @[ViewWriteDescriptorRow],
+        alias_pool: @[u64],
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        target_writes: @mutable |dynamic_buffer|::DynamicBuffer<LoggedViewWriteRow>
+    ) -> u8
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let step_status: u8 = match cursor < rows.length {
+            false -> VIEW_DYN_OK,
+            true -> {
+                let row: ViewWriteOpRow = rows[cursor];
+                match {
+                    row.write_route == |backing_and_writes|::WRITE_ROUTE_NONE ->
+                        process_ops_step(rows, cursor + 1u64, descs, alias_pool, worklist, target_writes),
+                    row.write_route == |backing_and_writes|::WRITE_ROUTE_CAPTURED_CELL_DIRECT && !row.is_wide_byte_write ->
+                        match |dynamic_buffer|::push_in_place::<LoggedViewWriteRow>(
+                                target_writes,
+                                LoggedViewWriteRow {
+                                    block_id: row.block_id,
+                                    position: row.position +| 1u64,
+                                    operation_id: row.operation_id,
+                                    destination_place: row.direct_cell_root,
+                                    backing_place: row.direct_cell_root,
+                                    stored_kind: |backing_and_writes|::STORED_WRITE_VALUE,
+                                    stored_value: row.direct_stored_value
+                                }
+                            ) {
+                            false -> VIEW_DYN_OUT_OF_MEMORY,
+                            true -> process_ops_step(rows, cursor + 1u64, descs, alias_pool, worklist, target_writes)
+                        },
+                    (row.unknown_contents_count > 0u64 || row.carried_view_referents) && !row.has_target_aliases -> VIEW_DYN_FOREIGN_IDENTITY,
+                    _ -> {
+                        let unknown_ok: bool8 = match row.unknown_contents_count > 0u64 {
+                            false -> true,
+                            true ->
+                                match row.alias_start <= alias_pool.length && row.alias_count <= alias_pool.length - row.alias_start {
+                                    false -> false,
+                                    true -> emit_unknown_contents_step(row, alias_pool, row.alias_start, row.alias_count, 0u64, target_writes)
+                                }
+                        };
+                        match unknown_ok {
+                            false -> VIEW_DYN_FOREIGN_IDENTITY,
+                            true -> {
+                                |dynamic_buffer|::clear::<u64>(worklist);
+                                let seeded_ok: bool8 = seed_initial_descriptors_step(row.descriptor_start, row.descriptor_count, 0u64, worklist);
+                                match seeded_ok {
+                                    false -> VIEW_DYN_OUT_OF_MEMORY,
+                                    true -> {
+                                        let expand_budget: u64 = descs.length +| 1u64;
+                                        let expanded_status: u8 = expand_descriptors_worklist_step(
+                                            row,
+                                            descs,
+                                            alias_pool,
+                                            worklist,
+                                            0u64,
+                                            expand_budget,
+                                            target_writes
+                                        );
+                                        match expanded_status == VIEW_DYN_OK {
+                                            false -> expanded_status,
+                                            true -> process_ops_step(rows, cursor + 1u64, descs, alias_pool, worklist, target_writes)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        step_status
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: `visit_incoming_storage_dynamic` (1:1 port of `arrivals.rs`)
+// ---------------------------------------------------------------------------
+
+public data IncomingEdgeBindingSpec [copy] {
+    predecessor_block: u64;
+    edge_id: u64;
+    target_block: u64;
+    edge_argument_count: u64;
+    argument_access: u64;
+    argument_place: u64;
+    carrier_matches: bool8;
+    has_complete_binding_roster: bool8;
+}
+
+public data IncomingStorageSource [copy] {
+    predecessor_block: u64;
+    edge_id: u64;
+    source_place: u64;
+}
+
+public data VisitIncomingOutcome [copy] {
+    status: u8;
+    source_count: u64;
+    failing_edge_id: u64;
+}
+
+// 1:1 port of `arrivals.rs::Storage::visit_incoming_storage`:
+// Validates every edge targeting `target_block` against `formal_count`,
+// `formal_access`, `structural_access_covers`, and `carrier_matches`, failing
+// closed on incomplete rosters, arity mismatch, insufficient access, carrier
+// mismatch, or a block formal with zero incoming bindings.
+public machine visit_incoming_storage_dynamic(
+    target_block: u64,
+    formal_count: u64,
+    formal_access: u64,
+    edges: @[IncomingEdgeBindingSpec],
+    sources_out: @mutable |dynamic_buffer|::DynamicBuffer<IncomingStorageSource>
+) -> VisitIncomingOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let initial_len: u64 = |dynamic_buffer|::len::<IncomingStorageSource>(sources_out);
+    let walked: VisitIncomingOutcome = scan_edges_step(target_block, formal_count, formal_access, edges, 0u64, 0u64, sources_out);
+    transition walked.status == VIEW_DYN_OK && walked.source_count == 0u64 {
+        true -> VisitIncomingOutcome {
+                status: VIEW_DYN_FOREIGN_IDENTITY,
+                source_count: initial_len,
+                failing_edge_id: 0u64
+            },
+        false -> walked
+    }
+
+    machine scan_edges_step(
+        target_blk: u64,
+        expected_formals: u64,
+        required_access: u64,
+        edge_rows: @[IncomingEdgeBindingSpec],
+        cursor: u64,
+        matched_count: u64,
+        out_sources: @mutable |dynamic_buffer|::DynamicBuffer<IncomingStorageSource>
+    ) -> VisitIncomingOutcome
+        requires cursor <= edge_rows.length
+        terminates by edge_rows.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let step_out: VisitIncomingOutcome = match cursor < edge_rows.length {
+            false -> VisitIncomingOutcome {
+                    status: VIEW_DYN_OK,
+                    source_count: matched_count,
+                    failing_edge_id: 0u64
+                },
+            true -> {
+                let row: IncomingEdgeBindingSpec = edge_rows[cursor];
+                match {
+                    !row.has_complete_binding_roster ->
+                        VisitIncomingOutcome {
+                            status: VIEW_DYN_FOREIGN_IDENTITY,
+                            source_count: matched_count,
+                            failing_edge_id: row.edge_id
+                        },
+                    row.target_block != target_blk ->
+                        scan_edges_step(target_blk, expected_formals, required_access, edge_rows, cursor + 1u64, matched_count, out_sources),
+                    row.edge_argument_count != expected_formals ->
+                        VisitIncomingOutcome {
+                            status: VIEW_DYN_FOREIGN_IDENTITY,
+                            source_count: matched_count,
+                            failing_edge_id: row.edge_id
+                        },
+                    !|byte_views_and_predicates|::structural_access_covers(row.argument_access, required_access) ->
+                        VisitIncomingOutcome {
+                            status: VIEW_DYN_FOREIGN_IDENTITY,
+                            source_count: matched_count,
+                            failing_edge_id: row.edge_id
+                        },
+                    !row.carrier_matches ->
+                        VisitIncomingOutcome {
+                            status: VIEW_DYN_FOREIGN_IDENTITY,
+                            source_count: matched_count,
+                            failing_edge_id: row.edge_id
+                        },
+                    _ ->
+                        match |dynamic_buffer|::push_in_place::<IncomingStorageSource>(
+                                out_sources,
+                                IncomingStorageSource {
+                                    predecessor_block: row.predecessor_block,
+                                    edge_id: row.edge_id,
+                                    source_place: row.argument_place
+                                }
+                            ) {
+                            false -> VisitIncomingOutcome {
+                                    status: VIEW_DYN_OUT_OF_MEMORY,
+                                    source_count: matched_count,
+                                    failing_edge_id: row.edge_id
+                                },
+                            true -> scan_edges_step(target_blk, expected_formals, required_access, edge_rows, cursor + 1u64, matched_count +| 1u64, out_sources)
+                        }
+                }
+            }
+        };
+        step_out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 4: `DynamicBuffer`-backed arbitrary-depth overlap stack (>64 depth)
+// ---------------------------------------------------------------------------
+
+public data DynamicOverlapFrame [copy] {
+    left_start: u64;
+    left_end: u64;
+    right_start: u64;
+    right_end: u64;
+    depth: u64;
+    merging: bool8;
+    left_index: u64;
+    right_index: u64;
+}
+
+machine dynamic_seg_compare(
+    left_seg: |backing_and_writes|::BackingSegment,
+    right_seg: |backing_and_writes|::BackingSegment
+) -> i8
+    reaches none
+{
+    transition {
+        left_seg.segment_kind < right_seg.segment_kind -> -1i8,
+        left_seg.segment_kind > right_seg.segment_kind -> 1i8,
+        left_seg.payload < right_seg.payload -> -1i8,
+        left_seg.payload > right_seg.payload -> 1i8,
+        _ -> 0i8
+    }
+}
+
+machine dynamic_segs_overlap_leaf(
+    left_segs: @[|backing_and_writes|::BackingSegment],
+    left_at: u64,
+    left_end: u64,
+    right_segs: @[|backing_and_writes|::BackingSegment],
+    right_at: u64,
+    right_end: u64
+) -> bool8
+    requires left_at <= left_end && left_end <= left_segs.length
+    requires right_at <= right_end && right_end <= right_segs.length
+    terminates by left_end - left_at
+    reaches none
+{
+    let outcome: bool8 = match left_at < left_end && right_at < right_end {
+        false -> true,
+        true -> {
+            let left_seg: |backing_and_writes|::BackingSegment = left_segs[left_at];
+            let right_seg: |backing_and_writes|::BackingSegment = right_segs[right_at];
+            let provably_disjoint: bool8 = (left_seg.segment_kind == |backing_and_writes|::SEGMENT_FIELD && right_seg.segment_kind == |backing_and_writes|::SEGMENT_FIELD
+                && left_seg.payload != right_seg.payload) || (left_seg.segment_kind == |backing_and_writes|::SEGMENT_FIXED_INDEX && right_seg.segment_kind == |backing_and_writes|::SEGMENT_FIXED_INDEX
+                && left_seg.payload != right_seg.payload);
+            match provably_disjoint {
+                true -> false,
+                false -> dynamic_segs_overlap_leaf(left_segs, left_at + 1u64, left_end, right_segs, right_at + 1u64, right_end)
+            }
+        }
+    };
+    outcome
+}
+
+// Strict tail-call `DynamicBuffer<DynamicOverlapFrame>` prefix-partitioned overlap
+// over sorted address families with zero depth cap (handles >64, >100, >1000 depth).
+public machine overlap_sorted_families_dynamic(
+    left_offsets: @[u64],
+    left_segs: @[|backing_and_writes|::BackingSegment],
+    left_count: u64,
+    right_offsets: @[u64],
+    right_segs: @[|backing_and_writes|::BackingSegment],
+    right_count: u64
+) -> bool8
+    requires left_count < left_offsets.length && right_count < right_offsets.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match left_count == 0u64 || right_count == 0u64 {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::allocate::<DynamicOverlapFrame>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> true,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
+                    mutable stack: |dynamic_buffer|::DynamicBuffer<DynamicOverlapFrame> = move stack_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<DynamicOverlapFrame>(
+                        @mutable stack,
+                        DynamicOverlapFrame {
+                            left_start: 0u64,
+                            left_end: left_count,
+                            right_start: 0u64,
+                            right_end: right_count,
+                            depth: 0u64,
+                            merging: false,
+                            left_index: 0u64,
+                            right_index: 0u64
+                        }
+                    );
+                    let step_budget: u64 = ((left_segs.length +| right_segs.length) *| 4u64) +| ((left_count +| right_count) *| 4u64) +| 16u64;
+                    let overlaps: bool8 = match pushed {
+                        false -> true,
+                        true -> walk_stack(left_offsets, left_segs, right_offsets, right_segs, @mutable stack, step_budget)
+                    };
+                    |dynamic_buffer|::release::<DynamicOverlapFrame>(move stack);
+                    overlaps
+                }
+            }
+    };
+    outcome
+
+    machine frame_len_at(
+        offsets: @[u64],
+        addr_index: u64
+    ) -> u64
+        requires offsets.length > 0u64 && addr_index < offsets.length - 1u64
+        reaches none
+    {
+        let seg_start: u64 = offsets[addr_index];
+        let seg_end: u64 = offsets[addr_index + 1u64];
+        transition seg_end >= seg_start {
+            true -> seg_end - seg_start,
+            false -> 0u64
+        }
+    }
+
+    machine frame_seg_at(
+        offsets: @[u64],
+        segs: @[|backing_and_writes|::BackingSegment],
+        addr_index: u64,
+        depth: u64
+    ) -> |backing_and_writes|::BackingSegment
+        requires offsets.length > 0u64 && addr_index < offsets.length - 1u64
+        reaches none
+    {
+        let seg_start: u64 = offsets[addr_index];
+        let seg_pos: u64 = seg_start +| depth;
+        transition seg_pos < segs.length {
+            true -> segs[seg_pos],
+            false -> |backing_and_writes|::BackingSegment {
+                    segment_kind: |backing_and_writes|::SEGMENT_ANY_ELEMENT,
+                    payload: 0u64
+                }
+        }
+    }
+
+    machine advance_same_seg(
+        offsets: @[u64],
+        segs: @[|backing_and_writes|::BackingSegment],
+        depth: u64,
+        target: |backing_and_writes|::BackingSegment,
+        cursor: u64,
+        limit: u64
+    ) -> u64
+        requires cursor <= limit && limit < offsets.length
+        ensures result >= cursor && result <= limit
+        terminates by limit - cursor
+        reaches none
+    {
+        let outcome: u64 = match cursor < limit {
+            false -> cursor,
+            true ->
+                match dynamic_seg_compare(frame_seg_at(offsets, segs, cursor, depth), target) == 0i8 {
+                    true -> advance_same_seg(offsets, segs, depth, target, cursor + 1u64, limit),
+                    false -> cursor
+                }
+        };
+        outcome
+    }
+
+    machine walk_stack(
+        l_offsets: @[u64],
+        l_segs: @[|backing_and_writes|::BackingSegment],
+        r_offsets: @[u64],
+        r_segs: @[|backing_and_writes|::BackingSegment],
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<DynamicOverlapFrame>,
+        remaining_steps: u64
+    ) -> bool8
+        terminates by remaining_steps
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let stack_len: u64 = |dynamic_buffer|::len::<DynamicOverlapFrame>(stack);
+        let outcome: bool8 = match {
+            stack_len == 0u64 -> false,
+            remaining_steps == 0u64 -> true,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let top_frame: DynamicOverlapFrame = read_frame(stack, top_idx);
+                match top_frame.left_start < top_frame.left_end && top_frame.left_end < l_offsets.length && top_frame.right_start < top_frame.right_end
+                        && top_frame.right_end < r_offsets.length {
+                    false -> true,
+                    true ->
+                        match top_frame.merging {
+                            true ->
+                                match top_frame.left_index < top_frame.left_end && top_frame.right_index < top_frame.right_end {
+                                    false -> {
+                                        let _popped: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<DynamicOverlapFrame>(stack, top_idx);
+                                        walk_stack(l_offsets, l_segs, r_offsets, r_segs, stack, remaining_steps - 1u64)
+                                    },
+                                    true -> {
+                                        let left_seg: |backing_and_writes|::BackingSegment = frame_seg_at(
+                                            l_offsets,
+                                            l_segs,
+                                            top_frame.left_index,
+                                            top_frame.depth
+                                        );
+                                        let right_seg: |backing_and_writes|::BackingSegment = frame_seg_at(
+                                            r_offsets,
+                                            r_segs,
+                                            top_frame.right_index,
+                                            top_frame.depth
+                                        );
+                                        let ordering: i8 = dynamic_seg_compare(left_seg, right_seg);
+                                        match {
+                                            ordering < 0i8 -> {
+                                                write_frame(
+                                                    stack,
+                                                    top_idx,
+                                                    DynamicOverlapFrame {
+                                                        left_start: top_frame.left_start,
+                                                        left_end: top_frame.left_end,
+                                                        right_start: top_frame.right_start,
+                                                        right_end: top_frame.right_end,
+                                                        depth: top_frame.depth,
+                                                        merging: true,
+                                                        left_index: top_frame.left_index + 1u64,
+                                                        right_index: top_frame.right_index
+                                                    }
+                                                );
+                                                walk_stack(l_offsets, l_segs, r_offsets, r_segs, stack, remaining_steps - 1u64)
+                                            },
+                                            ordering > 0i8 -> {
+                                                write_frame(
+                                                    stack,
+                                                    top_idx,
+                                                    DynamicOverlapFrame {
+                                                        left_start: top_frame.left_start,
+                                                        left_end: top_frame.left_end,
+                                                        right_start: top_frame.right_start,
+                                                        right_end: top_frame.right_end,
+                                                        depth: top_frame.depth,
+                                                        merging: true,
+                                                        left_index: top_frame.left_index,
+                                                        right_index: top_frame.right_index + 1u64
+                                                    }
+                                                );
+                                                walk_stack(l_offsets, l_segs, r_offsets, r_segs, stack, remaining_steps - 1u64)
+                                            },
+                                            _ -> {
+                                                let next_left: u64 = advance_same_seg(
+                                                    l_offsets,
+                                                    l_segs,
+                                                    top_frame.depth,
+                                                    left_seg,
+                                                    top_frame.left_index + 1u64,
+                                                    top_frame.left_end
+                                                );
+                                                let next_right: u64 = advance_same_seg(
+                                                    r_offsets,
+                                                    r_segs,
+                                                    top_frame.depth,
+                                                    right_seg,
+                                                    top_frame.right_index + 1u64,
+                                                    top_frame.right_end
+                                                );
+                                                write_frame(
+                                                    stack,
+                                                    top_idx,
+                                                    DynamicOverlapFrame {
+                                                        left_start: top_frame.left_start,
+                                                        left_end: top_frame.left_end,
+                                                        right_start: top_frame.right_start,
+                                                        right_end: top_frame.right_end,
+                                                        depth: top_frame.depth,
+                                                        merging: true,
+                                                        left_index: next_left,
+                                                        right_index: next_right
+                                                    }
+                                                );
+                                                let pushed_child: bool8 = |dynamic_buffer|::push_in_place::<DynamicOverlapFrame>(
+                                                    stack,
+                                                    DynamicOverlapFrame {
+                                                        left_start: top_frame.left_index,
+                                                        left_end: next_left,
+                                                        right_start: top_frame.right_index,
+                                                        right_end: next_right,
+                                                        depth: top_frame.depth +| 1u64,
+                                                        merging: false,
+                                                        left_index: top_frame.left_index,
+                                                        right_index: top_frame.right_index
+                                                    }
+                                                );
+                                                match pushed_child {
+                                                    false -> true,
+                                                    true -> walk_stack(l_offsets, l_segs, r_offsets, r_segs, stack, remaining_steps - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            false ->
+                                match top_frame.left_end - top_frame.left_start == 1u64 && top_frame.right_end - top_frame.right_start == 1u64 {
+                                    true -> {
+                                        let ls0: u64 = l_offsets[top_frame.left_start];
+                                        let ls1: u64 = l_offsets[top_frame.left_start + 1u64];
+                                        let rs0: u64 = r_offsets[top_frame.right_start];
+                                        let rs1: u64 = r_offsets[top_frame.right_start + 1u64];
+                                        let leaf_hit: bool8 = match ls0 <= ls1 && ls1 <= l_segs.length && rs0 <= rs1 && rs1 <= r_segs.length {
+                                            false -> true,
+                                            true -> {
+                                                let l_cur: u64 = match ls0 +| top_frame.depth <= ls1 {
+                                                    true -> ls0 +| top_frame.depth,
+                                                    false -> ls1
+                                                };
+                                                let r_cur: u64 = match rs0 +| top_frame.depth <= rs1 {
+                                                    true -> rs0 +| top_frame.depth,
+                                                    false -> rs1
+                                                };
+                                                dynamic_segs_overlap_leaf(l_segs, l_cur, ls1, r_segs, r_cur, rs1)
+                                            }
+                                        };
+                                        match leaf_hit {
+                                            true -> true,
+                                            false -> {
+                                                let _popped: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<DynamicOverlapFrame>(stack, top_idx);
+                                                walk_stack(l_offsets, l_segs, r_offsets, r_segs, stack, remaining_steps - 1u64)
+                                            }
+                                        }
+                                    },
+                                    false ->
+                                        match frame_len_at(l_offsets, top_frame.left_start) <= top_frame.depth || frame_len_at(r_offsets, top_frame.right_start) <= top_frame.depth {
+                                            true -> true,
+                                            false -> {
+                                                let first_seg: |backing_and_writes|::BackingSegment = frame_seg_at(
+                                                    l_offsets,
+                                                    l_segs,
+                                                    top_frame.left_start,
+                                                    top_frame.depth
+                                                );
+                                                let l_last: |backing_and_writes|::BackingSegment = frame_seg_at(
+                                                    l_offsets,
+                                                    l_segs,
+                                                    top_frame.left_end - 1u64,
+                                                    top_frame.depth
+                                                );
+                                                let r_first: |backing_and_writes|::BackingSegment = frame_seg_at(
+                                                    r_offsets,
+                                                    r_segs,
+                                                    top_frame.right_start,
+                                                    top_frame.depth
+                                                );
+                                                let r_last: |backing_and_writes|::BackingSegment = frame_seg_at(
+                                                    r_offsets,
+                                                    r_segs,
+                                                    top_frame.right_end - 1u64,
+                                                    top_frame.depth
+                                                );
+                                                let all_same: bool8 = dynamic_seg_compare(first_seg, l_last) == 0i8 && dynamic_seg_compare(first_seg, r_first) == 0i8
+                                                    && dynamic_seg_compare(first_seg, r_last) == 0i8;
+                                                match all_same {
+                                                    true -> {
+                                                        write_frame(
+                                                            stack,
+                                                            top_idx,
+                                                            DynamicOverlapFrame {
+                                                                left_start: top_frame.left_start,
+                                                                left_end: top_frame.left_end,
+                                                                right_start: top_frame.right_start,
+                                                                right_end: top_frame.right_end,
+                                                                depth: top_frame.depth +| 1u64,
+                                                                merging: false,
+                                                                left_index: top_frame.left_start,
+                                                                right_index: top_frame.right_start
+                                                            }
+                                                        );
+                                                        walk_stack(l_offsets, l_segs, r_offsets, r_segs, stack, remaining_steps - 1u64)
+                                                    },
+                                                    false -> {
+                                                        let wildcard_hit: bool8 = first_seg.segment_kind != |backing_and_writes|::SEGMENT_FIELD
+                                                            && first_seg.segment_kind != |backing_and_writes|::SEGMENT_FIXED_INDEX;
+                                                        match wildcard_hit {
+                                                            true -> true,
+                                                            false -> {
+                                                                write_frame(
+                                                                    stack,
+                                                                    top_idx,
+                                                                    DynamicOverlapFrame {
+                                                                        left_start: top_frame.left_start,
+                                                                        left_end: top_frame.left_end,
+                                                                        right_start: top_frame.right_start,
+                                                                        right_end: top_frame.right_end,
+                                                                        depth: top_frame.depth,
+                                                                        merging: true,
+                                                                        left_index: top_frame.left_start,
+                                                                        right_index: top_frame.right_start
+                                                                    }
+                                                                );
+                                                                walk_stack(l_offsets, l_segs, r_offsets, r_segs, stack, remaining_steps - 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        };
+        outcome
+
+        machine read_frame(
+            buf: @|dynamic_buffer|::DynamicBuffer<DynamicOverlapFrame>,
+            slot_idx: u64
+        ) -> DynamicOverlapFrame
+            reaches none
+        {
+            let slice: @[DynamicOverlapFrame] = |dynamic_buffer|::as_slice::<DynamicOverlapFrame>(buf);
+            transition slot_idx < slice.length {
+                true -> slice[slot_idx],
+                false ->
+                    DynamicOverlapFrame {
+                        left_start: 0u64,
+                        left_end: 0u64,
+                        right_start: 0u64,
+                        right_end: 0u64,
+                        depth: 0u64,
+                        merging: false,
+                        left_index: 0u64,
+                        right_index: 0u64
+                    }
+            }
+        }
+
+        machine write_frame(
+            buf: @mutable |dynamic_buffer|::DynamicBuffer<DynamicOverlapFrame>,
+            slot_idx: u64,
+            value: DynamicOverlapFrame
+        )
+            reaches none
+        {
+            let slice: @mutable [DynamicOverlapFrame] = |dynamic_buffer|::as_mut_slice::<DynamicOverlapFrame>(buf);
+            match slot_idx < slice.length {
+                true -> {
+                    slice[slot_idx] = value;
+                },
+                false -> {}
+            };
+        }
+    }
+}

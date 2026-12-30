@@ -12,6 +12,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 //    evidence, ambiguity, mismatch, and resource-limit refusals.
 
 use codec_test.omg as codec_fixtures;
+use slab_stream_test.omg as ledger_fixture;
 use inspection/inspection_fixture_test.omg as fixture;
 use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
@@ -70,7 +71,7 @@ public data ModuleInspectionTestBufs<'storage> {
     declaration_scratch: [u8; 2048];
     identities: [|semantic_prefix|::IdentitySlot; 64];
     metadata: |publication|::PublishedEntryMetadata<'storage>;
-    tables: |catalog|::ModuleCatalogTables;
+    tables: @'storage mutable |catalog|::ModuleCatalogTables;
     slices: TestCatalogSlices;
     enc: |digest_encoder|::DomainDigestEncoder;
     scalar_params: [|scalar|::ScalarValue; 8];
@@ -85,7 +86,11 @@ public machine with_module_inspection_bufs<const Test: ModuleInspectionTestFn>()
     crashes? Trap
 {
     mutable metadata_storage: |metadata_storage|::MetadataArena = |metadata_fixture|::fixture(16u64, 16384u64);
+    // Scalar inspection also needs a catalog. Borrow the fixture catalog in
+    // place so the record initializer never duplicates their backing storage.
+    mutable tables: |catalog|::ModuleCatalogTables;
     mutable buffers: ModuleInspectionTestBufs = ModuleInspectionTestBufs {
+        tables: @mutable tables,
         metadata: |metadata_storage|::bind(@mutable metadata_storage),
         ..
     };
@@ -176,7 +181,7 @@ machine inspect_with_limits(
         @mutable buffers.identities[..],
         @mutable buffers.declaration_scratch[..],
         @mutable buffers.metadata,
-        @mutable buffers.tables,
+        buffers.tables,
         @mutable buffers.slices
     )
 }
@@ -203,7 +208,7 @@ machine inspect_indexed(
         @mutable buffers.identities[..],
         @mutable buffers.declaration_scratch[..],
         @mutable buffers.metadata,
-        @mutable buffers.tables,
+        buffers.tables,
         @mutable buffers.slices.scalar_invariants[..],
         @mutable buffers.slices.structural_types[..],
         @mutable buffers.slices.boundary_machines[..],
@@ -250,7 +255,7 @@ machine validate_declarations(
         semantic_bytes,
         @buffers.identities[..identity_limit],
         counts,
-        @buffers.tables,
+        buffers.tables,
         @buffers.slices.structural_types[..],
         @buffers.slices.boundary_machines[..],
         @buffers.slices.callable_contracts[..],
@@ -588,6 +593,55 @@ machine verify_populated_counts(
     |fixture|::require_ok(counts.declaration_contract_count == 1u64);
     |fixture|::require_ok(counts.machine_count == 2u64);
     |fixture|::require_ok(counts.assembly_linear_disposal_count == 1u64);
+}
+
+public machine test_inspect_modular_ledger(
+    buffers: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    let spec: SemanticBuildSpec = SemanticBuildSpec { entry_machine_id: 1u64, safety_tag: 22u8, .. };
+    let semantic_length: u64 = build_non_scalar_semantic(@mutable buffers.semantic[..], spec);
+    |fixture|::require_ok(semantic_length > 0u64 && semantic_length <= 4096u64);
+    let prefix: u64 = wrap_artifact(buffers, semantic_length, false, true, true, no_seals_evidence());
+    let limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    let slots: u64 = |records|::identity_slots(@buffers.artifact[..prefix], limits);
+    |fixture|::require_ok(slots > 0u64);
+    let bare: |module_inspection|::ModuleSummary = match inspect_default(buffers, prefix) {
+        |module_inspection|::ModuleInspection::Module { summary } -> summary,
+        _ -> {
+            crash Trap;
+        }
+    };
+    |fixture|::require_ok(bare.sections.proof_ledger_len == 0u64);
+
+    // The two oracle seals share a proposition pool. The commitment covers the entire prefix.
+    let suffix: u64 = |ledger_fixture|::build_section6_rev4_modular_ledger(
+        @mutable buffers.enc,
+        @buffers.artifact[..prefix],
+        @buffers.semantic[..semantic_length],
+        @mutable buffers.pub_sec_buf[..]
+    );
+    |fixture|::require_ok(|codec_bytes|::write_bytes(@mutable buffers.artifact[..], prefix, @buffers.pub_sec_buf[..suffix]).ok);
+    let total: u64 = prefix + suffix;
+    |fixture|::require_ok(total > 0u64 && total <= 8192u64);
+    |fixture|::require_ok(|records|::identity_slots(@buffers.artifact[..total], limits) == slots);
+    match inspect_default(buffers, total) {
+        |module_inspection|::ModuleInspection::Module { summary } -> {
+            |fixture|::require_ok(summary.sections.proof_ledger_len == suffix && summary.work.used > bare.work.used);
+            |fixture|::require_ok(|loading|::bytes32_eq(summary.identity.program_fingerprint, bare.identity.program_fingerprint));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    mutable limited: |closed_module|::PsiLoadLimits = limits;
+    limited.work_units = bare.work.used;
+    |fixture|::require_ok(is_record_refusal(inspect_with_limits(buffers, total, limited), REFUSAL_RESOURCE_LIMIT));
+    |fixture|::require_ok(is_record_refusal(inspect_default(buffers, total - 1u64), REFUSAL_INVALID_ENVELOPE));
+    buffers.artifact[total - 1u64] = buffers.artifact[total - 1u64] ^ 1u8;
+    |fixture|::require_ok(is_record_refusal(inspect_default(buffers, total), REFUSAL_INVALID_ENVELOPE));
 }
 
 public machine test_module_inspection_non_scalar_populated(
@@ -931,7 +985,7 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
             @mutable buffers.identities[0u64..14u64],
             @mutable buffers.declaration_scratch[..],
             @mutable buffers.metadata,
-            @mutable buffers.tables,
+            buffers.tables,
             @mutable buffers.slices
         ),
         REFUSAL_RESOURCE_LIMIT
@@ -944,7 +998,7 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
             @mutable buffers.identities[..],
             @mutable buffers.declaration_scratch[0u64..4u64],
             @mutable buffers.metadata,
-            @mutable buffers.tables,
+            buffers.tables,
             @mutable buffers.slices
         ),
         REFUSAL_RESOURCE_LIMIT
@@ -1089,7 +1143,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     //    (unique sorted declarations: 11, 22, 33).
     counts.program_entry_contract_count = 20u64;
     counts.calling_policy_request_count = 20u64;
-    fill_unsorted_contracts(@mutable buffers.tables, @mutable buffers.slices.calling_policy_requests[..], 0u64);
+    fill_unsorted_contracts(buffers.tables, @mutable buffers.slices.calling_policy_requests[..], 0u64);
     |fixture|::require_ok(buffers.metadata.entry_custody.length >= 4u64 && buffers.metadata.calling_custody.length >= 3u64);
     buffers.metadata.header.entry_custody_count = 4u64;
     buffers.metadata.entry_custody[0u64].declaration = 10u32;
@@ -1111,7 +1165,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     |fixture|::require_ok(|module_inspection|::validate_attached_publication(
         @buffers.metadata,
         @counts,
-        @buffers.tables,
+        buffers.tables,
         @buffers.slices.calling_policy_requests[..],
         @buffers.slices.machines[..]
     ));
@@ -1154,7 +1208,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
         |module_inspection|::validate_attached_publication_with_scratch(
             @buffers.metadata,
             counts,
-            @buffers.tables,
+            buffers.tables,
             @buffers.slices.calling_policy_requests[..],
             @buffers.slices.machines[..],
             entry_scratch,
@@ -1173,7 +1227,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
             empty_semantic,
             @buffers.identities[..0u64],
             declaration_counts,
-            @buffers.tables,
+            buffers.tables,
             @buffers.slices.structural_types[..],
             @buffers.slices.boundary_machines[..],
             @buffers.slices.callable_contracts[..],
@@ -1309,11 +1363,7 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     |fixture|::put_bytes(@mutable writer, @mutable bufs.semantic[..], "AB");
     let candidate_start: u64 = writer.offset;
     put_candidate_catalog(@mutable writer, @mutable bufs.semantic[..]);
-    let decoded_candidates: |providers|::CatalogResult = |providers|::decode_provider_candidate_catalog(
-        @bufs.semantic[..],
-        candidate_start,
-        @mutable bufs.tables.provider_candidates[..]
-    );
+    let decoded_candidates: |providers|::CatalogResult = decode_provider_candidates(@bufs.semantic[..], candidate_start, bufs.tables);
     |fixture|::require_ok(decoded_candidates.status == |declaration_error|::CODEC_OK && decoded_candidates.next == writer.offset && decoded_candidates.count == 1);
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     counts.provider_candidate_count = decoded_candidates.count;
@@ -1359,12 +1409,7 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     |fixture|::require_ok(validate_declarations(bufs, @bufs.semantic[..], 3u64, @counts));
     let schema_start: u64 = writer.offset;
     put_service_schema_surface(@mutable writer, @mutable bufs.semantic[..]);
-    let decoded_schemas: |providers|::CatalogResult = |providers|::decode_service_schema_catalog(
-        @bufs.semantic[..],
-        schema_start,
-        @mutable bufs.tables.service_schemas[..],
-        @mutable bufs.tables.service_schema_identities[..]
-    );
+    let decoded_schemas: |providers|::CatalogResult = decode_service_schemas(@bufs.semantic[..], schema_start, bufs.tables);
     |fixture|::require_ok(decoded_schemas.status == |declaration_error|::CODEC_OK && decoded_schemas.count == 1 && decoded_schemas.next == writer.offset);
     counts.service_schema_count = decoded_schemas.count;
     let export_start: u64 = writer.offset;
@@ -1376,11 +1421,7 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     |fixture|::put_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
     |fixture|::put_id(@mutable writer, @mutable bufs.semantic[..], 19u64);
     |fixture|::put_id(@mutable writer, @mutable bufs.semantic[..], 37u64);
-    let decoded_exports: |providers|::CatalogResult = |providers|::decode_provider_export_catalog(
-        @bufs.semantic[..],
-        export_start,
-        @mutable bufs.tables.provider_exports[..]
-    );
+    let decoded_exports: |providers|::CatalogResult = decode_provider_exports(@bufs.semantic[..], export_start, bufs.tables);
     |fixture|::require_ok(decoded_exports.status == |declaration_error|::CODEC_OK && decoded_exports.count == 1 && decoded_exports.next == writer.offset);
     counts.provider_export_count = decoded_exports.count;
     |fixture|::require_ok(validate_declarations(bufs, @bufs.semantic[..], 3u64, @counts));
@@ -1430,6 +1471,30 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     |fixture|::require_ok(!validate_declarations(bufs, @bufs.semantic[..], 3u64, @counts));
     counts.provider_export_count = 0;
     |fixture|::require_ok(validate_declarations(bufs, @bufs.semantic[..], 3u64, @counts));
+
+    machine decode_provider_candidates(
+        bytes: @[u8],
+        start: u64,
+        tables: @mutable |catalog|::ModuleCatalogTables
+    ) -> |providers|::CatalogResult {
+        |providers|::decode_provider_candidate_catalog(bytes, start, @mutable tables.provider_candidates[..])
+    }
+
+    machine decode_service_schemas(
+        bytes: @[u8],
+        start: u64,
+        tables: @mutable |catalog|::ModuleCatalogTables
+    ) -> |providers|::CatalogResult {
+        |providers|::decode_service_schema_catalog(bytes, start, @mutable tables.service_schemas[..], @mutable tables.service_schema_identities[..])
+    }
+
+    machine decode_provider_exports(
+        bytes: @[u8],
+        start: u64,
+        tables: @mutable |catalog|::ModuleCatalogTables
+    ) -> |providers|::CatalogResult {
+        |providers|::decode_provider_export_catalog(bytes, start, @mutable tables.provider_exports[..])
+    }
 
     machine put_service_schema_surface(
         writer: @mutable |declaration_wire|::WireWriter,
@@ -1967,7 +2032,7 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         "alpha_bootstrap",
         @bufs.identities[..],
         @counts,
-        @bufs.tables,
+        bufs.tables,
         @bufs.slices.boundary_machines[..],
         @bufs.slices.machines[..],
         @mutable bodies[..]
@@ -2002,7 +2067,7 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         "x86_64-unknown-linux-gnu",
         @bufs.identities[..],
         @counts,
-        @bufs.tables,
+        bufs.tables,
         @bufs.slices.boundary_machines[..],
         @bufs.slices.machines[..],
         @mutable bodies[..]
@@ -2015,7 +2080,7 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         "alpha_bootstrap",
         @bufs.identities[..],
         @counts,
-        @bufs.tables,
+        bufs.tables,
         @bufs.slices.boundary_machines[..],
         @bufs.slices.machines[..],
         @shadowed_externals[..],
@@ -2029,7 +2094,7 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         "alpha_bootstrap",
         @bufs.identities[..],
         @counts,
-        @bufs.tables,
+        bufs.tables,
         @bufs.slices.boundary_machines[..],
         @bufs.slices.machines[..],
         @mutable bodies[..]
@@ -2045,7 +2110,7 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         "alpha_bootstrap",
         @bufs.identities[..],
         @counts,
-        @bufs.tables,
+        bufs.tables,
         @bufs.slices.boundary_machines[..],
         @bufs.slices.machines[..],
         @mutable bodies[..]
@@ -2060,7 +2125,7 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         "alpha_bootstrap",
         @bufs.identities[..],
         @counts,
-        @bufs.tables,
+        bufs.tables,
         @bufs.slices.boundary_machines[..],
         @bufs.slices.machines[..],
         @mutable bodies[..]
@@ -2074,7 +2139,7 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         "alpha_bootstrap",
         @bufs.identities[..],
         @counts,
-        @bufs.tables,
+        bufs.tables,
         @bufs.slices.boundary_machines[..],
         @bufs.slices.machines[..],
         @mutable bodies[..]
@@ -2088,7 +2153,7 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         "alpha_bootstrap",
         @bufs.identities[..],
         @counts,
-        @bufs.tables,
+        bufs.tables,
         @bufs.slices.boundary_machines[..],
         @bufs.slices.machines[..],
         @mutable bodies[..]
@@ -2102,7 +2167,7 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         "alpha_bootstrap",
         @bufs.identities[..],
         @counts,
-        @bufs.tables,
+        bufs.tables,
         @bufs.slices.boundary_machines[..],
         @bufs.slices.machines[..],
         @mutable bodies[..]

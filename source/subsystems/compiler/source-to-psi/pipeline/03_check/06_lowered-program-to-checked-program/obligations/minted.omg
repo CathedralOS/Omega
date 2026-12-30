@@ -1,0 +1,2652 @@
+// Stage 06 independent obligation-minting soundness gate (`minted.omg`).
+//
+// 1:1 port of `obligations/minted.rs` directly on `LoweredProgram`,
+// `SymbolicCatalog`, and `WaveCheckTables`.
+//
+// Security invariant: Stage 06 NEVER trusts Stage 05's obligation, invocation,
+// collection-contract, edge, or declared-value tables. This module walks every
+// block, instruction (exhaustively over all 68 valid `OP_*` opcodes), and
+// terminator (exhaustively over all 6 `TERM_*` kinds) to independently compute
+// every owed proof question, invocation, collection contract, and exit edge,
+// then runs a reverse anti-forgery sweep refusing any unclaimed proof-question
+// obligation, invocation row, collection contract row, or undeclared value row.
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Verdict status codes (fail-closed; only `MINTED_OK` admits a machine).
+public const MINTED_OK: u8 = 0u8;
+public const MINTED_ERR_INVALID_MACHINE: u8 = 1u8;
+public const MINTED_ERR_MISSING_VALUE: u8 = 2u8;
+public const MINTED_ERR_DUPLICATE_VALUE: u8 = 3u8;
+public const MINTED_ERR_VALUE_MISMATCH: u8 = 4u8;
+public const MINTED_ERR_UNDECLARED_VALUE: u8 = 5u8;
+public const MINTED_ERR_DUPLICATE_INVOCATION: u8 = 6u8;
+public const MINTED_ERR_MISSING_INVOCATION: u8 = 7u8;
+public const MINTED_ERR_UNCLAIMED_INVOCATION: u8 = 8u8;
+public const MINTED_ERR_MISSING_EDGE: u8 = 9u8;
+public const MINTED_ERR_EDGE_MISMATCH: u8 = 10u8;
+public const MINTED_ERR_DUPLICATE_EDGE: u8 = 11u8;
+public const MINTED_ERR_MISSING_OBLIGATION: u8 = 12u8;
+public const MINTED_ERR_OBLIGATION_MISMATCH: u8 = 13u8;
+public const MINTED_ERR_POINT_MISMATCH: u8 = 14u8;
+public const MINTED_ERR_DUPLICATE_CLAIM: u8 = 15u8;
+public const MINTED_ERR_UNCLAIMED_OBLIGATION: u8 = 16u8;
+public const MINTED_ERR_MISSING_COLLECTION_CONTRACT: u8 = 17u8;
+public const MINTED_ERR_COLLECTION_MISMATCH: u8 = 18u8;
+public const MINTED_ERR_UNCLAIMED_COLLECTION: u8 = 19u8;
+public const MINTED_ERR_UNKNOWN_OPCODE: u8 = 20u8;
+public const MINTED_ERR_UNKNOWN_TERMINATOR: u8 = 21u8;
+public const MINTED_ERR_INVALID_RECORD_INDEX_EQ: u8 = 22u8;
+public const MINTED_ERR_ALLOC: u8 = 23u8;
+
+// Privileged register-access catalog tags carrying architectural contracts.
+public const REG_ACCESS_WRITE_CR3: u32 = 1u32;
+public const REG_ACCESS_WRITE_MSR_SEALED_ENTRY: u32 = 2u32;
+
+// Descriptor/FX-state wire tag carrying `ASM_FX_STATE_BUFFER_ALIGNMENT`.
+public const DESCRIPTOR_WIRE_TAG_FX_STATE: u8 = 154u8;
+
+const U32_UPPER_BOUND: u32 = 4294967295u32;
+
+// Sorted lookup entry for `OBL_NORMAL_GUARANTEE`:
+// `(exit_edge_id, clause_index, published_obligation_id) -> obligation_id`.
+public data NormalGuaranteeRow [copy] {
+    exit_edge_id: u64;
+    clause_index: u64;
+    published_obligation_id: u64;
+    obligation_id: u32;
+}
+
+public data NormalGuarantees [linear] {
+    rows: |dynamic_buffer|::DynamicBuffer<NormalGuaranteeRow>;
+}
+
+public data NormalGuaranteeLookup [copy] {
+    found: bool8;
+    obligation_id: u32;
+}
+
+public data RankedCycleEdgeRow [copy] {
+    component_id: u64;
+    edge_id: u64;
+}
+
+public data MintedVerdict [copy] {
+    ok: bool8;
+    status: u8;
+    machine_id: u32;
+    site_id: u64;
+    obligation_id: u64;
+    claimed_obligations: u32;
+    claimed_invocations: u32;
+    claimed_collections: u32;
+    claimed_edges: u32;
+    claimed_values: u32;
+}
+
+public data MintedOutcome {
+    case Ok(verdict: MintedVerdict, normal_guarantees: NormalGuarantees);
+    case Refused(verdict: MintedVerdict);
+}
+
+// Per-machine scratch buffers allocated dynamically (zero fixed caps).
+data MintedScratch [linear] {
+    claimed_obligations: |dynamic_buffer|::DynamicBuffer<u8>;
+    claimed_invocations: |dynamic_buffer|::DynamicBuffer<u8>;
+    claimed_collections: |dynamic_buffer|::DynamicBuffer<u8>;
+    claimed_edges: |dynamic_buffer|::DynamicBuffer<u8>;
+    claimed_values: |dynamic_buffer|::DynamicBuffer<u8>;
+    before_op_valid: |dynamic_buffer|::DynamicBuffer<u8>;
+    before_op_points: |dynamic_buffer|::DynamicBuffer<|lp_obl|::ProgramPoint>;
+    normal_guarantees: NormalGuarantees;
+}
+
+data MintedScratchCreateOutcome {
+    case Ok(scratch: MintedScratch);
+    case Failed;
+}
+
+data MintedCounters [copy] {
+    claimed_obligations: u32;
+    claimed_invocations: u32;
+    claimed_collections: u32;
+    claimed_edges: u32;
+    claimed_values: u32;
+}
+
+machine sat_add_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match left <= U32_UPPER_BOUND - right {
+        true -> left + right,
+        false -> U32_UPPER_BOUND
+    };
+    outcome
+}
+
+const U64_UPPER_BOUND: u64 = 18446744073709551615u64;
+
+machine sat_add_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match left <= U64_UPPER_BOUND - right {
+        true -> left + right,
+        false -> U64_UPPER_BOUND
+    };
+    outcome
+}
+
+machine verdict_refused(
+    status: u8,
+    machine_id: u32,
+    site_id: u64,
+    obligation_id: u64
+) -> MintedVerdict
+    reaches none
+{
+    MintedVerdict {
+        ok: false,
+        status: status,
+        machine_id: machine_id,
+        site_id: site_id,
+        obligation_id: obligation_id,
+        claimed_obligations: 0u32,
+        claimed_invocations: 0u32,
+        claimed_collections: 0u32,
+        claimed_edges: 0u32,
+        claimed_values: 0u32
+    }
+}
+
+machine verdict_ok(
+    machine_id: u32,
+    counters: MintedCounters
+) -> MintedVerdict
+    reaches none
+{
+    MintedVerdict {
+        ok: true,
+        status: MINTED_OK,
+        machine_id: machine_id,
+        site_id: 0u64,
+        obligation_id: 0u64,
+        claimed_obligations: counters.claimed_obligations,
+        claimed_invocations: counters.claimed_invocations,
+        claimed_collections: counters.claimed_collections,
+        claimed_edges: counters.claimed_edges,
+        claimed_values: counters.claimed_values
+    }
+}
+
+public machine normal_guarantees_release(
+    guarantees: NormalGuarantees
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { rows } = move guarantees;
+    |dynamic_buffer|::release::<NormalGuaranteeRow>(move rows);
+}
+
+machine ng_key_less(
+    left: NormalGuaranteeRow,
+    right: NormalGuaranteeRow
+) -> bool8
+    reaches none
+{
+    left.exit_edge_id < right.exit_edge_id || (left.exit_edge_id == right.exit_edge_id && left.clause_index < right.clause_index) || (left.exit_edge_id == right.exit_edge_id
+        && left.clause_index == right.clause_index && left.published_obligation_id < right.published_obligation_id)
+}
+
+machine ng_key_equal(
+    left: NormalGuaranteeRow,
+    right: NormalGuaranteeRow
+) -> bool8
+    reaches none
+{
+    left.exit_edge_id == right.exit_edge_id && left.clause_index == right.clause_index && left.published_obligation_id == right.published_obligation_id
+}
+
+machine ng_insert_sorted_shift(
+    rows: @mutable [NormalGuaranteeRow],
+    cursor: u64,
+    key: NormalGuaranteeRow
+) -> bool8
+    requires cursor < rows.length
+    terminates by cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor == 0u64 {
+        true -> {
+            rows[0u64] = key;
+            true
+        },
+        false -> {
+            let prev_idx: u64 = cursor - 1u64;
+            let prev: NormalGuaranteeRow = rows[prev_idx];
+            let should_shift: bool8 = ng_key_less(key, prev) || (ng_key_equal(key, prev) && key.obligation_id < prev.obligation_id);
+            match should_shift {
+                false -> {
+                    rows[cursor] = key;
+                    true
+                },
+                true -> {
+                    rows[cursor] = prev;
+                    ng_insert_sorted_shift(rows, prev_idx, key)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine ng_sort_step(
+    rows: @mutable [NormalGuaranteeRow],
+    cursor: u64
+) -> bool8
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= rows.length {
+        true -> true,
+        false -> {
+            let item: NormalGuaranteeRow = rows[cursor];
+            _ = ng_insert_sorted_shift(rows, cursor, item);
+            ng_sort_step(rows, cursor + 1u64)
+        }
+    };
+    outcome
+}
+
+// Deduplicates sorted `NormalGuaranteeRow`s by key, keeping the lowest
+// `obligation_id` per `(exit_edge_id, clause_index, published_obligation_id)`.
+// Duplicate rows remain unclaimed and are rejected by the reverse sweep.
+machine ng_dedup_step(
+    rows: @mutable [NormalGuaranteeRow],
+    read_cursor: u64,
+    write_cursor: u64
+) -> u64
+    requires read_cursor <= rows.length && write_cursor <= read_cursor
+    ensures result <= rows.length
+    terminates by rows.length - read_cursor
+    reaches none
+{
+    let outcome: u64 = match read_cursor >= rows.length {
+        true -> write_cursor,
+        false -> {
+            let current: NormalGuaranteeRow = rows[read_cursor];
+            let keep: bool8 = match write_cursor == 0u64 {
+                true -> true,
+                false -> !ng_key_equal(rows[write_cursor - 1u64], current)
+            };
+            match keep {
+                false -> ng_dedup_step(rows, read_cursor + 1u64, write_cursor),
+                true -> {
+                    rows[write_cursor] = current;
+                    ng_dedup_step(rows, read_cursor + 1u64, write_cursor + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine ng_finalize_sorted(
+    guarantees: @mutable NormalGuarantees
+)
+    reaches none
+{
+    let count: u64 = guarantees.rows.length;
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            let rows_mut: @mutable [NormalGuaranteeRow] = |dynamic_buffer|::as_mut_slice::<NormalGuaranteeRow>(@mutable guarantees.rows);
+            _ = ng_sort_step(rows_mut, 1u64);
+            let unique_len: u64 = ng_dedup_step(rows_mut, 0u64, 0u64);
+            |dynamic_buffer|::truncate::<NormalGuaranteeRow>(@mutable guarantees.rows, unique_len);
+        }
+    };
+}
+
+machine ng_binary_search(
+    rows: @[NormalGuaranteeRow],
+    target: NormalGuaranteeRow,
+    low: u64,
+    high: u64
+) -> NormalGuaranteeLookup
+    requires low <= high && high <= rows.length
+    terminates by high - low
+    reaches none
+{
+    let outcome: NormalGuaranteeLookup = match low >= high {
+        true -> NormalGuaranteeLookup { found: false, obligation_id: 0u32 },
+        false -> {
+            let mid: u64 = low + ((high - low) / 2u64);
+            let entry: NormalGuaranteeRow = rows[mid];
+            match ng_key_equal(entry, target) {
+                true -> NormalGuaranteeLookup { found: true, obligation_id: entry.obligation_id },
+                false ->
+                    match ng_key_less(entry, target) {
+                        true -> ng_binary_search(rows, target, mid + 1u64, high),
+                        false -> ng_binary_search(rows, target, low, mid)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+public machine normal_guarantees_get(
+    guarantees: @NormalGuarantees,
+    exit_edge_id: u64,
+    clause_index: u64,
+    published_obligation_id: u64
+) -> NormalGuaranteeLookup
+    reaches none
+{
+    let rows: @[NormalGuaranteeRow] = |dynamic_buffer|::as_slice::<NormalGuaranteeRow>(@guarantees.rows);
+    let target: NormalGuaranteeRow = NormalGuaranteeRow {
+        exit_edge_id: exit_edge_id,
+        clause_index: clause_index,
+        published_obligation_id: published_obligation_id,
+        obligation_id: 0u32
+    };
+    ng_binary_search(rows, target, 0u64, rows.length)
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic scratch lifecycle (zero fixed capacity bounds).
+// ---------------------------------------------------------------------------
+
+machine minted_scratch_release(
+    scratch: MintedScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        claimed_obligations,
+        claimed_invocations,
+        claimed_collections,
+        claimed_edges,
+        claimed_values,
+        before_op_valid,
+        before_op_points,
+        normal_guarantees
+    } = move scratch;
+    normal_guarantees_release(move normal_guarantees);
+    |dynamic_buffer|::release::<|lp_obl|::ProgramPoint>(move before_op_points);
+    |dynamic_buffer|::release::<u8>(move before_op_valid);
+    |dynamic_buffer|::release::<u8>(move claimed_values);
+    |dynamic_buffer|::release::<u8>(move claimed_edges);
+    |dynamic_buffer|::release::<u8>(move claimed_collections);
+    |dynamic_buffer|::release::<u8>(move claimed_invocations);
+    |dynamic_buffer|::release::<u8>(move claimed_obligations);
+}
+
+machine minted_scratch_extract_ng(
+    scratch: MintedScratch
+) -> NormalGuarantees
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        claimed_obligations,
+        claimed_invocations,
+        claimed_collections,
+        claimed_edges,
+        claimed_values,
+        before_op_valid,
+        before_op_points,
+        normal_guarantees
+    } = move scratch;
+    |dynamic_buffer|::release::<|lp_obl|::ProgramPoint>(move before_op_points);
+    |dynamic_buffer|::release::<u8>(move before_op_valid);
+    |dynamic_buffer|::release::<u8>(move claimed_values);
+    |dynamic_buffer|::release::<u8>(move claimed_edges);
+    |dynamic_buffer|::release::<u8>(move claimed_collections);
+    |dynamic_buffer|::release::<u8>(move claimed_invocations);
+    |dynamic_buffer|::release::<u8>(move claimed_obligations);
+    normal_guarantees
+}
+
+machine minted_scratch_create(
+    obl_len: u64,
+    inv_len: u64,
+    coll_len: u64,
+    edge_len: u64,
+    val_len: u64,
+    inst_len: u64
+) -> MintedScratchCreateOutcome
+    ensures result in MintedScratchCreateOutcome::Failed
+        || (result.scratch.claimed_obligations.length == obl_len && result.scratch.claimed_invocations.length == inv_len && result.scratch.claimed_collections.length == coll_len && result.scratch.claimed_edges.length == edge_len && result.scratch.claimed_values.length == val_len)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MintedScratchCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(obl_len) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MintedScratchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as claimed_obligations } ->
+            match |dynamic_buffer|::allocate_zeroed::<u8>(inv_len) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move claimed_obligations);
+                    MintedScratchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as claimed_invocations } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(coll_len) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move claimed_invocations);
+                            |dynamic_buffer|::release::<u8>(move claimed_obligations);
+                            MintedScratchCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as claimed_collections } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u8>(edge_len) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move claimed_collections);
+                                    |dynamic_buffer|::release::<u8>(move claimed_invocations);
+                                    |dynamic_buffer|::release::<u8>(move claimed_obligations);
+                                    MintedScratchCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as claimed_edges } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u8>(val_len) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u8>(move claimed_edges);
+                                            |dynamic_buffer|::release::<u8>(move claimed_collections);
+                                            |dynamic_buffer|::release::<u8>(move claimed_invocations);
+                                            |dynamic_buffer|::release::<u8>(move claimed_obligations);
+                                            MintedScratchCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as claimed_values } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u8>(inst_len) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move claimed_values);
+                                                    |dynamic_buffer|::release::<u8>(move claimed_edges);
+                                                    |dynamic_buffer|::release::<u8>(move claimed_collections);
+                                                    |dynamic_buffer|::release::<u8>(move claimed_invocations);
+                                                    |dynamic_buffer|::release::<u8>(move claimed_obligations);
+                                                    MintedScratchCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as before_op_valid } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|lp_obl|::ProgramPoint>(inst_len) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u8>(move before_op_valid);
+                                                            |dynamic_buffer|::release::<u8>(move claimed_values);
+                                                            |dynamic_buffer|::release::<u8>(move claimed_edges);
+                                                            |dynamic_buffer|::release::<u8>(move claimed_collections);
+                                                            |dynamic_buffer|::release::<u8>(move claimed_invocations);
+                                                            |dynamic_buffer|::release::<u8>(move claimed_obligations);
+                                                            MintedScratchCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as before_op_points } ->
+                                                            match |dynamic_buffer|::allocate::<NormalGuaranteeRow>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<|lp_obl|::ProgramPoint>(move before_op_points);
+                                                                    |dynamic_buffer|::release::<u8>(move before_op_valid);
+                                                                    |dynamic_buffer|::release::<u8>(move claimed_values);
+                                                                    |dynamic_buffer|::release::<u8>(move claimed_edges);
+                                                                    |dynamic_buffer|::release::<u8>(move claimed_collections);
+                                                                    |dynamic_buffer|::release::<u8>(move claimed_invocations);
+                                                                    |dynamic_buffer|::release::<u8>(move claimed_obligations);
+                                                                    MintedScratchCreateOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as ng_rows } ->
+                                                                    MintedScratchCreateOutcome::Ok {
+                                                                        scratch: MintedScratch {
+                                                                            claimed_obligations: move claimed_obligations,
+                                                                            claimed_invocations: move claimed_invocations,
+                                                                            claimed_collections: move claimed_collections,
+                                                                            claimed_edges: move claimed_edges,
+                                                                            claimed_values: move claimed_values,
+                                                                            before_op_valid: move before_op_valid,
+                                                                            before_op_points: move before_op_points,
+                                                                            normal_guarantees: NormalGuarantees { rows: move ng_rows }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Point comparison, exact obligation claiming, and owed-row lookup.
+// ---------------------------------------------------------------------------
+
+machine program_point_eq(
+    left: |lp_obl|::ProgramPoint,
+    right: |lp_obl|::ProgramPoint
+) -> bool8
+    reaches none
+{
+    left.kind == right.kind && left.primary_id == right.primary_id && left.action_ordinal == right.action_ordinal
+}
+
+machine u32_slice_contains_id(
+    ids: @[u32],
+    target: u32,
+    cursor: u64
+) -> bool8
+    requires cursor <= ids.length
+    terminates by ids.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= ids.length {
+        true -> false,
+        false ->
+            match ids[cursor] == target {
+                true -> true,
+                false -> u32_slice_contains_id(ids, target, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine cpu_obligations_contain_op(
+    rows: @[|sym_tables|::CpuObligationRow],
+    op_id: u32,
+    cursor: u64
+) -> bool8
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= rows.length {
+        true -> false,
+        false ->
+            match rows[cursor].operation_id == op_id {
+                true -> true,
+                false -> cpu_obligations_contain_op(rows, op_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+// Claims one obligation by 1-based global `obligation_id` within `wave_span`,
+// verifying exact `(kind, primary_id, secondary_id, aux_tag, aux_id, created_at)`
+// and strict single-claim ownership.
+machine claim_obligation_exact(
+    machine_id: u32,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters,
+    obligation_id: u32,
+    expected_kind: u8,
+    expected_primary: u64,
+    check_secondary: bool8,
+    expected_secondary: u64,
+    check_aux_tag: bool8,
+    expected_aux_tag: u8,
+    check_aux_id: bool8,
+    expected_aux_id: u64,
+    expected_point: |lp_obl|::ProgramPoint
+) -> MintedVerdict
+    reaches none
+{
+    let obl_start: u64 = wave_span.obligation_start as u64;
+    let obl_len: u64 = wave_span.obligation_len as u64;
+    let outcome: MintedVerdict = match obligation_id == 0u32 {
+        true -> verdict_refused(MINTED_ERR_MISSING_OBLIGATION, machine_id, expected_primary, 0u64),
+        false -> {
+            let global_slot: u64 = (obligation_id - 1u32) as u64;
+            let in_span: bool8 = global_slot >= obl_start && global_slot - obl_start < obl_len;
+            match in_span {
+                false -> verdict_refused(MINTED_ERR_MISSING_OBLIGATION, machine_id, expected_primary, obligation_id as u64),
+                true -> {
+                    let local_slot: u64 = global_slot - obl_start;
+                    let lookup: |lp_obl|::ObligationLookup = |lp_obl|::obligation_table_get(@tables.obligations, obligation_id);
+                    match lookup.found {
+                        false -> verdict_refused(MINTED_ERR_MISSING_OBLIGATION, machine_id, expected_primary, obligation_id as u64),
+                        true -> {
+                            let row: |lp_obl|::ObligationRow = lookup.row;
+                            let kind_ok: bool8 = row.kind == expected_kind && row.primary_id == expected_primary;
+                            let sec_ok: bool8 = !check_secondary || row.secondary_id == expected_secondary;
+                            let tag_ok: bool8 = !check_aux_tag || row.aux_tag == expected_aux_tag;
+                            let aux_ok: bool8 = !check_aux_id || row.aux_id == expected_aux_id;
+                            match kind_ok && sec_ok && tag_ok && aux_ok {
+                                false -> verdict_refused(MINTED_ERR_OBLIGATION_MISMATCH, machine_id, expected_primary, obligation_id as u64),
+                                true ->
+                                    match program_point_eq(row.created_at, expected_point) {
+                                        false -> verdict_refused(MINTED_ERR_POINT_MISMATCH, machine_id, expected_primary, obligation_id as u64),
+                                        true -> {
+                                            let flags: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.claimed_obligations);
+                                            match local_slot < flags.length {
+                                                false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, expected_primary, obligation_id as u64),
+                                                true ->
+                                                    match flags[local_slot] != 0u8 {
+                                                        true -> verdict_refused(MINTED_ERR_DUPLICATE_CLAIM, machine_id, expected_primary, obligation_id as u64),
+                                                        false -> {
+                                                            flags[local_slot] = 1u8;
+                                                            counters.claimed_obligations = sat_add_u32(counters.claimed_obligations, 1u32);
+                                                            verdict_ok(machine_id, $counters)
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Finds the first obligation in `wave_span` matching `(kind, primary_id, optional secondary_id, optional aux_tag)`.
+// Duplicate matching rows stay unclaimed and fail the reverse sweep.
+machine find_owed_obligation_step(
+    rows: @[|lp_obl|::ObligationRow],
+    cursor: u64,
+    limit: u64,
+    expected_kind: u8,
+    expected_primary: u64,
+    check_secondary: bool8,
+    expected_secondary: u64,
+    check_aux_tag: bool8,
+    expected_aux_tag: u8
+) -> u32
+    requires cursor <= limit && limit <= rows.length
+    terminates by limit - cursor
+    reaches none
+{
+    let outcome: u32 = match cursor >= limit {
+        true -> 0u32,
+        false -> {
+            let row: |lp_obl|::ObligationRow = rows[cursor];
+            let matched: bool8 = row.kind == expected_kind && row.primary_id == expected_primary && (!check_secondary || row.secondary_id == expected_secondary)
+                && (!check_aux_tag || row.aux_tag == expected_aux_tag);
+            match matched {
+                true ->
+                    match cursor < 4294967294u64 {
+                        true -> (cursor + 1u64) as u32,
+                        false -> 0u32
+                    },
+                false ->
+                    find_owed_obligation_step(
+                        rows,
+                        cursor + 1u64,
+                        limit,
+                        expected_kind,
+                        expected_primary,
+                        check_secondary,
+                        expected_secondary,
+                        check_aux_tag,
+                        expected_aux_tag
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine claim_owed_obligation(
+    machine_id: u32,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters,
+    expected_kind: u8,
+    expected_primary: u64,
+    check_secondary: bool8,
+    expected_secondary: u64,
+    check_aux_tag: bool8,
+    expected_aux_tag: u8,
+    expected_point: |lp_obl|::ProgramPoint
+) -> MintedVerdict
+    reaches none
+{
+    let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+    let start: u64 = wave_span.obligation_start as u64;
+    let end: u64 = start + (wave_span.obligation_len as u64);
+    let outcome: MintedVerdict = match end <= obl_rows.length {
+        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, expected_primary, 0u64),
+        true -> {
+            let found_id: u32 = find_owed_obligation_step(
+                obl_rows,
+                start,
+                end,
+                expected_kind,
+                expected_primary,
+                check_secondary,
+                expected_secondary,
+                check_aux_tag,
+                expected_aux_tag
+            );
+            match found_id == 0u32 {
+                true -> verdict_refused(MINTED_ERR_MISSING_OBLIGATION, machine_id, expected_primary, 0u64),
+                false ->
+                    claim_obligation_exact(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        found_id,
+                        expected_kind,
+                        expected_primary,
+                        check_secondary,
+                        expected_secondary,
+                        check_aux_tag,
+                        expected_aux_tag,
+                        false,
+                        0u64,
+                        expected_point
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Step 1: Declared values check (`values_are_declared`).
+// ---------------------------------------------------------------------------
+
+machine validate_value_rows_step(
+    machine_id: u32,
+    value_rows: @[|lp_val|::ValueRow],
+    claimed_values: @mutable [u8],
+    val_start: u64,
+    cursor: u64,
+    count: u64,
+    machine: |lp_ir|::LoweredMachine,
+    inst_start: u64,
+    inst_end: u64,
+    block_start: u64,
+    block_end: u64,
+    counters: @mutable MintedCounters
+) -> MintedVerdict
+    requires cursor <= count && val_start <= value_rows.length && count <= value_rows.length - val_start && count <= claimed_values.length
+    terminates by count - cursor
+    reaches none
+{
+    let outcome: MintedVerdict = match cursor >= count {
+        true -> verdict_ok(machine_id, $counters),
+        false -> {
+            let row: |lp_val|::ValueRow = value_rows[val_start + cursor];
+            let origin: |lp_val|::ValueOrigin = row.origin;
+            let valid_origin: bool8 = match {
+                origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER -> origin.primary_id < (machine.param_count as u64),
+                origin.kind == |lp_val|::ORIGIN_MACHINE_RESULT -> true,
+                origin.kind == |lp_val|::ORIGIN_BLOCK_PARAMETER -> origin.primary_id >= block_start && origin.primary_id < block_end,
+                origin.kind == |lp_val|::ORIGIN_OPERATION -> origin.primary_id >= inst_start && origin.primary_id < inst_end,
+                origin.kind == |lp_val|::ORIGIN_STORAGE_CONTENT -> true,
+                origin.kind == |lp_val|::ORIGIN_STORAGE_CASE -> true,
+                _ -> false
+            };
+            match valid_origin {
+                false -> verdict_refused(MINTED_ERR_UNDECLARED_VALUE, machine_id, sat_add_u64(val_start + cursor, 1u64), 0u64),
+                true -> {
+                    claimed_values[cursor] = 1u8;
+                    counters.claimed_values = sat_add_u32(counters.claimed_values, 1u32);
+                    validate_value_rows_step(
+                        machine_id,
+                        value_rows,
+                        claimed_values,
+                        val_start,
+                        cursor + 1u64,
+                        count,
+                        machine,
+                        inst_start,
+                        inst_end,
+                        block_start,
+                        block_end,
+                        counters
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Step 2: Invocation uniqueness check (`duplicate (site_block, site_operation)`).
+// ---------------------------------------------------------------------------
+
+machine check_inv_pair_dup(
+    rows: @[|lp_edges|::InvocationRow],
+    base_idx: u64,
+    other_idx: u64,
+    end: u64
+) -> bool8
+    requires base_idx < end && other_idx <= end && end <= rows.length
+    terminates by end - other_idx
+    reaches none
+{
+    let outcome: bool8 = match other_idx >= end {
+        true -> false,
+        false -> {
+            let a: |lp_edges|::InvocationRow = rows[base_idx];
+            let b: |lp_edges|::InvocationRow = rows[other_idx];
+            match a.site_block == b.site_block && a.site_operation == b.site_operation {
+                true -> true,
+                false -> check_inv_pair_dup(rows, base_idx, other_idx + 1u64, end)
+            }
+        }
+    };
+    outcome
+}
+
+machine check_invocations_unique_step(
+    machine_id: u32,
+    rows: @[|lp_edges|::InvocationRow],
+    cursor: u64,
+    end: u64
+) -> MintedVerdict
+    requires cursor <= end && end <= rows.length
+    terminates by end - cursor
+    reaches none
+{
+    let outcome: MintedVerdict = match cursor >= end {
+        true ->
+            verdict_ok(
+                machine_id,
+                MintedCounters {
+                    claimed_obligations: 0u32,
+                    claimed_invocations: 0u32,
+                    claimed_collections: 0u32,
+                    claimed_edges: 0u32,
+                    claimed_values: 0u32
+                }
+            ),
+        false ->
+            match check_inv_pair_dup(rows, cursor, cursor + 1u64, end) {
+                true -> verdict_refused(MINTED_ERR_DUPLICATE_INVOCATION, machine_id, sat_add_u64(cursor, 1u64), 0u64),
+                false -> check_invocations_unique_step(machine_id, rows, cursor + 1u64, end)
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Step 3: Obligation pre-scan (NormalGuarantees, width, record-index, published).
+// ---------------------------------------------------------------------------
+
+machine prescan_obligations_step(
+    machine_id: u32,
+    entry_block: u64,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters,
+    cursor: u64,
+    end: u64
+) -> MintedVerdict
+    requires cursor <= end
+    terminates by end - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+    let outcome: MintedVerdict = match cursor >= end {
+        true -> verdict_ok(machine_id, $counters),
+        false ->
+            match cursor >= obl_rows.length || cursor >= 4294967294u64 {
+                true -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, cursor, 0u64),
+                false -> {
+                    let obl_id: u32 = (cursor + 1u64) as u32;
+                    let row: |lp_obl|::ObligationRow = obl_rows[cursor];
+                    let entry_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: entry_block,
+                        action_ordinal: 0u32
+                    };
+                    let step_v: MintedVerdict = match {
+                        row.kind == |lp_obl|::OBL_NORMAL_GUARANTEE -> {
+                            let ng_row: NormalGuaranteeRow = NormalGuaranteeRow {
+                                exit_edge_id: row.primary_id,
+                                clause_index: row.secondary_id,
+                                published_obligation_id: row.aux_id,
+                                obligation_id: obl_id
+                            };
+                            match |dynamic_buffer|::push_in_place::<NormalGuaranteeRow>(@mutable scratch.normal_guarantees.rows, ng_row) {
+                                true -> verdict_ok(machine_id, $counters),
+                                false -> verdict_refused(MINTED_ERR_ALLOC, machine_id, row.primary_id, obl_id as u64)
+                            }
+                        },
+                        row.kind == |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE ->
+                            claim_obligation_exact(
+                                machine_id,
+                                wave_span,
+                                tables,
+                                scratch,
+                                counters,
+                                obl_id,
+                                |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE,
+                                row.primary_id,
+                                false,
+                                0u64,
+                                false,
+                                0u8,
+                                false,
+                                0u64,
+                                entry_pt
+                            ),
+                        row.kind == |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY -> {
+                            let eqs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@tables.auxiliary.record_index_equalities);
+                            let idx: u64 = row.primary_id;
+                            let eq_ok: bool8 = match idx < eqs.length {
+                                false -> false,
+                                true -> {
+                                    let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@tables.body_props, eqs[idx]);
+                                    prop_lookup.found && (prop_lookup.node.kind == |sa|::PROP_NODE_EQUAL || prop_lookup.node.kind == |sa|::PROP_NODE_IDENTITY)
+                                }
+                            };
+                            match eq_ok {
+                                false -> verdict_refused(MINTED_ERR_INVALID_RECORD_INDEX_EQ, machine_id, idx, obl_id as u64),
+                                true ->
+                                    claim_obligation_exact(
+                                        machine_id,
+                                        wave_span,
+                                        tables,
+                                        scratch,
+                                        counters,
+                                        obl_id,
+                                        |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY,
+                                        row.primary_id,
+                                        false,
+                                        0u64,
+                                        false,
+                                        0u8,
+                                        false,
+                                        0u64,
+                                        row.created_at
+                                    )
+                            }
+                        },
+                        _ -> verdict_ok(machine_id, $counters)
+                    };
+                    match step_v.ok {
+                        false -> step_v,
+                        true -> prescan_obligations_step(machine_id, entry_block, wave_span, tables, scratch, counters, cursor + 1u64, end)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine claim_published_guarantees_step(
+    machine_id: u32,
+    entry_block: u64,
+    ensures_len: u64,
+    clause_cursor: u64,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters
+) -> MintedVerdict
+    requires clause_cursor <= ensures_len
+    terminates by ensures_len - clause_cursor
+    reaches none
+{
+    let outcome: MintedVerdict = match clause_cursor >= ensures_len {
+        true -> verdict_ok(machine_id, $counters),
+        false -> {
+            let entry_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                primary_id: entry_block,
+                action_ordinal: 0u32
+            };
+            let v: MintedVerdict = claim_owed_obligation(
+                machine_id,
+                wave_span,
+                tables,
+                scratch,
+                counters,
+                |lp_obl|::OBL_PUBLISHED_GUARANTEE,
+                clause_cursor,
+                false,
+                0u64,
+                false,
+                0u8,
+                entry_pt
+            );
+            match v.ok {
+                false -> v,
+                true -> claim_published_guarantees_step(machine_id, entry_block, ensures_len, clause_cursor + 1u64, wave_span, tables, scratch, counters)
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Step 4: Claiming edges, invocations, and collection contracts.
+// ---------------------------------------------------------------------------
+
+data EdgeClaimOutcome [copy] {
+    verdict: MintedVerdict;
+    edge_id: u32;
+}
+
+machine find_and_claim_edge_step(
+    machine_id: u32,
+    edge_rows: @[|lp_edges|::EdgeRow],
+    claimed_edges: @mutable [u8],
+    edge_start: u64,
+    cursor: u64,
+    count: u64,
+    source_block: u32,
+    dest_kind: u8,
+    allow_no_normal: bool8,
+    target_block: u64,
+    counters: @mutable MintedCounters
+) -> EdgeClaimOutcome
+    requires cursor <= count && edge_start <= edge_rows.length && count <= edge_rows.length - edge_start && count <= claimed_edges.length
+    terminates by count - cursor
+    reaches none
+{
+    let outcome: EdgeClaimOutcome = match cursor >= count {
+        true -> EdgeClaimOutcome {
+                verdict: verdict_refused(MINTED_ERR_MISSING_EDGE, machine_id, source_block as u64, target_block),
+                edge_id: 0u32
+            },
+        false -> {
+            let row: |lp_edges|::EdgeRow = edge_rows[edge_start + cursor];
+            let dest_ok: bool8 = (row.destination.kind == dest_kind && (dest_kind != |lp_edges|::DEST_BLOCK || row.destination.block_id == target_block))
+                || (allow_no_normal && row.destination.kind == |lp_edges|::DEST_NO_NORMAL);
+            let matched: bool8 = claimed_edges[cursor] == 0u8 && row.source_block == source_block && dest_ok;
+            match matched {
+                true -> {
+                    claimed_edges[cursor] = 1u8;
+                    counters.claimed_edges = sat_add_u32(counters.claimed_edges, 1u32);
+                    let global_idx: u64 = edge_start + cursor;
+                    let eid: u32 = match global_idx < 4294967294u64 {
+                        true -> (global_idx + 1u64) as u32,
+                        false -> 0u32
+                    };
+                    EdgeClaimOutcome { verdict: verdict_ok(machine_id, $counters), edge_id: eid }
+                },
+                false ->
+                    find_and_claim_edge_step(
+                        machine_id,
+                        edge_rows,
+                        claimed_edges,
+                        edge_start,
+                        cursor + 1u64,
+                        count,
+                        source_block,
+                        dest_kind,
+                        allow_no_normal,
+                        target_block,
+                        counters
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine claim_invocation_requirements_step(
+    machine_id: u32,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters,
+    invocation_id: u64,
+    inv_row: |lp_edges|::InvocationRow,
+    req_cursor: u32,
+    point: |lp_obl|::ProgramPoint
+) -> MintedVerdict
+    requires req_cursor <= inv_row.requirement_len
+    terminates by inv_row.requirement_len - req_cursor
+    reaches none
+{
+    let outcome: MintedVerdict = match req_cursor >= inv_row.requirement_len {
+        true -> verdict_ok(machine_id, $counters),
+        false -> {
+            let req_lookup: |lp_edges|::RequirementLookup = |lp_edges|::invocation_table_requirement_at(@tables.invocations, inv_row, req_cursor);
+            match req_lookup.found {
+                false -> verdict_refused(MINTED_ERR_MISSING_OBLIGATION, machine_id, invocation_id, req_cursor as u64),
+                true -> {
+                    let v: MintedVerdict = claim_obligation_exact(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        req_lookup.obligation_id,
+                        |lp_obl|::OBL_CALL_REQUIREMENT,
+                        invocation_id,
+                        true,
+                        req_cursor as u64,
+                        false,
+                        0u8,
+                        false,
+                        0u64,
+                        point
+                    );
+                    match v.ok {
+                        false -> v,
+                        true ->
+                            claim_invocation_requirements_step(
+                                machine_id,
+                                wave_span,
+                                tables,
+                                scratch,
+                                counters,
+                                invocation_id,
+                                inv_row,
+                                req_cursor + 1u32,
+                                point
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_invocation_slot_step(
+    inv_rows: @[|lp_edges|::InvocationRow],
+    inv_start: u64,
+    cursor: u64,
+    count: u64,
+    site_block: u32,
+    site_operation: u32
+) -> u64
+    requires cursor <= count && inv_start <= inv_rows.length && count <= inv_rows.length - inv_start
+    terminates by count - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= count {
+        true -> count,
+        false -> {
+            let row: |lp_edges|::InvocationRow = inv_rows[inv_start + cursor];
+            match row.site_block == site_block && row.site_operation == site_operation {
+                true -> cursor,
+                false -> find_invocation_slot_step(inv_rows, inv_start, cursor + 1u64, count, site_block, site_operation)
+            }
+        }
+    };
+    outcome
+}
+
+machine claim_site_invocation(
+    machine_id: u32,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters,
+    site_block: u32,
+    site_operation: u32,
+    point: |lp_obl|::ProgramPoint
+) -> MintedVerdict
+    reaches none
+{
+    let inv_rows: @[|lp_edges|::InvocationRow] = |dynamic_buffer|::as_slice::<|lp_edges|::InvocationRow>(@tables.invocations.rows);
+    let inv_start: u64 = wave_span.invocation_start as u64;
+    let inv_len: u64 = wave_span.invocation_len as u64;
+    let outcome: MintedVerdict = match inv_start <= inv_rows.length && inv_len <= inv_rows.length - inv_start {
+        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, site_operation as u64, 0u64),
+        true -> {
+            let slot: u64 = find_invocation_slot_step(inv_rows, inv_start, 0u64, inv_len, site_block, site_operation);
+            match slot >= inv_len {
+                true -> verdict_refused(MINTED_ERR_MISSING_INVOCATION, machine_id, site_operation as u64, 0u64),
+                false -> {
+                    let claimed_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.claimed_invocations);
+                    match slot < claimed_slice.length {
+                        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, site_operation as u64, 0u64),
+                        true ->
+                            match claimed_slice[slot] != 0u8 {
+                                true -> verdict_refused(MINTED_ERR_DUPLICATE_INVOCATION, machine_id, site_operation as u64, 0u64),
+                                false -> {
+                                    claimed_slice[slot] = 1u8;
+                                    counters.claimed_invocations = sat_add_u32(counters.claimed_invocations, 1u32);
+                                    let inv_row: |lp_edges|::InvocationRow = inv_rows[inv_start + slot];
+                                    let inv_id: u64 = sat_add_u64(inv_start + slot, 1u64);
+                                    claim_invocation_requirements_step(machine_id, wave_span, tables, scratch, counters, inv_id, inv_row, 0u32, point)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine find_collection_slot_step(
+    coll_rows: @[|sym_tables|::CollectionContractRow],
+    coll_start: u64,
+    cursor: u64,
+    count: u64,
+    site_block: u32,
+    site_operation: u32
+) -> u64
+    requires cursor <= count && coll_start <= coll_rows.length && count <= coll_rows.length - coll_start
+    terminates by count - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= count {
+        true -> count,
+        false -> {
+            let row: |sym_tables|::CollectionContractRow = coll_rows[coll_start + cursor];
+            match row.site_block == site_block && row.site_operation == site_operation {
+                true -> cursor,
+                false -> find_collection_slot_step(coll_rows, coll_start, cursor + 1u64, count, site_block, site_operation)
+            }
+        }
+    };
+    outcome
+}
+
+machine claim_collection_requirements_step(
+    machine_id: u32,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters,
+    contract_id: u64,
+    pool_start: u64,
+    req_cursor: u64,
+    req_len: u64,
+    point: |lp_obl|::ProgramPoint
+) -> MintedVerdict
+    requires req_cursor <= req_len
+    terminates by req_len - req_cursor
+    reaches none
+{
+    let pool: @[u32] = |dynamic_buffer|::as_slice::<u32>(@tables.collection_u32_pool);
+    let outcome: MintedVerdict = match req_cursor >= req_len {
+        true -> verdict_ok(machine_id, $counters),
+        false -> {
+            let idx: u64 = sat_add_u64(pool_start, req_cursor);
+            match idx < pool.length {
+                false -> verdict_refused(MINTED_ERR_COLLECTION_MISMATCH, machine_id, contract_id, req_cursor),
+                true -> {
+                    let obl_id: u32 = pool[idx];
+                    let v: MintedVerdict = claim_obligation_exact(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        obl_id,
+                        |lp_obl|::OBL_COLLECTION_REQUIREMENT,
+                        contract_id,
+                        true,
+                        req_cursor,
+                        false,
+                        0u8,
+                        false,
+                        0u64,
+                        point
+                    );
+                    match v.ok {
+                        false -> v,
+                        true ->
+                            claim_collection_requirements_step(
+                                machine_id,
+                                wave_span,
+                                tables,
+                                scratch,
+                                counters,
+                                contract_id,
+                                pool_start,
+                                req_cursor + 1u64,
+                                req_len,
+                                point
+                            )
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine claim_site_collection_contract(
+    machine_id: u32,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters,
+    site_block: u32,
+    site_operation: u32,
+    point: |lp_obl|::ProgramPoint
+) -> MintedVerdict
+    reaches none
+{
+    let coll_rows: @[|sym_tables|::CollectionContractRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CollectionContractRow>(@tables.collection_contracts);
+    let coll_start: u64 = wave_span.collection_start as u64;
+    let coll_len: u64 = wave_span.collection_len as u64;
+    let outcome: MintedVerdict = match coll_start <= coll_rows.length && coll_len <= coll_rows.length - coll_start {
+        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, site_operation as u64, 0u64),
+        true -> {
+            let slot: u64 = find_collection_slot_step(coll_rows, coll_start, 0u64, coll_len, site_block, site_operation);
+            match slot >= coll_len {
+                true -> verdict_refused(MINTED_ERR_MISSING_COLLECTION_CONTRACT, machine_id, site_operation as u64, 0u64),
+                false -> {
+                    let row: |sym_tables|::CollectionContractRow = coll_rows[coll_start + slot];
+                    match program_point_eq(row.point, point) {
+                        false -> verdict_refused(MINTED_ERR_POINT_MISMATCH, machine_id, site_operation as u64, 0u64),
+                        true -> {
+                            let claimed_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.claimed_collections);
+                            match slot < claimed_slice.length {
+                                false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, site_operation as u64, 0u64),
+                                true ->
+                                    match claimed_slice[slot] != 0u8 {
+                                        true -> verdict_refused(MINTED_ERR_DUPLICATE_CLAIM, machine_id, site_operation as u64, 0u64),
+                                        false -> {
+                                            claimed_slice[slot] = 1u8;
+                                            counters.claimed_collections = sat_add_u32(counters.claimed_collections, 1u32);
+                                            let contract_id: u64 = sat_add_u64(coll_start + slot, 1u64);
+                                            let term_v: MintedVerdict = match row.has_terminal_obligation {
+                                                false -> verdict_ok(machine_id, $counters),
+                                                true ->
+                                                    claim_obligation_exact(
+                                                        machine_id,
+                                                        wave_span,
+                                                        tables,
+                                                        scratch,
+                                                        counters,
+                                                        row.terminal_obligation_id,
+                                                        |lp_obl|::OBL_OPERATION_SAFETY,
+                                                        site_operation as u64,
+                                                        false,
+                                                        0u64,
+                                                        false,
+                                                        0u8,
+                                                        false,
+                                                        0u64,
+                                                        point
+                                                    )
+                                            };
+                                            match term_v.ok {
+                                                false -> term_v,
+                                                true ->
+                                                    claim_collection_requirements_step(
+                                                        machine_id,
+                                                        wave_span,
+                                                        tables,
+                                                        scratch,
+                                                        counters,
+                                                        contract_id,
+                                                        row.requirement_obl_start as u64,
+                                                        0u64,
+                                                        row.requirement_obl_len as u64,
+                                                        point
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Step 5: Exhaustive instruction audit over all 68 valid `OP_*` (1..=47, 49..=68).
+// Any `OP_NONE (0)`, unassigned opcode `48`, or `>= 69` fails closed.
+// ---------------------------------------------------------------------------
+
+machine is_arithmetic_policy_op(
+    opcode: u8
+) -> bool8
+    reaches none
+{
+    opcode == |lp_ir|::OP_ADD || opcode == |lp_ir|::OP_SUB || opcode == |lp_ir|::OP_MUL || opcode == |lp_ir|::OP_DIV || opcode == |lp_ir|::OP_MOD
+        || opcode == |lp_ir|::OP_SHL || opcode == |lp_ir|::OP_SHR
+}
+
+machine is_collection_contract_op(
+    opcode: u8
+) -> bool8
+    reaches none
+{
+    opcode == |lp_ir|::OP_INDEX_READ || opcode == |lp_ir|::OP_INDEX_WRITE || opcode == |lp_ir|::OP_COLLECTION_WINDOW
+}
+
+machine is_call_op(
+    opcode: u8
+) -> bool8
+    reaches none
+{
+    opcode == |lp_ir|::OP_CALL || opcode == |lp_ir|::OP_BOUNDARY_CALL || opcode == |lp_ir|::OP_INDIRECT_CALL
+}
+
+machine is_byte_word_op(
+    opcode: u8
+) -> bool8
+    reaches none
+{
+    opcode == |lp_ir|::OP_BYTE_WORD_READ || opcode == |lp_ir|::OP_BYTE_WORD_WRITE
+}
+
+// Explicitly enumerates every non-proof-bearing valid opcode (no wildcard fallback).
+machine is_plain_valid_op(
+    opcode: u8
+) -> bool8
+    reaches none
+{
+    opcode == |lp_ir|::OP_CONST_UINT || opcode == |lp_ir|::OP_CONST_INT || opcode == |lp_ir|::OP_CONST_BOOL || opcode == |lp_ir|::OP_PARAM || opcode == |lp_ir|::OP_LOAD_LOCAL
+        || opcode == |lp_ir|::OP_STORE_LOCAL || opcode == |lp_ir|::OP_BIT_AND || opcode == |lp_ir|::OP_BIT_OR || opcode == |lp_ir|::OP_BIT_XOR
+        || opcode == |lp_ir|::OP_EQ || opcode == |lp_ir|::OP_NE || opcode == |lp_ir|::OP_LT || opcode == |lp_ir|::OP_LE || opcode == |lp_ir|::OP_GT
+        || opcode == |lp_ir|::OP_GE || opcode == |lp_ir|::OP_LOG_AND || opcode == |lp_ir|::OP_LOG_OR || opcode == |lp_ir|::OP_LOG_NOT || opcode == |lp_ir|::OP_BIT_NOT
+        || opcode == |lp_ir|::OP_BORROW || opcode == |lp_ir|::OP_DEREF || opcode == |lp_ir|::OP_FIELD_READ || opcode == |lp_ir|::OP_STRUCT_INIT
+        || opcode == |lp_ir|::OP_BLOCK_PARAM || opcode == |lp_ir|::OP_FIELD_WRITE || opcode == |lp_ir|::OP_ARRAY_INIT || opcode == |lp_ir|::OP_CASE_INIT
+        || opcode == |lp_ir|::OP_CASE_TEST || opcode == |lp_ir|::OP_CONST_BYTES || opcode == |lp_ir|::OP_CONST_INTEGER128 || opcode == |lp_ir|::OP_COLLECTION_LENGTH
+        || opcode == |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || opcode == |lp_ir|::OP_MACHINE_VALUE || opcode == |lp_ir|::OP_CONST_FLOAT || opcode == |lp_ir|::OP_SIZE_OF
+        || opcode == |lp_ir|::OP_ALIGN_OF || opcode == |lp_ir|::OP_ATOMIC_OP || opcode == |lp_ir|::OP_STORAGE_ALIGNMENT || opcode == |lp_ir|::OP_STORAGE_ADDRESS
+        || opcode == |lp_ir|::OP_BYTE_PREDICATE || opcode == |lp_ir|::OP_CPU_SUPPORTS || opcode == |lp_ir|::OP_SCALAR_BIT || opcode == |lp_ir|::OP_FLOAT_OPERATION
+        || opcode == |lp_ir|::OP_CPU_PAUSE || opcode == |lp_ir|::OP_BORROW_AT || opcode == |lp_ir|::OP_UPGRADE_MUTABILITY || opcode == |lp_ir|::OP_DECOMPOSE
+        || opcode == |lp_ir|::OP_PACKED_OPERATION || opcode == |lp_ir|::OP_ATOMIC_FENCE
+}
+
+machine verify_instruction_obligations(
+    machine_id: u32,
+    block_id: u32,
+    op_id: u32,
+    inst: |lp_ir|::LoweredInst,
+    before: |lp_obl|::ProgramPoint,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters
+) -> MintedVerdict
+    reaches none
+{
+    let primary_v: MintedVerdict = match {
+        is_arithmetic_policy_op(inst.op) -> {
+            let needs_safety: bool8 = |lp_ir|::needs_exact_arithmetic_proof(inst) || ((inst.op == |lp_ir|::OP_DIV || inst.op == |lp_ir|::OP_MOD)
+                && !|lp_ir|::is_trapping_arithmetic(inst));
+            let safety_v: MintedVerdict = match needs_safety {
+                false -> verdict_ok(machine_id, $counters),
+                true ->
+                    claim_owed_obligation(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        |lp_obl|::OBL_OPERATION_SAFETY,
+                        op_id as u64,
+                        false,
+                        0u64,
+                        false,
+                        0u8,
+                        before
+                    )
+            };
+            match safety_v.ok && |lp_ir|::is_trapping_arithmetic(inst) {
+                false -> safety_v,
+                true ->
+                    claim_owed_obligation(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        |lp_obl|::OBL_CRASH_COVERAGE,
+                        op_id as u64,
+                        true,
+                        |lp_ir|::CRASH_TRAP as u64,
+                        false,
+                        0u8,
+                        before
+                    )
+            }
+        },
+        inst.op == |lp_ir|::OP_CAST ->
+            match inst.imm_u64 == 0u64 {
+                false -> verdict_ok(machine_id, $counters),
+                true ->
+                    claim_owed_obligation(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        |lp_obl|::OBL_OPERATION_SAFETY,
+                        op_id as u64,
+                        false,
+                        0u64,
+                        false,
+                        0u8,
+                        before
+                    )
+            },
+        is_collection_contract_op(inst.op) -> claim_site_collection_contract(machine_id, wave_span, tables, scratch, counters, block_id, op_id, before),
+        is_byte_word_op(inst.op) ->
+            claim_owed_obligation(
+                machine_id,
+                wave_span,
+                tables,
+                scratch,
+                counters,
+                |lp_obl|::OBL_OPERATION_SAFETY,
+                op_id as u64,
+                false,
+                0u64,
+                false,
+                0u8,
+                before
+            ),
+        is_call_op(inst.op) -> claim_site_invocation(machine_id, wave_span, tables, scratch, counters, block_id, op_id, before),
+        inst.op == |lp_ir|::OP_REGISTER_ACCESS ->
+            match {
+                inst.arg_a == REG_ACCESS_WRITE_CR3 ->
+                    claim_owed_obligation(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT,
+                        op_id as u64,
+                        false,
+                        0u64,
+                        true,
+                        |lp_obl|::ASM_CR3_ROOT_ADDRESS,
+                        before
+                    ),
+                inst.arg_a == REG_ACCESS_WRITE_MSR_SEALED_ENTRY ->
+                    claim_owed_obligation(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT,
+                        op_id as u64,
+                        false,
+                        0u64,
+                        true,
+                        |lp_obl|::ASM_MSR_SEALED_ENTRY_INDEX,
+                        before
+                    ),
+                _ -> verdict_ok(machine_id, $counters)
+            },
+        inst.op == |lp_ir|::OP_DESCRIPTOR_OP ->
+            match |lp_ir|::descriptor_op_wire_tag(inst.arg_a) == DESCRIPTOR_WIRE_TAG_FX_STATE {
+                false -> verdict_ok(machine_id, $counters),
+                true ->
+                    claim_owed_obligation(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT,
+                        op_id as u64,
+                        false,
+                        0u64,
+                        true,
+                        |lp_obl|::ASM_FX_STATE_BUFFER_ALIGNMENT,
+                        before
+                    )
+            },
+        is_plain_valid_op(inst.op) -> verdict_ok(machine_id, $counters),
+        _ -> verdict_refused(MINTED_ERR_UNKNOWN_OPCODE, machine_id, op_id as u64, inst.op as u64)
+    };
+    let cpu_rows: @[|sym_tables|::CpuObligationRow] = |dynamic_buffer|::as_slice::<|sym_tables|::CpuObligationRow>(@tables.auxiliary.cpu_obligations);
+    let outcome: MintedVerdict = match primary_v.ok && cpu_obligations_contain_op(cpu_rows, op_id, 0u64) {
+        false -> primary_v,
+        true ->
+            claim_owed_obligation(
+                machine_id,
+                wave_span,
+                tables,
+                scratch,
+                counters,
+                |lp_obl|::OBL_CRASH_COVERAGE,
+                op_id as u64,
+                true,
+                |lp_ir|::CRASH_TRAP as u64,
+                false,
+                0u8,
+                before
+            )
+    };
+    outcome
+}
+
+data BlockInstWalkResult [copy] {
+    verdict: MintedVerdict;
+    end_point: |lp_obl|::ProgramPoint;
+}
+
+machine verify_block_insts_step(
+    machine_id: u32,
+    block_id: u32,
+    insts: @[|lp_ir|::LoweredInst],
+    machine_inst_base: u64,
+    cursor: u64,
+    end: u64,
+    before: |lp_obl|::ProgramPoint,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters
+) -> BlockInstWalkResult
+    requires cursor <= end && end <= insts.length
+    terminates by end - cursor
+    reaches none
+{
+    let outcome: BlockInstWalkResult = match cursor >= end {
+        true -> BlockInstWalkResult {
+                verdict: verdict_ok(machine_id, $counters),
+                end_point: before
+            },
+        false ->
+            match cursor >= 4294967294u64 {
+                true -> BlockInstWalkResult {
+                        verdict: verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, cursor, 0u64),
+                        end_point: before
+                    },
+                false -> {
+                    let op_id: u32 = (cursor + 1u64) as u32;
+                    let valid_flags: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.before_op_valid);
+                    let point_slots: @mutable [|lp_obl|::ProgramPoint] = |dynamic_buffer|::as_mut_slice::<|lp_obl|::ProgramPoint>(@mutable scratch.before_op_points);
+                    match cursor >= machine_inst_base && (cursor - machine_inst_base) < valid_flags.length && (cursor - machine_inst_base) < point_slots.length {
+                        true -> {
+                            let local_idx: u64 = cursor - machine_inst_base;
+                            valid_flags[local_idx] = 1u8;
+                            point_slots[local_idx] = before;
+                        },
+                        false -> {}
+                    };
+                    let step_v: MintedVerdict = verify_instruction_obligations(
+                        machine_id,
+                        block_id,
+                        op_id,
+                        insts[cursor],
+                        before,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters
+                    );
+                    match step_v.ok {
+                        false -> BlockInstWalkResult { verdict: step_v, end_point: before },
+                        true -> {
+                            let after_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_AFTER_OPERATION,
+                                primary_id: op_id as u64,
+                                action_ordinal: 0u32
+                            };
+                            verify_block_insts_step(
+                                machine_id,
+                                block_id,
+                                insts,
+                                machine_inst_base,
+                                cursor + 1u64,
+                                end,
+                                after_pt,
+                                wave_span,
+                                tables,
+                                scratch,
+                                counters
+                            )
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Step 6: Terminator edges, return guarantees, arrival invariants, crash coverage.
+// ---------------------------------------------------------------------------
+
+machine claim_return_guarantees_step(
+    machine_id: u32,
+    exit_edge_id: u32,
+    ensures_len: u64,
+    clause_cursor: u64,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters
+) -> MintedVerdict
+    requires clause_cursor <= ensures_len
+    terminates by ensures_len - clause_cursor
+    reaches none
+{
+    let outcome: MintedVerdict = match clause_cursor >= ensures_len {
+        true -> verdict_ok(machine_id, $counters),
+        false -> {
+            let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+            let obl_start: u64 = wave_span.obligation_start as u64;
+            let obl_end: u64 = obl_start + (wave_span.obligation_len as u64);
+            match obl_end <= obl_rows.length {
+                false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, exit_edge_id as u64, clause_cursor),
+                true -> {
+                    let pub_id: u32 = find_owed_obligation_step(
+                        obl_rows,
+                        obl_start,
+                        obl_end,
+                        |lp_obl|::OBL_PUBLISHED_GUARANTEE,
+                        clause_cursor,
+                        false,
+                        0u64,
+                        false,
+                        0u8
+                    );
+                    let ng_hit: NormalGuaranteeLookup = normal_guarantees_get(@scratch.normal_guarantees, exit_edge_id as u64, clause_cursor, pub_id as u64);
+                    match ng_hit.found {
+                        false -> verdict_refused(MINTED_ERR_MISSING_OBLIGATION, machine_id, exit_edge_id as u64, clause_cursor),
+                        true -> {
+                            let edge_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_EDGE,
+                                primary_id: exit_edge_id as u64,
+                                action_ordinal: 0u32
+                            };
+                            let v: MintedVerdict = claim_obligation_exact(
+                                machine_id,
+                                wave_span,
+                                tables,
+                                scratch,
+                                counters,
+                                ng_hit.obligation_id,
+                                |lp_obl|::OBL_NORMAL_GUARANTEE,
+                                exit_edge_id as u64,
+                                true,
+                                clause_cursor,
+                                false,
+                                0u8,
+                                true,
+                                pub_id as u64,
+                                edge_pt
+                            );
+                            match v.ok {
+                                false -> v,
+                                true ->
+                                    claim_return_guarantees_step(
+                                        machine_id,
+                                        exit_edge_id,
+                                        ensures_len,
+                                        clause_cursor + 1u64,
+                                        wave_span,
+                                        tables,
+                                        scratch,
+                                        counters
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine maybe_claim_arrival_invariant(
+    machine_id: u32,
+    edge_id: u32,
+    target_block: u32,
+    invariant_blocks: @[u32],
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters
+) -> MintedVerdict
+    reaches none
+{
+    let outcome: MintedVerdict = match u32_slice_contains_id(invariant_blocks, target_block, 0u64) {
+        false -> verdict_ok(machine_id, $counters),
+        true -> {
+            let edge_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_EDGE,
+                primary_id: edge_id as u64,
+                action_ordinal: 0u32
+            };
+            claim_owed_obligation(
+                machine_id,
+                wave_span,
+                tables,
+                scratch,
+                counters,
+                |lp_obl|::OBL_ARRIVAL_INVARIANT,
+                edge_id as u64,
+                false,
+                0u64,
+                false,
+                0u8,
+                edge_pt
+            )
+        }
+    };
+    outcome
+}
+
+machine verify_block_terminator(
+    machine_id: u32,
+    block_id: u32,
+    block: |lp_ir|::LoweredBlock,
+    before_term: |lp_obl|::ProgramPoint,
+    ensures_len: u64,
+    invariant_blocks: @[u32],
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters
+) -> MintedVerdict
+    reaches none
+{
+    let edge_rows: @[|lp_edges|::EdgeRow] = |dynamic_buffer|::as_slice::<|lp_edges|::EdgeRow>(@tables.edges.edges);
+    let edge_start: u64 = wave_span.edge_start as u64;
+    let edge_len: u64 = wave_span.edge_len as u64;
+    let outcome: MintedVerdict = match edge_start <= edge_rows.length && edge_len <= edge_rows.length - edge_start {
+        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, block_id as u64, 0u64),
+        true ->
+            match {
+                block.terminator_kind == |lp_ir|::TERM_RETURN -> {
+                    let claimed_edges_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.claimed_edges);
+                    match edge_len <= claimed_edges_mut.length {
+                        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, block_id as u64, 0u64),
+                        true -> {
+                            let edge_out: EdgeClaimOutcome = find_and_claim_edge_step(
+                                machine_id,
+                                edge_rows,
+                                claimed_edges_mut,
+                                edge_start,
+                                0u64,
+                                edge_len,
+                                block_id,
+                                |lp_edges|::DEST_RETURN,
+                                true,
+                                0u64,
+                                counters
+                            );
+                            match edge_out.verdict.ok {
+                                false -> edge_out.verdict,
+                                true -> claim_return_guarantees_step(machine_id, edge_out.edge_id, ensures_len, 0u64, wave_span, tables, scratch, counters)
+                            }
+                        }
+                    }
+                },
+                block.terminator_kind == |lp_ir|::TERM_JUMP -> {
+                    let claimed_edges_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.claimed_edges);
+                    match edge_len <= claimed_edges_mut.length {
+                        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, block_id as u64, 0u64),
+                        true -> {
+                            let edge_out: EdgeClaimOutcome = find_and_claim_edge_step(
+                                machine_id,
+                                edge_rows,
+                                claimed_edges_mut,
+                                edge_start,
+                                0u64,
+                                edge_len,
+                                block_id,
+                                |lp_edges|::DEST_BLOCK,
+                                false,
+                                block.term_target_true as u64,
+                                counters
+                            );
+                            match edge_out.verdict.ok {
+                                false -> edge_out.verdict,
+                                true ->
+                                    maybe_claim_arrival_invariant(
+                                        machine_id,
+                                        edge_out.edge_id,
+                                        block.term_target_true,
+                                        invariant_blocks,
+                                        wave_span,
+                                        tables,
+                                        scratch,
+                                        counters
+                                    )
+                            }
+                        }
+                    }
+                },
+                block.terminator_kind == |lp_ir|::TERM_BRANCH -> {
+                    let claimed_edges_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.claimed_edges);
+                    match edge_len <= claimed_edges_mut.length {
+                        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, block_id as u64, 0u64),
+                        true -> {
+                            let true_out: EdgeClaimOutcome = find_and_claim_edge_step(
+                                machine_id,
+                                edge_rows,
+                                claimed_edges_mut,
+                                edge_start,
+                                0u64,
+                                edge_len,
+                                block_id,
+                                |lp_edges|::DEST_BLOCK,
+                                false,
+                                block.term_target_true as u64,
+                                counters
+                            );
+                            match true_out.verdict.ok {
+                                false -> true_out.verdict,
+                                true -> {
+                                    let false_out: EdgeClaimOutcome = find_and_claim_edge_step(
+                                        machine_id,
+                                        edge_rows,
+                                        claimed_edges_mut,
+                                        edge_start,
+                                        0u64,
+                                        edge_len,
+                                        block_id,
+                                        |lp_edges|::DEST_BLOCK,
+                                        false,
+                                        block.term_target_false as u64,
+                                        counters
+                                    );
+                                    match false_out.verdict.ok {
+                                        false -> false_out.verdict,
+                                        true -> {
+                                            let arr_t: MintedVerdict = maybe_claim_arrival_invariant(
+                                                machine_id,
+                                                true_out.edge_id,
+                                                block.term_target_true,
+                                                invariant_blocks,
+                                                wave_span,
+                                                tables,
+                                                scratch,
+                                                counters
+                                            );
+                                            match arr_t.ok {
+                                                false -> arr_t,
+                                                true ->
+                                                    maybe_claim_arrival_invariant(
+                                                        machine_id,
+                                                        false_out.edge_id,
+                                                        block.term_target_false,
+                                                        invariant_blocks,
+                                                        wave_span,
+                                                        tables,
+                                                        scratch,
+                                                        counters
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                block.terminator_kind == |lp_ir|::TERM_TAIL_CALL ->
+                    claim_site_invocation(machine_id, wave_span, tables, scratch, counters, block_id, 0u32, before_term),
+                block.terminator_kind == |lp_ir|::TERM_CRASH ->
+                    claim_owed_obligation(
+                        machine_id,
+                        wave_span,
+                        tables,
+                        scratch,
+                        counters,
+                        |lp_obl|::OBL_CRASH_COVERAGE,
+                        block_id as u64,
+                        true,
+                        block.term_val_a as u64,
+                        false,
+                        0u8,
+                        before_term
+                    ),
+                _ -> verdict_refused(MINTED_ERR_UNKNOWN_TERMINATOR, machine_id, block_id as u64, block.terminator_kind as u64)
+            }
+    };
+    outcome
+}
+
+machine verify_blocks_step(
+    machine_id: u32,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    machine_inst_base: u64,
+    cursor: u64,
+    end: u64,
+    ensures_len: u64,
+    invariant_blocks: @[u32],
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters
+) -> MintedVerdict
+    requires cursor <= end && end <=
+    blocks.length
+    terminates by end - cursor
+    reaches none
+{
+    let outcome: MintedVerdict = match cursor >= end {
+        true -> verdict_ok(machine_id, $counters),
+        false ->
+            match cursor >= 4294967294u64 {
+                true -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, cursor, 0u64),
+                false -> {
+                    let block_id: u32 = (cursor + 1u64) as u32;
+                    let block: |lp_ir|::LoweredBlock = blocks[cursor];
+                    let is_start: u64 = block.inst_start as u64;
+                    let is_end: u64 = is_start + (block.inst_count as u64);
+                    match is_end <= insts.length {
+                        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, block_id as u64, is_end),
+                        true -> {
+                            let entry_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                primary_id: block_id as u64,
+                                action_ordinal: 0u32
+                            };
+                            let walk: BlockInstWalkResult = verify_block_insts_step(
+                                machine_id,
+                                block_id,
+                                insts,
+                                machine_inst_base,
+                                is_start,
+                                is_end,
+                                entry_pt,
+                                wave_span,
+                                tables,
+                                scratch,
+                                counters
+                            );
+                            match walk.verdict.ok {
+                                false -> walk.verdict,
+                                true -> {
+                                    let term_v: MintedVerdict = verify_block_terminator(
+                                        machine_id,
+                                        block_id,
+                                        block,
+                                        walk.end_point,
+                                        ensures_len,
+                                        invariant_blocks,
+                                        wave_span,
+                                        tables,
+                                        scratch,
+                                        counters
+                                    );
+                                    match term_v.ok {
+                                        false -> term_v,
+                                        true ->
+                                            verify_blocks_step(
+                                                machine_id,
+                                                blocks,
+                                                insts,
+                                                machine_inst_base,
+                                                cursor + 1u64,
+                                                end,
+                                                ensures_len,
+                                                invariant_blocks,
+                                                wave_span,
+                                                tables,
+                                                scratch,
+                                                counters
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Step 7: Ranked cycle well-foundedness and rank comparisons.
+// ---------------------------------------------------------------------------
+
+machine claim_ranked_components_step(
+    machine_id: u32,
+    entry_block: u64,
+    components: @[u32],
+    cursor: u64,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters
+) -> MintedVerdict
+    requires cursor <= components.length
+    terminates by components.length - cursor
+    reaches none
+{
+    let outcome: MintedVerdict = match cursor >= components.length {
+        true -> verdict_ok(machine_id, $counters),
+        false -> {
+            let entry_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                primary_id: entry_block,
+                action_ordinal: 0u32
+            };
+            let v: MintedVerdict = claim_owed_obligation(
+                machine_id,
+                wave_span,
+                tables,
+                scratch,
+                counters,
+                |lp_obl|::OBL_WELL_FOUNDEDNESS,
+                components[cursor] as u64,
+                false,
+                0u64,
+                false,
+                0u8,
+                entry_pt
+            );
+            match v.ok {
+                false -> v,
+                true -> claim_ranked_components_step(machine_id, entry_block, components, cursor + 1u64, wave_span, tables, scratch, counters)
+            }
+        }
+    };
+    outcome
+}
+
+machine claim_ranked_edges_step(
+    machine_id: u32,
+    ranked_edges: @[RankedCycleEdgeRow],
+    cursor: u64,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    scratch: @mutable MintedScratch,
+    counters: @mutable MintedCounters
+) -> MintedVerdict
+    requires cursor <= ranked_edges.length
+    terminates by ranked_edges.length - cursor
+    reaches none
+{
+    let outcome: MintedVerdict = match cursor >= ranked_edges.length {
+        true -> verdict_ok(machine_id, $counters),
+        false -> {
+            let row: RankedCycleEdgeRow = ranked_edges[cursor];
+            let edge_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_EDGE,
+                primary_id: row.edge_id,
+                action_ordinal: 0u32
+            };
+            let v: MintedVerdict = claim_owed_obligation(
+                machine_id,
+                wave_span,
+                tables,
+                scratch,
+                counters,
+                |lp_obl|::OBL_RANK_COMPARISON,
+                row.component_id,
+                true,
+                row.edge_id,
+                false,
+                0u8,
+                edge_pt
+            );
+            match v.ok {
+                false -> v,
+                true -> claim_ranked_edges_step(machine_id, ranked_edges, cursor + 1u64, wave_span, tables, scratch, counters)
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Step 8: CRITICAL ANTI-FORGERY REVERSE SWEEP.
+// Refuses ANY unclaimed proof-question obligation, unclaimed invocation row,
+// or unclaimed collection contract row so Stage 05 cannot inject phantom facts.
+// ---------------------------------------------------------------------------
+
+machine is_minted_claimed_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |lp_obl|::OBL_OPERATION_SAFETY || kind == |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT || kind == |lp_obl|::OBL_THEOREM_REQUIREMENT
+        || kind == |lp_obl|::OBL_CALL_REQUIREMENT || kind == |lp_obl|::OBL_COLLECTION_REQUIREMENT || kind == |lp_obl|::OBL_NORMAL_GUARANTEE || kind == |lp_obl|::OBL_PUBLISHED_GUARANTEE
+        || kind == |lp_obl|::OBL_ARRIVAL_INVARIANT || kind == |lp_obl|::OBL_CRASH_COVERAGE || kind == |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE || kind == |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY
+        || kind == |lp_obl|::OBL_WELL_FOUNDEDNESS || kind == |lp_obl|::OBL_RANK_COMPARISON
+}
+
+machine is_non_minted_valid_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP || kind == |lp_obl|::OBL_IRREFUTABLE_CASE || |lp_obl|::obligation_kind_is_conserved(kind)
+}
+
+machine reverse_sweep_obligations_step(
+    machine_id: u32,
+    obl_rows: @[|lp_obl|::ObligationRow],
+    claimed_flags: @[u8],
+    before_valid: @[u8],
+    before_points: @[|lp_obl|::ProgramPoint],
+    obl_start: u64,
+    machine_inst_base: u64,
+    cursor: u64,
+    count: u64,
+    counters: MintedCounters
+) -> MintedVerdict
+    requires cursor <= count && obl_start <= obl_rows.length && count <= obl_rows.length - obl_start && count <= claimed_flags.length
+    terminates by count - cursor
+    reaches none
+{
+    let outcome: MintedVerdict = match cursor >= count {
+        true -> verdict_ok(machine_id, counters),
+        false -> {
+            let row: |lp_obl|::ObligationRow = obl_rows[obl_start + cursor];
+            let obl_id: u64 = sat_add_u64(obl_start + cursor, 1u64);
+            let step_v: MintedVerdict = match {
+                row.kind == |lp_obl|::OBL_DATA_DOMAIN -> {
+                    let op_ok: bool8 = row.primary_id > 0u64 && (row.primary_id - 1u64) >= machine_inst_base;
+                    match op_ok {
+                        false -> verdict_refused(MINTED_ERR_OBLIGATION_MISMATCH, machine_id, row.primary_id, obl_id),
+                        true -> {
+                            let local_idx: u64 = (row.primary_id - 1u64) - machine_inst_base;
+                            match local_idx < before_valid.length && local_idx < before_points.length && before_valid[local_idx] != 0u8 {
+                                false -> verdict_refused(MINTED_ERR_OBLIGATION_MISMATCH, machine_id, row.primary_id, obl_id),
+                                true ->
+                                    match program_point_eq(row.created_at, before_points[local_idx]) {
+                                        true -> verdict_ok(machine_id, counters),
+                                        false -> verdict_refused(MINTED_ERR_POINT_MISMATCH, machine_id, row.primary_id, obl_id)
+                                    }
+                            }
+                        }
+                    }
+                },
+                is_minted_claimed_kind(row.kind) ->
+                    match claimed_flags[cursor] != 0u8 {
+                        true -> verdict_ok(machine_id, counters),
+                        false -> verdict_refused(MINTED_ERR_UNCLAIMED_OBLIGATION, machine_id, row.primary_id, obl_id)
+                    },
+                is_non_minted_valid_kind(row.kind) -> verdict_ok(machine_id, counters),
+                _ -> verdict_refused(MINTED_ERR_OBLIGATION_MISMATCH, machine_id, row.primary_id, obl_id)
+            };
+            match step_v.ok {
+                false -> step_v,
+                true ->
+                    reverse_sweep_obligations_step(
+                        machine_id,
+                        obl_rows,
+                        claimed_flags,
+                        before_valid,
+                        before_points,
+                        obl_start,
+                        machine_inst_base,
+                        cursor + 1u64,
+                        count,
+                        counters
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine find_first_unclaimed_u8(
+    flags: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= flags.length
+    terminates by flags.length - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor >= flags.length {
+        true -> flags.length,
+        false ->
+            match flags[cursor] == 0u8 {
+                true -> cursor,
+                false -> find_first_unclaimed_u8(flags, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine machine_inst_span_bounds(
+    blocks: @[|lp_ir|::LoweredBlock],
+    cursor: u64,
+    end: u64,
+    has_any: bool8,
+    min_start: u64,
+    max_end: u64
+) -> [u64; 3]
+    requires cursor <= end && end <=
+    blocks.length
+    terminates by end - cursor
+    reaches none
+{
+    let outcome: [u64; 3] = match cursor >= end {
+        true ->
+            [
+                match has_any {
+                    true -> 1u64,
+                    false -> 0u64
+                },
+                min_start,
+                max_end
+            ],
+        false -> {
+            let b: |lp_ir|::LoweredBlock = blocks[cursor];
+            let s: u64 = b.inst_start as u64;
+            let e: u64 = s + (b.inst_count as u64);
+            match b.inst_count == 0u32 {
+                true -> machine_inst_span_bounds(blocks, cursor + 1u64, end, has_any, min_start, max_end),
+                false -> {
+                    let next_min: u64 = match !has_any || s < min_start {
+                        true -> s,
+                        false -> min_start
+                    };
+                    let next_max: u64 = match !has_any || e > max_end {
+                        true -> e,
+                        false -> max_end
+                    };
+                    machine_inst_span_bounds(blocks, cursor + 1u64, end, true, next_min, next_max)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Public entrypoint: `verify_minted_machine` (`follow_the_lowered_form` 1:1).
+// ---------------------------------------------------------------------------
+
+public machine verify_minted_machine(
+    machine_id: u32,
+    machine: |lp_ir|::LoweredMachine,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    contract_span: |sym_tables|::MachineContractSpan,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    tables: @|sym_tables|::WaveCheckTables,
+    invariant_blocks: @[u32],
+    ranked_cycle_components: @[u32],
+    ranked_cycle_edges: @[RankedCycleEdgeRow]
+) -> MintedOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let blk_start: u64 =
+
+    machine.block_start as u64;
+
+    let blk_end: u64 = blk_start + (machine.block_count as u64);
+    let val_start: u64 = wave_span.value_start as u64;
+    let val_len: u64 = wave_span.value_len as u64;
+    let obl_start: u64 = wave_span.obligation_start as u64;
+    let obl_len: u64 = wave_span.obligation_len as u64;
+    let edge_start: u64 = wave_span.edge_start as u64;
+    let edge_len: u64 = wave_span.edge_len as u64;
+    let inv_start: u64 = wave_span.invocation_start as u64;
+    let inv_len: u64 = wave_span.invocation_len as u64;
+    let coll_start: u64 = wave_span.collection_start as u64;
+    let coll_len: u64 = wave_span.collection_len as u64;
+
+    let spans_valid: bool8 = blk_end <= blocks.length &&
+
+    machine.block_count > 0u32 && val_start <= tables.values.length && val_len <= tables.values.length - val_start && obl_start <= tables.obligations.rows.length && obl_len <= tables.obligations.rows.length - obl_start && edge_start <= tables.edges.edges.length && edge_len <= tables.edges.edges.length - edge_start && inv_start <= tables.invocations.rows.length && inv_len <= tables.invocations.rows.length - inv_start && coll_start <= tables.collection_contracts.length && coll_len <= tables.collection_contracts.length - coll_start;
+
+    let outcome: MintedOutcome = match spans_valid {
+        false -> MintedOutcome::Refused {
+                verdict: verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, blk_end, 0u64)
+            },
+        true -> {
+            let inst_bounds: [u64; 3] = machine_inst_span_bounds(blocks, blk_start, blk_end, false, 0u64, 0u64);
+            let machine_inst_base: u64 = inst_bounds[1u64];
+            let machine_inst_end: u64 = inst_bounds[2u64];
+            let machine_inst_span: u64 = match inst_bounds[0u64] != 0u64 && machine_inst_end >= machine_inst_base {
+                true -> machine_inst_end - machine_inst_base,
+                false -> 0u64
+            };
+            match minted_scratch_create(obl_len, inv_len, coll_len, edge_len, val_len, machine_inst_span) {
+                MintedScratchCreateOutcome::Failed -> MintedOutcome::Refused {
+                        verdict: verdict_refused(MINTED_ERR_ALLOC, machine_id, 0u64, 0u64)
+                    },
+                MintedScratchCreateOutcome::Ok { scratch as scratch_init } -> {
+                    mutable scratch: MintedScratch = move scratch_init;
+                    mutable counters: MintedCounters = MintedCounters {
+                        claimed_obligations: 0u32,
+                        claimed_invocations: 0u32,
+                        claimed_collections: 0u32,
+                        claimed_edges: 0u32,
+                        claimed_values: 0u32
+                    };
+
+                    // 1. Validate declared values.
+                    let val_rows: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values);
+                    let val_flags: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.claimed_values);
+                    let v1: MintedVerdict = validate_value_rows_step(
+                        machine_id,
+                        val_rows,
+                        val_flags,
+                        val_start,
+                        0u64,
+                        val_len,
+                        machine,
+                        sat_add_u64(machine_inst_base, 1u64),
+                        sat_add_u64(machine_inst_end, 1u64),
+                        sat_add_u64(blk_start, 1u64),
+                        sat_add_u64(blk_end, 1u64),
+                        @mutable counters
+                    );
+                    match v1.ok {
+                        false -> {
+                            minted_scratch_release(move scratch);
+                            MintedOutcome::Refused { verdict: v1 }
+                        },
+                        true -> {
+                            // 2. Enforce unique invocation sites.
+                            let inv_rows: @[|lp_edges|::InvocationRow] = |dynamic_buffer|::as_slice::<|lp_edges|::InvocationRow>(@tables.invocations.rows);
+                            let v2: MintedVerdict = check_invocations_unique_step(machine_id, inv_rows, inv_start, inv_start + inv_len);
+                            match v2.ok {
+                                false -> {
+                                    minted_scratch_release(move scratch);
+                                    MintedOutcome::Refused { verdict: v2 }
+                                },
+                                true -> {
+                                    // 3. Pre-scan obligations (NormalGuarantees, width, record-index) + PublishedGuarantee.
+                                    let entry_blk: u64 =
+
+                                    machine.entry_block as u64;
+
+                                    let v3a: MintedVerdict = prescan_obligations_step(
+                                        machine_id,
+                                        entry_blk,
+                                        wave_span,
+                                        tables,
+                                        @mutable scratch,
+                                        @mutable counters,
+                                        obl_start,
+                                        obl_start + obl_len
+                                    );
+                                    ng_finalize_sorted(@mutable scratch.normal_guarantees);
+                                    let v3b: MintedVerdict = match v3a.ok {
+                                        false -> v3a,
+                                        true ->
+                                            claim_published_guarantees_step(
+                                                machine_id,
+                                                entry_blk,
+                                                contract_span.ensures_len as u64,
+                                                0u64,
+                                                wave_span,
+                                                tables,
+                                                @mutable scratch,
+                                                @mutable counters
+                                            )
+                                    };
+                                    match v3b.ok {
+                                        false -> {
+                                            minted_scratch_release(move scratch);
+                                            MintedOutcome::Refused { verdict: v3b }
+                                        },
+                                        true -> {
+                                            // 4-6. Walk all blocks, instructions, and terminators.
+                                            let v4: MintedVerdict = verify_blocks_step(
+                                                machine_id,
+                                                blocks,
+                                                insts,
+                                                machine_inst_base,
+                                                blk_start,
+                                                blk_end,
+                                                contract_span.ensures_len as u64,
+                                                invariant_blocks,
+                                                wave_span,
+                                                tables,
+                                                @mutable scratch,
+                                                @mutable counters
+                                            );
+                                            // 7. Ranked cycles.
+                                            let v5: MintedVerdict = match v4.ok {
+                                                false -> v4,
+                                                true ->
+                                                    claim_ranked_components_step(
+                                                        machine_id,
+                                                        entry_blk,
+                                                        ranked_cycle_components,
+                                                        0u64,
+                                                        wave_span,
+                                                        tables,
+                                                        @mutable scratch,
+                                                        @mutable counters
+                                                    )
+                                            };
+                                            let v6: MintedVerdict = match v5.ok {
+                                                false -> v5,
+                                                true ->
+                                                    claim_ranked_edges_step(
+                                                        machine_id,
+                                                        ranked_cycle_edges,
+                                                        0u64,
+                                                        wave_span,
+                                                        tables,
+                                                        @mutable scratch,
+                                                        @mutable counters
+                                                    )
+                                            };
+                                            match v6.ok {
+                                                false -> {
+                                                    minted_scratch_release(move scratch);
+                                                    MintedOutcome::Refused { verdict: v6 }
+                                                },
+                                                true -> {
+                                                    // 8. Reverse anti-forgery sweep across obligations, invocations, collections.
+                                                    let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+                                                    let claimed_obl_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch.claimed_obligations);
+                                                    let v7: MintedVerdict = match obl_len <= claimed_obl_ro.length {
+                                                        false -> verdict_refused(MINTED_ERR_INVALID_MACHINE, machine_id, obl_len, 0u64),
+                                                        true ->
+                                                            reverse_sweep_obligations_step(
+                                                                machine_id,
+                                                                obl_rows,
+                                                                claimed_obl_ro,
+                                                                |dynamic_buffer|::as_slice::<u8>(@scratch.before_op_valid),
+                                                                |dynamic_buffer|::as_slice::<|lp_obl|::ProgramPoint>(@scratch.before_op_points),
+                                                                obl_start,
+                                                                machine_inst_base,
+                                                                0u64,
+                                                                obl_len,
+                                                                counters
+                                                            )
+                                                    };
+                                                    match v7.ok {
+                                                        false -> {
+                                                            minted_scratch_release(move scratch);
+                                                            MintedOutcome::Refused { verdict: v7 }
+                                                        },
+                                                        true -> {
+                                                            let inv_flags_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch.claimed_invocations);
+                                                            let bad_inv: u64 = find_first_unclaimed_u8(inv_flags_ro, 0u64);
+                                                            match bad_inv < inv_flags_ro.length {
+                                                                true -> {
+                                                                    minted_scratch_release(move scratch);
+                                                                    MintedOutcome::Refused {
+                                                                        verdict: verdict_refused(
+                                                                            MINTED_ERR_UNCLAIMED_INVOCATION,
+                                                                            machine_id,
+                                                                            sat_add_u64(sat_add_u64(inv_start, bad_inv), 1u64),
+                                                                            0u64
+                                                                        )
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    let coll_flags_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch.claimed_collections);
+                                                                    let bad_coll: u64 = find_first_unclaimed_u8(coll_flags_ro, 0u64);
+                                                                    match bad_coll < coll_flags_ro.length {
+                                                                        true -> {
+                                                                            minted_scratch_release(move scratch);
+                                                                            MintedOutcome::Refused {
+                                                                                verdict: verdict_refused(
+                                                                                    MINTED_ERR_UNCLAIMED_COLLECTION,
+                                                                                    machine_id,
+                                                                                    sat_add_u64(sat_add_u64(coll_start, bad_coll), 1u64),
+                                                                                    0u64
+                                                                                )
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            let ng_out: NormalGuarantees = minted_scratch_extract_ng(move scratch);
+                                                                            MintedOutcome::Ok {
+                                                                                verdict: verdict_ok(machine_id, counters),
+                                                                                normal_guarantees: move ng_out
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Convenience wrapper verifying a machine directly inside `LoweredProgram`.
+public machine verify_minted_program_machine(
+    program: @|lp_ir|::LoweredProgram,
+    machine_slot: u64,
+    contract_span: |sym_tables|::MachineContractSpan,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    invariant_blocks: @[u32],
+    ranked_cycle_components: @[u32],
+    ranked_cycle_edges: @[RankedCycleEdgeRow]
+) -> MintedOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let machines: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let outcome: MintedOutcome = match machine_slot < machines.length {
+        false -> MintedOutcome::Refused {
+                verdict: verdict_refused(MINTED_ERR_INVALID_MACHINE, 0u32, machine_slot, 0u64)
+            },
+        true -> {
+            let m: |lp_ir|::LoweredMachine = machines[machine_slot];
+            verify_minted_machine(
+                m.sym_id,
+                m,
+                |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks),
+                |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),
+                contract_span,
+                wave_span,
+                @program.wave_tables,
+                invariant_blocks,
+                ranked_cycle_components,
+                ranked_cycle_edges
+            )
+        }
+    };
+    outcome
+}

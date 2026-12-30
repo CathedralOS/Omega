@@ -24,6 +24,7 @@ public data LocalSlot [copy] {
     kind: u8;
     scalar_type: u8;
     is_param: bool8;
+    indirect_param: bool8;
     is_mutable: bool8;
     needs_frame_home: bool8;
     frame_addr_reg: u64;
@@ -40,11 +41,16 @@ public data LocalSlot [copy] {
 }
 
 public data BlockPlan [copy] {
+    // This column is indexed by emission position. All other columns
+    // are indexed by the original block offset.
+    source_offset: u32;
+    scheduled: bool8;
     emitted_block_id: u64;
     param_count: u64;
     param_reg_start: u64;
     param_leaf_start: u64;
     param_leaf_count: u64;
+    indirect_param: bool8;
     param_inst_slot: u64;
     param_type_id: u32;
 }
@@ -60,6 +66,7 @@ public data MachineLoweringState [linear] {
     next_reg_id: u64;
     next_psi_op_id: u64;
     return_type_id: u32;
+    result_storage_bytes: u64;
     result_kind: u8;
     result_scalar_type: u8;
     result_field_count: u64;
@@ -247,6 +254,7 @@ public machine machine_state_create(
                             next_reg_id: 1u64,
                             next_psi_op_id: 1u64,
                             return_type_id: 0u32,
+                            result_storage_bytes: 0u64,
                             result_kind: 0u8,
                             result_scalar_type: 0u8,
                             result_field_count: 0u64,
@@ -289,6 +297,7 @@ public machine machine_state_release(
         next_reg_id as _,
         next_psi_op_id as _,
         return_type_id as _,
+        result_storage_bytes as _,
         result_kind as _,
         result_scalar_type as _,
         result_field_count as _,

@@ -503,7 +503,8 @@ machine append_boundary_kinds(
                 },
                 param_kinds,
                 library,
-                symbol
+                symbol,
+                ""
             )
     };
     outcome

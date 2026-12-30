@@ -1,0 +1,2545 @@
+// Stage 06 symbolic contract formation scope, proved-goal cache, proposition
+// well-formedness checker, deferred clause fixed-point, and batched proof
+// verification directly over `W1-1`'s 16-byte `SymbolicPropArena`.
+//
+// 1:1 port of `obligations/formation/{scope.rs, clauses.rs}` with zero fixed
+// capacity ceilings (`DynamicBuffer` throughout), strict tail-call iteration,
+// exact implication rollback, and fail-closed matching over all 27
+// `PropositionNode`, 44 `ScalarTermNode`, and 9 `MathTermNode` forms.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Formation status codes.
+public const FORM_OK: u8 = 0u8;
+public const FORM_ERR_MALFORMED: u8 = 1u8;
+public const FORM_ERR_VIOLATION: u8 = 2u8;
+public const FORM_ERR_UNPROVED: u8 = 3u8;
+public const FORM_ERR_FOREIGN_IDENTITY: u8 = 4u8;
+public const FORM_ERR_CYCLE_NO_PROGRESS: u8 = 5u8;
+public const FORM_ERR_INVALID_NODE: u8 = 6u8;
+public const FORM_ERR_ALLOC: u8 = 7u8;
+
+// Root access kinds matching structural boundary access.
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY: u8 = 3u8;
+
+// Observation provenance kinds for formation values.
+public const OBS_NONE: u8 = 0u8;
+public const OBS_FIELD: u8 = 1u8;
+public const OBS_EXTENT: u8 = 2u8;
+public const OBS_ALIGNMENT: u8 = 3u8;
+public const OBS_CASE: u8 = 4u8;
+
+// Empty open-addressing hash slot sentinel.
+const PROVED_SLOT_EMPTY: u32 = 0u32;
+
+// Iterative worklist item kinds for proposition formation traversal.
+const WALK_PROP: u8 = 0u8;
+const WALK_SCALAR: u8 = 1u8;
+const WALK_MATH: u8 = 2u8;
+const WALK_PUSH_PREMISE: u8 = 3u8;
+const WALK_POP_PREMISE: u8 = 4u8;
+
+const U32_UPPER_BOUND: u32 = 4294967295u32;
+const U64_UPPER_BOUND: u64 = 18446744073709551615u64;
+
+public machine sat_add_u32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match left <= U32_UPPER_BOUND - right {
+        true -> left + right,
+        false -> U32_UPPER_BOUND
+    };
+    outcome
+}
+
+public machine sat_add_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match left <= U64_UPPER_BOUND - right {
+        true -> left + right,
+        false -> U64_UPPER_BOUND
+    };
+    outcome
+}
+
+public machine sat_mul_u64_8(
+    value: u64
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match value <= U64_UPPER_BOUND / 8u64 {
+        true -> value * 8u64,
+        false -> U64_UPPER_BOUND
+    };
+    outcome
+}
+
+public machine clamp_u64_to_u32(
+    value: u64
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> U32_UPPER_BOUND
+    };
+    outcome
+}
+
+public data FormationRoot [copy] {
+    place_id: u64;
+    type_id: u32;
+    access_kind: u8;
+    has_param_position: bool8;
+    param_position: u32;
+    is_result: bool8;
+    is_erased: bool8;
+}
+
+public data FormationValue [copy] {
+    value_id: u32;
+    scalar_type_id: u32;
+    observation_kind: u8;
+    root_place_id: u32;
+    path_start: u32;
+    path_len: u32;
+    version: u8;
+}
+
+public data ProvedLogRow [copy] {
+    premise_depth: u64;
+    prop_id: u32;
+}
+
+public data FormationProofItem [copy] {
+    context_tag: u32;
+    goal_prop_id: u32;
+    premise_start: u64;
+    premise_len: u64;
+    equation_start: u64;
+    equation_len: u64;
+    proof_system_marker: u32;
+}
+
+public data FormationCheckpoint [copy] {
+    value_len: u64;
+    premise_len: u64;
+    equation_len: u64;
+    proved_log_len: u64;
+    pending_len: u64;
+    pending_pool_len: u64;
+}
+
+public data FormationOutcome [copy] {
+    status: u8;
+    clause_index: u32;
+    prop_id: u32;
+    verified_count: u32;
+    complete: bool8;
+}
+
+public data RootLookup [copy] {
+    found: bool8;
+    index: u64;
+    root: FormationRoot;
+}
+
+data WalkFrame [copy] {
+    kind: u8;
+    handle: u32;
+    depth_mark: u64;
+}
+
+// Dynamic open-addressed hash table of proved proposition IDs supporting
+// O(1) lookup, insertion, and backward-shift deletion on implication rollback.
+public data SymbolicProvedGoals [linear] {
+    entries: |dynamic_buffer|::DynamicBuffer<u32>;
+    slots: |dynamic_buffer|::DynamicBuffer<u32>;
+    live_count: u64;
+}
+
+public data FormationFacts [linear] {
+    values: |dynamic_buffer|::DynamicBuffer<FormationValue>;
+    premises: |dynamic_buffer|::DynamicBuffer<u32>;
+    equations: |dynamic_buffer|::DynamicBuffer<u32>;
+    proved_goals: SymbolicProvedGoals;
+    proved_log: |dynamic_buffer|::DynamicBuffer<ProvedLogRow>;
+    pending_proofs: |dynamic_buffer|::DynamicBuffer<FormationProofItem>;
+    pending_pool: |dynamic_buffer|::DynamicBuffer<u32>;
+    path_pool: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>;
+    batch_pending: bool8;
+    context_tag: u32;
+    proof_system_marker: u32;
+}
+
+public data FormationScope [linear] {
+    machine_id: u32;
+    completion: bool8;
+    has_subject_root: bool8;
+    subject_root_place: u64;
+    subject_root_index: u64;
+    roots: |dynamic_buffer|::DynamicBuffer<FormationRoot>;
+    facts: FormationFacts;
+}
+
+public data FormationScopeCreateOutcome {
+    case Ok(scope: FormationScope);
+    case Failed;
+}
+
+data ProvedGoalsCreateOutcome {
+    case Ok(table: SymbolicProvedGoals);
+    case Failed;
+}
+
+data FactsCreateOutcome {
+    case Ok(facts: FormationFacts);
+    case Failed;
+}
+
+public machine formation_root_empty(
+) -> FormationRoot
+    reaches none
+{
+    FormationRoot {
+        place_id: 0u64,
+        type_id: 0u32,
+        access_kind: ACCESS_OWNED,
+        has_param_position: false,
+        param_position: 0u32,
+        is_result: false,
+        is_erased: false
+    }
+}
+
+public machine formation_outcome_ok(
+    verified_count: u32,
+    complete: bool8
+) -> FormationOutcome
+    reaches none
+{
+    FormationOutcome {
+        status: FORM_OK,
+        clause_index: 0u32,
+        prop_id: |sa|::SYMBOLIC_NONE,
+        verified_count: verified_count,
+        complete: complete
+    }
+}
+
+public machine formation_outcome_err(
+    status: u8,
+    clause_index: u32,
+    prop_id: u32
+) -> FormationOutcome
+    reaches none
+{
+    FormationOutcome {
+        status: status,
+        clause_index: clause_index,
+        prop_id: prop_id,
+        verified_count: 0u32,
+        complete: false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `SymbolicProvedGoals` dynamic open-addressed hash table.
+// ---------------------------------------------------------------------------
+
+machine proved_goals_create(
+) -> ProvedGoalsCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ProvedGoalsCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ProvedGoalsCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move entries);
+                    ProvedGoalsCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } ->
+                    ProvedGoalsCreateOutcome::Ok {
+                        table: SymbolicProvedGoals { entries: move entries, slots: move slots, live_count: 0u64 }
+                    }
+            }
+    };
+    outcome
+}
+
+machine proved_goals_release(
+    table: SymbolicProvedGoals
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { entries, slots, live_count } = move table;
+    |dynamic_buffer|::release::<u32>(move slots);
+    |dynamic_buffer|::release::<u32>(move entries);
+}
+
+machine hash_prop_handle(
+    prop_id: u32
+) -> u64
+    reaches none
+{
+    let mixed: u64 = ((prop_id as u64) * 2654435761u64) ^ ((prop_id as u64) >> 16u64);
+    mixed
+}
+
+machine probe_find_slot(
+    slots: @[u32],
+    entries: @[u32],
+    prop_id: u32,
+    slot_cursor: u64,
+    mask: u64,
+    remaining: u64
+) -> u64
+    requires slots.length > 0u64
+    terminates by remaining
+    reaches none
+{
+    let outcome: u64 = match remaining == 0u64 || slot_cursor >= slots.length {
+        true -> slots.length,
+        false -> {
+            let encoded: u32 = slots[slot_cursor];
+            match encoded == PROVED_SLOT_EMPTY {
+                true -> slots.length,
+                false -> {
+                    let entry_index: u64 = (encoded - 1u32) as u64;
+                    match entry_index < entries.length && entries[entry_index] == prop_id {
+                        true -> slot_cursor,
+                        false -> {
+                            let next_slot: u64 = (slot_cursor + 1u64) & mask;
+                            probe_find_slot(slots, entries, prop_id, next_slot, mask, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine proved_goals_contains(
+    table: @SymbolicProvedGoals,
+    prop_id: u32
+) -> bool8
+    reaches none
+{
+    let slots: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.slots);
+    let entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.entries);
+    let outcome: bool8 = match prop_id == |sa|::SYMBOLIC_NONE || table.live_count == 0u64 || slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let mask: u64 = slots.length - 1u64;
+            let start_slot: u64 = hash_prop_handle(prop_id) & mask;
+            let found_slot: u64 = probe_find_slot(slots, entries, prop_id, start_slot, mask, slots.length);
+            found_slot < slots.length
+        }
+    };
+    outcome
+}
+
+machine place_entry_in_slots(
+    slots: @mutable [u32],
+    prop_id: u32,
+    entry_index: u32,
+    slot_cursor: u64,
+    mask: u64,
+    remaining: u64
+) -> bool8
+    requires slots.length > 0u64
+    requires entry_index < U32_UPPER_BOUND
+    terminates by remaining
+    reaches none
+{
+    let outcome: bool8 = match remaining == 0u64 || slot_cursor >= slots.length {
+        true -> false,
+        false ->
+            match slots[slot_cursor] == PROVED_SLOT_EMPTY {
+                true -> {
+                    slots[slot_cursor] = entry_index + 1u32;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = (slot_cursor + 1u64) & mask;
+                    place_entry_in_slots(slots, prop_id, entry_index, next_slot, mask, remaining - 1u64)
+                }
+            }
+    };
+    outcome
+}
+
+machine rehash_entries_step(
+    entries: @[u32],
+    slots: @mutable [u32],
+    entry_cursor: u64,
+    mask: u64
+) -> bool8
+    requires slots.length > 0u64
+    requires entry_cursor <= entries.length
+    terminates by entries.length - entry_cursor
+    reaches none
+{
+    let outcome: bool8 = match entry_cursor >= entries.length {
+        true -> true,
+        false -> {
+            let prop_id: u32 = entries[entry_cursor];
+            let placed: bool8 = match prop_id == |sa|::SYMBOLIC_NONE {
+                true -> true,
+                false -> {
+                    match entry_cursor < 2147483646u64 {
+                        false -> false,
+                        true -> {
+                            let start_slot: u64 = hash_prop_handle(prop_id) & mask;
+                            place_entry_in_slots(slots, prop_id, entry_cursor as u32, start_slot, mask, slots.length)
+                        }
+                    }
+                }
+            };
+            match placed {
+                false -> false,
+                true -> rehash_entries_step(entries, slots, entry_cursor + 1u64, mask)
+            }
+        }
+    };
+    outcome
+}
+
+machine proved_goals_rehash(
+    table: @mutable SymbolicProvedGoals,
+    new_slot_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match new_slot_count == 0u64 || (new_slot_count & (new_slot_count - 1u64)) != 0u64 {
+        true -> false,
+        false -> {
+            |dynamic_buffer|::clear::<u32>(@mutable table.slots);
+            match |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable table.slots, new_slot_count, PROVED_SLOT_EMPTY) {
+                false -> false,
+                true -> {
+                    let entries: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.entries);
+                    let slots: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.slots);
+                    rehash_entries_step(entries, slots, 0u64, slots.length - 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine proved_goals_insert(
+    table: @mutable SymbolicProvedGoals,
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match prop_id == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false ->
+            match proved_goals_contains(@$table, prop_id) {
+                true -> false,
+                false -> {
+                    let current_slots: u64 = table.slots.length;
+                    let load_limit: u64 = (current_slots / 10u64) * 7u64;
+                    let needs_grow: bool8 = current_slots == 0u64 || table.live_count >= load_limit;
+                    let can_grow: bool8 = current_slots <= 1073741824u64;
+                    let target_slots: u64 = match current_slots == 0u64 {
+                        true -> 16u64,
+                        false ->
+                            match can_grow {
+                                true -> current_slots * 2u64,
+                                false -> 0u64
+                            }
+                    };
+                    let grow_ok: bool8 = match needs_grow {
+                        true -> proved_goals_rehash(table, target_slots),
+                        false -> true
+                    };
+                    match grow_ok {
+                        false -> false,
+                        true -> {
+                            let entry_index: u64 = table.entries.length;
+                            match entry_index >= 2147483646u64 {
+                                true -> false,
+                                false ->
+                                    match |dynamic_buffer|::push_in_place::<u32>(@mutable table.entries, prop_id) {
+                                        false -> false,
+                                        true -> {
+                                            let slots: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.slots);
+                                            match slots.length == 0u64 {
+                                                true -> false,
+                                                false -> {
+                                                    let mask: u64 = slots.length - 1u64;
+                                                    let start_slot: u64 = hash_prop_handle(prop_id) & mask;
+                                                    match place_entry_in_slots(slots, prop_id, entry_index as u32, start_slot, mask, slots.length) {
+                                                        false -> false,
+                                                        true -> {
+                                                            table.live_count = sat_add_u64(table.live_count, 1u64);
+                                                            true
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine cyclic_dist_pow2(
+    slot_pos: u64,
+    ideal_pos: u64,
+    slot_count: u64
+) -> u64
+    requires slot_pos < slot_count
+    requires ideal_pos < slot_count
+    reaches none
+{
+    let outcome: u64 = match slot_pos >= ideal_pos {
+        true -> slot_pos - ideal_pos,
+        false -> (slot_count - ideal_pos) + slot_pos
+    };
+    outcome
+}
+
+machine backward_shift_step(
+    slots: @mutable [u32],
+    entries: @[u32],
+    hole_slot: u64,
+    scan_slot: u64,
+    mask: u64,
+    remaining: u64
+) -> bool8
+    requires slots.length > 0u64
+    terminates by remaining
+    reaches none
+{
+    let done: bool8 = match remaining == 0u64 || hole_slot >= slots.length || scan_slot >= slots.length {
+        true -> true,
+        false -> {
+            let encoded: u32 = slots[scan_slot];
+            match encoded == PROVED_SLOT_EMPTY {
+                true -> {
+                    slots[hole_slot] = PROVED_SLOT_EMPTY;
+                    true
+                },
+                false -> {
+                    let entry_index: u64 = (encoded - 1u32) as u64;
+                    let raw_ideal: u64 = match entry_index < entries.length {
+                        true -> hash_prop_handle(entries[entry_index]) & mask,
+                        false -> scan_slot
+                    };
+                    let ideal_slot: u64 = match raw_ideal < slots.length {
+                        true -> raw_ideal,
+                        false -> scan_slot
+                    };
+                    let dist_scan: u64 = cyclic_dist_pow2(scan_slot, ideal_slot, slots.length);
+                    let dist_hole: u64 = cyclic_dist_pow2(hole_slot, ideal_slot, slots.length);
+                    let next_scan: u64 = match scan_slot + 1u64 < slots.length {
+                        true -> scan_slot + 1u64,
+                        false -> 0u64
+                    };
+                    match dist_hole < dist_scan {
+                        true -> {
+                            slots[hole_slot] = encoded;
+                            backward_shift_step(slots, entries, scan_slot, next_scan, mask, remaining - 1u64)
+                        },
+                        false -> backward_shift_step(slots, entries, hole_slot, next_scan, mask, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    done
+}
+
+public machine proved_goals_remove(
+    table: @mutable SymbolicProvedGoals,
+    prop_id: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match prop_id == |sa|::SYMBOLIC_NONE || table.live_count == 0u64 || table.slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let slots_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.slots);
+            let entries_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.entries);
+            let mask: u64 = slots_ro.length - 1u64;
+            let start_slot: u64 = hash_prop_handle(prop_id) & mask;
+            let found_slot: u64 = probe_find_slot(slots_ro, entries_ro, prop_id, start_slot, mask, slots_ro.length);
+            match found_slot >= slots_ro.length {
+                true -> false,
+                false -> {
+                    let encoded: u32 = slots_ro[found_slot];
+                    let entry_index: u64 = match encoded > 0u32 {
+                        true -> (encoded - 1u32) as u64,
+                        false -> entries_ro.length
+                    };
+                    let entries_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.entries);
+                    match entry_index < entries_mut.length {
+                        true -> {
+                            entries_mut[entry_index] = |sa|::SYMBOLIC_NONE;
+                        },
+                        false -> {}
+                    };
+                    let entries_after: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.entries);
+                    let slots_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.slots);
+                    let next_slot: u64 = match found_slot + 1u64 < slots_mut.length {
+                        true -> found_slot + 1u64,
+                        false -> 0u64
+                    };
+                    _ = backward_shift_step(slots_mut, entries_after, found_slot, next_slot, slots_mut.length - 1u64, slots_mut.length);
+                    table.live_count = table.live_count - 1u64;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// `FormationScope` lifecycle & rollback.
+// ---------------------------------------------------------------------------
+
+machine formation_facts_create(
+    batch_pending: bool8,
+    context_tag: u32,
+    proof_system_marker: u32
+) -> FactsCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FactsCreateOutcome = match proved_goals_create() {
+        ProvedGoalsCreateOutcome::Failed -> FactsCreateOutcome::Failed,
+        ProvedGoalsCreateOutcome::Ok { table as proved_goals } ->
+            match |dynamic_buffer|::allocate::<FormationValue>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    proved_goals_release(move proved_goals);
+                    FactsCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as values } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<FormationValue>(move values);
+                            proved_goals_release(move proved_goals);
+                            FactsCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as premises } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move premises);
+                                    |dynamic_buffer|::release::<FormationValue>(move values);
+                                    proved_goals_release(move proved_goals);
+                                    FactsCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as equations } ->
+                                    match |dynamic_buffer|::allocate::<ProvedLogRow>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move equations);
+                                            |dynamic_buffer|::release::<u32>(move premises);
+                                            |dynamic_buffer|::release::<FormationValue>(move values);
+                                            proved_goals_release(move proved_goals);
+                                            FactsCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as proved_log } ->
+                                            match |dynamic_buffer|::allocate::<FormationProofItem>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<ProvedLogRow>(move proved_log);
+                                                    |dynamic_buffer|::release::<u32>(move equations);
+                                                    |dynamic_buffer|::release::<u32>(move premises);
+                                                    |dynamic_buffer|::release::<FormationValue>(move values);
+                                                    proved_goals_release(move proved_goals);
+                                                    FactsCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_proofs } ->
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<FormationProofItem>(move pending_proofs);
+                                                            |dynamic_buffer|::release::<ProvedLogRow>(move proved_log);
+                                                            |dynamic_buffer|::release::<u32>(move equations);
+                                                            |dynamic_buffer|::release::<u32>(move premises);
+                                                            |dynamic_buffer|::release::<FormationValue>(move values);
+                                                            proved_goals_release(move proved_goals);
+                                                            FactsCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_pool } ->
+                                                            match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<u32>(move pending_pool);
+                                                                    |dynamic_buffer|::release::<FormationProofItem>(move pending_proofs);
+                                                                    |dynamic_buffer|::release::<ProvedLogRow>(move proved_log);
+                                                                    |dynamic_buffer|::release::<u32>(move equations);
+                                                                    |dynamic_buffer|::release::<u32>(move premises);
+                                                                    |dynamic_buffer|::release::<FormationValue>(move values);
+                                                                    proved_goals_release(move proved_goals);
+                                                                    FactsCreateOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as path_pool } ->
+                                                                    FactsCreateOutcome::Ok {
+                                                                        facts: FormationFacts {
+                                                                            values: move values,
+                                                                            premises: move premises,
+                                                                            equations: move equations,
+                                                                            proved_goals: move proved_goals,
+                                                                            proved_log: move proved_log,
+                                                                            pending_proofs: move pending_proofs,
+                                                                            pending_pool: move pending_pool,
+                                                                            path_pool: move path_pool,
+                                                                            batch_pending: batch_pending,
+                                                                            context_tag: context_tag,
+                                                                            proof_system_marker: proof_system_marker
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine formation_scope_create(
+    machine_id: u32,
+    completion: bool8,
+    batch_pending: bool8,
+    context_tag: u32,
+    proof_system_marker: u32
+) -> FormationScopeCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FormationScopeCreateOutcome = match formation_facts_create(batch_pending, context_tag, proof_system_marker) {
+        FactsCreateOutcome::Failed -> FormationScopeCreateOutcome::Failed,
+        FactsCreateOutcome::Ok { facts as facts_init } ->
+            match |dynamic_buffer|::allocate::<FormationRoot>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    let {
+                        values,
+                        premises,
+                        equations,
+                        proved_goals,
+                        proved_log,
+                        pending_proofs,
+                        pending_pool,
+                        path_pool,
+                        batch_pending as bp,
+                        context_tag as ct,
+                        proof_system_marker as psm
+                    } = move facts_init;
+                    |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move path_pool);
+                    |dynamic_buffer|::release::<u32>(move pending_pool);
+                    |dynamic_buffer|::release::<FormationProofItem>(move pending_proofs);
+                    |dynamic_buffer|::release::<ProvedLogRow>(move proved_log);
+                    proved_goals_release(move proved_goals);
+                    |dynamic_buffer|::release::<u32>(move equations);
+                    |dynamic_buffer|::release::<u32>(move premises);
+                    |dynamic_buffer|::release::<FormationValue>(move values);
+                    FormationScopeCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as roots } ->
+                    FormationScopeCreateOutcome::Ok {
+                        scope: FormationScope {
+                            machine_id: machine_id,
+                            completion: completion,
+                            has_subject_root: false,
+                            subject_root_place: 0u64,
+                            subject_root_index: 0u64,
+                            roots: move roots,
+                            facts: move facts_init
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine formation_scope_release(
+    scope: FormationScope
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        machine_id,
+        completion,
+        has_subject_root,
+        subject_root_place,
+        subject_root_index,
+        roots,
+        facts
+    } = move scope;
+    let {
+        values,
+        premises,
+        equations,
+        proved_goals,
+        proved_log,
+        pending_proofs,
+        pending_pool,
+        path_pool,
+        batch_pending,
+        context_tag,
+        proof_system_marker
+    } = move facts;
+    |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move path_pool);
+    |dynamic_buffer|::release::<u32>(move pending_pool);
+    |dynamic_buffer|::release::<FormationProofItem>(move pending_proofs);
+    |dynamic_buffer|::release::<ProvedLogRow>(move proved_log);
+    proved_goals_release(move proved_goals);
+    |dynamic_buffer|::release::<u32>(move equations);
+    |dynamic_buffer|::release::<u32>(move premises);
+    |dynamic_buffer|::release::<FormationValue>(move values);
+    |dynamic_buffer|::release::<FormationRoot>(move roots);
+}
+
+public machine formation_scope_checkpoint(
+    scope: @FormationScope
+) -> FormationCheckpoint
+    reaches none
+{
+    FormationCheckpoint {
+        value_len: scope.facts.values.length,
+        premise_len: scope.facts.premises.length,
+        equation_len: scope.facts.equations.length,
+        proved_log_len: scope.facts.proved_log.length,
+        pending_len: scope.facts.pending_proofs.length,
+        pending_pool_len: scope.facts.pending_pool.length
+    }
+}
+
+machine unwind_proved_log_to_len(
+    facts: @mutable FormationFacts,
+    target_log_len: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches none
+{
+    let done: bool8 = match remaining == 0u64 || facts.proved_log.length <= target_log_len {
+        true -> true,
+        false -> {
+            let last_index: u64 = facts.proved_log.length - 1u64;
+            let log_slice: @[ProvedLogRow] = |dynamic_buffer|::as_slice::<ProvedLogRow>(@facts.proved_log);
+            let row: ProvedLogRow = log_slice[last_index];
+            |dynamic_buffer|::truncate::<ProvedLogRow>(@mutable facts.proved_log, last_index);
+            _ = proved_goals_remove(@mutable facts.proved_goals, row.prop_id);
+            unwind_proved_log_to_len(facts, target_log_len, remaining - 1u64)
+        }
+    };
+    done
+}
+
+machine unwind_proved_log_above_depth(
+    facts: @mutable FormationFacts,
+    premise_depth_limit: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+    reaches none
+{
+    let done: bool8 = match remaining == 0u64 || facts.proved_log.length == 0u64 {
+        true -> true,
+        false -> {
+            let last_index: u64 = facts.proved_log.length - 1u64;
+            let log_slice: @[ProvedLogRow] = |dynamic_buffer|::as_slice::<ProvedLogRow>(@facts.proved_log);
+            let row: ProvedLogRow = log_slice[last_index];
+            match row.premise_depth > premise_depth_limit {
+                false -> true,
+                true -> {
+                    |dynamic_buffer|::truncate::<ProvedLogRow>(@mutable facts.proved_log, last_index);
+                    _ = proved_goals_remove(@mutable facts.proved_goals, row.prop_id);
+                    unwind_proved_log_above_depth(facts, premise_depth_limit, remaining - 1u64)
+                }
+            }
+        }
+    };
+    done
+}
+
+public machine formation_scope_restore(
+    scope: @mutable FormationScope,
+    checkpoint: FormationCheckpoint
+)
+    reaches none
+{
+    let log_len: u64 = scope.facts.proved_log.length;
+    _ = unwind_proved_log_to_len(@mutable scope.facts, checkpoint.proved_log_len, log_len);
+    |dynamic_buffer|::truncate::<FormationValue>(@mutable scope.facts.values, checkpoint.value_len);
+    |dynamic_buffer|::truncate::<u32>(@mutable scope.facts.premises, checkpoint.premise_len);
+    |dynamic_buffer|::truncate::<u32>(@mutable scope.facts.equations, checkpoint.equation_len);
+    |dynamic_buffer|::truncate::<FormationProofItem>(@mutable scope.facts.pending_proofs, checkpoint.pending_len);
+    |dynamic_buffer|::truncate::<u32>(@mutable scope.facts.pending_pool, checkpoint.pending_pool_len);
+}
+
+public machine formation_scope_add_root(
+    scope: @mutable FormationScope,
+    root: FormationRoot
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<FormationRoot>(@mutable scope.roots, root)
+}
+
+public machine formation_scope_set_subject(
+    scope: @mutable FormationScope,
+    place_id: u64,
+    root_index: u64
+)
+    reaches none
+{
+    scope.has_subject_root = true;
+    scope.subject_root_place = place_id;
+    scope.subject_root_index = root_index;
+}
+
+machine scan_roots_for_place(
+    roots: @[FormationRoot],
+    place_id: u64,
+    cursor: u64
+) -> RootLookup
+    requires cursor <= roots.length
+    terminates by roots.length - cursor
+    reaches none
+{
+    let outcome: RootLookup = match cursor >= roots.length {
+        true -> RootLookup { found: false, index: 0u64, root: formation_root_empty() },
+        false ->
+            match roots[cursor].place_id == place_id {
+                true -> RootLookup { found: true, index: cursor, root: roots[cursor] },
+                false -> scan_roots_for_place(roots, place_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine formation_scope_lookup_root(
+    scope: @FormationScope,
+    place_id: u64
+) -> RootLookup
+    reaches none
+{
+    let roots: @[FormationRoot] = |dynamic_buffer|::as_slice::<FormationRoot>(@scope.roots);
+    let outcome: RootLookup = match scope.has_subject_root && scope.subject_root_place == place_id {
+        true -> {
+            let subject_slot: u64 = scope.subject_root_index;
+            match subject_slot < roots.length {
+                true -> RootLookup {
+                        found: true,
+                        index: scope.subject_root_index,
+                        root: roots[subject_slot]
+                    },
+                false -> RootLookup { found: false, index: 0u64, root: formation_root_empty() }
+            }
+        },
+        false -> scan_roots_for_place(roots, place_id, 0u64)
+    };
+    outcome
+}
+
+public machine formation_scope_register_value(
+    scope: @mutable FormationScope,
+    value_row: FormationValue
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<FormationValue>(@mutable scope.facts.values, value_row)
+}
+
+machine value_is_registered(
+    values: @[FormationValue],
+    value_id: u32,
+    cursor: u64
+) -> bool8
+    requires cursor <= values.length
+    terminates by values.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= values.length {
+        true -> false,
+        false ->
+            match values[cursor].value_id == value_id {
+                true -> true,
+                false -> value_is_registered(values, value_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+public machine formation_scope_has_value(
+    scope: @FormationScope,
+    value_id: u32
+) -> bool8
+    reaches none
+{
+    let values: @[FormationValue] = |dynamic_buffer|::as_slice::<FormationValue>(@scope.facts.values);
+    value_is_registered(values, value_id, 0u64)
+}
+
+public machine formation_scope_push_premise(
+    scope: @mutable FormationScope,
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match prop_id == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false -> |dynamic_buffer|::push_in_place::<u32>(@mutable scope.facts.premises, prop_id)
+    };
+    outcome
+}
+
+public machine formation_scope_push_equation(
+    scope: @mutable FormationScope,
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match prop_id == |sa|::SYMBOLIC_NONE {
+        true -> false,
+        false -> |dynamic_buffer|::push_in_place::<u32>(@mutable scope.facts.equations, prop_id)
+    };
+    outcome
+}
+
+public machine formation_pop_implication_premises(
+    scope: @mutable FormationScope,
+    previous_premise_len: u64
+)
+    reaches none
+{
+    let log_len: u64 = scope.facts.proved_log.length;
+    _ = unwind_proved_log_above_depth(@mutable scope.facts, previous_premise_len, log_len);
+    |dynamic_buffer|::truncate::<u32>(@mutable scope.facts.premises, previous_premise_len);
+}
+
+// ---------------------------------------------------------------------------
+// Symbolic proposition discharge & batched formation proof verification.
+// ---------------------------------------------------------------------------
+
+// Evaluates whether a scalar term is a non-zero integer constant.
+machine scalar_term_is_nonzero_literal(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: bool8 = match lookup.found {
+        false -> false,
+        true ->
+            match lookup.node.kind == |st|::SCALAR_KIND_INTEGER {
+                true -> lookup.node.b != 0u32 || lookup.node.aux != 0u32,
+                false ->
+                    match lookup.node.kind == |st|::SCALAR_KIND_WIDE_INTEGER {
+                        true -> {
+                            let wide: |sa|::WideIntLookup = |sa|::symbolic_arena_get_wide_int(arena, lookup.node.a);
+                            wide.found && wide.row.limb_len > 0u32
+                        },
+                        false -> false
+                    }
+            }
+    };
+    outcome
+}
+
+// Evaluates whether an integer math term is a non-zero constant literal.
+machine math_term_is_nonzero_literal(
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: bool8 = match lookup.found {
+        false -> false,
+        true ->
+            match lookup.node.kind == |st|::MATH_KIND_LITERAL {
+                false -> false,
+                true ->
+                    match lookup.node.flags == |sa|::MATH_LIT_INLINE {
+                        true -> lookup.node.a != 0u32 || lookup.node.b != 0u32,
+                        false -> {
+                            let wide: |sa|::WideIntLookup = |sa|::symbolic_arena_get_wide_int(arena, lookup.node.a);
+                            wide.found && wide.row.limb_len > 0u32
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+// Checks whether a premise implies `target_term != 0` via strict ordering
+// (`0 < target_term` or `target_term < 0` or `c <= target_term` with `c > 0`).
+machine scalar_term_is_positive_literal(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: bool8 = match lookup.found && lookup.node.kind == |st|::SCALAR_KIND_INTEGER {
+        false -> false,
+        true -> lookup.node.flags == 0u16 && (lookup.node.b != 0u32 || lookup.node.aux != 0u32)
+    };
+    outcome
+}
+
+machine scalar_term_is_zero_literal(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    lookup.found && lookup.node.kind == |st|::SCALAR_KIND_INTEGER && lookup.node.b == 0u32 && lookup.node.aux == 0u32
+}
+
+machine math_term_is_zero_literal(
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    lookup.found && lookup.node.kind == |st|::MATH_KIND_LITERAL && lookup.node.flags == |sa|::MATH_LIT_INLINE && lookup.node.a == 0u32 && lookup.node.b == 0u32
+}
+
+machine math_term_is_positive_literal(
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    lookup.found && lookup.node.kind == |st|::MATH_KIND_LITERAL && lookup.node.flags == |sa|::MATH_LIT_INLINE && lookup.node.sign_flag == 0u8
+        && (lookup.node.a != 0u32 || lookup.node.b != 0u32)
+}
+
+// Checks whether a single atomic (non-conjunction) premise proposition implies
+// `goal_node` directly, via equality symmetry, or via `<` -> `<=` weakening.
+machine atomic_premise_entails_goal(
+    arena: @|sa|::SymbolicPropArena,
+    premise_prop_id: u32,
+    goal_prop_id: u32,
+    goal_node: |sa|::PropositionNode
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match premise_prop_id == goal_prop_id {
+        true -> true,
+        false -> {
+            let prem: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, premise_prop_id);
+            match prem.found {
+                false -> false,
+                true ->
+                    match prem.node.kind {
+                        |sa|::PROP_NODE_FALSEHOOD -> true,
+                        |sa|::PROP_NODE_EQUAL ->
+                            (goal_node.kind == |sa|::PROP_NODE_EQUAL && ((prem.node.a == goal_node.a && prem.node.b == goal_node.b) || (prem.node.a == goal_node.b
+                                && prem.node.b == goal_node.a))) || (goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && ((prem.node.a == goal_node.a
+                                && prem.node.b == goal_node.b) || (prem.node.a == goal_node.b && prem.node.b == goal_node.a))),
+                        |sa|::PROP_NODE_LESS_THAN -> goal_node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && prem.node.a == goal_node.a && prem.node.b == goal_node.b,
+                        |sa|::PROP_NODE_MATH_EQUAL ->
+                            (goal_node.kind == |sa|::PROP_NODE_MATH_EQUAL && ((prem.node.a == goal_node.a && prem.node.b == goal_node.b) || (prem.node.a == goal_node.b
+                                && prem.node.b == goal_node.a))) || (goal_node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL && ((prem.node.a == goal_node.a
+                                && prem.node.b == goal_node.b) || (prem.node.a == goal_node.b && prem.node.b == goal_node.a))),
+                        |sa|::PROP_NODE_MATH_LESS_THAN ->
+                            goal_node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL && prem.node.a == goal_node.a && prem.node.b == goal_node.b,
+                        _ -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine conjunction_entails_goal_flat(
+    arena: @|sa|::SymbolicPropArena,
+    conj_node: |sa|::PropositionNode,
+    member_index: u32,
+    goal_prop_id: u32,
+    goal_node: |sa|::PropositionNode
+) -> bool8
+    requires member_index <= conj_node.b
+    terminates by conj_node.b - member_index
+    reaches none
+{
+    let outcome: bool8 = match member_index >= conj_node.b {
+        true -> false,
+        false -> {
+            let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, conj_node, member_index);
+            match member.found && atomic_premise_entails_goal(arena, member.handle, goal_prop_id, goal_node) {
+                true -> true,
+                false -> conjunction_entails_goal_flat(arena, conj_node, member_index + 1u32, goal_prop_id, goal_node)
+            }
+        }
+    };
+    outcome
+}
+
+machine premise_entails_goal(
+    arena: @|sa|::SymbolicPropArena,
+    premise_prop_id: u32,
+    goal_prop_id: u32,
+    goal_node: |sa|::PropositionNode
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match atomic_premise_entails_goal(arena, premise_prop_id, goal_prop_id, goal_node) {
+        true -> true,
+        false -> {
+            let prem: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, premise_prop_id);
+            match prem.found && prem.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                true -> conjunction_entails_goal_flat(arena, prem.node, 0u32, goal_prop_id, goal_node),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine premise_list_entails_goal(
+    arena: @|sa|::SymbolicPropArena,
+    premises: @[u32],
+    cursor: u64,
+    goal_prop_id: u32,
+    goal_node: |sa|::PropositionNode
+) -> bool8
+    requires cursor <= premises.length
+    terminates by premises.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= premises.length {
+        true -> false,
+        false ->
+            match premise_entails_goal(arena, premises[cursor], goal_prop_id, goal_node) {
+                true -> true,
+                false -> premise_list_entails_goal(arena, premises, cursor + 1u64, goal_prop_id, goal_node)
+            }
+    };
+    outcome
+}
+
+machine atomic_premise_proves_scalar_nonzero(
+    arena: @|sa|::SymbolicPropArena,
+    premise_prop_id: u32,
+    divisor_term: u32
+) -> bool8
+    reaches none
+{
+    let prem: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, premise_prop_id);
+    let outcome: bool8 = match prem.found {
+        false -> false,
+        true ->
+            match prem.node.kind {
+                |sa|::PROP_NODE_FALSEHOOD -> true,
+                |sa|::PROP_NODE_LESS_THAN ->
+                    (prem.node.b == divisor_term && (scalar_term_is_zero_literal(arena, prem.node.a) || scalar_term_is_positive_literal(arena, prem.node.a)))
+                        || (prem.node.a == divisor_term && scalar_term_is_zero_literal(arena, prem.node.b)),
+                |sa|::PROP_NODE_LESS_OR_EQUAL -> prem.node.b == divisor_term && scalar_term_is_positive_literal(arena, prem.node.a),
+                |sa|::PROP_NODE_EQUAL ->
+                    (prem.node.a == divisor_term && scalar_term_is_nonzero_literal(arena, prem.node.b)) || (prem.node.b == divisor_term && scalar_term_is_nonzero_literal(
+                        arena,
+                        prem.node.a
+                    )),
+                |sa|::PROP_NODE_IMPLICATION -> {
+                    let ant: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prem.node.a);
+                    let con: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prem.node.b);
+                    ant.found && con.found && con.node.kind == |sa|::PROP_NODE_FALSEHOOD && ant.node.kind == |sa|::PROP_NODE_EQUAL && ((ant.node.a == divisor_term
+                        && scalar_term_is_zero_literal(arena, ant.node.b)) || (ant.node.b == divisor_term && scalar_term_is_zero_literal(arena, ant.node.a)))
+                },
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine conjunction_proves_scalar_nonzero_flat(
+    arena: @|sa|::SymbolicPropArena,
+    conj_node: |sa|::PropositionNode,
+    member_index: u32,
+    divisor_term: u32
+) -> bool8
+    requires member_index <= conj_node.b
+    terminates by conj_node.b - member_index
+    reaches none
+{
+    let outcome: bool8 = match member_index >= conj_node.b {
+        true -> false,
+        false -> {
+            let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, conj_node, member_index);
+            match member.found && atomic_premise_proves_scalar_nonzero(arena, member.handle, divisor_term) {
+                true -> true,
+                false -> conjunction_proves_scalar_nonzero_flat(arena, conj_node, member_index + 1u32, divisor_term)
+            }
+        }
+    };
+    outcome
+}
+
+machine premise_list_proves_scalar_nonzero(
+    arena: @|sa|::SymbolicPropArena,
+    premises: @[u32],
+    cursor: u64,
+    divisor_term: u32
+) -> bool8
+    requires cursor <= premises.length
+    terminates by premises.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= premises.length {
+        true -> false,
+        false -> {
+            let premise_id: u32 = premises[cursor];
+            let hit: bool8 = match atomic_premise_proves_scalar_nonzero(arena, premise_id, divisor_term) {
+                true -> true,
+                false -> {
+                    let prem: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, premise_id);
+                    prem.found && prem.node.kind == |sa|::PROP_NODE_CONJUNCTION && conjunction_proves_scalar_nonzero_flat(arena, prem.node, 0u32, divisor_term)
+                }
+            };
+            match hit {
+                true -> true,
+                false -> premise_list_proves_scalar_nonzero(arena, premises, cursor + 1u64, divisor_term)
+            }
+        }
+    };
+    outcome
+}
+
+machine atomic_premise_proves_math_nonzero(
+    arena: @|sa|::SymbolicPropArena,
+    premise_prop_id: u32,
+    divisor_math: u32
+) -> bool8
+    reaches none
+{
+    let prem: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, premise_prop_id);
+    let outcome: bool8 = match prem.found {
+        false -> false,
+        true ->
+            match prem.node.kind {
+                |sa|::PROP_NODE_FALSEHOOD -> true,
+                |sa|::PROP_NODE_MATH_LESS_THAN ->
+                    (prem.node.b == divisor_math && (math_term_is_zero_literal(arena, prem.node.a) || math_term_is_positive_literal(arena, prem.node.a)))
+                        || (prem.node.a == divisor_math && math_term_is_zero_literal(arena, prem.node.b)),
+                |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> prem.node.b == divisor_math && math_term_is_positive_literal(arena, prem.node.a),
+                |sa|::PROP_NODE_MATH_EQUAL ->
+                    (prem.node.a == divisor_math && math_term_is_nonzero_literal(arena, prem.node.b)) || (prem.node.b == divisor_math && math_term_is_nonzero_literal(
+                        arena,
+                        prem.node.a
+                    )),
+                |sa|::PROP_NODE_IMPLICATION -> {
+                    let ant: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prem.node.a);
+                    let con: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prem.node.b);
+                    ant.found && con.found && con.node.kind == |sa|::PROP_NODE_FALSEHOOD && ant.node.kind == |sa|::PROP_NODE_MATH_EQUAL && ((ant.node.a == divisor_math
+                        && math_term_is_zero_literal(arena, ant.node.b)) || (ant.node.b == divisor_math && math_term_is_zero_literal(arena, ant.node.a)))
+                },
+                _ -> false
+            }
+    };
+    outcome
+}
+
+machine conjunction_proves_math_nonzero_flat(
+    arena: @|sa|::SymbolicPropArena,
+    conj_node: |sa|::PropositionNode,
+    member_index: u32,
+    divisor_math: u32
+) -> bool8
+    requires member_index <= conj_node.b
+    terminates by conj_node.b - member_index
+    reaches none
+{
+    let outcome: bool8 = match member_index >= conj_node.b {
+        true -> false,
+        false -> {
+            let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, conj_node, member_index);
+            match member.found && atomic_premise_proves_math_nonzero(arena, member.handle, divisor_math) {
+                true -> true,
+                false -> conjunction_proves_math_nonzero_flat(arena, conj_node, member_index + 1u32, divisor_math)
+            }
+        }
+    };
+    outcome
+}
+
+machine premise_list_proves_math_nonzero(
+    arena: @|sa|::SymbolicPropArena,
+    premises: @[u32],
+    cursor: u64,
+    divisor_math: u32
+) -> bool8
+    requires cursor <= premises.length
+    terminates by premises.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= premises.length {
+        true -> false,
+        false -> {
+            let premise_id: u32 = premises[cursor];
+            let hit: bool8 = match atomic_premise_proves_math_nonzero(arena, premise_id, divisor_math) {
+                true -> true,
+                false -> {
+                    let prem: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, premise_id);
+                    prem.found && prem.node.kind == |sa|::PROP_NODE_CONJUNCTION && conjunction_proves_math_nonzero_flat(arena, prem.node, 0u32, divisor_math)
+                }
+            };
+            match hit {
+                true -> true,
+                false -> premise_list_proves_math_nonzero(arena, premises, cursor + 1u64, divisor_math)
+            }
+        }
+    };
+    outcome
+}
+
+machine atomic_goal_is_derivable(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    premises: @[u32],
+    equations: @[u32]
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: bool8 = match lookup.found {
+        false -> false,
+        true ->
+            match lookup.node.kind {
+                |sa|::PROP_NODE_TRUTH -> true,
+                |sa|::PROP_NODE_EQUAL ->
+                    lookup.node.a == lookup.node.b || premise_list_entails_goal(arena, premises, 0u64, goal_prop_id, lookup.node) || premise_list_entails_goal(
+                        arena,
+                        equations,
+                        0u64,
+                        goal_prop_id,
+                        lookup.node
+                    ),
+                |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                    lookup.node.a == lookup.node.b || premise_list_entails_goal(arena, premises, 0u64, goal_prop_id, lookup.node) || premise_list_entails_goal(
+                        arena,
+                        equations,
+                        0u64,
+                        goal_prop_id,
+                        lookup.node
+                    ),
+                |sa|::PROP_NODE_MATH_EQUAL ->
+                    lookup.node.a == lookup.node.b || premise_list_entails_goal(arena, premises, 0u64, goal_prop_id, lookup.node) || premise_list_entails_goal(
+                        arena,
+                        equations,
+                        0u64,
+                        goal_prop_id,
+                        lookup.node
+                    ),
+                |sa|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+                    lookup.node.a == lookup.node.b || premise_list_entails_goal(arena, premises, 0u64, goal_prop_id, lookup.node) || premise_list_entails_goal(
+                        arena,
+                        equations,
+                        0u64,
+                        goal_prop_id,
+                        lookup.node
+                    ),
+                |sa|::PROP_NODE_IMPLICATION -> {
+                    let ant: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, lookup.node.a);
+                    let con: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, lookup.node.b);
+                    let is_scalar_nonzero_goal: bool8 = ant.found && con.found && con.node.kind == |sa|::PROP_NODE_FALSEHOOD && ant.node.kind == |sa|::PROP_NODE_EQUAL;
+                    let is_math_nonzero_goal: bool8 = ant.found && con.found && con.node.kind == |sa|::PROP_NODE_FALSEHOOD && ant.node.kind == |sa|::PROP_NODE_MATH_EQUAL;
+                    let direct_hit: bool8 = premise_list_entails_goal(arena, premises, 0u64, goal_prop_id, lookup.node) || premise_list_entails_goal(
+                        arena,
+                        equations,
+                        0u64,
+                        goal_prop_id,
+                        lookup.node
+                    );
+                    match direct_hit {
+                        true -> true,
+                        false ->
+                            match is_scalar_nonzero_goal {
+                                true ->
+                                    match scalar_term_is_zero_literal(arena, ant.node.b) {
+                                        true ->
+                                            scalar_term_is_nonzero_literal(arena, ant.node.a) || premise_list_proves_scalar_nonzero(
+                                                arena,
+                                                premises,
+                                                0u64,
+                                                ant.node.a
+                                            ) || premise_list_proves_scalar_nonzero(arena, equations, 0u64, ant.node.a),
+                                        false ->
+                                            match scalar_term_is_zero_literal(arena, ant.node.a) {
+                                                true ->
+                                                    scalar_term_is_nonzero_literal(arena, ant.node.b) || premise_list_proves_scalar_nonzero(
+                                                        arena,
+                                                        premises,
+                                                        0u64,
+                                                        ant.node.b
+                                                    ) || premise_list_proves_scalar_nonzero(arena, equations, 0u64, ant.node.b),
+                                                false -> false
+                                            }
+                                    },
+                                false ->
+                                    match is_math_nonzero_goal {
+                                        true ->
+                                            match math_term_is_zero_literal(arena, ant.node.b) {
+                                                true ->
+                                                    math_term_is_nonzero_literal(arena, ant.node.a) || premise_list_proves_math_nonzero(
+                                                        arena,
+                                                        premises,
+                                                        0u64,
+                                                        ant.node.a
+                                                    ) || premise_list_proves_math_nonzero(arena, equations, 0u64, ant.node.a),
+                                                false ->
+                                                    match math_term_is_zero_literal(arena, ant.node.a) {
+                                                        true ->
+                                                            math_term_is_nonzero_literal(arena, ant.node.b) || premise_list_proves_math_nonzero(
+                                                                arena,
+                                                                premises,
+                                                                0u64,
+                                                                ant.node.b
+                                                            ) || premise_list_proves_math_nonzero(arena, equations, 0u64, ant.node.b),
+                                                        false -> false
+                                                    }
+                                            },
+                                        false -> false
+                                    }
+                            }
+                    }
+                },
+                _ ->
+                    premise_list_entails_goal(arena, premises, 0u64, goal_prop_id, lookup.node) || premise_list_entails_goal(
+                        arena,
+                        equations,
+                        0u64,
+                        goal_prop_id,
+                        lookup.node
+                    )
+            }
+    };
+    outcome
+}
+
+machine conjunction_all_derivable_flat(
+    arena: @|sa|::SymbolicPropArena,
+    conj_node: |sa|::PropositionNode,
+    member_index: u32,
+    premises: @[u32],
+    equations: @[u32]
+) -> bool8
+    requires member_index <= conj_node.b
+    terminates by conj_node.b - member_index
+    reaches none
+{
+    let outcome: bool8 = match member_index >= conj_node.b {
+        true -> true,
+        false -> {
+            let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, conj_node, member_index);
+            match member.found && atomic_goal_is_derivable(arena, member.handle, premises, equations) {
+                false -> false,
+                true -> conjunction_all_derivable_flat(arena, conj_node, member_index + 1u32, premises, equations)
+            }
+        }
+    };
+    outcome
+}
+
+// Evaluates whether a proposition `goal_prop_id` is derivable from the given
+// `premises` and `equations` slices inside `arena`.
+public machine formation_goal_is_derivable(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    premises: @[u32],
+    equations: @[u32]
+) -> bool8
+    reaches none
+{
+    let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: bool8 = match lookup.found {
+        false -> false,
+        true ->
+            match lookup.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                true -> conjunction_all_derivable_flat(arena, lookup.node, 0u32, premises, equations),
+                false -> atomic_goal_is_derivable(arena, goal_prop_id, premises, equations)
+            }
+    };
+    outcome
+}
+
+// Appends a slice of handles into `pending_pool`, returning whether allocation succeeded.
+machine copy_handles_to_pool(
+    pool: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    source: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match source.length == 0u64 {
+        true -> true,
+        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(pool, source)
+    };
+    outcome
+}
+
+// Proves a formation requirement (`prove_requirement` from `formation/scope.rs:575-651`).
+// Uses `SymbolicProvedGoals` cache, discharges against current premises + equations,
+// queues a `FormationProofItem` for batched verification when `batch_pending` is true,
+// and logs `(premises.len, goal_prop_id)` for exact implication rollback.
+public machine prove_requirement(
+    arena: @|sa|::SymbolicPropArena,
+    scope: @mutable FormationScope,
+    goal_prop_id: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match goal_prop_id == |sa|::SYMBOLIC_NONE {
+        true -> FORM_ERR_INVALID_NODE,
+        false ->
+            match proved_goals_contains(@scope.facts.proved_goals, goal_prop_id) {
+                true -> FORM_OK,
+                false -> {
+                    let premises_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scope.facts.premises);
+                    let equations_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scope.facts.equations);
+                    let proved: bool8 = formation_goal_is_derivable(arena, goal_prop_id, premises_ro, equations_ro);
+                    match proved {
+                        false -> FORM_ERR_UNPROVED,
+                        true -> {
+                            let queue_ok: bool8 = match scope.facts.batch_pending {
+                                false -> true,
+                                true -> {
+                                    let prem_start: u64 = scope.facts.pending_pool.length;
+                                    let prem_len: u64 = scope.facts.premises.length;
+                                    let copied_prems: bool8 = copy_handles_to_pool(
+                                        @mutable scope.facts.pending_pool,
+                                        |dynamic_buffer|::as_slice::<u32>(@scope.facts.premises)
+                                    );
+                                    let eq_start: u64 = scope.facts.pending_pool.length;
+                                    let eq_len: u64 = scope.facts.equations.length;
+                                    let copied_eqs: bool8 = match copied_prems {
+                                        false -> false,
+                                        true ->
+                                            copy_handles_to_pool(@mutable scope.facts.pending_pool, |dynamic_buffer|::as_slice::<u32>(@scope.facts.equations))
+                                    };
+                                    match copied_eqs {
+                                        false -> false,
+                                        true ->
+                                            |dynamic_buffer|::push_in_place::<FormationProofItem>(
+                                                @mutable scope.facts.pending_proofs,
+                                                FormationProofItem {
+                                                    context_tag: scope.facts.context_tag,
+                                                    goal_prop_id: goal_prop_id,
+                                                    premise_start: prem_start,
+                                                    premise_len: prem_len,
+                                                    equation_start: eq_start,
+                                                    equation_len: eq_len,
+                                                    proof_system_marker: scope.facts.proof_system_marker
+                                                }
+                                            )
+                                    }
+                                }
+                            };
+                            match queue_ok {
+                                false -> FORM_ERR_ALLOC,
+                                true -> {
+                                    let inserted: bool8 = proved_goals_insert(@mutable scope.facts.proved_goals, goal_prop_id);
+                                    match inserted {
+                                        false -> FORM_OK,
+                                        true -> {
+                                            let depth_val: u64 = scope.facts.premises.length;
+                                            match |dynamic_buffer|::push_in_place::<ProvedLogRow>(
+                                                    @mutable scope.facts.proved_log,
+                                                    ProvedLogRow { premise_depth: depth_val, prop_id: goal_prop_id }
+                                                ) {
+                                                true -> FORM_OK,
+                                                false -> FORM_ERR_ALLOC
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Verifies one queued `FormationProofItem` against its recorded premise & equation spans.
+machine verify_single_proof_item(
+    arena: @|sa|::SymbolicPropArena,
+    pool: @[u32],
+    item: FormationProofItem,
+    expected_marker: u32
+) -> bool8
+    reaches none
+{
+    let prem_start: u64 = item.premise_start;
+    let prem_fits: bool8 = prem_start <= pool.length && item.premise_len <= pool.length - prem_start;
+    let prem_end: u64 = match prem_fits {
+        true -> prem_start + item.premise_len,
+        false -> 0u64
+    };
+    let eq_start: u64 = item.equation_start;
+    let eq_fits: bool8 = eq_start <= pool.length && item.equation_len <= pool.length - eq_start;
+    let eq_end: u64 = match eq_fits {
+        true -> eq_start + item.equation_len,
+        false -> 0u64
+    };
+    let valid_spans: bool8 = item.proof_system_marker == expected_marker && prem_fits && eq_fits;
+    let outcome: bool8 = match valid_spans {
+        false -> false,
+        true -> {
+            let item_prems: @[u32] = @pool[prem_start..prem_end];
+            let item_eqs: @[u32] = @pool[eq_start..eq_end];
+            formation_goal_is_derivable(arena, item.goal_prop_id, item_prems, item_eqs)
+        }
+    };
+    outcome
+}
+
+// Scans contiguous items sharing `context_tag` (`formation/scope.rs:492-566`),
+// verifying every item's marker consistency and derivability in batches.
+machine verify_formation_batch_step(
+    arena: @|sa|::SymbolicPropArena,
+    items: @[FormationProofItem],
+    pool: @[u32],
+    cursor: u64,
+    group_context: u32,
+    group_marker: u32,
+    verified_so_far: u32
+) -> FormationOutcome
+    requires cursor <= items.length
+    terminates by items.length - cursor
+    reaches none
+{
+    let outcome: FormationOutcome = match cursor >= items.length {
+        true -> formation_outcome_ok(verified_so_far, true),
+        false -> {
+            let item: FormationProofItem = items[cursor];
+            let same_group: bool8 = item.context_tag == group_context;
+            let active_context: u32 = match same_group {
+                true -> group_context,
+                false -> item.context_tag
+            };
+            let active_marker: u32 = match same_group {
+                true -> group_marker,
+                false -> item.proof_system_marker
+            };
+            match verify_single_proof_item(arena, pool, item, active_marker) {
+                false -> formation_outcome_err(FORM_ERR_UNPROVED, clamp_u64_to_u32(cursor), item.goal_prop_id),
+                true -> verify_formation_batch_step(arena, items, pool, cursor + 1u64, active_context, active_marker, sat_add_u32(verified_so_far, 1u32))
+            }
+        }
+    };
+    outcome
+}
+
+// Verifies every queued `FormationProofItem` in `scope.facts.pending_proofs`
+// (batched by contiguous `context_tag` with strict `proof_system_marker` checks).
+public machine verify_formation(
+    arena: @|sa|::SymbolicPropArena,
+    scope: @mutable FormationScope
+) -> FormationOutcome
+    reaches none
+{
+    let items: @[FormationProofItem] = |dynamic_buffer|::as_slice::<FormationProofItem>(@scope.facts.pending_proofs);
+    let pool: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scope.facts.pending_pool);
+    let outcome: FormationOutcome = match items.length == 0u64 {
+        true -> formation_outcome_ok(0u32, true),
+        false -> {
+            let first: FormationProofItem = items[0u64];
+            let checked: FormationOutcome = verify_formation_batch_step(arena, items, pool, 0u64, first.context_tag, first.proof_system_marker, 0u32);
+            |dynamic_buffer|::clear::<FormationProofItem>(@mutable scope.facts.pending_proofs);
+            |dynamic_buffer|::clear::<u32>(@mutable scope.facts.pending_pool);
+            checked
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Exhaustive iterative proposition / scalar / math well-formedness checker.
+// Covers all 27 `PROP_NODE_*`, all 44 `SCALAR_KIND_*`, and all 9 `MATH_KIND_*`.
+// ---------------------------------------------------------------------------
+
+machine push_walk_frame(
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<WalkFrame>,
+    kind: u8,
+    handle: u32,
+    depth_mark: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<WalkFrame>(stack, WalkFrame { kind: kind, handle: handle, depth_mark: depth_mark })
+}
+
+machine push_member_frames_rev(
+    arena: @|sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<WalkFrame>,
+    remaining_count: u32,
+    is_conjunction: bool8
+) -> bool8
+    terminates by remaining_count
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match remaining_count == 0u32 {
+        true -> true,
+        false -> {
+            let member_index: u32 = remaining_count - 1u32;
+            let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, member_index);
+            match member.found {
+                false -> false,
+                true -> {
+                    let pushed_premise: bool8 = match is_conjunction && member_index + 1u32 < node.b {
+                        true -> push_walk_frame(stack, WALK_PUSH_PREMISE, member.handle, 0u64),
+                        false -> true
+                    };
+                    match pushed_premise && push_walk_frame(stack, WALK_PROP, member.handle, 0u64) {
+                        false -> false,
+                        true -> push_member_frames_rev(arena, node, stack, member_index, is_conjunction)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine push_read_step_indices(
+    arena: @|sa|::SymbolicPropArena,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<WalkFrame>,
+    cold_row: |sa|::ScalarColdRow,
+    offset: u32
+) -> bool8
+    requires offset <= cold_row.span_len
+    terminates by cold_row.span_len - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset >= cold_row.span_len {
+        true -> true,
+        false -> {
+            let step: |sa|::ReadStepLookup = |sa|::symbolic_arena_read_step_at(arena, cold_row, offset);
+            match step.found {
+                false -> false,
+                true -> {
+                    let pushed: bool8 = match step.row.proj_kind == |st|::PROJ_INDEX {
+                        true -> push_walk_frame(stack, WALK_SCALAR, step.row.index_term_id, 0u64),
+                        false -> true
+                    };
+                    match pushed {
+                        false -> false,
+                        true -> push_read_step_indices(arena, stack, cold_row, offset + 1u32)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_root_storage_access(
+    scope: @FormationScope,
+    root_place: u64,
+    version: u8
+) -> u8
+    reaches none
+{
+    let root_lookup: RootLookup = formation_scope_lookup_root(scope, root_place);
+    let outcome: u8 = match root_lookup.found {
+        false -> FORM_ERR_FOREIGN_IDENTITY,
+        true ->
+            match root_lookup.root.access_kind == ACCESS_WRITE_ONLY {
+                true -> FORM_ERR_VIOLATION,
+                false ->
+                    match root_lookup.root.is_result && !scope.completion {
+                        true -> FORM_ERR_MALFORMED,
+                        false ->
+                            match version == |st|::PLACE_VERSION_ENTRY || version == |st|::PLACE_VERSION_CURRENT {
+                                true -> FORM_OK,
+                                false -> FORM_ERR_INVALID_NODE
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine is_leaf_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_BOOLEAN || kind == |st|::SCALAR_KIND_INTEGER || kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL || kind == |st|::SCALAR_KIND_WIDE_INTEGER
+        || kind == |st|::SCALAR_KIND_APPLICATION || kind == |st|::SCALAR_KIND_DECL_APP
+}
+
+machine is_field_or_extent_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || kind == |st|::SCALAR_KIND_INTEGER_FIELD || kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD || kind == |st|::SCALAR_KIND_VIEW_EXTENT
+}
+
+machine is_unary_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_BOOLEAN_NOT || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT || kind == |st|::SCALAR_KIND_INTEGER_WIDEN || kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+        || kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS
+}
+
+machine is_total_binary_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || kind == |st|::SCALAR_KIND_INTEGER_EQUAL || kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN || kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL
+        || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR
+        || kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT || kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT
+        || kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT || kind == |st|::SCALAR_KIND_EXACT_ADD || kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || kind == |st|::SCALAR_KIND_EXACT_MULTIPLY
+        || kind == |st|::SCALAR_KIND_WRAPPING_ADD || kind == |st|::SCALAR_KIND_SATURATING_ADD || kind == |st|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT
+        || kind == |st|::SCALAR_KIND_WRAPPING_MULTIPLY || kind == |st|::SCALAR_KIND_SATURATING_MULTIPLY
+}
+
+machine is_division_scalar_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |st|::SCALAR_KIND_EXACT_DIVIDE || kind == |st|::SCALAR_KIND_EXACT_REMAINDER || kind == |st|::SCALAR_KIND_WRAPPING_DIVIDE || kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER
+        || kind == |st|::SCALAR_KIND_SATURATING_DIVIDE || kind == |st|::SCALAR_KIND_SATURATING_REMAINDER
+}
+
+machine step_scalar_node(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scope: @mutable FormationScope,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<WalkFrame>,
+    term_id: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, term_id);
+    let outcome: u8 = match lookup.found {
+        false -> FORM_ERR_INVALID_NODE,
+        true -> {
+            let node: |sa|::ScalarTermNode = lookup.node;
+            match {
+                is_leaf_scalar_kind(node.kind) -> FORM_OK,
+                node.kind == |st|::SCALAR_KIND_VALUE ->
+                    match formation_scope_has_value(@$scope, node.a) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_FOREIGN_IDENTITY
+                    },
+                node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, node.a);
+                    match cold.found {
+                        false -> FORM_ERR_INVALID_NODE,
+                        true -> {
+                            let access_status: u8 = check_root_storage_access(@$scope, cold.row.primary_id, cold.row.sub_tag);
+                            match access_status != FORM_OK {
+                                true -> access_status,
+                                false ->
+                                    match push_read_step_indices(@$arena, stack, cold.row, 0u32) {
+                                        true -> FORM_OK,
+                                        false -> FORM_ERR_ALLOC
+                                    }
+                            }
+                        }
+                    }
+                },
+                is_field_or_extent_scalar_kind(node.kind) -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, node.a);
+                    match cold.found {
+                        false -> FORM_ERR_INVALID_NODE,
+                        true -> check_root_storage_access(@$scope, cold.row.primary_id, cold.row.sub_tag)
+                    }
+                },
+                node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> {
+                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, node.a);
+                    match cold.found {
+                        false -> FORM_ERR_INVALID_NODE,
+                        true -> check_root_storage_access(@$scope, cold.row.primary_id, |st|::PLACE_VERSION_CURRENT)
+                    }
+                },
+                is_unary_scalar_kind(node.kind) ->
+                    match push_walk_frame(stack, WALK_SCALAR, node.a, 0u64) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    },
+                is_total_binary_scalar_kind(node.kind) ->
+                    match push_walk_frame(stack, WALK_SCALAR, node.b, 0u64) && push_walk_frame(stack, WALK_SCALAR, node.a, 0u64) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    },
+                is_division_scalar_kind(node.kind) -> {
+                    // Division/remainder in a contract MUST prove `divisor != 0` before formation.
+                    let zero_term: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, node.aux, 0u64, false);
+                    let eq_zero: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, node.b, zero_term);
+                    let falsity: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
+                    let nonzero_goal: u32 = |sa|::symbolic_arena_intern_implication(arena, eq_zero, falsity);
+                    let proved_status: u8 = prove_requirement(@$arena, scope, nonzero_goal);
+                    match proved_status != FORM_OK {
+                        true -> proved_status,
+                        false ->
+                            match push_walk_frame(stack, WALK_SCALAR, node.b, 0u64) && push_walk_frame(stack, WALK_SCALAR, node.a, 0u64) {
+                                true -> FORM_OK,
+                                false -> FORM_ERR_ALLOC
+                            }
+                    }
+                },
+                _ -> FORM_ERR_INVALID_NODE
+            }
+        }
+    };
+    outcome
+}
+
+machine step_math_node(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scope: @mutable FormationScope,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<WalkFrame>,
+    math_id: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(@$arena, math_id);
+    let outcome: u8 = match lookup.found {
+        false -> FORM_ERR_INVALID_NODE,
+        true -> {
+            let node: |sa|::MathTermNode = lookup.node;
+            match {
+                node.kind == |st|::MATH_KIND_LITERAL -> FORM_OK,
+                node.kind == |st|::MATH_KIND_VALUE ->
+                    match formation_scope_has_value(@$scope, node.b) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_FOREIGN_IDENTITY
+                    },
+                node.kind == |st|::MATH_KIND_EMBED ->
+                    match push_walk_frame(stack, WALK_SCALAR, node.a, 0u64) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    },
+                node.kind == |st|::MATH_KIND_ADD || node.kind == |st|::MATH_KIND_SUBTRACT || node.kind == |st|::MATH_KIND_MULTIPLY || node.kind == |st|::MATH_KIND_SHIFT_LEFT ->
+                    match push_walk_frame(stack, WALK_MATH, node.b, 0u64) && push_walk_frame(stack, WALK_MATH, node.a, 0u64) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    },
+                node.kind == |st|::MATH_KIND_QUOTIENT || node.kind == |st|::MATH_KIND_REMAINDER -> {
+                    // Mathematical quotient/remainder MUST prove `divisor != 0`.
+                    let zero_math: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, 0u64, false);
+                    let eq_zero: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_EQUAL, node.b, zero_math);
+                    let falsity: u32 = |sa|::symbolic_arena_intern_falsehood(arena);
+                    let nonzero_goal: u32 = |sa|::symbolic_arena_intern_implication(arena, eq_zero, falsity);
+                    let proved_status: u8 = prove_requirement(@$arena, scope, nonzero_goal);
+                    match proved_status != FORM_OK {
+                        true -> proved_status,
+                        false ->
+                            match push_walk_frame(stack, WALK_MATH, node.b, 0u64) && push_walk_frame(stack, WALK_MATH, node.a, 0u64) {
+                                true -> FORM_OK,
+                                false -> FORM_ERR_ALLOC
+                            }
+                    }
+                },
+                _ -> FORM_ERR_INVALID_NODE
+            }
+        }
+    };
+    outcome
+}
+
+machine is_leaf_prop_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |sa|::PROP_NODE_TRUTH || kind == |sa|::PROP_NODE_FALSEHOOD || kind == |sa|::PROP_NODE_CPU_SUPPORTS || kind == |sa|::PROP_NODE_ATOM
+        || kind == |sa|::PROP_NODE_PORT_WRITTEN || kind == |sa|::PROP_NODE_MODEL_SPECIFIC_WRITTEN
+}
+
+machine is_scalar_rel_prop_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |sa|::PROP_NODE_EQUAL || kind == |sa|::PROP_NODE_LESS_THAN || kind == |sa|::PROP_NODE_LESS_OR_EQUAL || kind == |sa|::PROP_NODE_FLOAT_SCALARS
+}
+
+machine is_math_rel_prop_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |sa|::PROP_NODE_MATH_EQUAL || kind == |sa|::PROP_NODE_MATH_LESS_THAN || kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL
+}
+
+machine is_unary_prop_kind(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    kind == |sa|::PROP_NODE_IS_MERE || kind == |sa|::PROP_NODE_SQUASH || kind == |sa|::PROP_NODE_BOXED
+}
+
+machine step_prop_node(
+    arena: @|sa|::SymbolicPropArena,
+    scope: @FormationScope,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<WalkFrame>,
+    prop_id: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let outcome: u8 = match lookup.found {
+        false -> FORM_ERR_INVALID_NODE,
+        true -> {
+            let node: |sa|::PropositionNode = lookup.node;
+            match {
+                is_leaf_prop_kind(node.kind) -> FORM_OK,
+                is_scalar_rel_prop_kind(node.kind) ->
+                    match push_walk_frame(stack, WALK_SCALAR, node.b, 0u64) && push_walk_frame(stack, WALK_SCALAR, node.a, 0u64) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    },
+                is_math_rel_prop_kind(node.kind) ->
+                    match push_walk_frame(stack, WALK_MATH, node.b, 0u64) && push_walk_frame(stack, WALK_MATH, node.a, 0u64) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    },
+                node.kind == |sa|::PROP_NODE_FLOAT_FIELDS -> {
+                    let left: |sa|::FloatFieldLookup = |sa|::symbolic_arena_get_float_field(arena, node.a);
+                    let right: |sa|::FloatFieldLookup = |sa|::symbolic_arena_get_float_field(arena, node.b);
+                    match left.found && right.found {
+                        false -> FORM_ERR_INVALID_NODE,
+                        true -> {
+                            let left_status: u8 = check_root_storage_access(scope, left.row.root_place, left.row.version);
+                            match left_status != FORM_OK {
+                                true -> left_status,
+                                false -> check_root_storage_access(scope, right.row.root_place, right.row.version)
+                            }
+                        }
+                    }
+                },
+                node.kind == |sa|::PROP_NODE_CASE -> {
+                    let subject: |sa|::CaseSubjectLookup = |sa|::symbolic_arena_get_case_subject(arena, node.a);
+                    match subject.found {
+                        false -> FORM_ERR_INVALID_NODE,
+                        true -> check_root_storage_access(scope, subject.row.root_place, |st|::PLACE_VERSION_CURRENT)
+                    }
+                },
+                node.kind == |sa|::PROP_NODE_CONJUNCTION -> {
+                    let saved_depth: u64 = scope.facts.premises.length;
+                    match push_walk_frame(stack, WALK_POP_PREMISE, 0u32, saved_depth) && push_member_frames_rev(arena, node, stack, node.b, true) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    }
+                },
+                node.kind == |sa|::PROP_NODE_DISJUNCTION ->
+                    match push_member_frames_rev(arena, node, stack, node.b, false) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    },
+                node.kind == |sa|::PROP_NODE_IMPLICATION -> {
+                    let saved_depth: u64 = scope.facts.premises.length;
+                    match push_walk_frame(stack, WALK_POP_PREMISE, 0u32, saved_depth) && push_walk_frame(stack, WALK_PROP, node.b, 0u64) && push_walk_frame(
+                            stack,
+                            WALK_PUSH_PREMISE,
+                            node.a,
+                            0u64
+                        ) && push_walk_frame(stack, WALK_PROP, node.a, 0u64) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    }
+                },
+                node.kind == |sa|::PROP_NODE_CONTENT -> {
+                    let content: |sa|::ContentConservationLookup = |sa|::symbolic_arena_get_content(arena, node.a);
+                    match content.found {
+                        false -> FORM_ERR_INVALID_NODE,
+                        true -> {
+                            let left_status: u8 = check_root_storage_access(scope, content.row.left_place, content.row.left_version);
+                            match left_status != FORM_OK {
+                                true -> left_status,
+                                false -> check_root_storage_access(scope, content.row.right_place, content.row.right_version)
+                            }
+                        }
+                    }
+                },
+                node.kind == |sa|::PROP_NODE_CONVERSION -> {
+                    let conv: |sa|::FloatConversionLookup = |sa|::symbolic_arena_get_conversion(arena, node.a);
+                    match conv.found {
+                        false -> FORM_ERR_INVALID_NODE,
+                        true ->
+                            match push_walk_frame(stack, WALK_SCALAR, conv.row.result_term_id, 0u64) && push_walk_frame(
+                                    stack,
+                                    WALK_SCALAR,
+                                    conv.row.source_term_id,
+                                    0u64
+                                ) {
+                                true -> FORM_OK,
+                                false -> FORM_ERR_ALLOC
+                            }
+                    }
+                },
+                node.kind == |sa|::PROP_NODE_FLOAT_INTEGER_EXACT -> {
+                    let exact: |sa|::FloatIntExactLookup = |sa|::symbolic_arena_get_float_int_exact(arena, node.a);
+                    match exact.found {
+                        false -> FORM_ERR_INVALID_NODE,
+                        true ->
+                            match push_walk_frame(stack, WALK_SCALAR, exact.row.source_term_id, 0u64) {
+                                true -> FORM_OK,
+                                false -> FORM_ERR_ALLOC
+                            }
+                    }
+                },
+                node.kind == |sa|::PROP_NODE_INTEGER_FLOAT_EXACT ->
+                    match push_walk_frame(stack, WALK_SCALAR, node.a, 0u64) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    },
+                node.kind == |sa|::PROP_NODE_IDENTITY -> {
+                    let ident: |sa|::IdentityLookup = |sa|::symbolic_arena_get_identity(arena, node.a);
+                    match ident.found {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_INVALID_NODE
+                    }
+                },
+                is_unary_prop_kind(node.kind) ->
+                    match push_walk_frame(stack, WALK_PROP, node.a, 0u64) {
+                        true -> FORM_OK,
+                        false -> FORM_ERR_ALLOC
+                    },
+                node.kind == |sa|::PROP_NODE_UNIVERSAL -> {
+                    let univ: |sa|::UniversalLookup = |sa|::symbolic_arena_get_universal(arena, node.a);
+                    match univ.found {
+                        false -> FORM_ERR_INVALID_NODE,
+                        true ->
+                            match push_walk_frame(stack, WALK_PROP, univ.row.body_prop_id, 0u64) {
+                                true -> FORM_OK,
+                                false -> FORM_ERR_ALLOC
+                            }
+                    }
+                },
+                _ -> FORM_ERR_INVALID_NODE
+            }
+        }
+    };
+    outcome
+}
+
+machine walk_formation_loop(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scope: @mutable FormationScope,
+    stack: @mutable |dynamic_buffer|::DynamicBuffer<WalkFrame>,
+    remaining_steps: u64
+) -> u8
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match stack.length == 0u64 {
+        true -> FORM_OK,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> FORM_ERR_MALFORMED,
+                false -> {
+                    let top_index: u64 = stack.length - 1u64;
+                    let frames: @[WalkFrame] = |dynamic_buffer|::as_slice::<WalkFrame>(@$stack);
+                    let frame: WalkFrame = frames[top_index];
+                    |dynamic_buffer|::truncate::<WalkFrame>(stack, top_index);
+                    let step_status: u8 = match {
+                        frame.kind == WALK_PROP -> step_prop_node(@$arena, @$scope, stack, frame.handle),
+                        frame.kind == WALK_SCALAR -> step_scalar_node(arena, scope, stack, frame.handle),
+                        frame.kind == WALK_MATH -> step_math_node(arena, scope, stack, frame.handle),
+                        frame.kind == WALK_PUSH_PREMISE ->
+                            match formation_scope_push_premise(scope, frame.handle) {
+                                true -> FORM_OK,
+                                false -> FORM_ERR_ALLOC
+                            },
+                        frame.kind == WALK_POP_PREMISE -> {
+                            formation_pop_implication_premises(scope, frame.depth_mark);
+                            FORM_OK
+                        },
+                        _ -> FORM_ERR_INVALID_NODE
+                    };
+                    match step_status != FORM_OK {
+                        true -> step_status,
+                        false -> walk_formation_loop(arena, scope, stack, remaining_steps - 1u64)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Forms one proposition inside `scope`, rolling back on failure.
+public machine form_clause_proposition(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scope: @mutable FormationScope,
+    prop_id: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let checkpoint: FormationCheckpoint = formation_scope_checkpoint(@$scope);
+    let outcome: u8 = match |dynamic_buffer|::allocate::<WalkFrame>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> FORM_ERR_ALLOC,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
+            mutable stack: |dynamic_buffer|::DynamicBuffer<WalkFrame> = move stack_init;
+            let status: u8 = match push_walk_frame(@mutable stack, WALK_PROP, prop_id, 0u64) {
+                false -> FORM_ERR_ALLOC,
+                true -> {
+                    let node_sum_ab: u64 = sat_add_u64(|sa|::symbolic_arena_prop_len(@$arena), |sa|::symbolic_arena_scalar_len(@$arena));
+                    let node_sum_abc: u64 = sat_add_u64(node_sum_ab, |sa|::symbolic_arena_math_len(@$arena));
+                    let step_budget: u64 = sat_mul_u64_8(sat_add_u64(node_sum_abc, 16u64));
+                    walk_formation_loop(arena, scope, @mutable stack, step_budget)
+                }
+            };
+            |dynamic_buffer|::release::<WalkFrame>(move stack);
+            match status != FORM_OK {
+                true -> {
+                    formation_scope_restore(scope, checkpoint);
+                    status
+                },
+                false -> FORM_OK
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// `form_clauses`: deferred fixed-point clause formation with mutual-cycle refusal.
+// ---------------------------------------------------------------------------
+
+data ClausePassResult [copy] {
+    made_progress: bool8;
+    first_error_status: u8;
+    first_error_clause: u32;
+    first_error_prop: u32;
+    alloc_failed: bool8;
+}
+
+machine seed_clause_indices(
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    cursor: u32,
+    count: u32
+) -> bool8
+    requires cursor <= count
+    terminates by count - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor >= count {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::push_in_place::<u32>(pending, cursor) {
+                false -> false,
+                true -> seed_clause_indices(pending, cursor + 1u32, count)
+            }
+    };
+    outcome
+}
+
+machine form_clauses_pass_step(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scope: @mutable FormationScope,
+    clause_props: @[u32],
+    pending: @[u32],
+    cursor: u64,
+    next_pending: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    acc: ClausePassResult
+) -> ClausePassResult
+    requires cursor <= pending.length
+    terminates by pending.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ClausePassResult = match cursor >= pending.length || acc.alloc_failed {
+        true -> acc,
+        false -> {
+            let clause_idx: u32 = pending[cursor];
+            let slot: u64 = clause_idx as u64;
+            match slot >= clause_props.length {
+                true ->
+                    ClausePassResult {
+                        made_progress: acc.made_progress,
+                        first_error_status: FORM_ERR_INVALID_NODE,
+                        first_error_clause: clause_idx,
+                        first_error_prop: |sa|::SYMBOLIC_NONE,
+                        alloc_failed: false
+                    },
+                false -> {
+                    let prop_id: u32 = clause_props[slot];
+                    let status: u8 = form_clause_proposition(arena, scope, prop_id);
+                    match status == FORM_OK {
+                        true -> {
+                            let pushed: bool8 = formation_scope_push_premise(scope, prop_id);
+                            let next_acc: ClausePassResult = ClausePassResult {
+                                made_progress: true,
+                                first_error_status: acc.first_error_status,
+                                first_error_clause: acc.first_error_clause,
+                                first_error_prop: acc.first_error_prop,
+                                alloc_failed: acc.alloc_failed || !pushed
+                            };
+                            form_clauses_pass_step(arena, scope, clause_props, pending, cursor + 1u64, next_pending, next_acc)
+                        },
+                        false -> {
+                            let deferred_ok: bool8 = |dynamic_buffer|::push_in_place::<u32>(next_pending, clause_idx);
+                            let has_err: bool8 = acc.first_error_status != FORM_OK;
+                            let next_acc: ClausePassResult = ClausePassResult {
+                                made_progress: acc.made_progress,
+                                first_error_status: match has_err {
+                                    true -> acc.first_error_status,
+                                    false -> status
+                                },
+                                first_error_clause: match has_err {
+                                    true -> acc.first_error_clause,
+                                    false -> clause_idx
+                                },
+                                first_error_prop: match has_err {
+                                    true -> acc.first_error_prop,
+                                    false -> prop_id
+                                },
+                                alloc_failed: acc.alloc_failed || !deferred_ok
+                            };
+                            form_clauses_pass_step(arena, scope, clause_props, pending, cursor + 1u64, next_pending, next_acc)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_buffer_u32(
+    dest: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    src: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(dest);
+    let outcome: bool8 = match src.length == 0u64 {
+        true -> true,
+        false -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(dest, src)
+    };
+    outcome
+}
+
+machine form_clauses_fixpoint(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scope: @mutable FormationScope,
+    clause_props: @[u32],
+    pending: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    next_pending: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    remaining_passes: u64
+) -> FormationOutcome
+    terminates by remaining_passes
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FormationOutcome = match pending.length == 0u64 {
+        true -> verify_formation(@$arena, scope),
+        false ->
+            match remaining_passes == 0u64 {
+                true -> formation_outcome_err(FORM_ERR_CYCLE_NO_PROGRESS, 0u32, |sa|::SYMBOLIC_NONE),
+                false -> {
+                    |dynamic_buffer|::clear::<u32>(next_pending);
+                    let init_acc: ClausePassResult = ClausePassResult {
+                        made_progress: false,
+                        first_error_status: FORM_OK,
+                        first_error_clause: 0u32,
+                        first_error_prop: |sa|::SYMBOLIC_NONE,
+                        alloc_failed: false
+                    };
+                    let pass: ClausePassResult = form_clauses_pass_step(
+                        arena,
+                        scope,
+                        clause_props,
+                        |dynamic_buffer|::as_slice::<u32>(@$pending),
+                        0u64,
+                        next_pending,
+                        init_acc
+                    );
+                    match pass.alloc_failed {
+                        true -> formation_outcome_err(FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                        false ->
+                            match next_pending.length == 0u64 {
+                                true -> verify_formation(@$arena, scope),
+                                false ->
+                                    match !pass.made_progress {
+                                        true -> {
+                                            let err_status: u8 = match pass.first_error_status != FORM_OK {
+                                                true -> pass.first_error_status,
+                                                false -> FORM_ERR_CYCLE_NO_PROGRESS
+                                            };
+                                            formation_outcome_err(err_status, pass.first_error_clause, pass.first_error_prop)
+                                        },
+                                        false ->
+                                            match copy_buffer_u32(pending, |dynamic_buffer|::as_slice::<u32>(@$next_pending)) {
+                                                false -> formation_outcome_err(FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                                true -> form_clauses_fixpoint(arena, scope, clause_props, pending, next_pending, remaining_passes - 1u64)
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Forms every clause proposition in `clause_props` using fixed-point deferral
+// (independent clauses may appear in any authored order; mutually pending cycles
+// fail closed), then runs `verify_formation` on all queued proof obligations.
+public machine form_clauses(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scope: @mutable FormationScope,
+    clause_props: @[u32]
+) -> FormationOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: FormationOutcome = match clause_props.length == 0u64 {
+        true -> verify_formation(@$arena, scope),
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> formation_outcome_err(FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move pending_init);
+                            formation_outcome_err(FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE)
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as next_init } -> {
+                            mutable pending: |dynamic_buffer|::DynamicBuffer<u32> = move pending_init;
+                            mutable next_pending: |dynamic_buffer|::DynamicBuffer<u32> = move next_init;
+                            let seeded: bool8 = clause_props.length <= 2147483646u64 && seed_clause_indices(@mutable pending, 0u32, clause_props.length as u32);
+                            let result: FormationOutcome = match seeded {
+                                false -> formation_outcome_err(FORM_ERR_ALLOC, 0u32, |sa|::SYMBOLIC_NONE),
+                                true -> form_clauses_fixpoint(arena, scope, clause_props, @mutable pending, @mutable next_pending, clause_props.length + 1u64)
+                            };
+                            |dynamic_buffer|::release::<u32>(move next_pending);
+                            |dynamic_buffer|::release::<u32>(move pending);
+                            result
+                        }
+                    }
+            }
+    };
+    outcome
+}

@@ -25,16 +25,12 @@ public machine is_core_resident_memory_opcode(
 }
 
 public const PHYS_REG_NONE: u8 = 255u8;
-public const SPILL_SLOT_NONE: u16 = 0u16;
-// One-based stack homes up to 65,408 slots (523,264 B, ~511 KiB), leaving
-// 127 slots of headroom for LR, callee-saved GPRs, alignment, shadow, and
-// incoming stack parameters inside u16. AArch64 uses single-instruction imm12
-// up to slot 4,096 (32 KiB) and materializes SP + hi_pages<<12 in X17/X16 above that.
-public const FRAME_HOME_SLOTS_U16_LIMIT: u64 = 65408;
-public const FRAME_HOME_BYTES_U16_LIMIT: u64 = FRAME_HOME_SLOTS_U16_LIMIT * 8u64;
-// Alpha computes every frame displacement with a 64-bit immediate against R1,
-// without AArch64's imm12 ceiling. Keep the frame within 2 GiB so u32 local
-// byte offsets stay representable without wrap.
+public const SPILL_SLOT_NONE: u32 = 0u32;
+// Stack adjustments and positive displacements must fit signed imm32.
+// AArch64 forms SP-relative addresses with an imm12 page and an imm12 tail.
+public const X86_FRAME_BYTES_LIMIT: u64 = 0x7ffffff8u64;
+public const X86_FRAME_SLOTS_LIMIT: u64 = X86_FRAME_BYTES_LIMIT >> 3u64;
+public const ARM64_FRAME_BYTES_LIMIT: u64 = 0xfffff0u64;
 public const ALPHA_FRAME_SLOTS_LIMIT: u64 = 0x1000_0000u64;
 public const ALPHA_FRAME_BYTES_LIMIT: u64 = ALPHA_FRAME_SLOTS_LIMIT * 8u64;
 
@@ -43,10 +39,7 @@ public machine max_frame_slots_for_arch(
 ) -> u64
     ensures result <= ALPHA_FRAME_SLOTS_LIMIT
 {
-    transition arch == BOUND_ARCH_ALPHA {
-        true -> ALPHA_FRAME_SLOTS_LIMIT,
-        false -> FRAME_HOME_SLOTS_U16_LIMIT
-    }
+    max_frame_bytes_for_arch(arch) >> 3u64
 }
 
 public machine max_frame_bytes_for_arch(
@@ -54,9 +47,12 @@ public machine max_frame_bytes_for_arch(
 ) -> u64
     ensures result <= ALPHA_FRAME_BYTES_LIMIT
 {
-    transition arch == BOUND_ARCH_ALPHA {
-        true -> ALPHA_FRAME_BYTES_LIMIT,
-        false -> FRAME_HOME_BYTES_U16_LIMIT
+    transition {
+        arch == BOUND_ARCH_X86_64 -> X86_FRAME_BYTES_LIMIT,
+        arch == BOUND_ARCH_AARCH64 -> ARM64_FRAME_BYTES_LIMIT,
+        arch == BOUND_ARCH_ALPHA -> ALPHA_FRAME_BYTES_LIMIT,
+        arch == BOUND_ARCH_RISCV64 -> 523264u64,
+        _ -> 0u64
     }
 }
 
@@ -160,7 +156,7 @@ public data ParameterMove [copy] {
     carrier: |arithmetic|::ClosedIntegerDesc;
     source: u8;
     destination: u8;
-    spill_slot: u16;
+    spill_slot: u32;
 }
 
 public data BoundFunctionEntry [copy] {
@@ -205,7 +201,7 @@ public data TrappingInteger [copy] {
 public data CallArgument [copy] {
     target: ScalarInput;
     preg: u8;
-    spill_slot: u16;
+    spill_slot: u32;
 }
 
 // The upper word of a direct integer aggregate has an independent
@@ -213,7 +209,7 @@ public data CallArgument [copy] {
 public data ResultHome [copy] {
     present: bool8;
     preg: u8;
-    spill_slot: u16;
+    spill_slot: u32;
 }
 
 public data BoundInstructionEntry [copy] {
@@ -229,10 +225,10 @@ public data BoundInstructionEntry [copy] {
     high_result: ResultHome;
     // A nonzero extent requests a caller-owned, frame-local result slot.
     result_storage_bytes: u16;
-    destination_spill_slot: u16;
-    source_left_spill_slot: u16;
-    source_right_spill_slot: u16;
-    source_third_spill_slot: u16;
+    destination_spill_slot: u32;
+    source_left_spill_slot: u32;
+    source_right_spill_slot: u32;
+    source_third_spill_slot: u32;
     outgoing_bytes: u16;
     trapping_index: u16;
     call_arg_start: u16;
@@ -257,7 +253,7 @@ public data BoundTerminatorEntry [copy] {
     terminator_kind: u8;
     condition_preg: u8;
     high_result: ResultHome;
-    condition_spill_slot: u16;
+    condition_spill_slot: u32;
     branch_condition_kind: u64;
     taken_target_block: u64;
     fallthrough_target_block: u64;

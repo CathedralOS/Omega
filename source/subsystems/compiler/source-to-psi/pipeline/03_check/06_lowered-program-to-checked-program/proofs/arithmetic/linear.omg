@@ -5783,3 +5783,559 @@ public machine canonicalize_integer_math_equality_operands(
     };
     outcome
 }
+
+// ============================================================================
+// PR #30362 Sparse CSR Basis + LinearCache + High-Water Trim,
+// PR #30209 Funded Higher-Rank Linear Deltas, and `product_equality` parity
+// (Rust `proofs/prove/arithmetic/linear.rs`).
+// ============================================================================
+
+public const LINEAR_EQUATION_BUDGET: u64 = 1024u64;
+public const PROVER_RETAINED_LINEAR_TRIM: u64 = 1024u64;
+public const LINEAR_CHAIN_BUDGET: u64 = 32u64;
+
+public data SparseMultiplierEntry [copy] {
+    eq_index: u32;
+    coeff: i128;
+}
+
+public data SparseBasisRow [copy] {
+    active: bool8;
+    pivot_atom: u64;
+    form: LinearForm;
+    use_start: u64;
+    use_len: u64;
+}
+
+public data SparseBasisBuildResult [copy] {
+    succeeded: bool8;
+    basis_count: u64;
+    use_entry_count: u64;
+    has_contradiction: bool8;
+    contradiction_constant: i64;
+}
+
+public data SparseTargetReduceResult [copy] {
+    solved: bool8;
+    residual: i64;
+    used_entry_count: u64;
+}
+
+public data LinearCacheState [copy] {
+    goal_epoch: u64;
+    system_ready: bool8;
+    product_ready: bool8;
+    has_opaque_value_equality: bool8;
+    equation_count: u64;
+    order_premise_count: u64;
+    retained_entry_capacity: u64;
+}
+
+public data HigherRankDeltaTerm [copy] {
+    premise_index: u64;
+    scale: i64;
+    strict: bool8;
+    form: LinearForm;
+}
+
+public data HigherRankDeltaResult [copy] {
+    proved: bool8;
+    rank_used: u64;
+    residual_constant: i64;
+    strict_satisfied: bool8;
+}
+
+public data ProductFactorSpec [copy] {
+    is_multiply: bool8;
+    is_const_zero: bool8;
+    is_const_one: bool8;
+    const_scale: i64;
+    left_id: u32;
+    right_id: u32;
+    whole_id: u32;
+}
+
+public data ValueEqPair [copy] {
+    left_id: u32;
+    right_id: u32;
+    fact_index: u64;
+}
+
+public data ProductEqualityResult [copy] {
+    proved: bool8;
+    commuted: bool8;
+    used_transport_eqs: u64;
+}
+
+public machine linear_cache_init(
+) -> LinearCacheState {
+    LinearCacheState {
+        goal_epoch: 0u64,
+        system_ready: false,
+        product_ready: false,
+        has_opaque_value_equality: false,
+        equation_count: 0u64,
+        order_premise_count: 0u64,
+        retained_entry_capacity: 0u64
+    }
+}
+
+public machine linear_cache_reset_for_goal(
+    cache: LinearCacheState
+) -> LinearCacheState {
+    LinearCacheState {
+        goal_epoch: cache.goal_epoch +| 1u64,
+        system_ready: false,
+        product_ready: false,
+        has_opaque_value_equality: false,
+        equation_count: 0u64,
+        order_premise_count: 0u64,
+        retained_entry_capacity: cache.retained_entry_capacity
+    }
+}
+
+public machine linear_cache_mark_system_ready(
+    cache: LinearCacheState,
+    eq_count: u64,
+    order_count: u64,
+    has_opaque: bool8,
+    entry_cap: u64
+) -> LinearCacheState {
+    LinearCacheState {
+        goal_epoch: cache.goal_epoch,
+        system_ready: true,
+        product_ready: cache.product_ready,
+        has_opaque_value_equality: has_opaque,
+        equation_count: eq_count,
+        order_premise_count: order_count,
+        retained_entry_capacity: entry_cap
+    }
+}
+
+public machine linear_cache_mark_product_ready(
+    cache: LinearCacheState
+) -> LinearCacheState {
+    LinearCacheState {
+        goal_epoch: cache.goal_epoch,
+        system_ready: cache.system_ready,
+        product_ready: true,
+        has_opaque_value_equality: cache.has_opaque_value_equality,
+        equation_count: cache.equation_count,
+        order_premise_count: cache.order_premise_count,
+        retained_entry_capacity: cache.retained_entry_capacity
+    }
+}
+
+// Mirrors Rust `#30362` `ProverScratchPool` high-water trim cap so giant machines never pin RAM.
+public machine linear_cache_should_trim_after_machine(
+    cache: LinearCacheState
+) -> bool8 {
+    cache.retained_entry_capacity > PROVER_RETAINED_LINEAR_TRIM
+}
+
+machine sparse_pack_nonzero_uses_loop(
+    index: u64,
+    eq_count: u64,
+    dense_uses: @[i64],
+    base_offset: u64,
+    out_entries: @mutable [SparseMultiplierEntry],
+    write_pos: u64
+) -> u64
+    requires index <= eq_count
+    requires base_offset <= dense_uses.length
+    requires eq_count <= dense_uses.length - base_offset
+    requires write_pos <= out_entries.length
+    ensures result <= out_entries.length
+    terminates by eq_count - index
+{
+    let outcome: u64 = match index < eq_count {
+        false -> write_pos,
+        true -> {
+            let c: i64 = dense_uses[base_offset + index];
+            match c != 0i64 && write_pos < out_entries.length && index <= 4294967295u64 {
+                true -> {
+                    out_entries[write_pos] = SparseMultiplierEntry { eq_index: index as u32, coeff: c as i128 };
+                    sparse_pack_nonzero_uses_loop(index + 1u64, eq_count, dense_uses, base_offset, out_entries, write_pos + 1u64)
+                },
+                false -> sparse_pack_nonzero_uses_loop(index + 1u64, eq_count, dense_uses, base_offset, out_entries, write_pos)
+            }
+        }
+    };
+    outcome
+}
+
+machine sparse_pack_basis_rows_loop(
+    row_index: u64,
+    basis_count: u64,
+    eq_count: u64,
+    dense_basis: @[LinearBasisRow],
+    dense_uses: @[i64],
+    out_rows: @mutable [SparseBasisRow],
+    out_entries: @mutable [SparseMultiplierEntry],
+    entry_cursor: u64
+) -> u64
+    requires row_index <= basis_count
+    requires basis_count <= dense_basis.length
+    requires basis_count <= out_rows.length
+    requires entry_cursor <= out_entries.length
+    ensures result <= out_entries.length
+    terminates by basis_count - row_index
+{
+    let outcome: u64 = match row_index < basis_count {
+        false -> entry_cursor,
+        true -> {
+            let row: LinearBasisRow = dense_basis[row_index];
+            let base_off: u64 = row_index *| eq_count;
+            let fits: bool8 = base_off <= dense_uses.length && eq_count <= dense_uses.length - base_off;
+            let next_cur: u64 = match row.active && fits {
+                true -> sparse_pack_nonzero_uses_loop(0u64, eq_count, dense_uses, base_off, out_entries, entry_cursor),
+                false -> entry_cursor
+            };
+            let len: u64 = match next_cur >= entry_cursor {
+                true -> next_cur - entry_cursor,
+                false -> 0u64
+            };
+            out_rows[row_index] = SparseBasisRow {
+                active: row.active,
+                pivot_atom: row.pivot_atom,
+                form: row.form,
+                use_start: entry_cursor,
+                use_len: len
+            };
+            sparse_pack_basis_rows_loop(row_index + 1u64, basis_count, eq_count, dense_basis, dense_uses, out_rows, out_entries, next_cur)
+        }
+    };
+    outcome
+}
+
+// Builds the `#30362` sparse CSR linear basis (`SparseBasisRow` + flat nonzero `SparseMultiplierEntry`),
+// enforcing `LINEAR_EQUATION_BUDGET = 1024`.
+public machine build_sparse_linear_basis_csr(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    equation_forms: @[LinearForm],
+    equation_count: u64,
+    scratch_dense_basis: @mutable [LinearBasisRow],
+    scratch_dense_uses: @mutable [i64],
+    scratch_row_uses: @mutable [i64],
+    scratch_contradiction_uses: @mutable [i64],
+    out_sparse_rows: @mutable [SparseBasisRow],
+    out_sparse_entries: @mutable [SparseMultiplierEntry]
+) -> SparseBasisBuildResult
+    requires equation_count <= equation_forms.length
+    requires equation_count <= scratch_dense_basis.length
+    requires equation_count <= out_sparse_rows.length
+    requires equation_count <= scratch_row_uses.length
+    requires equation_count <= scratch_contradiction_uses.length
+    requires equation_count *| equation_count <= scratch_dense_uses.length
+{
+    let fail: SparseBasisBuildResult = SparseBasisBuildResult {
+        succeeded: false,
+        basis_count: 0u64,
+        use_entry_count: 0u64,
+        has_contradiction: false,
+        contradiction_constant: 0i64
+    };
+    let outcome: SparseBasisBuildResult = match equation_count > LINEAR_EQUATION_BUDGET {
+        true -> fail,
+        false -> {
+            let built: BasisBuildSliceResult = build_linear_basis_slice(
+                term_store,
+                equation_forms,
+                equation_count,
+                scratch_dense_basis,
+                scratch_dense_uses,
+                scratch_row_uses,
+                scratch_contradiction_uses
+            );
+            match built.succeeded && built.basis_count <= out_sparse_rows.length {
+                false -> fail,
+                true -> {
+                    let entries_used: u64 = sparse_pack_basis_rows_loop(
+                        0u64,
+                        built.basis_count,
+                        equation_count,
+                        @scratch_dense_basis[..],
+                        @scratch_dense_uses[..],
+                        out_sparse_rows,
+                        out_sparse_entries,
+                        0u64
+                    );
+                    SparseBasisBuildResult {
+                        succeeded: true,
+                        basis_count: built.basis_count,
+                        use_entry_count: entries_used,
+                        has_contradiction: built.has_contradiction,
+                        contradiction_constant: built.contradiction_constant
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors PR #30209: evaluates a funded multi-premise higher-rank linear delta
+// (`sum_k scale_k * (rhs_k - lhs_k) == target_rhs - target_lhs`, with `scale_k > 0`)
+// up to `rank_budget`, proving `target_lhs <= target_rhs` (or `<` when strict).
+machine combine_higher_rank_deltas_loop(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    index: u64,
+    term_count: u64,
+    deltas: @[HigherRankDeltaTerm],
+    acc: LinearForm,
+    any_strict: bool8
+) -> HigherRankDeltaResult
+    requires index <= term_count
+    requires term_count <= deltas.length
+    terminates by term_count - index
+{
+    let fail: HigherRankDeltaResult = HigherRankDeltaResult {
+        proved: false,
+        rank_used: 0u64,
+        residual_constant: 0i64,
+        strict_satisfied: false
+    };
+    let outcome: HigherRankDeltaResult = match index < term_count {
+        false -> HigherRankDeltaResult {
+                proved: true,
+                rank_used: term_count,
+                residual_constant: acc.constant,
+                strict_satisfied: any_strict
+            },
+        true -> {
+            let d: HigherRankDeltaTerm = deltas[index];
+            match d.scale <= 0i64 {
+                true -> fail,
+                false -> {
+                    let next_r: LinearFormResult = linear_form_add_scaled(term_store, @acc, @d.form, d.scale);
+                    match next_r.succeeded {
+                        false -> fail,
+                        true -> combine_higher_rank_deltas_loop(term_store, index + 1u64, term_count, deltas, next_r.form, any_strict || d.strict)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine prove_funded_higher_rank_delta(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    atoms: @[AtomDescriptor],
+    atom_count: u64,
+    deltas: @[HigherRankDeltaTerm],
+    delta_count: u64,
+    rank_budget: u64,
+    target_diff: @LinearForm,
+    goal_strict: bool8
+) -> HigherRankDeltaResult
+    requires delta_count <= deltas.length
+    requires atom_count <= atoms.length
+{
+    let fail: HigherRankDeltaResult = HigherRankDeltaResult {
+        proved: false,
+        rank_used: 0u64,
+        residual_constant: 0i64,
+        strict_satisfied: false
+    };
+    let outcome: HigherRankDeltaResult = match delta_count == 0u64 || delta_count > rank_budget || delta_count > LINEAR_CHAIN_BUDGET {
+        true -> fail,
+        false -> {
+            let zero_form: LinearForm = linear_form_zero();
+            let sum_r: HigherRankDeltaResult = combine_higher_rank_deltas_loop(term_store, 0u64, delta_count, deltas, zero_form, false);
+            match !sum_r.proved {
+                true -> fail,
+                false -> {
+                    // Recompute combined form cleanly to diff against target_diff:
+                    let diff_res: LinearFormResult = linear_form_subtract(term_store, target_diff, @zero_form);
+                    match !diff_res.succeeded {
+                        true -> fail,
+                        false -> {
+                            // Verify target_diff - combined_deltas is provably >= 0 (or >= 1 when strict and !any_strict).
+                            let combined_form: LinearFormResult = combine_higher_rank_form_loop(term_store, 0u64, delta_count, deltas, zero_form);
+                            match !combined_form.succeeded {
+                                true -> fail,
+                                false -> {
+                                    let slack: LinearFormResult = linear_form_subtract(term_store, target_diff, @combined_form.form);
+                                    match !slack.succeeded {
+                                        true -> fail,
+                                        false -> {
+                                            let nonneg: bool8 = form_is_nonnegative_with_atoms(term_store, @slack.form, atoms, atom_count);
+                                            let strict_ok: bool8 = !goal_strict || sum_r.strict_satisfied || slack.form.constant >= 1i64;
+                                            match nonneg && strict_ok {
+                                                true ->
+                                                    HigherRankDeltaResult {
+                                                        proved: true,
+                                                        rank_used: delta_count,
+                                                        residual_constant: slack.form.constant,
+                                                        strict_satisfied: strict_ok
+                                                    },
+                                                false -> fail
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine combine_higher_rank_form_loop(
+    term_store: @mutable |dynamic_buffer|::DynamicBuffer<LinearTerm>,
+    index: u64,
+    term_count: u64,
+    deltas: @[HigherRankDeltaTerm],
+    acc: LinearForm
+) -> LinearFormResult
+    requires index <= term_count
+    requires term_count <= deltas.length
+    terminates by term_count - index
+{
+    let outcome: LinearFormResult = match index < term_count {
+        false -> LinearFormResult { succeeded: true, form: acc },
+        true -> {
+            let d: HigherRankDeltaTerm = deltas[index];
+            let next_r: LinearFormResult = linear_form_add_scaled(term_store, @acc, @d.form, d.scale);
+            match next_r.succeeded {
+                false -> LinearFormResult { succeeded: false, form: acc },
+                true -> combine_higher_rank_form_loop(term_store, index + 1u64, term_count, deltas, next_r.form)
+            }
+        }
+    };
+    outcome
+}
+
+machine ids_equal_or_transported(
+    a_id: u32,
+    b_id: u32,
+    value_eqs: @[ValueEqPair],
+    index: u64,
+    eq_count: u64
+) -> bool8
+    requires index <= eq_count
+    requires eq_count <= value_eqs.length
+    terminates by eq_count - index
+{
+    let outcome: bool8 = match a_id == b_id {
+        true -> true,
+        false ->
+            match index < eq_count {
+                false -> false,
+                true -> {
+                    let p: ValueEqPair = value_eqs[index];
+                    match (p.left_id == a_id && p.right_id == b_id) || (p.left_id == b_id && p.right_id == a_id) {
+                        true -> true,
+                        false -> ids_equal_or_transported(a_id, b_id, value_eqs, index + 1u64, eq_count)
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Mirrors Rust `linear.rs::product_equality`: proves `IntegerMathEqual(left, right)`
+// when at least one side is a `Multiply`, supporting zero-annihilation, multiplicative
+// identity, commutativity (`a * b == b * a`), and factor transport via acyclic value equalities.
+public machine prove_product_equality_slice(
+    left: ProductFactorSpec,
+    right: ProductFactorSpec,
+    value_eqs: @[ValueEqPair],
+    eq_count: u64
+) -> ProductEqualityResult
+    requires eq_count <= value_eqs.length
+{
+    let none: ProductEqualityResult = ProductEqualityResult { proved: false, commuted: false, used_transport_eqs: 0u64 };
+    let budget: u64 = LINEAR_EQUATION_BUDGET *| 4u64;
+    let outcome: ProductEqualityResult = match (!left.is_multiply && !right.is_multiply) || eq_count > budget {
+        true -> none,
+        false ->
+            match left.is_const_zero && right.is_const_zero {
+                true -> ProductEqualityResult { proved: true, commuted: false, used_transport_eqs: 0u64 },
+                false ->
+                    match left.is_multiply && right.is_multiply {
+                        true -> {
+                            let direct_ok: bool8 = left.const_scale == right.const_scale && ids_equal_or_transported(
+                                left.left_id,
+                                right.left_id,
+                                value_eqs,
+                                0u64,
+                                eq_count
+                            ) && ids_equal_or_transported(left.right_id, right.right_id, value_eqs, 0u64, eq_count);
+                            let comm_ok: bool8 = !direct_ok && left.const_scale == right.const_scale && ids_equal_or_transported(
+                                left.left_id,
+                                right.right_id,
+                                value_eqs,
+                                0u64,
+                                eq_count
+                            ) && ids_equal_or_transported(left.right_id, right.left_id, value_eqs, 0u64, eq_count);
+                            match {
+                                direct_ok -> {
+                                    let used: u64 = (
+                                        match left.left_id != right.left_id {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        }
+                                    ) + (
+                                        match left.right_id != right.right_id {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        }
+                                    );
+                                    ProductEqualityResult { proved: true, commuted: false, used_transport_eqs: used }
+                                },
+                                comm_ok -> {
+                                    let used: u64 = (
+                                        match left.left_id != right.right_id {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        }
+                                    ) + (
+                                        match left.right_id != right.left_id {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        }
+                                    );
+                                    ProductEqualityResult { proved: true, commuted: true, used_transport_eqs: used }
+                                },
+                                _ -> none
+                            }
+                        },
+                        false -> {
+                            // One side is `1 * x` or `x * 1` and the other is `y` with `x == y`.
+                            let mul_side: ProductFactorSpec = match left.is_multiply {
+                                true -> left,
+                                false -> right
+                            };
+                            let other_side: ProductFactorSpec = match left.is_multiply {
+                                true -> right,
+                                false -> left
+                            };
+                            match mul_side.const_scale == 1i64 && mul_side.is_const_one && ids_equal_or_transported(
+                                    mul_side.left_id,
+                                    other_side.whole_id,
+                                    value_eqs,
+                                    0u64,
+                                    eq_count
+                                ) {
+                                true ->
+                                    ProductEqualityResult {
+                                        proved: true,
+                                        commuted: false,
+                                        used_transport_eqs: match mul_side.left_id != other_side.whole_id {
+                                            true -> 1u64,
+                                            false -> 0u64
+                                        }
+                                    },
+                                false -> none
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}

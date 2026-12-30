@@ -329,3 +329,15 @@ fn the_wire_program_round_trips_thirteen_bytes_and_every_field() {
         );
     }
 }
+
+#[test]
+fn final_expressions_run_all_five_reflection_visitors() {
+    let build = include_str!("../../fixtures/reflection/run/final_expression_visitation/build.omg");
+    let tests = include_str!("../../fixtures/reflection/run/final_expression_visitation/tests.omg");
+    let (_scratch, report) = project::stage_and_assert_omega_succeeds(
+        "final-expression-visitation",
+        &[("build.omg", build), ("tests.omg", tests)],
+        &["build", "--compare-tests", "build.omg"],
+    );
+    assert!(report.contains("native/Psi comparison agrees"), "{report}");
+}

@@ -1,11 +1,20 @@
 // Build plan for Stage 06 storage reaching-definition lattice, CSR transfer
-// equation solver, entry fallbacks, and index/case provenance verification.
+// equation solver, entry fallbacks, symbolic supply/walk engine, and
+// index/case provenance verification.
 
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use reaching_symbolic_test.omg as symbolic_test_mod;
 use reaching_test.omg as test_mod;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_reaching" };
+    let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/lowered-program" }), @vm_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../log" }), @vm_services[..]);
     _ = builder.tests.group::<|test_mod|::StorageReachingTests::run>();
+    _ = builder.tests.group::<|symbolic_test_mod|::ReachingSymbolicTests::run>();
 }

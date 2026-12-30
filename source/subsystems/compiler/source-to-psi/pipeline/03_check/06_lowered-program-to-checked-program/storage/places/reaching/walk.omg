@@ -1,0 +1,3288 @@
+// Stage 06 backward CFG reaching-definition walk driver wired directly onto
+// W1-1 `LoweredProgram`, `WaveCheckTables`, `StoreLog`, `ReachingCfg`, and
+// `supply.omg`.
+//
+// 1:1 port of `reaching/walk.rs` with zero fixed caps, zero stack arrays in
+// prod code, zero non-tail recursion (explicit `DynamicBuffer` worklists),
+// lazy 1-key -> open-addressed hash table, growable `SolvedInitTable` with
+// depth-budget isolation (`recorded_depth < remaining`), and unwritten-
+// parameter entry fast path.
+
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/symbolic_tables.omg as st;
+use {stage06_storage_log}/interning_and_index.omg as log_idx;
+use {stage06_storage_log}/store_log.omg as sl;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use lattice_and_solver.omg as lat;
+use supply.omg as sup;
+
+const WALK_HANDLE_LIMIT: u64 = 2147483646u64;
+const INITIAL_HASH_SLOTS: u64 = 16u64;
+
+// ---------------------------------------------------------------------------
+// 1. Growable `SolvedInitTable [linear]` (zero fixed capacity; rehashes at 50%).
+// ---------------------------------------------------------------------------
+
+public data SolvedInitTable [linear] {
+    slots: |dynamic_buffer|::DynamicBuffer<|lat|::SolvedInitEntry>;
+    entry_count: u64;
+}
+
+public data SolvedInitTableCreateOutcome {
+    case Ok(table: SolvedInitTable);
+    case Failed;
+}
+
+public machine solved_init_table_create(
+) -> SolvedInitTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SolvedInitTableCreateOutcome = match |dynamic_buffer|::allocate::<|lat|::SolvedInitEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SolvedInitTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } ->
+            SolvedInitTableCreateOutcome::Ok {
+                table: SolvedInitTable { slots: move slots, entry_count: 0u64 }
+            }
+    };
+    outcome
+}
+
+public machine solved_init_table_release(
+    table: SolvedInitTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { slots, entry_count as _ } = move table;
+    |dynamic_buffer|::release::<|lat|::SolvedInitEntry>(move slots);
+}
+
+public machine solved_init_table_clear(
+    table: @mutable SolvedInitTable
+)
+    reaches none
+{
+    let slice_mut: @mutable [|lat|::SolvedInitEntry] = |dynamic_buffer|::as_mut_slice::<|lat|::SolvedInitEntry>(@mutable table.slots);
+    clear_slots(slice_mut, 0u64);
+    table.entry_count = 0u64;
+
+    machine clear_slots(
+        slots: @mutable [|lat|::SolvedInitEntry],
+        slot_index: u64
+    )
+        requires slot_index <= slots.length
+        reaches none
+        terminates by slots.length - slot_index
+    {
+        match slot_index == slots.length {
+            true -> {},
+            false -> {
+                slots[slot_index] = |lat|::empty_solved_init_entry();
+                clear_slots(slots, slot_index + 1u64)
+            }
+        };
+    }
+}
+
+public machine solved_init_table_lookup(
+    table: @SolvedInitTable,
+    key: |lat|::SolvedInitKey,
+    remaining_budget: u64
+) -> |lat|::SolvedInitLookup
+    reaches none
+{
+    let slice: @[|lat|::SolvedInitEntry] = |dynamic_buffer|::as_slice::<|lat|::SolvedInitEntry>(@table.slots);
+    |lat|::solved_init_lookup(slice, key, remaining_budget)
+}
+
+public machine solved_init_table_record(
+    table: @mutable SolvedInitTable,
+    key: |lat|::SolvedInitKey,
+    reached: |lat|::Reached,
+    max_depth: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cur_cap: u64 = table.slots.length;
+    let needs_grow: bool8 = cur_cap == 0u64 || (table.entry_count +| 1u64) *| 2u64 >= cur_cap;
+    let grown: bool8 = match needs_grow {
+        false -> true,
+        true -> {
+            let next_cap: u64 = match cur_cap == 0u64 {
+                true -> INITIAL_HASH_SLOTS,
+                false -> cur_cap *| 2u64
+            };
+            rehash_solved_table(table, next_cap)
+        }
+    };
+    let outcome: bool8 = match grown {
+        false -> false,
+        true -> {
+            let existed: |lat|::SolvedInitLookup = solved_init_table_lookup(table, key, |lat|::NO_ID);
+            let slice_mut: @mutable [|lat|::SolvedInitEntry] = |dynamic_buffer|::as_mut_slice::<|lat|::SolvedInitEntry>(@mutable table.slots);
+            let recorded: bool8 = |lat|::solved_init_record(slice_mut, key, reached, max_depth);
+            match recorded {
+                false -> false,
+                true -> {
+                    match !existed.hit {
+                        true -> {
+                            table.entry_count = table.entry_count +| 1u64;
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    };
+    outcome
+
+    machine rehash_solved_table(
+        tbl: @mutable SolvedInitTable,
+        new_cap: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match |dynamic_buffer|::allocate::<|lat|::SolvedInitEntry>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as next_buf } -> {
+                mutable fresh: |dynamic_buffer|::DynamicBuffer<|lat|::SolvedInitEntry> = move next_buf;
+                let swapped: bool8 = rehash_into_fresh(tbl, new_cap, @mutable fresh);
+                |dynamic_buffer|::release::<|lat|::SolvedInitEntry>(move fresh);
+                swapped
+            }
+        };
+        ok
+    }
+
+    machine rehash_into_fresh(
+        tbl: @mutable SolvedInitTable,
+        new_cap: u64,
+        fresh: @mutable |dynamic_buffer|::DynamicBuffer<|lat|::SolvedInitEntry>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let sized: bool8 = |dynamic_buffer|::resize_fill_in_place::<|lat|::SolvedInitEntry>(fresh, new_cap, |lat|::empty_solved_init_entry());
+        let migrated: bool8 = match sized {
+            false -> false,
+            true -> {
+                let old_slice: @[|lat|::SolvedInitEntry] = |dynamic_buffer|::as_slice::<|lat|::SolvedInitEntry>(@tbl.slots);
+                let new_mut: @mutable [|lat|::SolvedInitEntry] = |dynamic_buffer|::as_mut_slice::<|lat|::SolvedInitEntry>(fresh);
+                copy_occupied_entries(old_slice, new_mut, 0u64)
+            }
+        };
+        let outcome: bool8 = match migrated {
+            false -> false,
+            true -> {
+                |dynamic_buffer|::clear::<|lat|::SolvedInitEntry>(@mutable tbl.slots);
+                let fresh_slice: @[|lat|::SolvedInitEntry] = |dynamic_buffer|::as_slice::<|lat|::SolvedInitEntry>(fresh);
+                |dynamic_buffer|::extend_from_slice_in_place::<|lat|::SolvedInitEntry>(@mutable tbl.slots, fresh_slice)
+            }
+        };
+        outcome
+    }
+
+    machine copy_occupied_entries(
+        old_slots: @[|lat|::SolvedInitEntry],
+        new_slots: @mutable [|lat|::SolvedInitEntry],
+        slot_index: u64
+    ) -> bool8
+        requires slot_index <= old_slots.length
+        reaches none
+        terminates by old_slots.length - slot_index
+    {
+        let ok: bool8 = match slot_index == old_slots.length {
+            true -> true,
+            false -> {
+                let entry: |lat|::SolvedInitEntry = old_slots[slot_index];
+                match !entry.occupied {
+                    true -> copy_occupied_entries(old_slots, new_slots, slot_index + 1u64),
+                    false ->
+                        match |lat|::solved_init_record(new_slots, entry.key, entry.reached, entry.max_depth) {
+                            false -> false,
+                            true -> copy_occupied_entries(old_slots, new_slots, slot_index + 1u64)
+                        }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. `ReachingWorkspace [linear]` — recycled buffers for equation solving,
+// backward CFG walk, lazy key map, crossed-entry bitset, and scratch paths.
+// ---------------------------------------------------------------------------
+
+data RecordedKeyRow [copy] {
+    key: |lat|::SolvedInitKey;
+    equation_id: u64;
+}
+
+data PendingQuery [copy] {
+    equation_id: u64;
+    block_slot: u32;
+    up_to: u64;
+    asked: |lat|::AskedQuery;
+    watched: |sl|::BackingSpan;
+    watched_in_scratch: bool8;
+    remaining_depth: u64;
+}
+
+data BlockWalkItem [copy] {
+    block_slot: u32;
+    destination_eq: u64;
+    up_to: u64;
+}
+
+data ReachingSolveBuffers [linear] {
+    equations: |dynamic_buffer|::DynamicBuffer<|lat|::ReachingEquation>;
+    raw_edges: |dynamic_buffer|::DynamicBuffer<|lat|::TransferEdge>;
+    csr_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    csr_cursors: |dynamic_buffer|::DynamicBuffer<u64>;
+    csr_edges: |dynamic_buffer|::DynamicBuffer<|lat|::TransferEdge>;
+    solve_queued: |dynamic_buffer|::DynamicBuffer<bool8>;
+    solve_pending: |dynamic_buffer|::DynamicBuffer<u64>;
+}
+
+data ReachingSolveBuffersOutcome {
+    case Ok(buffers: ReachingSolveBuffers);
+    case Failed;
+}
+
+machine solve_buffers_create(
+) -> ReachingSolveBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ReachingSolveBuffersOutcome = match |dynamic_buffer|::allocate::<|lat|::ReachingEquation>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ReachingSolveBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as equations } ->
+            match |dynamic_buffer|::allocate::<|lat|::TransferEdge>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|lat|::ReachingEquation>(move equations);
+                    ReachingSolveBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_edges } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|lat|::TransferEdge>(move raw_edges);
+                            |dynamic_buffer|::release::<|lat|::ReachingEquation>(move equations);
+                            ReachingSolveBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as csr_offsets } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move csr_offsets);
+                                    |dynamic_buffer|::release::<|lat|::TransferEdge>(move raw_edges);
+                                    |dynamic_buffer|::release::<|lat|::ReachingEquation>(move equations);
+                                    ReachingSolveBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as csr_cursors } ->
+                                    match |dynamic_buffer|::allocate::<|lat|::TransferEdge>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move csr_cursors);
+                                            |dynamic_buffer|::release::<u64>(move csr_offsets);
+                                            |dynamic_buffer|::release::<|lat|::TransferEdge>(move raw_edges);
+                                            |dynamic_buffer|::release::<|lat|::ReachingEquation>(move equations);
+                                            ReachingSolveBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as csr_edges } ->
+                                            match |dynamic_buffer|::allocate::<bool8>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|lat|::TransferEdge>(move csr_edges);
+                                                    |dynamic_buffer|::release::<u64>(move csr_cursors);
+                                                    |dynamic_buffer|::release::<u64>(move csr_offsets);
+                                                    |dynamic_buffer|::release::<|lat|::TransferEdge>(move raw_edges);
+                                                    |dynamic_buffer|::release::<|lat|::ReachingEquation>(move equations);
+                                                    ReachingSolveBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as solve_queued } ->
+                                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<bool8>(move solve_queued);
+                                                            |dynamic_buffer|::release::<|lat|::TransferEdge>(move csr_edges);
+                                                            |dynamic_buffer|::release::<u64>(move csr_cursors);
+                                                            |dynamic_buffer|::release::<u64>(move csr_offsets);
+                                                            |dynamic_buffer|::release::<|lat|::TransferEdge>(move raw_edges);
+                                                            |dynamic_buffer|::release::<|lat|::ReachingEquation>(move equations);
+                                                            ReachingSolveBuffersOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as solve_pending } ->
+                                                            ReachingSolveBuffersOutcome::Ok {
+                                                                buffers: ReachingSolveBuffers {
+                                                                    equations: move equations,
+                                                                    raw_edges: move raw_edges,
+                                                                    csr_offsets: move csr_offsets,
+                                                                    csr_cursors: move csr_cursors,
+                                                                    csr_edges: move csr_edges,
+                                                                    solve_queued: move solve_queued,
+                                                                    solve_pending: move solve_pending
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine solve_buffers_release(
+    buffers: ReachingSolveBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        equations,
+        raw_edges,
+        csr_offsets,
+        csr_cursors,
+        csr_edges,
+        solve_queued,
+        solve_pending
+    } = move buffers;
+    |dynamic_buffer|::release::<u64>(move solve_pending);
+    |dynamic_buffer|::release::<bool8>(move solve_queued);
+    |dynamic_buffer|::release::<|lat|::TransferEdge>(move csr_edges);
+    |dynamic_buffer|::release::<u64>(move csr_cursors);
+    |dynamic_buffer|::release::<u64>(move csr_offsets);
+    |dynamic_buffer|::release::<|lat|::TransferEdge>(move raw_edges);
+    |dynamic_buffer|::release::<|lat|::ReachingEquation>(move equations);
+}
+
+data ReachingWalkBuffers [linear] {
+    fallbacks: |dynamic_buffer|::DynamicBuffer<|lat|::EntryFallback>;
+    selector_entries: |dynamic_buffer|::DynamicBuffer<u64>;
+    crossed_words: |dynamic_buffer|::DynamicBuffer<u64>;
+    crossed_bools: |dynamic_buffer|::DynamicBuffer<bool8>;
+    key_buckets: |dynamic_buffer|::DynamicBuffer<|lat|::ReachingKeySlot>;
+    key_records: |dynamic_buffer|::DynamicBuffer<RecordedKeyRow>;
+    pending_queries: |dynamic_buffer|::DynamicBuffer<PendingQuery>;
+    block_queue: |dynamic_buffer|::DynamicBuffer<BlockWalkItem>;
+    block_walk_epoch: |dynamic_buffer|::DynamicBuffer<u64>;
+    scratch_segments: |dynamic_buffer|::DynamicBuffer<|sl|::LoggedSegment>;
+}
+
+data ReachingWalkBuffersOutcome {
+    case Ok(buffers: ReachingWalkBuffers);
+    case Failed;
+}
+
+data WalkBuffersPartA [linear] {
+    fallbacks: |dynamic_buffer|::DynamicBuffer<|lat|::EntryFallback>;
+    selector_entries: |dynamic_buffer|::DynamicBuffer<u64>;
+    crossed_words: |dynamic_buffer|::DynamicBuffer<u64>;
+    crossed_bools: |dynamic_buffer|::DynamicBuffer<bool8>;
+    key_buckets: |dynamic_buffer|::DynamicBuffer<|lat|::ReachingKeySlot>;
+}
+
+data WalkBuffersPartAOutcome {
+    case Ok(part: WalkBuffersPartA);
+    case Failed;
+}
+
+machine alloc_walk_part_a(
+) -> WalkBuffersPartAOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WalkBuffersPartAOutcome = match |dynamic_buffer|::allocate::<|lat|::EntryFallback>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> WalkBuffersPartAOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as fallbacks } ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|lat|::EntryFallback>(move fallbacks);
+                    WalkBuffersPartAOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as selector_entries } ->
+                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move selector_entries);
+                            |dynamic_buffer|::release::<|lat|::EntryFallback>(move fallbacks);
+                            WalkBuffersPartAOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as crossed_words } ->
+                            match |dynamic_buffer|::allocate::<bool8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move crossed_words);
+                                    |dynamic_buffer|::release::<u64>(move selector_entries);
+                                    |dynamic_buffer|::release::<|lat|::EntryFallback>(move fallbacks);
+                                    WalkBuffersPartAOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as crossed_bools } ->
+                                    match |dynamic_buffer|::allocate::<|lat|::ReachingKeySlot>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<bool8>(move crossed_bools);
+                                            |dynamic_buffer|::release::<u64>(move crossed_words);
+                                            |dynamic_buffer|::release::<u64>(move selector_entries);
+                                            |dynamic_buffer|::release::<|lat|::EntryFallback>(move fallbacks);
+                                            WalkBuffersPartAOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as key_buckets } ->
+                                            WalkBuffersPartAOutcome::Ok {
+                                                part: WalkBuffersPartA {
+                                                    fallbacks: move fallbacks,
+                                                    selector_entries: move selector_entries,
+                                                    crossed_words: move crossed_words,
+                                                    crossed_bools: move crossed_bools,
+                                                    key_buckets: move key_buckets
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_walk_part_a(
+    part: WalkBuffersPartA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        fallbacks,
+        selector_entries,
+        crossed_words,
+        crossed_bools,
+        key_buckets
+    } = move part;
+    |dynamic_buffer|::release::<|lat|::ReachingKeySlot>(move key_buckets);
+    |dynamic_buffer|::release::<bool8>(move crossed_bools);
+    |dynamic_buffer|::release::<u64>(move crossed_words);
+    |dynamic_buffer|::release::<u64>(move selector_entries);
+    |dynamic_buffer|::release::<|lat|::EntryFallback>(move fallbacks);
+}
+
+machine walk_buffers_create(
+) -> ReachingWalkBuffersOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ReachingWalkBuffersOutcome = match alloc_walk_part_a() {
+        WalkBuffersPartAOutcome::Failed -> ReachingWalkBuffersOutcome::Failed,
+        WalkBuffersPartAOutcome::Ok { part as part_a } ->
+            match |dynamic_buffer|::allocate::<RecordedKeyRow>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    release_walk_part_a(move part_a);
+                    ReachingWalkBuffersOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as key_records } ->
+                    match |dynamic_buffer|::allocate::<PendingQuery>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<RecordedKeyRow>(move key_records);
+                            release_walk_part_a(move part_a);
+                            ReachingWalkBuffersOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_queries } ->
+                            match |dynamic_buffer|::allocate::<BlockWalkItem>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<PendingQuery>(move pending_queries);
+                                    |dynamic_buffer|::release::<RecordedKeyRow>(move key_records);
+                                    release_walk_part_a(move part_a);
+                                    ReachingWalkBuffersOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as block_queue } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<BlockWalkItem>(move block_queue);
+                                            |dynamic_buffer|::release::<PendingQuery>(move pending_queries);
+                                            |dynamic_buffer|::release::<RecordedKeyRow>(move key_records);
+                                            release_walk_part_a(move part_a);
+                                            ReachingWalkBuffersOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as block_walk_epoch } ->
+                                            match |dynamic_buffer|::allocate::<|sl|::LoggedSegment>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move block_walk_epoch);
+                                                    |dynamic_buffer|::release::<BlockWalkItem>(move block_queue);
+                                                    |dynamic_buffer|::release::<PendingQuery>(move pending_queries);
+                                                    |dynamic_buffer|::release::<RecordedKeyRow>(move key_records);
+                                                    release_walk_part_a(move part_a);
+                                                    ReachingWalkBuffersOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_segments } -> {
+                                                    let {
+                                                        fallbacks,
+                                                        selector_entries,
+                                                        crossed_words,
+                                                        crossed_bools,
+                                                        key_buckets
+                                                    } = move part_a;
+                                                    ReachingWalkBuffersOutcome::Ok {
+                                                        buffers: ReachingWalkBuffers {
+                                                            fallbacks: move fallbacks,
+                                                            selector_entries: move selector_entries,
+                                                            crossed_words: move crossed_words,
+                                                            crossed_bools: move crossed_bools,
+                                                            key_buckets: move key_buckets,
+                                                            key_records: move key_records,
+                                                            pending_queries: move pending_queries,
+                                                            block_queue: move block_queue,
+                                                            block_walk_epoch: move block_walk_epoch,
+                                                            scratch_segments: move scratch_segments
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine walk_buffers_release(
+    buffers: ReachingWalkBuffers
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        fallbacks,
+        selector_entries,
+        crossed_words,
+        crossed_bools,
+        key_buckets,
+        key_records,
+        pending_queries,
+        block_queue,
+        block_walk_epoch,
+        scratch_segments
+    } = move buffers;
+    |dynamic_buffer|::release::<|sl|::LoggedSegment>(move scratch_segments);
+    |dynamic_buffer|::release::<u64>(move block_walk_epoch);
+    |dynamic_buffer|::release::<BlockWalkItem>(move block_queue);
+    |dynamic_buffer|::release::<PendingQuery>(move pending_queries);
+    |dynamic_buffer|::release::<RecordedKeyRow>(move key_records);
+    |dynamic_buffer|::release::<|lat|::ReachingKeySlot>(move key_buckets);
+    |dynamic_buffer|::release::<bool8>(move crossed_bools);
+    |dynamic_buffer|::release::<u64>(move crossed_words);
+    |dynamic_buffer|::release::<u64>(move selector_entries);
+    |dynamic_buffer|::release::<|lat|::EntryFallback>(move fallbacks);
+}
+
+public data ReachingWorkspace [linear] {
+    solve: ReachingSolveBuffers;
+    walk: ReachingWalkBuffers;
+    key_state: |lat|::ReachingKeyTableState;
+    current_epoch: u64;
+    context_dependent: bool8;
+    min_remaining: u64;
+}
+
+public data ReachingWorkspaceCreateOutcome {
+    case Ok(workspace: ReachingWorkspace);
+    case Failed;
+}
+
+public machine reaching_workspace_create(
+) -> ReachingWorkspaceCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ReachingWorkspaceCreateOutcome = match solve_buffers_create() {
+        ReachingSolveBuffersOutcome::Failed -> ReachingWorkspaceCreateOutcome::Failed,
+        ReachingSolveBuffersOutcome::Ok { buffers as solve } ->
+            match walk_buffers_create() {
+                ReachingWalkBuffersOutcome::Failed -> {
+                    solve_buffers_release(move solve);
+                    ReachingWorkspaceCreateOutcome::Failed
+                },
+                ReachingWalkBuffersOutcome::Ok { buffers as walk } ->
+                    ReachingWorkspaceCreateOutcome::Ok {
+                        workspace: ReachingWorkspace {
+                            solve: move solve,
+                            walk: move walk,
+                            key_state: |lat|::empty_reaching_key_table(),
+                            current_epoch: 0u64,
+                            context_dependent: false,
+                            min_remaining: 0u64
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine reaching_workspace_release(
+    workspace: ReachingWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        solve,
+        walk,
+        key_state as _,
+        current_epoch as _,
+        context_dependent as _,
+        min_remaining as _
+    } = move workspace;
+    walk_buffers_release(move walk);
+    solve_buffers_release(move solve);
+}
+
+machine reaching_workspace_reset(
+    workspace: @mutable ReachingWorkspace,
+    block_count: u64,
+    start_remaining: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|lat|::ReachingEquation>(@mutable workspace.solve.equations);
+    |dynamic_buffer|::clear::<|lat|::TransferEdge>(@mutable workspace.solve.raw_edges);
+    |dynamic_buffer|::clear::<|lat|::EntryFallback>(@mutable workspace.walk.fallbacks);
+    |dynamic_buffer|::clear::<u64>(@mutable workspace.walk.selector_entries);
+    |dynamic_buffer|::clear::<u64>(@mutable workspace.walk.crossed_words);
+    |dynamic_buffer|::clear::<RecordedKeyRow>(@mutable workspace.walk.key_records);
+    |dynamic_buffer|::clear::<PendingQuery>(@mutable workspace.walk.pending_queries);
+    |dynamic_buffer|::clear::<BlockWalkItem>(@mutable workspace.walk.block_queue);
+    |dynamic_buffer|::clear::<|sl|::LoggedSegment>(@mutable workspace.walk.scratch_segments);
+    workspace.key_state = |lat|::empty_reaching_key_table();
+    clear_key_buckets(|dynamic_buffer|::as_mut_slice::<|lat|::ReachingKeySlot>(@mutable workspace.walk.key_buckets), 0u64);
+    workspace.context_dependent = false;
+    workspace.min_remaining = start_remaining;
+    let epoch_ready: bool8 = match workspace.walk.block_walk_epoch.length < block_count {
+        true -> |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable workspace.walk.block_walk_epoch, block_count, 0u64),
+        false -> true
+    };
+    let word_count: u64 = (block_count +| 63u64) >> 6u64;
+    let crossed_ready: bool8 = match epoch_ready {
+        false -> false,
+        true -> |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable workspace.walk.crossed_words, word_count, 0u64)
+    };
+    crossed_ready
+
+    machine clear_key_buckets(
+        buckets: @mutable [|lat|::ReachingKeySlot],
+        slot_index: u64
+    )
+        requires slot_index <= buckets.length
+        reaches none
+        terminates by buckets.length - slot_index
+    {
+        match slot_index == buckets.length {
+            true -> {},
+            false -> {
+                buckets[slot_index] = |lat|::ReachingKeySlot { occupied: false, key: 0u64, equation_id: |lat|::NO_ID };
+                clear_key_buckets(buckets, slot_index + 1u64)
+            }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Query configuration & read-only context structs.
+// ---------------------------------------------------------------------------
+
+public data ReachingQueryConfig [copy] {
+    initialization: u64;
+    observations: u8;
+    use_case_edges: bool8;
+    used_block_slot: u32;
+    used_is_before_cleanup: bool8;
+    budget_limit: u64;
+}
+
+public data ReachingOutcome [copy] {
+    ok: bool8;
+    reached: |lat|::Reached;
+    boundary: |lat|::BoundaryDepth;
+    refusal_op: u32;
+}
+
+public machine default_reaching_config(
+    used_block_slot: u32
+) -> ReachingQueryConfig
+    reaches none
+{
+    ReachingQueryConfig {
+        initialization: |lat|::INIT_NOT_ASKED,
+        observations: |lat|::OBS_ALL,
+        use_case_edges: true,
+        used_block_slot: used_block_slot,
+        used_is_before_cleanup: false,
+        budget_limit: 64u64
+    }
+}
+
+public machine init_reaching_config(
+    init_mode: u64,
+    used_block_slot: u32
+) -> ReachingQueryConfig
+    reaches none
+{
+    ReachingQueryConfig {
+        initialization: init_mode,
+        observations: |lat|::OBS_NONE,
+        use_case_edges: true,
+        used_block_slot: used_block_slot,
+        used_is_before_cleanup: false,
+        budget_limit: 64u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Internal hashing, lazy key-table grow, equation/edge helpers, and dual-
+// segment path matchers (handling both `store_log.segments` & `scratch_segments`).
+// ---------------------------------------------------------------------------
+
+machine mix_hash_u64(
+    acc: u64,
+    value: u64
+) -> u64
+    reaches none
+{
+    let mixed: u64 = (acc ^ value) *% 11400714819323198485u64;
+    mixed ^ (mixed >> 31u64)
+}
+
+machine hash_place_path(
+    segments: @[|sl|::LoggedSegment],
+    path: |sl|::PlacePathSpan
+) -> u64
+    reaches none
+{
+    let start: u64 = path.seg_start as u64;
+    let count: u64 = path.seg_len as u64;
+    let base: u64 = mix_hash_u64(14695981039346656037u64, path.root_place);
+    let seed: u64 = mix_hash_u64(base, count);
+    transition start <= segments.length && count <= segments.length - start {
+        false -> seed,
+        true -> fold_segs(segments, start, count, 0u64, seed)
+    }
+
+    machine fold_segs(
+        segs: @[|sl|::LoggedSegment],
+        base_idx: u64,
+        len: u64,
+        offset: u64,
+        acc: u64
+    ) -> u64
+        requires base_idx <= segs.length && len <= segs.length - base_idx && offset <= len
+        reaches none
+        terminates by len - offset
+    {
+        let out_hash: u64 = match offset == len {
+            true -> acc,
+            false -> {
+                let seg: |sl|::LoggedSegment = segs[base_idx + offset];
+                let h1: u64 = mix_hash_u64(acc, seg.kind as u64);
+                let h2: u64 = mix_hash_u64(h1, seg.value);
+                let h3: u64 = mix_hash_u64(h2, seg.extra);
+                fold_segs(segs, base_idx, len, offset + 1u64, h3)
+            }
+        };
+        out_hash
+    }
+}
+
+machine encode_query_kind(
+    asked: |lat|::AskedQuery
+) -> u64
+    reaches none
+{
+    let base: u64 = asked.kind;
+    let extra: u64 = match asked.kind == |lat|::ASKED_CASE && asked.has_excluded_case {
+        true -> ((asked.excluded_case_id +| 1u64) & 1152921504606846975u64) << 4u64,
+        false ->
+            match asked.kind == |lat|::ASKED_WINDOW {
+                true -> ((asked.window_by_op +| 1u64) & 1152921504606846975u64) << 4u64,
+                false -> 0u64
+            }
+    };
+    base | extra
+}
+
+machine make_solved_init_key(
+    init_mode: u64,
+    block_slot: u32,
+    up_to: u64,
+    location_hash: u64,
+    asked: |lat|::AskedQuery
+) -> |lat|::SolvedInitKey
+    reaches none
+{
+    |lat|::SolvedInitKey {
+        init_mode: init_mode,
+        block_id: block_slot as u64,
+        position: up_to,
+        location_hash: location_hash,
+        query_kind: encode_query_kind(asked)
+    }
+}
+
+machine workspace_add_equation(
+    workspace: @mutable ReachingWorkspace
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let next_id: u64 = workspace.solve.equations.length;
+    let pushed: bool8 = |dynamic_buffer|::push_in_place::<|lat|::ReachingEquation>(@mutable workspace.solve.equations, |lat|::empty_equation());
+    transition pushed {
+        true -> next_id,
+        false -> |lat|::NO_ID
+    }
+}
+
+machine workspace_add_supply(
+    workspace: @mutable ReachingWorkspace,
+    destination: u64,
+    supply: |lat|::Supply,
+    initialization: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match supply.kind == |lat|::SUPPLY_TRANSFER {
+        false -> {
+            let eqs_mut: @mutable [|lat|::ReachingEquation] = |dynamic_buffer|::as_mut_slice::<|lat|::ReachingEquation>(@mutable workspace.solve.equations);
+            |lat|::add_seed_supply(eqs_mut, destination, supply, initialization)
+        },
+        true ->
+            |dynamic_buffer|::push_in_place::<|lat|::TransferEdge>(
+                @mutable workspace.solve.raw_edges,
+                |lat|::TransferEdge {
+                    source: supply.source_eq,
+                    destination: destination,
+                    depth: supply.depth,
+                    loses_identity: supply.loses_identity || initialization != |lat|::INIT_NOT_ASKED
+                }
+            )
+    };
+    outcome
+}
+
+machine workspace_key_insert(
+    workspace: @mutable ReachingWorkspace,
+    key_u64: u64,
+    solved_key: |lat|::SolvedInitKey,
+    equation_id: u64,
+    record_for_init: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let need_buckets: bool8 = workspace.key_state.count >= 1u64 && (workspace.walk.key_buckets.length == 0u64 || (workspace.key_state.count +| 2u64) *| 2u64 >= workspace.walk.key_buckets.length);
+    let ready: bool8 = match need_buckets {
+        false -> true,
+        true -> grow_key_buckets(workspace)
+    };
+    let outcome: bool8 = match ready {
+        false -> false,
+        true -> {
+            let buckets_mut: @mutable [|lat|::ReachingKeySlot] = |dynamic_buffer|::as_mut_slice::<|lat|::ReachingKeySlot>(@mutable workspace.walk.key_buckets);
+            let res: |lat|::ReachingKeyInsertOutcome = |lat|::reaching_key_insert_lazy(workspace.key_state, buckets_mut, key_u64, equation_id);
+            workspace.key_state = res.state;
+            match !res.ok {
+                true -> false,
+                false ->
+                    match record_for_init && res.inserted {
+                        false -> true,
+                        true ->
+                            |dynamic_buffer|::push_in_place::<RecordedKeyRow>(
+                                @mutable workspace.walk.key_records,
+                                RecordedKeyRow { key: solved_key, equation_id: equation_id }
+                            )
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine grow_key_buckets(
+        ws: @mutable ReachingWorkspace
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let cur_len: u64 = ws.walk.key_buckets.length;
+        let next_cap: u64 = match cur_len == 0u64 {
+            true -> INITIAL_HASH_SLOTS,
+            false -> cur_len *| 2u64
+        };
+        let empty_slot: |lat|::ReachingKeySlot = |lat|::ReachingKeySlot { occupied: false, key: 0u64, equation_id: |lat|::NO_ID };
+        let ok: bool8 = match |dynamic_buffer|::allocate::<|lat|::ReachingKeySlot>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as next_buf } -> {
+                mutable fresh: |dynamic_buffer|::DynamicBuffer<|lat|::ReachingKeySlot> = move next_buf;
+                let swapped: bool8 = grow_into_fresh(ws, next_cap, empty_slot, @mutable fresh);
+                |dynamic_buffer|::release::<|lat|::ReachingKeySlot>(move fresh);
+                swapped
+            }
+        };
+        ok
+    }
+
+    machine grow_into_fresh(
+        ws: @mutable ReachingWorkspace,
+        next_cap: u64,
+        empty_slot: |lat|::ReachingKeySlot,
+        fresh: @mutable |dynamic_buffer|::DynamicBuffer<|lat|::ReachingKeySlot>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let sized: bool8 = |dynamic_buffer|::resize_fill_in_place::<|lat|::ReachingKeySlot>(fresh, next_cap, empty_slot);
+        let rebuilt: bool8 = match sized {
+            false -> false,
+            true ->
+                match !ws.key_state.upgraded {
+                    true -> true,
+                    false -> {
+                        let old_slice: @[|lat|::ReachingKeySlot] = |dynamic_buffer|::as_slice::<|lat|::ReachingKeySlot>(@ws.walk.key_buckets);
+                        let new_mut: @mutable [|lat|::ReachingKeySlot] = |dynamic_buffer|::as_mut_slice::<|lat|::ReachingKeySlot>(fresh);
+                        reinsert_old_slots(old_slice, new_mut, 0u64)
+                    }
+                }
+        };
+        let outcome: bool8 = match rebuilt {
+            false -> false,
+            true -> {
+                |dynamic_buffer|::clear::<|lat|::ReachingKeySlot>(@mutable ws.walk.key_buckets);
+                let fresh_slice: @[|lat|::ReachingKeySlot] = |dynamic_buffer|::as_slice::<|lat|::ReachingKeySlot>(fresh);
+                |dynamic_buffer|::extend_from_slice_in_place::<|lat|::ReachingKeySlot>(@mutable ws.walk.key_buckets, fresh_slice)
+            }
+        };
+        outcome
+    }
+
+    machine reinsert_old_slots(
+        old_slots: @[|lat|::ReachingKeySlot],
+        new_slots: @mutable [|lat|::ReachingKeySlot],
+        slot_index: u64
+    ) -> bool8
+        requires slot_index <= old_slots.length
+        reaches none
+        terminates by old_slots.length - slot_index
+    {
+        let ok: bool8 = match slot_index == old_slots.length {
+            true -> true,
+            false -> {
+                let entry: |lat|::ReachingKeySlot = old_slots[slot_index];
+                match !entry.occupied {
+                    true -> reinsert_old_slots(old_slots, new_slots, slot_index + 1u64),
+                    false ->
+                        match new_slots.length > 0u64 {
+                            false -> false,
+                            true -> {
+                                let start_idx: u64 = mix_hash_u64(14695981039346656037u64, entry.key) % new_slots.length;
+                                let placed: bool8 = place_rehashed_slot(new_slots, entry, start_idx, new_slots.length);
+                                match placed {
+                                    false -> false,
+                                    true -> reinsert_old_slots(old_slots, new_slots, slot_index + 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        ok
+    }
+
+    machine place_rehashed_slot(
+        buckets: @mutable [|lat|::ReachingKeySlot],
+        entry: |lat|::ReachingKeySlot,
+        cursor: u64,
+        steps_left: u64
+    ) -> bool8
+        requires buckets.length == 0u64 || cursor < buckets.length
+        reaches none
+        terminates by steps_left
+    {
+        let ok: bool8 = match steps_left == 0u64 || buckets.length == 0u64 {
+            true -> false,
+            false ->
+                match !buckets[cursor].occupied {
+                    true -> {
+                        buckets[cursor] = entry;
+                        true
+                    },
+                    false -> {
+                        let next_cursor: u64 = match cursor + 1u64 < buckets.length {
+                            true -> cursor + 1u64,
+                            false -> 0u64
+                        };
+                        place_rehashed_slot(buckets, entry, next_cursor, steps_left - 1u64)
+                    }
+                }
+        };
+        ok
+    }
+}
+
+// Appends `base` (in `store_log.segments`) + `suffix` (in `suffix_segs`) into
+// `workspace.walk.scratch_segments`, returning the concatenated `PlacePathSpan`.
+machine workspace_concat_path(
+    store_segs: @[|sl|::LoggedSegment],
+    base: |sl|::PlacePathSpan,
+    suffix_in_scratch: bool8,
+    suffix_start: u32,
+    suffix_len: u32,
+    scratch: @mutable |dynamic_buffer|::DynamicBuffer<|sl|::LoggedSegment>
+) -> |sl|::PlacePathSpan
+    reaches |virtual_memory|::OsPageMemory
+{
+    let new_start: u64 = scratch.length;
+    let base_start: u64 = base.seg_start as u64;
+    let base_len: u64 = base.seg_len as u64;
+    let suf_start: u64 = suffix_start as u64;
+    let suf_len: u64 = suffix_len as u64;
+    let total_len: u64 = base_len +| suf_len;
+    let fits: bool8 = base_start <= store_segs.length && base_len <= store_segs.length - base_start && new_start <= WALK_HANDLE_LIMIT && total_len <= WALK_HANDLE_LIMIT - new_start;
+    let outcome: |sl|::PlacePathSpan = match fits {
+        false -> |sl|::empty_place_path(),
+        true -> {
+            let copied_base: bool8 = match base_len == 0u64 {
+                true -> true,
+                false -> |dynamic_buffer|::extend_from_slice_in_place::<|sl|::LoggedSegment>(scratch, @store_segs[base_start..base_start + base_len])
+            };
+            let copied_suf: bool8 = match copied_base {
+                false -> false,
+                true ->
+                    match suf_len == 0u64 {
+                        true -> true,
+                        false ->
+                            match suffix_in_scratch {
+                                false ->
+                                    match suf_start <= store_segs.length && suf_len <= store_segs.length - suf_start {
+                                        false -> false,
+                                        true ->
+                                            |dynamic_buffer|::extend_from_slice_in_place::<|sl|::LoggedSegment>(
+                                                scratch,
+                                                @store_segs[suf_start..suf_start + suf_len]
+                                            )
+                                    },
+                                true -> copy_within_scratch(scratch, suf_start, suf_len, 0u64)
+                            }
+                    }
+            };
+            match copied_suf {
+                true -> |sl|::PlacePathSpan {
+                        root_place: base.root_place,
+                        seg_start: new_start as u32,
+                        seg_len: total_len as u32
+                    },
+                false -> {
+                    |dynamic_buffer|::truncate::<|sl|::LoggedSegment>(scratch, new_start);
+                    |sl|::empty_place_path()
+                }
+            }
+        }
+    };
+    outcome
+
+    machine copy_within_scratch(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<|sl|::LoggedSegment>,
+        src_start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset
+    {
+        let ok: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let slice: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(buf);
+                match src_start <= slice.length && offset < slice.length - src_start {
+                    false -> false,
+                    true -> {
+                        let seg: |sl|::LoggedSegment = slice[src_start + offset];
+                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<|sl|::LoggedSegment>(buf, seg);
+                        match pushed {
+                            false -> false,
+                            true -> copy_within_scratch(buf, src_start, count, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Dual-segment backing matchers (comparing a `store_log` row against a
+// `watched` path whose segments may live in `store_log` or `scratch_segments`).
+// ---------------------------------------------------------------------------
+
+machine dual_path_is_prefix(
+    prefix_segs: @[|sl|::LoggedSegment],
+    prefix: |sl|::PlacePathSpan,
+    target_segs: @[|sl|::LoggedSegment],
+    target: |sl|::PlacePathSpan
+) -> |sup|::RelativeSuffixLookup
+    reaches none
+{
+    let pre_start: u64 = prefix.seg_start as u64;
+    let pre_len: u64 = prefix.seg_len as u64;
+    let tgt_start: u64 = target.seg_start as u64;
+    let tgt_len: u64 = target.seg_len as u64;
+    let none_res: |sup|::RelativeSuffixLookup = |sup|::RelativeSuffixLookup { matched: false, suffix_start: 0u32, suffix_len: 0u32 };
+    let outcome: |sup|::RelativeSuffixLookup = match prefix.root_place == target.root_place && pre_len <= tgt_len && pre_start <= prefix_segs.length
+            && pre_len <= prefix_segs.length - pre_start && tgt_start <= target_segs.length && tgt_len <= target_segs.length - tgt_start && tgt_start + pre_len <= WALK_HANDLE_LIMIT
+            && tgt_len - pre_len <= WALK_HANDLE_LIMIT {
+        false -> none_res,
+        true ->
+            match cmp_dual(prefix_segs, pre_start, target_segs, tgt_start, pre_len, 0u64) {
+                false -> none_res,
+                true -> |sup|::RelativeSuffixLookup {
+                        matched: true,
+                        suffix_start: (tgt_start + pre_len) as u32,
+                        suffix_len: (tgt_len - pre_len) as u32
+                    }
+            }
+    };
+    outcome
+
+    machine cmp_dual(
+        l_segs: @[|sl|::LoggedSegment],
+        l_start: u64,
+        r_segs: @[|sl|::LoggedSegment],
+        r_start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires l_start <= l_segs.length && count <= l_segs.length - l_start
+        requires r_start <= r_segs.length && count <= r_segs.length - r_start
+        requires offset <= count
+        reaches none
+        terminates by count - offset
+    {
+        let eq: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match |sup|::logged_segment_eq(l_segs[l_start + offset], r_segs[r_start + offset]) {
+                    false -> false,
+                    true -> cmp_dual(l_segs, l_start, r_segs, r_start, count, offset + 1u64)
+                }
+        };
+        eq
+    }
+}
+
+machine dual_paths_may_overlap(
+    left_segs: @[|sl|::LoggedSegment],
+    left: |sl|::PlacePathSpan,
+    right_segs: @[|sl|::LoggedSegment],
+    right: |sl|::PlacePathSpan
+) -> bool8
+    reaches none
+{
+    let l_start: u64 = left.seg_start as u64;
+    let l_len: u64 = left.seg_len as u64;
+    let r_start: u64 = right.seg_start as u64;
+    let r_len: u64 = right.seg_len as u64;
+    let common: u64 = |lat|::min_u64(l_len, r_len);
+    transition left.root_place == right.root_place && l_start <= left_segs.length && common <= left_segs.length - l_start && r_start <= right_segs.length
+            && common <= right_segs.length - r_start {
+        false -> false,
+        true -> overlap_dual_loop(left_segs, l_start, right_segs, r_start, common, 0u64)
+    }
+
+    machine segs_overlap(
+        l_seg: |sl|::LoggedSegment,
+        r_seg: |sl|::LoggedSegment
+    ) -> bool8
+        reaches none
+    {
+        let outcome: bool8 = match |sup|::logged_segment_eq(l_seg, r_seg) {
+            true -> true,
+            false -> {
+                let l_idx: bool8 = l_seg.kind == |sl|::LOG_SEG_FIXED_INDEX || l_seg.kind == |sl|::LOG_SEG_RUNTIME_INDEX || l_seg.kind == |sl|::LOG_SEG_ANY_ELEMENT;
+                let r_idx: bool8 = r_seg.kind == |sl|::LOG_SEG_FIXED_INDEX || r_seg.kind == |sl|::LOG_SEG_RUNTIME_INDEX || r_seg.kind == |sl|::LOG_SEG_ANY_ELEMENT;
+                match l_idx && r_idx {
+                    true -> l_seg.kind != |sl|::LOG_SEG_FIXED_INDEX || r_seg.kind != |sl|::LOG_SEG_FIXED_INDEX || l_seg.value == r_seg.value,
+                    false ->
+                        l_seg.kind == |sl|::LOG_SEG_UNKNOWN_CONTENTS || r_seg.kind == |sl|::LOG_SEG_UNKNOWN_CONTENTS || l_seg.kind == |sl|::LOG_SEG_REPR_VIEW
+                            || r_seg.kind == |sl|::LOG_SEG_REPR_VIEW
+                }
+            }
+        };
+        outcome
+    }
+
+    machine overlap_dual_loop(
+        l_segs: @[|sl|::LoggedSegment],
+        l_start: u64,
+        r_segs: @[|sl|::LoggedSegment],
+        r_start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires l_start <= l_segs.length && count <= l_segs.length - l_start
+        requires r_start <= r_segs.length && count <= r_segs.length - r_start
+        requires offset <= count
+        reaches none
+        terminates by count - offset
+    {
+        let ok: bool8 = match offset == count {
+            true -> true,
+            false ->
+                match segs_overlap(l_segs[l_start + offset], r_segs[r_start + offset]) {
+                    false -> false,
+                    true -> overlap_dual_loop(l_segs, l_start, r_segs, r_start, count, offset + 1u64)
+                }
+        };
+        ok
+    }
+}
+
+machine dual_row_ended_by(
+    store_segs: @[|sl|::LoggedSegment],
+    watched_segs: @[|sl|::LoggedSegment],
+    alt_paths: @[|sl|::PlacePathSpan],
+    asked: |lat|::AskedQuery,
+    watched: |sl|::BackingSpan,
+    row: |sl|::LoggedStore
+) -> bool8
+    reaches none
+{
+    let direct_overlap: bool8 = dual_paths_may_overlap(store_segs, row.backing.place, watched_segs, watched.place);
+    let overlaps: bool8 = match direct_overlap {
+        true -> true,
+        false -> scan_alt_overlaps(store_segs, watched_segs, alt_paths, row.backing.alt_start as u64, row.backing.alt_len as u64, watched.place, 0u64)
+    };
+    let row_pre: |sup|::RelativeSuffixLookup = match row.backing.alt_len == 0u32 && watched.alt_len == 0u32 && !row.backing.has_runtime_index {
+        true -> dual_path_is_prefix(store_segs, row.backing.place, watched_segs, watched.place),
+        false -> |sup|::RelativeSuffixLookup { matched: false, suffix_start: 0u32, suffix_len: 0u32 }
+    };
+    let watched_pre: |sup|::RelativeSuffixLookup = match row.backing.alt_len == 0u32 && watched.alt_len == 0u32 && !watched.has_runtime_index {
+        true -> dual_path_is_prefix(watched_segs, watched.place, store_segs, row.backing.place),
+        false -> |sup|::RelativeSuffixLookup { matched: false, suffix_start: 0u32, suffix_len: 0u32 }
+    };
+    let mapped_stored_kind: u64 = match row.stored_kind {
+        |sl|::STORED_KIND_VIEW_PAYLOAD -> |lat|::STORED_VIEW_PAYLOAD,
+        |sl|::STORED_KIND_UNKNOWN_PAYLOAD_WRITE -> |lat|::STORED_UNKNOWN_PAYLOAD_WRITE,
+        |sl|::STORED_KIND_VACATED -> |lat|::STORED_VACATED,
+        |sl|::STORED_KIND_MOVED -> |lat|::STORED_MOVED,
+        _ -> |lat|::STORED_NORMAL
+    };
+    let view_payload_indexed: bool8 = row.stored_kind == |sl|::STORED_KIND_VIEW_PAYLOAD && overlaps && ((watched_pre.matched && watched_pre.suffix_len == 0u32)
+        || (row_pre.matched && row_pre.suffix_len > 0u32));
+    let effect: |lat|::LoggedEffectContext = |lat|::LoggedEffectContext {
+        operation_id: row.operation_id as u64,
+        stored_kind: mapped_stored_kind,
+        overlaps_watched: overlaps,
+        view_payload_overlaps_indexed_watched: view_payload_indexed,
+        receiving_contains_watched: false,
+        only_carrier_above_referent: false,
+        watched_strictly_contains_row: watched_pre.matched && watched_pre.suffix_len > 0u32,
+        row_contains_watched: row_pre.matched,
+        watched_contains_row: watched_pre.matched,
+        is_restored_op: row.stored_kind == |sl|::STORED_KIND_ESTABLISHED
+    };
+    |lat|::asked_ended_by(asked, effect)
+
+    machine scan_alt_overlaps(
+        l_segs: @[|sl|::LoggedSegment],
+        r_segs: @[|sl|::LoggedSegment],
+        alts: @[|sl|::PlacePathSpan],
+        start: u64,
+        count: u64,
+        target: |sl|::PlacePathSpan,
+        offset: u64
+    ) -> bool8
+        reaches none
+        terminates by count -| offset
+    {
+        let hit: bool8 = match offset >= count || start > alts.length || count > alts.length - start {
+            true -> false,
+            false ->
+                match dual_paths_may_overlap(l_segs, alts[start + offset], r_segs, target) {
+                    true -> true,
+                    false -> scan_alt_overlaps(l_segs, r_segs, alts, start, count, target, offset + 1u64)
+                }
+        };
+        hit
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Auxiliary lookup helpers over context slices (entry boundaries,
+// observations, cleanup writes, block-parameter transfers).
+// ---------------------------------------------------------------------------
+
+machine lookup_entry_boundary(
+    entries: @[|sup|::EntryBoundaryEntry],
+    place_id: u64,
+    want_case: bool8,
+    entry_index: u64
+) -> u64
+    requires entry_index <= entries.length
+    reaches none
+    terminates by entries.length - entry_index
+{
+    let found: u64 = match entry_index == entries.length {
+        true -> |lat|::NO_ID,
+        false -> {
+            let entry: |sup|::EntryBoundaryEntry = entries[entry_index];
+            match entry.place_id == place_id && entry.has_case == want_case {
+                true -> entry_index,
+                false -> lookup_entry_boundary(entries, place_id, want_case, entry_index + 1u64)
+            }
+        }
+    };
+    found
+}
+
+machine lookup_block_observation(
+    observations: @[|sup|::ObservationEntry],
+    block_slot: u32,
+    up_to: u64,
+    place_id: u64,
+    entry_snapshot_only: bool8,
+    entry_index: u64,
+    best_index: u64,
+    best_pos: u64
+) -> u64
+    requires entry_index <= observations.length
+    reaches none
+    terminates by observations.length - entry_index
+{
+    let found: u64 = match entry_index == observations.length {
+        true -> best_index,
+        false -> {
+            let obs: |sup|::ObservationEntry = observations[entry_index];
+            let pos_u64: u64 = obs.position as u64;
+            let matches_obs: bool8 = obs.block_slot == block_slot && obs.place_id == place_id && obs.is_entry_snapshot == entry_snapshot_only
+                && (entry_snapshot_only || pos_u64 <= up_to);
+            let is_better: bool8 = matches_obs && (best_index == |lat|::NO_ID || pos_u64 >= best_pos);
+            match is_better {
+                true -> lookup_block_observation(observations, block_slot, up_to, place_id, entry_snapshot_only, entry_index + 1u64, entry_index, pos_u64),
+                false -> lookup_block_observation(observations, block_slot, up_to, place_id, entry_snapshot_only, entry_index + 1u64, best_index, best_pos)
+            }
+        }
+    };
+    found
+}
+
+data CleanupCheckLookup [copy] {
+    found: bool8;
+    reached: |lat|::Reached;
+}
+
+machine check_cleanup_writes(
+    store_segs: @[|sl|::LoggedSegment],
+    watched_segs: @[|sl|::LoggedSegment],
+    cleanups: @[|sup|::CleanupWriteEntry],
+    block_slot: u32,
+    pred_slot: u32,
+    is_edge_arrival: bool8,
+    asked_kind: u64,
+    watched_place: |sl|::PlacePathSpan,
+    entry_index: u64
+) -> CleanupCheckLookup
+    requires entry_index <= cleanups.length
+    reaches none
+    terminates by cleanups.length - entry_index
+{
+    let outcome: CleanupCheckLookup = match entry_index == cleanups.length {
+        true -> CleanupCheckLookup { found: false, reached: |lat|::reached_unknown() },
+        false -> {
+            let entry: |sup|::CleanupWriteEntry = cleanups[entry_index];
+            let site_match: bool8 = entry.is_edge_arrival == is_edge_arrival && entry.block_slot == block_slot && (!is_edge_arrival || entry.from_pred_slot == pred_slot);
+            let overlaps: bool8 = site_match && dual_paths_may_overlap(store_segs, entry.path, watched_segs, watched_place);
+            match overlaps {
+                false ->
+                    check_cleanup_writes(
+                        store_segs,
+                        watched_segs,
+                        cleanups,
+                        block_slot,
+                        pred_slot,
+                        is_edge_arrival,
+                        asked_kind,
+                        watched_place,
+                        entry_index + 1u64
+                    ),
+                true -> {
+                    let reached: |lat|::Reached = match entry.stored_kind == |sl|::STORED_KIND_VACATED {
+                        true ->
+                            match asked_kind == |lat|::ASKED_CONTENTS {
+                                true -> |lat|::reached_unestablished(),
+                                false -> |lat|::reached_unknown()
+                            },
+                        false -> |lat|::reached_unknown()
+                    };
+                    CleanupCheckLookup { found: true, reached: reached }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// 7. Reverse reaching-write scan for one `(block_slot, up_to)` item.
+// ---------------------------------------------------------------------------
+
+data LastRowScan [copy] {
+    found: bool8;
+    row_index: u64;
+    saw_runtime_or_alt: bool8;
+}
+
+machine scan_last_reaching_write(
+    program: @|lp_ir|::LoweredProgram,
+    store_log: @|sl|::StoreLog,
+    watched_segs: @[|sl|::LoggedSegment],
+    preservations: @[|sup|::ExtentPreservationEntry],
+    block_slot: u64,
+    up_to: u64,
+    asked: |lat|::AskedQuery,
+    watched: |sl|::BackingSpan,
+    initialization: u64
+) -> LastRowScan
+    reaches none
+{
+    let range: |sl|::IndexSliceRange = |sl|::store_log_reaching_writes_slice(store_log, block_slot, up_to, watched);
+    let rows: @[|sl|::LoggedStore] = |dynamic_buffer|::as_slice::<|sl|::LoggedStore>(@store_log.rows);
+    let csr_writes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@store_log.writes_by_block.writes);
+    let store_segs: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@store_log.segments);
+    let alts: @[|sl|::PlacePathSpan] = |dynamic_buffer|::as_slice::<|sl|::PlacePathSpan>(@store_log.alt_paths);
+    let effective_asked: |lat|::AskedQuery = |lat|::asked_observed_storage(asked, initialization);
+    let count: u64 = match range.end >= range.start {
+        true -> range.end - range.start,
+        false -> 0u64
+    };
+    scan_rev(
+        program,
+        rows,
+        csr_writes,
+        store_segs,
+        watched_segs,
+        alts,
+        preservations,
+        range.use_single_root,
+        range.start,
+        count,
+        asked,
+        effective_asked,
+        watched,
+        initialization,
+        false,
+        0u32,
+        |sl|::empty_place_path(),
+        false
+    )
+
+    machine scan_rev(
+        prog: @|lp_ir|::LoweredProgram,
+        all_rows: @[|sl|::LoggedStore],
+        csr_w: @[u32],
+        s_segs: @[|sl|::LoggedSegment],
+        w_segs: @[|sl|::LoggedSegment],
+        all_alts: @[|sl|::PlacePathSpan],
+        pres: @[|sup|::ExtentPreservationEntry],
+        use_csr: bool8,
+        start_idx: u64,
+        remaining: u64,
+        raw_asked: |lat|::AskedQuery,
+        eff_asked: |lat|::AskedQuery,
+        watched_b: |sl|::BackingSpan,
+        init_mode: u64,
+        has_payload_call: bool8,
+        payload_call_op: u32,
+        payload_call_view: |sl|::PlacePathSpan,
+        saw_rt: bool8
+    ) -> LastRowScan
+        reaches none
+        terminates by remaining
+    {
+        let none_res: LastRowScan = LastRowScan { found: false, row_index: 0u64, saw_runtime_or_alt: saw_rt };
+        let outcome: LastRowScan = match remaining == 0u64 {
+            true -> none_res,
+            false -> {
+                let slot_pos: u64 = start_idx +| (remaining - 1u64);
+                let row_idx: u64 = match use_csr {
+                    true ->
+                        match slot_pos < csr_w.length {
+                            true -> csr_w[slot_pos] as u64,
+                            false -> all_rows.length
+                        },
+                    false -> slot_pos
+                };
+                match row_idx >= all_rows.length {
+                    true ->
+                        scan_rev(
+                            prog,
+                            all_rows,
+                            csr_w,
+                            s_segs,
+                            w_segs,
+                            all_alts,
+                            pres,
+                            use_csr,
+                            start_idx,
+                            remaining - 1u64,
+                            raw_asked,
+                            eff_asked,
+                            watched_b,
+                            init_mode,
+                            has_payload_call,
+                            payload_call_op,
+                            payload_call_view,
+                            saw_rt
+                        ),
+                    false -> {
+                        let row: |sl|::LoggedStore = all_rows[row_idx];
+                        let next_rt: bool8 = saw_rt || row.backing.has_runtime_index || row.backing.alt_len > 0u32;
+                        let ended: bool8 = dual_row_ended_by(s_segs, w_segs, all_alts, eff_asked, watched_b, row);
+                        // Under initialization mode, incoming ViewPayload + matching
+                        // Established descriptor do not fill vacancies — keep looking.
+                        let row_covers: bool8 = row.backing.alt_len == 0u32 && watched_b.alt_len == 0u32 && !row.backing.has_runtime_index && dual_path_is_prefix(
+                            s_segs,
+                            row.backing.place,
+                            w_segs,
+                            watched_b.place
+                        ).matched;
+                        let skip_view_payload: bool8 = ended && init_mode != |lat|::INIT_NOT_ASKED && row.stored_kind == |sl|::STORED_KIND_VIEW_PAYLOAD
+                            && row_covers;
+                        let skip_matching_est: bool8 = ended && init_mode != |lat|::INIT_NOT_ASKED && !skip_view_payload && has_payload_call && row.stored_kind == |sl|::STORED_KIND_ESTABLISHED
+                            && row.operation_id == payload_call_op && row.backing.alt_len == 0u32 && |sup|::path_spans_equal(
+                            s_segs,
+                            row.backing.place,
+                            payload_call_view
+                        );
+                        match skip_view_payload {
+                            true ->
+                                scan_rev(
+                                    prog,
+                                    all_rows,
+                                    csr_w,
+                                    s_segs,
+                                    w_segs,
+                                    all_alts,
+                                    pres,
+                                    use_csr,
+                                    start_idx,
+                                    remaining - 1u64,
+                                    raw_asked,
+                                    eff_asked,
+                                    watched_b,
+                                    init_mode,
+                                    true,
+                                    row.operation_id,
+                                    row.backing.place,
+                                    next_rt
+                                ),
+                            false ->
+                                match skip_matching_est {
+                                    true ->
+                                        scan_rev(
+                                            prog,
+                                            all_rows,
+                                            csr_w,
+                                            s_segs,
+                                            w_segs,
+                                            all_alts,
+                                            pres,
+                                            use_csr,
+                                            start_idx,
+                                            remaining - 1u64,
+                                            raw_asked,
+                                            eff_asked,
+                                            watched_b,
+                                            init_mode,
+                                            has_payload_call,
+                                            payload_call_op,
+                                            payload_call_view,
+                                            next_rt
+                                        ),
+                                    false -> {
+                                        let preserved_ext: bool8 = ended && |sup|::call_preserves_extent(
+                                            prog,
+                                            w_segs,
+                                            pres,
+                                            raw_asked.kind,
+                                            watched_b.place,
+                                            row
+                                        );
+                                        match !ended || preserved_ext {
+                                            true ->
+                                                scan_rev(
+                                                    prog,
+                                                    all_rows,
+                                                    csr_w,
+                                                    s_segs,
+                                                    w_segs,
+                                                    all_alts,
+                                                    pres,
+                                                    use_csr,
+                                                    start_idx,
+                                                    remaining - 1u64,
+                                                    raw_asked,
+                                                    eff_asked,
+                                                    watched_b,
+                                                    init_mode,
+                                                    has_payload_call,
+                                                    payload_call_op,
+                                                    payload_call_view,
+                                                    next_rt
+                                                ),
+                                            false -> LastRowScan { found: true, row_index: row_idx, saw_runtime_or_alt: next_rt }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Core `reaching_with_solved` & `reaching` entrypoints (1:1 `walk.rs`).
+// ---------------------------------------------------------------------------
+
+machine enqueue_or_reuse_query(
+    workspace: @mutable ReachingWorkspace,
+    store_log: @|sl|::StoreLog,
+    config: ReachingQueryConfig,
+    block_slot: u32,
+    up_to: u64,
+    asked: |lat|::AskedQuery,
+    watched: |sl|::BackingSpan,
+    watched_in_scratch: bool8,
+    remaining_depth: u64,
+    solved_init: @SolvedInitTable,
+    use_solved_init: bool8,
+    has_cleanup_writes: bool8,
+    root_kinds: @[|sup|::RootKindEntry],
+    cfg: @|sup|::ReachingCfg,
+    entry_boundaries: @[|sup|::EntryBoundaryEntry]
+) -> |lat|::Supply
+    reaches |virtual_memory|::OsPageMemory
+{
+    let loc_hash: u64 = match watched_in_scratch {
+        true -> hash_place_path(|dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@workspace.walk.scratch_segments), watched.place),
+        false -> hash_place_path(|dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@store_log.segments), watched.place)
+    };
+    let solved_key: |lat|::SolvedInitKey = make_solved_init_key(config.initialization, block_slot, up_to, loc_hash, asked);
+    let key_u64: u64 = |lat|::solved_init_key_hash(solved_key);
+    let has_ref_seg: bool8 = match watched_in_scratch {
+        true ->
+            |sup|::path_has_segment_kind(
+                |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@workspace.walk.scratch_segments),
+                watched.place,
+                |sl|::LOG_SEG_REFERENT
+            ),
+        false -> |sup|::path_has_segment_kind(|dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@store_log.segments), watched.place, |sl|::LOG_SEG_REFERENT)
+    };
+    let has_rt_seg: bool8 = match watched_in_scratch {
+        true ->
+            |sup|::path_has_segment_kind(
+                |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@workspace.walk.scratch_segments),
+                watched.place,
+                |sl|::LOG_SEG_RUNTIME_INDEX
+            ),
+        false ->
+            |sup|::path_has_segment_kind(|dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@store_log.segments), watched.place, |sl|::LOG_SEG_RUNTIME_INDEX)
+    };
+    let rk_idx: u64 = |sup|::lookup_root_kind(root_kinds, watched.place.root_place, 0u64);
+    let is_param: bool8 = rk_idx < root_kinds.length && root_kinds[rk_idx].kind == |sup|::ROOT_KIND_PARAMETER;
+    let is_borrowed_arr: bool8 = rk_idx < root_kinds.length && root_kinds[rk_idx].is_borrowed_arrival;
+    match has_ref_seg || has_rt_seg || is_borrowed_arr || watched.alt_len > 0u32 {
+        true -> {
+            workspace.context_dependent = true;
+        },
+        false -> {}
+    };
+    // 1. Lazy key-table lookup (non-Window queries).
+    let existing_lookup: |lat|::ReachingKeyLookupOutcome = match asked.kind != |lat|::ASKED_WINDOW {
+        true -> |lat|::reaching_key_lookup_lazy(workspace.key_state, |dynamic_buffer|::as_slice::<|lat|::ReachingKeySlot>(@workspace.walk.key_buckets), key_u64),
+        false -> |lat|::ReachingKeyLookupOutcome { found: false, equation_id: |lat|::NO_ID }
+    };
+    let outcome: |lat|::Supply = match existing_lookup.found {
+        true -> |lat|::supply_transfer(existing_lookup.equation_id),
+        false -> {
+            // 2. `SolvedInitTable` context-independent reuse check (`recorded_depth < remaining`).
+            let can_reuse: bool8 = use_solved_init && |lat|::can_reuse_solved_initialization(
+                config.initialization,
+                asked.kind,
+                has_cleanup_writes,
+                has_ref_seg,
+                has_rt_seg,
+                is_borrowed_arr,
+                config.used_is_before_cleanup,
+                0u64
+            );
+            let solved_hit: |lat|::SolvedInitLookup = match can_reuse {
+                true -> solved_init_table_lookup(solved_init, solved_key, remaining_depth),
+                false -> |lat|::SolvedInitLookup {
+                        hit: false,
+                        reached: |lat|::reached_unknown(),
+                        max_depth: 0u64
+                    }
+            };
+            match solved_hit.hit {
+                true -> {
+                    let after_rem: u64 = remaining_depth -| solved_hit.max_depth;
+                    match after_rem < workspace.min_remaining {
+                        true -> {
+                            workspace.min_remaining = after_rem;
+                        },
+                        false -> {}
+                    };
+                    |lat|::supply_direct(solved_hit.reached)
+                },
+                false -> {
+                    // 3. Unwritten-parameter entry fast path (`#20018`).
+                    let root_written: bool8 = |sl|::store_log_written_roots_contains(store_log, watched.place.root_place);
+                    let dom_by_entry: bool8 = |sup|::reaching_cfg_dominated_by_entry(cfg, block_slot as u64);
+                    let entry_has_preds: bool8 = |sup|::reaching_cfg_entry_has_predecessors(cfg);
+                    let can_fast_param: bool8 = remaining_depth > 0u64 && |lat|::can_fast_path_unwritten_parameter(
+                        config.initialization,
+                        asked.kind,
+                        config.observations,
+                        has_cleanup_writes,
+                        config.used_is_before_cleanup,
+                        has_ref_seg,
+                        is_borrowed_arr,
+                        root_written,
+                        is_param,
+                        dom_by_entry,
+                        entry_has_preds
+                    );
+                    match can_fast_param {
+                        true -> {
+                            let next_rem: u64 = remaining_depth - 1u64;
+                            match next_rem < workspace.min_remaining {
+                                true -> {
+                                    workspace.min_remaining = next_rem;
+                                },
+                                false -> {}
+                            };
+                            let exact_id: u64 = match watched.place.seg_len == 0u32 {
+                                true -> watched.place.root_place,
+                                false -> 0u64
+                            };
+                            let bnd_idx: u64 = match exact_id != 0u64 {
+                                true -> lookup_entry_boundary(entry_boundaries, exact_id, false, 0u64),
+                                false -> |lat|::NO_ID
+                            };
+                            let has_bnd: bool8 = bnd_idx < entry_boundaries.length;
+                            let bnd_val: u64 = match has_bnd {
+                                true -> entry_boundaries[bnd_idx].value_id,
+                                false -> 0u64
+                            };
+                            |lat|::entry_parameter_fast_supply(
+                                config.observations,
+                                watched.place.root_place,
+                                watched.place.seg_len as u64,
+                                exact_id != 0u64,
+                                exact_id,
+                                has_bnd,
+                                bnd_val
+                            )
+                        },
+                        false -> {
+                            // 4. Allocate new equation, register in key table, and push `PendingQuery`.
+                            let eq_id: u64 = workspace_add_equation(workspace);
+                            match eq_id == |lat|::NO_ID {
+                                true -> |lat|::supply_direct(|lat|::reached_unknown()),
+                                false -> {
+                                    let reg_ok: bool8 = match asked.kind != |lat|::ASKED_WINDOW {
+                                        true -> workspace_key_insert(workspace, key_u64, solved_key, eq_id, config.initialization != |lat|::INIT_NOT_ASKED),
+                                        false -> true
+                                    };
+                                    let pushed_q: bool8 = match reg_ok {
+                                        false -> false,
+                                        true ->
+                                            |dynamic_buffer|::push_in_place::<PendingQuery>(
+                                                @mutable workspace.walk.pending_queries,
+                                                PendingQuery {
+                                                    equation_id: eq_id,
+                                                    block_slot: block_slot,
+                                                    up_to: up_to,
+                                                    asked: asked,
+                                                    watched: watched,
+                                                    watched_in_scratch: watched_in_scratch,
+                                                    remaining_depth: remaining_depth
+                                                }
+                                            )
+                                    };
+                                    match pushed_q {
+                                        true -> |lat|::supply_transfer(eq_id),
+                                        false -> |lat|::supply_direct(|lat|::reached_unknown())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine reaching_with_solved(
+    program: @|lp_ir|::LoweredProgram,
+    tables: @|st|::WaveCheckTables,
+    cfg: @|sup|::ReachingCfg,
+    store_log: @|sl|::StoreLog,
+    workspace: @mutable ReachingWorkspace,
+    solved_init: @mutable SolvedInitTable,
+    use_solved_init: bool8,
+    asked: |lat|::AskedQuery,
+    watched: |sl|::BackingSpan,
+    start_block_slot: u32,
+    start_up_to: u64,
+    config: ReachingQueryConfig,
+    case_edges: @[|sup|::StructuralCaseEdge],
+    memberships: @[|sup|::CaseMembershipSpec],
+    block_transfers: @[|sup|::BlockParamTransferSpec],
+    entry_boundaries: @[|sup|::EntryBoundaryEntry],
+    call_boundaries: @[|sup|::CallBoundaryEntry],
+    observations: @[|sup|::ObservationEntry],
+    cleanup_writes: @[|sup|::CleanupWriteEntry],
+    root_kinds: @[|sup|::RootKindEntry],
+    extent_preservations: @[|sup|::ExtentPreservationEntry],
+    value_owner_blocks: @[u64],
+    extent_owner_blocks: @[u64]
+) -> ReachingOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let bad_outcome: ReachingOutcome = ReachingOutcome {
+        ok: false,
+        reached: |lat|::reached_unknown(),
+        boundary: |lat|::boundary_local(),
+        refusal_op: 0u32
+    };
+    // 0. Window handed-off fast close (`walk.rs` lines 31-35).
+    let handed_off: bool8 = match asked.kind == |lat|::ASKED_WINDOW && asked.window_by_op <= WALK_HANDLE_LIMIT {
+        true ->
+            |sup|::window_handed_off(
+                program,
+                cfg,
+                |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@store_log.segments),
+                root_kinds,
+                block_transfers,
+                watched.place,
+                asked.window_by_op as u32,
+                config.used_block_slot
+            ),
+        false -> false
+    };
+    let outcome: ReachingOutcome = match handed_off {
+        true -> ReachingOutcome {
+                ok: true,
+                reached: |lat|::reached_simple(|lat|::REACHED_CLOSED, 0u64),
+                boundary: |lat|::boundary_local(),
+                refusal_op: 0u32
+            },
+        false ->
+            match (start_block_slot as u64) >= cfg.block_count {
+                true -> bad_outcome,
+                false -> {
+                    let reset_ok: bool8 = reaching_workspace_reset(workspace, cfg.block_count, config.budget_limit);
+                    match reset_ok {
+                        false -> bad_outcome,
+                        true -> {
+                            let has_cleanups: bool8 = cleanup_writes.length > 0u64;
+                            match has_cleanups || config.used_is_before_cleanup || config.observations != |lat|::OBS_NONE || asked.kind != |lat|::ASKED_CONTENTS {
+                                true -> {
+                                    workspace.context_dependent = true;
+                                },
+                                false -> {}
+                            };
+                            let root_supply: |lat|::Supply = enqueue_or_reuse_query(
+                                workspace,
+                                store_log,
+                                config,
+                                start_block_slot,
+                                start_up_to,
+                                asked,
+                                watched,
+                                false,
+                                config.budget_limit,
+                                solved_init,
+                                use_solved_init,
+                                has_cleanups,
+                                root_kinds,
+                                cfg,
+                                entry_boundaries
+                            );
+                            match root_supply.kind == |lat|::SUPPLY_DIRECT {
+                                true -> {
+                                    let raw: |lat|::Reached = root_supply.reached;
+                                    let boundary: |lat|::BoundaryDepth = match raw.kind == |lat|::REACHED_CYCLE {
+                                        true -> |lat|::boundary_cycle(),
+                                        false ->
+                                            match raw.kind == |lat|::REACHED_ESTABLISHED && config.initialization == |lat|::INIT_NOT_ASKED {
+                                                true -> |lat|::boundary_established(raw.primary),
+                                                false -> |lat|::boundary_local()
+                                            }
+                                    };
+                                    let norm: |lat|::Reached = match config.initialization != |lat|::INIT_NOT_ASKED {
+                                        true -> |lat|::reached_without_identity(raw),
+                                        false -> raw
+                                    };
+                                    let final_r: |lat|::Reached = match norm.kind == |lat|::REACHED_CYCLE {
+                                        false -> norm,
+                                        true ->
+                                            match asked.kind == |lat|::ASKED_WINDOW {
+                                                true -> |lat|::reached_unknown(),
+                                                false -> |lat|::reached_unestablished()
+                                            }
+                                    };
+                                    ReachingOutcome {
+                                        ok: true,
+                                        reached: final_r,
+                                        boundary: boundary,
+                                        refusal_op: 0u32
+                                    }
+                                },
+                                false ->
+                                    match root_supply.kind == |lat|::SUPPLY_BOUNDARY {
+                                        true ->
+                                            match config.initialization != |lat|::INIT_NOT_ASKED {
+                                                true ->
+                                                    ReachingOutcome {
+                                                        ok: true,
+                                                        reached: |lat|::reached_unknown(),
+                                                        boundary: |lat|::boundary_local(),
+                                                        refusal_op: 0u32
+                                                    },
+                                                false ->
+                                                    ReachingOutcome {
+                                                        ok: true,
+                                                        reached: |lat|::reached_value(root_supply.value_id),
+                                                        boundary: |lat|::boundary_established(root_supply.depth),
+                                                        refusal_op: 0u32
+                                                    }
+                                            },
+                                        false -> {
+                                            let max_query_steps: u64 = (config.budget_limit +| 1u64) *| (cfg.block_count +| 4u64) *| 4u64;
+                                            let walk_ok: bool8 = drain_pending_queries(
+                                                program,
+                                                tables,
+                                                cfg,
+                                                store_log,
+                                                workspace,
+                                                solved_init,
+                                                use_solved_init,
+                                                config,
+                                                case_edges,
+                                                memberships,
+                                                block_transfers,
+                                                entry_boundaries,
+                                                call_boundaries,
+                                                observations,
+                                                cleanup_writes,
+                                                root_kinds,
+                                                extent_preservations,
+                                                max_query_steps
+                                            );
+                                            match walk_ok {
+                                                false -> bad_outcome,
+                                                true ->
+                                                    finalize_and_record(
+                                                        cfg,
+                                                        workspace,
+                                                        solved_init,
+                                                        use_solved_init,
+                                                        config,
+                                                        asked.kind,
+                                                        root_supply.source_eq,
+                                                        root_supply.depth,
+                                                        cleanup_writes.length > 0u64,
+                                                        value_owner_blocks,
+                                                        extent_owner_blocks
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine drain_pending_queries(
+        prog: @|lp_ir|::LoweredProgram,
+        wave: @|st|::WaveCheckTables,
+        cfg_ref: @|sup|::ReachingCfg,
+        log_ref: @|sl|::StoreLog,
+        ws: @mutable ReachingWorkspace,
+        solved_tbl: @SolvedInitTable,
+        use_solved: bool8,
+        cfg_opt: ReachingQueryConfig,
+        c_edges: @[|sup|::StructuralCaseEdge],
+        m_specs: @[|sup|::CaseMembershipSpec],
+        b_xfers: @[|sup|::BlockParamTransferSpec],
+        e_bnds: @[|sup|::EntryBoundaryEntry],
+        c_bnds: @[|sup|::CallBoundaryEntry],
+        obs_list: @[|sup|::ObservationEntry],
+        cleanups: @[|sup|::CleanupWriteEntry],
+        rk_list: @[|sup|::RootKindEntry],
+        ext_pres: @[|sup|::ExtentPreservationEntry],
+        steps_left: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by steps_left
+    {
+        let ok: bool8 = match ws.walk.pending_queries.length == 0u64 {
+            true -> true,
+            false ->
+                match steps_left == 0u64 {
+                    true -> false,
+                    false -> {
+                        let q_slice: @[PendingQuery] = |dynamic_buffer|::as_slice::<PendingQuery>(@ws.walk.pending_queries);
+                        let q_len: u64 = q_slice.length;
+                        let query: PendingQuery = q_slice[q_len - 1u64];
+                        |dynamic_buffer|::truncate::<PendingQuery>(@mutable ws.walk.pending_queries, q_len - 1u64);
+                        match query.remaining_depth == 0u64 {
+                            true -> false,
+                            false -> {
+                                let child_rem: u64 = query.remaining_depth - 1u64;
+                                match child_rem < ws.min_remaining {
+                                    true -> {
+                                        ws.min_remaining = child_rem;
+                                    },
+                                    false -> {}
+                                };
+                                let expanded: bool8 = expand_one_query(
+                                    prog,
+                                    wave,
+                                    cfg_ref,
+                                    log_ref,
+                                    ws,
+                                    solved_tbl,
+                                    use_solved,
+                                    cfg_opt,
+                                    query,
+                                    child_rem,
+                                    c_edges,
+                                    m_specs,
+                                    b_xfers,
+                                    e_bnds,
+                                    c_bnds,
+                                    obs_list,
+                                    cleanups,
+                                    rk_list,
+                                    ext_pres
+                                );
+                                match expanded {
+                                    false -> false,
+                                    true ->
+                                        drain_pending_queries(
+                                            prog,
+                                            wave,
+                                            cfg_ref,
+                                            log_ref,
+                                            ws,
+                                            solved_tbl,
+                                            use_solved,
+                                            cfg_opt,
+                                            c_edges,
+                                            m_specs,
+                                            b_xfers,
+                                            e_bnds,
+                                            c_bnds,
+                                            obs_list,
+                                            cleanups,
+                                            rk_list,
+                                            ext_pres,
+                                            steps_left - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine expand_one_query(
+        prog: @|lp_ir|::LoweredProgram,
+        wave: @|st|::WaveCheckTables,
+        cfg_ref: @|sup|::ReachingCfg,
+        log_ref: @|sl|::StoreLog,
+        ws: @mutable ReachingWorkspace,
+        solved_tbl: @SolvedInitTable,
+        use_solved: bool8,
+        cfg_opt: ReachingQueryConfig,
+        query: PendingQuery,
+        child_rem: u64,
+        c_edges: @[|sup|::StructuralCaseEdge],
+        m_specs: @[|sup|::CaseMembershipSpec],
+        b_xfers: @[|sup|::BlockParamTransferSpec],
+        e_bnds: @[|sup|::EntryBoundaryEntry],
+        c_bnds: @[|sup|::CallBoundaryEntry],
+        obs_list: @[|sup|::ObservationEntry],
+        cleanups: @[|sup|::CleanupWriteEntry],
+        rk_list: @[|sup|::RootKindEntry],
+        ext_pres: @[|sup|::ExtentPreservationEntry]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        // Check cleanup-at-point before walking block stores.
+        let store_segs: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@log_ref.segments);
+        let blk_inst_count: u64 = match (query.block_slot as u64) < cfg_ref.block_count && cfg_ref.block_start <= prog.blocks.length && (query.block_slot as u64) < prog.blocks.length - cfg_ref.block_start {
+            true -> |lp_ir|::blocks_at(prog, cfg_ref.block_start + (query.block_slot as u64)).inst_count as u64,
+            false -> 0u64
+        };
+        let cleanup_hit: CleanupCheckLookup = match query.up_to >= blk_inst_count && cfg_opt.used_is_before_cleanup {
+            false -> CleanupCheckLookup { found: false, reached: |lat|::reached_unknown() },
+            true ->
+                match query.watched_in_scratch {
+                    true ->
+                        check_cleanup_writes(
+                            store_segs,
+                            |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@ws.walk.scratch_segments),
+                            cleanups,
+                            query.block_slot,
+                            0u32,
+                            false,
+                            |lat|::asked_observed_storage(query.asked, cfg_opt.initialization).kind,
+                            query.watched.place,
+                            0u64
+                        ),
+                    false ->
+                        check_cleanup_writes(
+                            store_segs,
+                            store_segs,
+                            cleanups,
+                            query.block_slot,
+                            0u32,
+                            false,
+                            |lat|::asked_observed_storage(query.asked, cfg_opt.initialization).kind,
+                            query.watched.place,
+                            0u64
+                        )
+                }
+        };
+        let outcome: bool8 = match cleanup_hit.found {
+            true -> workspace_add_supply(ws, query.equation_id, |lat|::supply_direct(cleanup_hit.reached), cfg_opt.initialization),
+            false -> {
+                ws.current_epoch = ws.current_epoch +| 1u64;
+                let epoch: u64 = ws.current_epoch;
+                |dynamic_buffer|::clear::<BlockWalkItem>(@mutable ws.walk.block_queue);
+                let pushed_root: bool8 = |dynamic_buffer|::push_in_place::<BlockWalkItem>(
+                    @mutable ws.walk.block_queue,
+                    BlockWalkItem {
+                        block_slot: query.block_slot,
+                        destination_eq: query.equation_id,
+                        up_to: query.up_to
+                    }
+                );
+                match pushed_root {
+                    false -> false,
+                    true ->
+                        walk_blocks_for_query(
+                            prog,
+                            wave,
+                            cfg_ref,
+                            log_ref,
+                            ws,
+                            solved_tbl,
+                            use_solved,
+                            cfg_opt,
+                            query,
+                            child_rem,
+                            epoch,
+                            c_edges,
+                            m_specs,
+                            b_xfers,
+                            e_bnds,
+                            c_bnds,
+                            obs_list,
+                            cleanups,
+                            rk_list,
+                            ext_pres,
+                            (cfg_ref.block_count *| 2u64) +| 4u64
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_blocks_for_query(
+        prog: @|lp_ir|::LoweredProgram,
+        wave: @|st|::WaveCheckTables,
+        cfg_ref: @|sup|::ReachingCfg,
+        log_ref: @|sl|::StoreLog,
+        ws: @mutable ReachingWorkspace,
+        solved_tbl: @SolvedInitTable,
+        use_solved: bool8,
+        cfg_opt: ReachingQueryConfig,
+        query: PendingQuery,
+        child_rem: u64,
+        epoch: u64,
+        c_edges: @[|sup|::StructuralCaseEdge],
+        m_specs: @[|sup|::CaseMembershipSpec],
+        b_xfers: @[|sup|::BlockParamTransferSpec],
+        e_bnds: @[|sup|::EntryBoundaryEntry],
+        c_bnds: @[|sup|::CallBoundaryEntry],
+        obs_list: @[|sup|::ObservationEntry],
+        cleanups: @[|sup|::CleanupWriteEntry],
+        rk_list: @[|sup|::RootKindEntry],
+        ext_pres: @[|sup|::ExtentPreservationEntry],
+        steps_left: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by steps_left
+    {
+        let ok: bool8 = match ws.walk.block_queue.length == 0u64 {
+            true -> true,
+            false ->
+                match steps_left == 0u64 {
+                    true -> false,
+                    false -> {
+                        let b_slice: @[BlockWalkItem] = |dynamic_buffer|::as_slice::<BlockWalkItem>(@ws.walk.block_queue);
+                        let b_len: u64 = b_slice.length;
+                        let item: BlockWalkItem = b_slice[b_len - 1u64];
+                        |dynamic_buffer|::truncate::<BlockWalkItem>(@mutable ws.walk.block_queue, b_len - 1u64);
+                        let blk_slot: u64 = item.block_slot as u64;
+                        let store_segs: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@log_ref.segments);
+                        // 1. Scan reaching writes in reverse for `(blk_slot, item.up_to)`.
+                        let last_scan: LastRowScan = match query.watched_in_scratch {
+                            true ->
+                                scan_last_reaching_write(
+                                    prog,
+                                    log_ref,
+                                    |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@ws.walk.scratch_segments),
+                                    ext_pres,
+                                    blk_slot,
+                                    item.up_to,
+                                    query.asked,
+                                    query.watched,
+                                    cfg_opt.initialization
+                                ),
+                            false ->
+                                scan_last_reaching_write(
+                                    prog,
+                                    log_ref,
+                                    store_segs,
+                                    ext_pres,
+                                    blk_slot,
+                                    item.up_to,
+                                    query.asked,
+                                    query.watched,
+                                    cfg_opt.initialization
+                                )
+                        };
+                        match last_scan.saw_runtime_or_alt {
+                            true -> {
+                                ws.context_dependent = true;
+                            },
+                            false -> {}
+                        };
+                        // 2. Check in-block scalar observation fresher than `last_scan`.
+                        let exact_place: u64 = match query.watched.place.seg_len == 0u32 {
+                            true -> query.watched.place.root_place,
+                            false -> 0u64
+                        };
+                        let obs_idx: u64 = match cfg_opt.initialization == |lat|::INIT_NOT_ASKED && cfg_opt.observations == |lat|::OBS_ALL && query.asked.kind == |lat|::ASKED_CONTENTS
+                                && exact_place != 0u64 && !|sup|::bitset_words_contains(|dynamic_buffer|::as_slice::<u64>(@ws.walk.crossed_words), blk_slot) {
+                            true -> lookup_block_observation(obs_list, item.block_slot, item.up_to, exact_place, false, 0u64, |lat|::NO_ID, 0u64),
+                            false -> |lat|::NO_ID
+                        };
+                        let rows_slice: @[|sl|::LoggedStore] = |dynamic_buffer|::as_slice::<|sl|::LoggedStore>(@log_ref.rows);
+                        let obs_beats_write: bool8 = obs_idx < obs_list.length && (!last_scan.found || (last_scan.row_index < rows_slice.length
+                            && rows_slice[last_scan.row_index].position < obs_list[obs_idx].position));
+                        match obs_beats_write {
+                            true -> {
+                                let added: bool8 = workspace_add_supply(
+                                    ws,
+                                    item.destination_eq,
+                                    |lat|::supply_direct(|lat|::reached_value(obs_list[obs_idx].value_id)),
+                                    cfg_opt.initialization
+                                );
+                                match added {
+                                    false -> false,
+                                    true ->
+                                        walk_blocks_for_query(
+                                            prog,
+                                            wave,
+                                            cfg_ref,
+                                            log_ref,
+                                            ws,
+                                            solved_tbl,
+                                            use_solved,
+                                            cfg_opt,
+                                            query,
+                                            child_rem,
+                                            epoch,
+                                            c_edges,
+                                            m_specs,
+                                            b_xfers,
+                                            e_bnds,
+                                            c_bnds,
+                                            obs_list,
+                                            cleanups,
+                                            rk_list,
+                                            ext_pres,
+                                            steps_left - 1u64
+                                        )
+                                }
+                            },
+                            false ->
+                                // 3. If a store row matched, evaluate `supplied_row_step`.
+                                match last_scan.found {
+                                    true -> {
+                                        let applied: bool8 = apply_matched_row(
+                                            prog,
+                                            cfg_ref,
+                                            log_ref,
+                                            ws,
+                                            solved_tbl,
+                                            use_solved,
+                                            cfg_opt,
+                                            query,
+                                            child_rem,
+                                            item.destination_eq,
+                                            last_scan.row_index,
+                                            exact_place,
+                                            e_bnds,
+                                            c_bnds,
+                                            cleanups.length > 0u64,
+                                            rk_list
+                                        );
+                                        match applied {
+                                            false -> false,
+                                            true ->
+                                                walk_blocks_for_query(
+                                                    prog,
+                                                    wave,
+                                                    cfg_ref,
+                                                    log_ref,
+                                                    ws,
+                                                    solved_tbl,
+                                                    use_solved,
+                                                    cfg_opt,
+                                                    query,
+                                                    child_rem,
+                                                    epoch,
+                                                    c_edges,
+                                                    m_specs,
+                                                    b_xfers,
+                                                    e_bnds,
+                                                    c_bnds,
+                                                    obs_list,
+                                                    cleanups,
+                                                    rk_list,
+                                                    ext_pres,
+                                                    steps_left - 1u64
+                                                )
+                                        }
+                                    },
+                                    false -> {
+                                        // 4. Entry-snapshot observation (`cuts_incoming_facts` vs `EntryFallback`).
+                                        let snap_idx: u64 = match cfg_opt.initialization == |lat|::INIT_NOT_ASKED && cfg_opt.observations == |lat|::OBS_ALL
+                                                && query.asked.kind == |lat|::ASKED_CONTENTS && exact_place != 0u64 && !|sup|::bitset_words_contains(
+                                                |dynamic_buffer|::as_slice::<u64>(@ws.walk.crossed_words),
+                                                blk_slot
+                                            ) && |sup|::reaching_cfg_dominates(cfg_ref, blk_slot, cfg_opt.used_block_slot as u64) {
+                                            true -> lookup_block_observation(obs_list, item.block_slot, 0u64, exact_place, true, 0u64, |lat|::NO_ID, 0u64),
+                                            false -> |lat|::NO_ID
+                                        };
+                                        let cut_here: bool8 = snap_idx < obs_list.length && |sup|::reaching_cfg_cuts_incoming_facts(cfg_ref, blk_slot);
+                                        match cut_here {
+                                            true -> {
+                                                let added: bool8 = workspace_add_supply(
+                                                    ws,
+                                                    item.destination_eq,
+                                                    |lat|::supply_direct(|lat|::reached_value(obs_list[snap_idx].value_id)),
+                                                    cfg_opt.initialization
+                                                );
+                                                match added {
+                                                    false -> false,
+                                                    true ->
+                                                        walk_blocks_for_query(
+                                                            prog,
+                                                            wave,
+                                                            cfg_ref,
+                                                            log_ref,
+                                                            ws,
+                                                            solved_tbl,
+                                                            use_solved,
+                                                            cfg_opt,
+                                                            query,
+                                                            child_rem,
+                                                            epoch,
+                                                            c_edges,
+                                                            m_specs,
+                                                            b_xfers,
+                                                            e_bnds,
+                                                            c_bnds,
+                                                            obs_list,
+                                                            cleanups,
+                                                            rk_list,
+                                                            ext_pres,
+                                                            steps_left - 1u64
+                                                        )
+                                                }
+                                            },
+                                            false -> {
+                                                let dest_eq: u64 = match snap_idx < obs_list.length {
+                                                    false -> item.destination_eq,
+                                                    true -> {
+                                                        let up_eq: u64 = workspace_add_equation(ws);
+                                                        match up_eq == |lat|::NO_ID {
+                                                            true -> |lat|::NO_ID,
+                                                            false -> {
+                                                                let pushed_fb: bool8 = |dynamic_buffer|::push_in_place::<|lat|::EntryFallback>(
+                                                                    @mutable ws.walk.fallbacks,
+                                                                    |lat|::EntryFallback {
+                                                                        upstream: up_eq,
+                                                                        destination: item.destination_eq,
+                                                                        value_id: obs_list[snap_idx].value_id
+                                                                    }
+                                                                );
+                                                                match pushed_fb {
+                                                                    true -> up_eq,
+                                                                    false -> |lat|::NO_ID
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                };
+                                                match dest_eq == |lat|::NO_ID {
+                                                    true -> false,
+                                                    false -> {
+                                                        let step_ok: bool8 = handle_block_entry_and_preds(
+                                                            prog,
+                                                            wave,
+                                                            cfg_ref,
+                                                            log_ref,
+                                                            ws,
+                                                            solved_tbl,
+                                                            use_solved,
+                                                            cfg_opt,
+                                                            query,
+                                                            child_rem,
+                                                            epoch,
+                                                            item.block_slot,
+                                                            dest_eq,
+                                                            exact_place,
+                                                            c_edges,
+                                                            m_specs,
+                                                            b_xfers,
+                                                            e_bnds,
+                                                            cleanups,
+                                                            rk_list
+                                                        );
+                                                        match step_ok {
+                                                            false -> false,
+                                                            true ->
+                                                                walk_blocks_for_query(
+                                                                    prog,
+                                                                    wave,
+                                                                    cfg_ref,
+                                                                    log_ref,
+                                                                    ws,
+                                                                    solved_tbl,
+                                                                    use_solved,
+                                                                    cfg_opt,
+                                                                    query,
+                                                                    child_rem,
+                                                                    epoch,
+                                                                    c_edges,
+                                                                    m_specs,
+                                                                    b_xfers,
+                                                                    e_bnds,
+                                                                    c_bnds,
+                                                                    obs_list,
+                                                                    cleanups,
+                                                                    rk_list,
+                                                                    ext_pres,
+                                                                    steps_left - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine apply_matched_row(
+        prog: @|lp_ir|::LoweredProgram,
+        cfg_ref: @|sup|::ReachingCfg,
+        log_ref: @|sl|::StoreLog,
+        ws: @mutable ReachingWorkspace,
+        solved_tbl: @SolvedInitTable,
+        use_solved: bool8,
+        cfg_opt: ReachingQueryConfig,
+        query: PendingQuery,
+        child_rem: u64,
+        dest_eq: u64,
+        row_index: u64,
+        exact_place: u64,
+        e_bnds: @[|sup|::EntryBoundaryEntry],
+        c_bnds: @[|sup|::CallBoundaryEntry],
+        has_cleanups: bool8,
+        rk_list: @[|sup|::RootKindEntry]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let step: |sup|::SuppliedStepOutcome = |sup|::supplied_row_step(
+            prog,
+            log_ref,
+            c_bnds,
+            rk_list,
+            row_index,
+            query.asked,
+            query.watched,
+            cfg_opt.initialization,
+            cfg_opt.observations,
+            exact_place
+        );
+        let outcome: bool8 = match step.kind {
+            |sup|::STEP_OUTCOME_DIRECT -> workspace_add_supply(ws, dest_eq, |lat|::supply_direct(step.reached), cfg_opt.initialization),
+            |sup|::STEP_OUTCOME_BOUNDARY ->
+                workspace_add_supply(ws, dest_eq, |lat|::supply_boundary(step.boundary_value_id, step.boundary_depth), cfg_opt.initialization),
+            |sup|::STEP_OUTCOME_FOLLOW_BACKING -> {
+                let child_sup: |lat|::Supply = enqueue_or_reuse_query(
+                    ws,
+                    log_ref,
+                    cfg_opt,
+                    step.follow_block_slot,
+                    step.follow_position as u64,
+                    query.asked,
+                    query.watched,
+                    query.watched_in_scratch,
+                    child_rem,
+                    solved_tbl,
+                    use_solved,
+                    has_cleanups,
+                    rk_list,
+                    cfg_ref,
+                    e_bnds
+                );
+                let adjusted: |lat|::Supply = match step.loses_identity {
+                    true -> |lat|::supply_without_identity(child_sup),
+                    false -> child_sup
+                };
+                workspace_add_supply(ws, dest_eq, adjusted, cfg_opt.initialization)
+            },
+            |sup|::STEP_OUTCOME_FOLLOW_PLACE -> {
+                let store_segs: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@log_ref.segments);
+                let use_scratch: bool8 = step.follow_suffix_len > 0u32;
+                let target_path: |sl|::PlacePathSpan = match use_scratch {
+                    false -> step.follow_source_base,
+                    true ->
+                        workspace_concat_path(
+                            store_segs,
+                            step.follow_source_base,
+                            query.watched_in_scratch,
+                            step.follow_suffix_start,
+                            step.follow_suffix_len,
+                            @mutable ws.walk.scratch_segments
+                        )
+                };
+                match target_path.root_place == 0u64 {
+                    true -> false,
+                    false -> {
+                        let target_backing: |sl|::BackingSpan = |sl|::direct_backing(target_path, false);
+                        let child_sup: |lat|::Supply = enqueue_or_reuse_query(
+                            ws,
+                            log_ref,
+                            cfg_opt,
+                            step.follow_block_slot,
+                            step.follow_position as u64,
+                            query.asked,
+                            target_backing,
+                            use_scratch,
+                            child_rem,
+                            solved_tbl,
+                            use_solved,
+                            has_cleanups,
+                            rk_list,
+                            cfg_ref,
+                            e_bnds
+                        );
+                        let clamped: |lat|::Supply = |lat|::supply_within(child_sup, step.clamp_depth);
+                        let adjusted: |lat|::Supply = match step.loses_identity {
+                            true -> |lat|::supply_without_identity(clamped),
+                            false -> clamped
+                        };
+                        workspace_add_supply(ws, dest_eq, adjusted, cfg_opt.initialization)
+                    }
+                }
+            },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine handle_block_entry_and_preds(
+        prog: @|lp_ir|::LoweredProgram,
+        wave: @|st|::WaveCheckTables,
+        cfg_ref: @|sup|::ReachingCfg,
+        log_ref: @|sl|::StoreLog,
+        ws: @mutable ReachingWorkspace,
+        solved_tbl: @SolvedInitTable,
+        use_solved: bool8,
+        cfg_opt: ReachingQueryConfig,
+        query: PendingQuery,
+        child_rem: u64,
+        epoch: u64,
+        block_slot: u32,
+        dest_eq: u64,
+        exact_place: u64,
+        c_edges: @[|sup|::StructuralCaseEdge],
+        m_specs: @[|sup|::CaseMembershipSpec],
+        b_xfers: @[|sup|::BlockParamTransferSpec],
+        e_bnds: @[|sup|::EntryBoundaryEntry],
+        cleanups: @[|sup|::CleanupWriteEntry],
+        rk_list: @[|sup|::RootKindEntry]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let blk_u64: u64 = block_slot as u64;
+        let rk_idx: u64 = |sup|::lookup_root_kind(rk_list, query.watched.place.root_place, 0u64);
+        let is_owned_block_param: bool8 = rk_idx < rk_list.length && rk_list[rk_idx].kind == |sup|::ROOT_KIND_BLOCK_PARAMETER && rk_list[rk_idx].owner_block_slot == block_slot;
+        let outcome: bool8 = match is_owned_block_param {
+            true ->
+                match query.asked.kind == |lat|::ASKED_WINDOW {
+                    true -> workspace_add_supply(ws, dest_eq, |lat|::supply_direct(|lat|::reached_simple(|lat|::REACHED_CLOSED, 0u64)), cfg_opt.initialization),
+                    false -> {
+                        let marked: bool8 = |sup|::bitset_words_insert(@mutable ws.walk.crossed_words, blk_u64);
+                        match marked {
+                            false -> false,
+                            true ->
+                                follow_block_param_transfers(
+                                    cfg_ref,
+                                    log_ref,
+                                    ws,
+                                    solved_tbl,
+                                    use_solved,
+                                    cfg_opt,
+                                    query,
+                                    child_rem,
+                                    block_slot,
+                                    dest_eq,
+                                    b_xfers,
+                                    e_bnds,
+                                    cleanups.length > 0u64,
+                                    rk_list,
+                                    0u64
+                                )
+                        }
+                    }
+                },
+            false -> {
+                // Entry block supplies initial parameter/case/unestablished value.
+                let entry_ok: bool8 = match blk_u64 == cfg_ref.entry_slot {
+                    false -> true,
+                    true -> {
+                        let entry_sup: |lat|::Supply = compute_entry_supply(query, exact_place, rk_list, rk_idx, e_bnds, cfg_opt.observations);
+                        workspace_add_supply(ws, dest_eq, entry_sup, cfg_opt.initialization)
+                    }
+                };
+                let crossed_ok: bool8 = match entry_ok {
+                    false -> false,
+                    true -> |sup|::bitset_words_insert(@mutable ws.walk.crossed_words, blk_u64)
+                };
+                match crossed_ok {
+                    false -> false,
+                    true -> {
+                        let pred_range: |sup|::SlotRange = |sup|::reaching_cfg_predecessors_range(cfg_ref, blk_u64);
+                        let pred_blocks: @[u32] = |dynamic_buffer|::as_slice::<u32>(@cfg_ref.pred_blocks);
+                        match pred_range.start <= pred_range.end && pred_range.end <= pred_blocks.length {
+                            false -> false,
+                            true ->
+                                visit_predecessors(
+                                    prog,
+                                    wave,
+                                    cfg_ref,
+                                    log_ref,
+                                    ws,
+                                    cfg_opt,
+                                    query,
+                                    epoch,
+                                    block_slot,
+                                    dest_eq,
+                                    pred_blocks,
+                                    pred_range.start,
+                                    pred_range.start,
+                                    pred_range.end,
+                                    c_edges,
+                                    m_specs,
+                                    cleanups
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine compute_entry_supply(
+        query: PendingQuery,
+        exact_place: u64,
+        rk_list: @[|sup|::RootKindEntry],
+        rk_idx: u64,
+        e_bnds: @[|sup|::EntryBoundaryEntry],
+        obs_mode: u8
+    ) -> |lat|::Supply
+        reaches none
+    {
+        let outcome: |lat|::Supply = match query.asked.kind == |lat|::ASKED_WINDOW {
+            true -> |lat|::supply_direct(|lat|::reached_simple(|lat|::REACHED_CLOSED, 0u64)),
+            false ->
+                match query.asked.kind == |lat|::ASKED_CASE {
+                    true -> {
+                        let case_idx: u64 = match exact_place != 0u64 {
+                            true -> lookup_entry_boundary(e_bnds, exact_place, true, 0u64),
+                            false -> |lat|::NO_ID
+                        };
+                        match case_idx < e_bnds.length {
+                            true -> |lat|::supply_direct(|lat|::reached_named_case(exact_place, 0u64)),
+                            false -> |lat|::supply_direct(|lat|::reached_unknown())
+                        }
+                    },
+                    false -> {
+                        let is_param: bool8 = rk_idx < rk_list.length && rk_list[rk_idx].kind == |sup|::ROOT_KIND_PARAMETER && !rk_list[rk_idx].is_write_only_borrow;
+                        match is_param {
+                            false -> |lat|::supply_direct(|lat|::reached_unestablished()),
+                            true -> {
+                                let bnd_idx: u64 = match exact_place != 0u64 {
+                                    true -> lookup_entry_boundary(e_bnds, exact_place, false, 0u64),
+                                    false -> |lat|::NO_ID
+                                };
+                                let has_bnd: bool8 = bnd_idx < e_bnds.length;
+                                let bnd_val: u64 = match has_bnd {
+                                    true -> e_bnds[bnd_idx].value_id,
+                                    false -> 0u64
+                                };
+                                |lat|::entry_parameter_fast_supply(
+                                    obs_mode,
+                                    query.watched.place.root_place,
+                                    query.watched.place.seg_len as u64,
+                                    exact_place != 0u64,
+                                    exact_place,
+                                    has_bnd,
+                                    bnd_val
+                                )
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine follow_block_param_transfers(
+        cfg_ref: @|sup|::ReachingCfg,
+        log_ref: @|sl|::StoreLog,
+        ws: @mutable ReachingWorkspace,
+        solved_tbl: @SolvedInitTable,
+        use_solved: bool8,
+        cfg_opt: ReachingQueryConfig,
+        query: PendingQuery,
+        child_rem: u64,
+        target_blk: u32,
+        dest_eq: u64,
+        b_xfers: @[|sup|::BlockParamTransferSpec],
+        e_bnds: @[|sup|::EntryBoundaryEntry],
+        has_cleanups: bool8,
+        rk_list: @[|sup|::RootKindEntry],
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= b_xfers.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by b_xfers.length - entry_index
+    {
+        let ok: bool8 = match entry_index == b_xfers.length {
+            true -> true,
+            false -> {
+                let xfer: |sup|::BlockParamTransferSpec = b_xfers[entry_index];
+                match xfer.target_block_slot == target_blk && xfer.param_root == query.watched.place.root_place {
+                    false ->
+                        follow_block_param_transfers(
+                            cfg_ref,
+                            log_ref,
+                            ws,
+                            solved_tbl,
+                            use_solved,
+                            cfg_opt,
+                            query,
+                            child_rem,
+                            target_blk,
+                            dest_eq,
+                            b_xfers,
+                            e_bnds,
+                            has_cleanups,
+                            rk_list,
+                            entry_index + 1u64
+                        ),
+                    true -> {
+                        let store_segs: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@log_ref.segments);
+                        let use_scratch: bool8 = query.watched.place.seg_len > 0u32;
+                        let target_path: |sl|::PlacePathSpan = match use_scratch {
+                            false -> xfer.actual_path,
+                            true ->
+                                workspace_concat_path(
+                                    store_segs,
+                                    xfer.actual_path,
+                                    query.watched_in_scratch,
+                                    query.watched.place.seg_start,
+                                    query.watched.place.seg_len,
+                                    @mutable ws.walk.scratch_segments
+                                )
+                        };
+                        match target_path.root_place == 0u64 {
+                            true -> false,
+                            false -> {
+                                let child_sup: |lat|::Supply = enqueue_or_reuse_query(
+                                    ws,
+                                    log_ref,
+                                    cfg_opt,
+                                    xfer.pred_block_slot,
+                                    |log_idx|::NOT_FOUND,
+                                    query.asked,
+                                    |sl|::direct_backing(target_path, false),
+                                    use_scratch,
+                                    child_rem,
+                                    solved_tbl,
+                                    use_solved,
+                                    has_cleanups,
+                                    rk_list,
+                                    cfg_ref,
+                                    e_bnds
+                                );
+                                let clamped: |lat|::Supply = |lat|::supply_within(child_sup, query.watched.place.seg_len as u64);
+                                let added: bool8 = workspace_add_supply(ws, dest_eq, clamped, cfg_opt.initialization);
+                                match added {
+                                    false -> false,
+                                    true ->
+                                        follow_block_param_transfers(
+                                            cfg_ref,
+                                            log_ref,
+                                            ws,
+                                            solved_tbl,
+                                            use_solved,
+                                            cfg_opt,
+                                            query,
+                                            child_rem,
+                                            target_blk,
+                                            dest_eq,
+                                            b_xfers,
+                                            e_bnds,
+                                            has_cleanups,
+                                            rk_list,
+                                            entry_index + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine pred_seen_before(
+        preds: @[u32],
+        start: u64,
+        pos: u64,
+        target: u32
+    ) -> bool8
+        requires start <= pos && pos <= preds.length
+        reaches none
+        terminates by pos - start
+    {
+        let seen: bool8 = match start == pos {
+            true -> false,
+            false ->
+                match preds[start] == target {
+                    true -> true,
+                    false -> pred_seen_before(preds, start + 1u64, pos, target)
+                }
+        };
+        seen
+    }
+
+    machine visit_predecessors(
+        prog: @|lp_ir|::LoweredProgram,
+        wave: @|st|::WaveCheckTables,
+        cfg_ref: @|sup|::ReachingCfg,
+        log_ref: @|sl|::StoreLog,
+        ws: @mutable ReachingWorkspace,
+        cfg_opt: ReachingQueryConfig,
+        query: PendingQuery,
+        epoch: u64,
+        into_slot: u32,
+        dest_eq: u64,
+        preds: @[u32],
+        pred_start: u64,
+        pred_pos: u64,
+        pred_end: u64,
+        c_edges: @[|sup|::StructuralCaseEdge],
+        m_specs: @[|sup|::CaseMembershipSpec],
+        cleanups: @[|sup|::CleanupWriteEntry]
+    ) -> bool8
+        requires pred_start <= pred_pos && pred_pos <= pred_end && pred_end <= preds.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by pred_end - pred_pos
+    {
+        let ok: bool8 = match pred_pos == pred_end {
+            true -> true,
+            false -> {
+                let pred: u32 = preds[pred_pos];
+                let pred_u64: u64 = pred as u64;
+                match pred_seen_before(preds, pred_start, pred_pos, pred) {
+                    true ->
+                        visit_predecessors(
+                            prog,
+                            wave,
+                            cfg_ref,
+                            log_ref,
+                            ws,
+                            cfg_opt,
+                            query,
+                            epoch,
+                            into_slot,
+                            dest_eq,
+                            preds,
+                            pred_start,
+                            pred_pos + 1u64,
+                            pred_end,
+                            c_edges,
+                            m_specs,
+                            cleanups
+                        ),
+                    false -> {
+                        let store_segs: @[|sl|::LoggedSegment] = |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@log_ref.segments);
+                        let arrival_clean: CleanupCheckLookup = match query.watched_in_scratch {
+                            true ->
+                                check_cleanup_writes(
+                                    store_segs,
+                                    |dynamic_buffer|::as_slice::<|sl|::LoggedSegment>(@ws.walk.scratch_segments),
+                                    cleanups,
+                                    into_slot,
+                                    pred,
+                                    true,
+                                    |lat|::asked_observed_storage(query.asked, cfg_opt.initialization).kind,
+                                    query.watched.place,
+                                    0u64
+                                ),
+                            false ->
+                                check_cleanup_writes(
+                                    store_segs,
+                                    store_segs,
+                                    cleanups,
+                                    into_slot,
+                                    pred,
+                                    true,
+                                    |lat|::asked_observed_storage(query.asked, cfg_opt.initialization).kind,
+                                    query.watched.place,
+                                    0u64
+                                )
+                        };
+                        match arrival_clean.found {
+                            true -> {
+                                let added: bool8 = workspace_add_supply(ws, dest_eq, |lat|::supply_direct(arrival_clean.reached), cfg_opt.initialization);
+                                match added {
+                                    false -> false,
+                                    true ->
+                                        visit_predecessors(
+                                            prog,
+                                            wave,
+                                            cfg_ref,
+                                            log_ref,
+                                            ws,
+                                            cfg_opt,
+                                            query,
+                                            epoch,
+                                            into_slot,
+                                            dest_eq,
+                                            preds,
+                                            pred_start,
+                                            pred_pos + 1u64,
+                                            pred_end,
+                                            c_edges,
+                                            m_specs,
+                                            cleanups
+                                        )
+                                }
+                            },
+                            false -> {
+                                let edge_case: |sup|::CaseOnEdgeLookup = match cfg_opt.use_case_edges && query.asked.kind == |lat|::ASKED_CASE
+                                        && !query.watched_in_scratch {
+                                    true ->
+                                        |sup|::case_on_edge(
+                                            prog,
+                                            wave,
+                                            cfg_ref,
+                                            log_ref,
+                                            c_edges,
+                                            m_specs,
+                                            query.watched,
+                                            query.asked.has_excluded_case,
+                                            query.asked.excluded_case_id,
+                                            pred,
+                                            into_slot
+                                        ),
+                                    false -> |sup|::CaseOnEdgeLookup { found: false, reached: |lat|::reached_unknown() }
+                                };
+                                match edge_case.found {
+                                    true -> {
+                                        let added: bool8 = workspace_add_supply(ws, dest_eq, |lat|::supply_direct(edge_case.reached), cfg_opt.initialization);
+                                        match added {
+                                            false -> false,
+                                            true ->
+                                                visit_predecessors(
+                                                    prog,
+                                                    wave,
+                                                    cfg_ref,
+                                                    log_ref,
+                                                    ws,
+                                                    cfg_opt,
+                                                    query,
+                                                    epoch,
+                                                    into_slot,
+                                                    dest_eq,
+                                                    preds,
+                                                    pred_start,
+                                                    pred_pos + 1u64,
+                                                    pred_end,
+                                                    c_edges,
+                                                    m_specs,
+                                                    cleanups
+                                                )
+                                        }
+                                    },
+                                    false ->
+                                        match pred_u64 < ws.walk.block_walk_epoch.length {
+                                            false -> false,
+                                            true -> {
+                                                let epochs_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.walk.block_walk_epoch);
+                                                let already: bool8 = epochs_mut[pred_u64] == epoch;
+                                                let queued_ok: bool8 = match already {
+                                                    true -> true,
+                                                    false -> {
+                                                        epochs_mut[pred_u64] = epoch;
+                                                        |dynamic_buffer|::push_in_place::<BlockWalkItem>(
+                                                            @mutable ws.walk.block_queue,
+                                                            BlockWalkItem {
+                                                                block_slot: pred,
+                                                                destination_eq: dest_eq,
+                                                                up_to: |log_idx|::NOT_FOUND
+                                                            }
+                                                        )
+                                                    }
+                                                };
+                                                match queued_ok {
+                                                    false -> false,
+                                                    true ->
+                                                        visit_predecessors(
+                                                            prog,
+                                                            wave,
+                                                            cfg_ref,
+                                                            log_ref,
+                                                            ws,
+                                                            cfg_opt,
+                                                            query,
+                                                            epoch,
+                                                            into_slot,
+                                                            dest_eq,
+                                                            preds,
+                                                            pred_start,
+                                                            pred_pos + 1u64,
+                                                            pred_end,
+                                                            c_edges,
+                                                            m_specs,
+                                                            cleanups
+                                                        )
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine materialize_crossed_bools(
+        crossed_words: @[u64],
+        out_bools: @mutable [bool8],
+        block_slot: u64
+    )
+        requires block_slot <= out_bools.length
+        reaches none
+        terminates by out_bools.length - block_slot
+    {
+        match block_slot == out_bools.length {
+            true -> {},
+            false -> {
+                out_bools[block_slot] = |sup|::bitset_words_contains(crossed_words, block_slot);
+                materialize_crossed_bools(crossed_words, out_bools, block_slot + 1u64)
+            }
+        };
+    }
+
+    machine record_solved_init_keys(
+        records: @[RecordedKeyRow],
+        equations: @[|lat|::ReachingEquation],
+        solved_tbl: @mutable SolvedInitTable,
+        max_depth: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= records.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by records.length - entry_index
+    {
+        let ok: bool8 = match entry_index == records.length {
+            true -> true,
+            false -> {
+                let rec: RecordedKeyRow = records[entry_index];
+                match rec.equation_id < equations.length {
+                    false -> record_solved_init_keys(records, equations, solved_tbl, max_depth, entry_index + 1u64),
+                    true -> {
+                        let stored: bool8 = solved_init_table_record(solved_tbl, rec.key, equations[rec.equation_id].direct, max_depth);
+                        match stored {
+                            false -> false,
+                            true -> record_solved_init_keys(records, equations, solved_tbl, max_depth, entry_index + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine finalize_and_record(
+        cfg_ref: @|sup|::ReachingCfg,
+        ws: @mutable ReachingWorkspace,
+        solved_tbl: @mutable SolvedInitTable,
+        use_solved: bool8,
+        cfg_opt: ReachingQueryConfig,
+        asked_kind: u64,
+        root_eq: u64,
+        root_depth: u64,
+        has_cleanups: bool8,
+        val_owners: @[u64],
+        ext_owners: @[u64]
+    ) -> ReachingOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let bad: ReachingOutcome = ReachingOutcome {
+            ok: false,
+            reached: |lat|::reached_unknown(),
+            boundary: |lat|::boundary_local(),
+            refusal_op: 0u32
+        };
+        let eq_count: u64 = ws.solve.equations.length;
+        let edge_count: u64 = ws.solve.raw_edges.length;
+        let empty_edge: |lat|::TransferEdge = |lat|::TransferEdge {
+            source: 0u64,
+            destination: 0u64,
+            depth: 0u64,
+            loses_identity: false
+        };
+        let r1: bool8 = |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable ws.solve.csr_offsets, eq_count +| 1u64, 0u64);
+        let r2: bool8 = match r1 {
+            false -> false,
+            true -> |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable ws.solve.csr_cursors, eq_count, 0u64)
+        };
+        let r3: bool8 = match r2 {
+            false -> false,
+            true -> |dynamic_buffer|::resize_fill_in_place::<|lat|::TransferEdge>(@mutable ws.solve.csr_edges, edge_count, empty_edge)
+        };
+        let r4: bool8 = match r3 {
+            false -> false,
+            true -> |dynamic_buffer|::resize_fill_in_place::<bool8>(@mutable ws.solve.solve_queued, eq_count, false)
+        };
+        let r5: bool8 = match r4 {
+            false -> false,
+            true -> |dynamic_buffer|::resize_fill_in_place::<u64>(@mutable ws.solve.solve_pending, eq_count, 0u64)
+        };
+        let r6: bool8 = match r5 {
+            false -> false,
+            true -> |dynamic_buffer|::resize_fill_in_place::<bool8>(@mutable ws.walk.crossed_bools, cfg_ref.block_count, false)
+        };
+        let outcome: ReachingOutcome = match r6 {
+            false -> bad,
+            true -> {
+                let total: u64 = |lat|::build_transfer_csr(
+                    |dynamic_buffer|::as_slice::<|lat|::TransferEdge>(@ws.solve.raw_edges),
+                    edge_count,
+                    eq_count,
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.solve.csr_offsets),
+                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.solve.csr_cursors),
+                    |dynamic_buffer|::as_mut_slice::<|lat|::TransferEdge>(@mutable ws.solve.csr_edges)
+                );
+                match total == |lat|::NO_ID {
+                    true -> bad,
+                    false -> {
+                        materialize_crossed_bools(
+                            |dynamic_buffer|::as_slice::<u64>(@ws.walk.crossed_words),
+                            |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ws.walk.crossed_bools),
+                            0u64
+                        );
+                        let max_steps: u64 = (eq_count *| 16u64) +| (edge_count *| 4u64) +| 16u64;
+                        let solved: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
+                            |dynamic_buffer|::as_mut_slice::<|lat|::ReachingEquation>(@mutable ws.solve.equations),
+                            eq_count,
+                            |dynamic_buffer|::as_slice::<u64>(@ws.solve.csr_offsets),
+                            |dynamic_buffer|::as_slice::<|lat|::TransferEdge>(@ws.solve.csr_edges),
+                            |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ws.solve.solve_queued),
+                            |dynamic_buffer|::as_mut_slice::<u64>(@mutable ws.solve.solve_pending),
+                            |dynamic_buffer|::as_slice::<|lat|::EntryFallback>(@ws.walk.fallbacks),
+                            val_owners,
+                            ext_owners,
+                            |dynamic_buffer|::as_slice::<bool8>(@ws.walk.crossed_bools),
+                            |dynamic_buffer|::as_slice::<u64>(@ws.walk.selector_entries),
+                            root_eq,
+                            root_depth,
+                            asked_kind,
+                            max_steps
+                        );
+                        let should_record: bool8 = use_solved && ws.walk.fallbacks.length == 0u64 && ws.walk.selector_entries.length == 0u64 && |lat|::can_record_solved_initialization(
+                            cfg_opt.initialization,
+                            asked_kind,
+                            has_cleanups,
+                            cfg_opt.used_is_before_cleanup,
+                            cfg_opt.observations,
+                            0u64,
+                            ws.context_dependent
+                        );
+                        match should_record {
+                            true -> {
+                                let max_depth: u64 = cfg_opt.budget_limit -| ws.min_remaining;
+                                _ = record_solved_init_keys(
+                                    |dynamic_buffer|::as_slice::<RecordedKeyRow>(@ws.walk.key_records),
+                                    |dynamic_buffer|::as_slice::<|lat|::ReachingEquation>(@ws.solve.equations),
+                                    solved_tbl,
+                                    max_depth,
+                                    0u64
+                                );
+                            },
+                            false -> {}
+                        };
+                        ReachingOutcome {
+                            ok: true,
+                            reached: solved.reached,
+                            boundary: solved.boundary,
+                            refusal_op: 0u32
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}

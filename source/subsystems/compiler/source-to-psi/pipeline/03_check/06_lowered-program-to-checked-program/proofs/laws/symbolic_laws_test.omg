@@ -1,0 +1,191 @@
+// Positive + fail-closed negative twins for Batch 3 `proofs/laws/` B1 parity
+// (`judge_with_policy_slice`, `judge_laws_slice`, `fill_theorem_application_knowledge`,
+// `plan_derive_supply`, `plan_derive_citation`) and `SymbolicCatalog` /
+// `MathematicalSignatureArena` zero-copy adapters.
+
+use {lowered_program_names}/proofs/symbolic_tables.omg as stbl;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use arena.omg as law_arena;
+use citations.omg as cit;
+use judgment.omg as jdg;
+use laws.omg as lw;
+use symbolic_adapter.omg as adapter;
+use theorems.omg as thm;
+
+public trait SymbolicLawsTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    ensures ok
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_judge_with_policy_and_theorem_fill_supply_citation_twins()
+    satisfies SymbolicLawsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // 1. `judge_with_policy_slice` + `judge_laws_slice` positive & fail-closed twins:
+    let good_in: [|jdg|::LawOutcomeInput; 1] = [|jdg|::LawOutcomeInput { statement_row: 0u64, proof_kind: |jdg|::LAW_PROOF_DIRECT, has_source: true, source_span: 10u64, case_site_start: 0u64, case_site_len: 0u64, outcome: |jdg|::OUTCOME_PROVED, has_theorem: true, theorem_symbol: 77u64, failure: |jdg|::LawFailure { has_case: false, case_index: 0u64, cause: |jdg|::CAUSE_NO_DERIVATION, has_call: false, call_span: 0u64 } }];
+    let bad_in: [|jdg|::LawOutcomeInput; 1] = [|jdg|::LawOutcomeInput { statement_row: 0u64, proof_kind: |jdg|::LAW_PROOF_DIRECT, has_source: true, source_span: 10u64, case_site_start: 0u64, case_site_len: 0u64, outcome: |jdg|::OUTCOME_FAILED, has_theorem: false, theorem_symbol: 0u64, failure: |jdg|::LawFailure { has_case: false, case_index: 0u64, cause: |jdg|::CAUSE_BUDGET_EXHAUSTED, has_call: false, call_span: 0u64 } }];
+    let sites: [|jdg|::LawCaseSite; 1] = [|jdg|::LawCaseSite { has_source: false, source_span: 0u64 }];
+    mutable thms: [u64; 4];
+    mutable unp: [|jdg|::UnprovedLawRecord; 4];
+    let jl_ok: |lw|::JudgeLawsOutcome = |lw|::judge_laws_slice(@good_in[..], @sites[..], @mutable thms[..], @mutable unp[..]);
+    require_true(jl_ok.ok && jl_ok.proved_count == 1u64 && jl_ok.theorem_count == 1u64 && jl_ok.unproved_count == 0u64);
+
+    let zero_pol: |lw|::ProofWorkPolicySpec = |lw|::ProofWorkPolicySpec {
+        search_step_budget: 0u64,
+        computing_step_budget: 100u64,
+        index_expansion_budget: 8u64,
+        allow_fallback_proofs: true
+    };
+    let jl_zero: |lw|::JudgeLawsOutcome = |lw|::judge_with_policy_slice(zero_pol, @good_in[..], @sites[..], @mutable thms[..], @mutable unp[..]);
+    require_true(!jl_zero.ok);
+
+    let jl_inc: |lw|::JudgeLawsOutcome = |lw|::judge_laws_slice(@bad_in[..], @sites[..], @mutable thms[..], @mutable unp[..]);
+    require_true(!jl_inc.ok && jl_inc.unproved_count == 1u64 && jl_inc.incomplete_count == 1u64);
+
+    // 2. `fill_theorem_application_knowledge` positive & negative twins:
+    let f_ok_in: [|thm|::TheoremFillEntry; 2] = [
+        |thm|::TheoremFillEntry {
+            application_id: 1u64,
+            clause_index: 0u64,
+            proposition_id: 11u32,
+            available_from_block: 0u32,
+            application_proved: true
+        },
+        |thm|::TheoremFillEntry {
+            application_id: 1u64,
+            clause_index: 1u64,
+            proposition_id: 12u32,
+            available_from_block: 0u32,
+            application_proved: true
+        }
+    ];
+    let f_bad_in: [|thm|::TheoremFillEntry; 1] = [|thm|::TheoremFillEntry { application_id: 1u64, clause_index: 0u64, proposition_id: 11u32, available_from_block: 0u32, application_proved: false }];
+    mutable out_props: [u32; 4];
+    let f_ok: |thm|::TheoremFillResult = |thm|::fill_theorem_application_knowledge(@f_ok_in[..], 2u64, @mutable out_props[..]);
+    require_true(f_ok.status == |thm|::THM_CHECK_OK && f_ok.filled_count == 2u64 && out_props[1u64] == 12u32);
+    let f_bad: |thm|::TheoremFillResult = |thm|::fill_theorem_application_knowledge(@f_bad_in[..], 1u64, @mutable out_props[..]);
+    require_true(f_bad.status == |thm|::THM_CHECK_UNPROVED_DERIVATION);
+
+    // 3. `plan_derive_supply` & `plan_derive_citation` positive & negative twins:
+    let s_ok: [|thm|::DeriveSupplyInput; 1] = [|thm|::DeriveSupplyInput { formal_index: 0u64, required_carrier_id: 5u64, supplied_carrier_id: 5u64, supplier_is_valid: true, actual_digest: 123u64 }];
+    let s_bad: [|thm|::DeriveSupplyInput; 1] = [|thm|::DeriveSupplyInput { formal_index: 0u64, required_carrier_id: 5u64, supplied_carrier_id: 9u64, supplier_is_valid: true, actual_digest: 123u64 }];
+    require_true(|thm|::plan_derive_supply(@s_ok[..], 1u64).status == |thm|::THM_CHECK_OK);
+    require_true(|thm|::plan_derive_supply(@s_bad[..], 1u64).status == |thm|::THM_CHECK_SCALAR_CARRIER_MISMATCH);
+
+    let apps: [|thm|::TheoremAppRow; 1] = [|thm|::TheoremAppRow { machine_id: 1u64, edge_id: 7u64, premise_count: 0u64, ensures_count: 2u64 }];
+    let dom_outer: |thm|::DomInterval = |thm|::DomInterval { enter: 1u64, exit: 10u64 };
+    let dom_inner: |thm|::DomInterval = |thm|::DomInterval { enter: 2u64, exit: 5u64 };
+    let dc_ok: |thm|::DeriveCitationResult = |thm|::plan_derive_citation(@apps[..], 1u64, 7u64, 1u64, dom_outer, dom_inner, 44u32, true);
+    require_true(dc_ok.status == |thm|::THM_CHECK_OK && dc_ok.cited_proposition_id == 44u32 && dc_ok.dominates_site);
+    let dc_bad_dom: |thm|::DeriveCitationResult = |thm|::plan_derive_citation(@apps[..], 1u64, 7u64, 1u64, dom_inner, dom_outer, 44u32, true);
+    require_true(dc_bad_dom.status == |thm|::THM_CHECK_CITATION_ORDER_INVALID && !dc_bad_dom.dominates_site);
+}
+
+public machine test_symbolic_catalog_and_signature_laws_adapters()
+    satisfies SymbolicLawsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |stbl|::symbolic_catalog_create() {
+        |stbl|::SymbolicCatalogCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |stbl|::SymbolicCatalogCreateOutcome::Ok { catalog as c_in } -> {
+            mutable cat: |stbl|::SymbolicCatalog = move c_in;
+            _ = |db|::push_in_place::<|stbl|::MathSignatureEntryRow>(
+                @mutable cat.math_signature.entries,
+                |stbl|::MathSignatureEntryRow {
+                    kind: 1u8,
+                    flags: 0u8,
+                    declaration_index: 0u32,
+                    name_symbol: 10u32
+                }
+            );
+            _ = |db|::push_in_place::<|stbl|::MathDeclarationRow>(
+                @mutable cat.math_signature.declarations,
+                |stbl|::MathDeclarationRow {
+                    entry_kind: 1u8,
+                    flags: 2u8,
+                    term_handle: 0u32,
+                    source_symbol: 10u32
+                }
+            );
+            _ = |db|::push_in_place::<|stbl|::MathLicenseRow>(
+                @mutable cat.math_signature.licenses,
+                |stbl|::MathLicenseRow {
+                    operation_entry: 2u32,
+                    statement_entry: 5u32,
+                    over_entry: 0u32,
+                    law_kind: 0u8,
+                    from_left: true,
+                    product_first: true
+                }
+            );
+            _ = |db|::push_in_place::<|stbl|::MathSigTermRow>(
+                @mutable cat.math_signature.term_nodes,
+                |stbl|::MathSigTermRow {
+                    kind: |law_arena|::TERM_CONST,
+                    flags: 0u8,
+                    first: 99u32,
+                    second: 0u32,
+                    third: 0u32
+                }
+            );
+            _ = |db|::push_in_place::<|stbl|::MachineContractSpan>(
+                @mutable cat.machine_spans,
+                |stbl|::MachineContractSpan {
+                    machine_id: 7u32,
+                    requires_start: 0u32,
+                    requires_len: 2u32,
+                    ensures_start: 0u32,
+                    ensures_len: 3u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: 0u32,
+                    rank_len: 0u32,
+                    has_body_law_contract: true
+                }
+            );
+
+            mutable entries: [|jdg|::SignatureEntrySpec; 4];
+            mutable decls: [|jdg|::DeclarationSpec; 4];
+            let sp: |adapter|::SignatureProjectResult = |adapter|::symbolic_extract_signature_specs(
+                @cat.math_signature,
+                @mutable entries[..],
+                @mutable decls[..]
+            );
+            require_true(sp.ok && sp.entry_count == 1u64 && sp.decl_count == 1u64 && entries[0u64].entry_kind == |jdg|::ENTRY_DATA);
+
+            mutable grants: [|cit|::OperandLicenseGrant; 4];
+            let lp: |adapter|::LicenseProjectResult = |adapter|::symbolic_extract_license_grants(@cat.math_signature, 0u64, @mutable grants[..]);
+            require_true(lp.ok && lp.grant_count == 1u64 && grants[0u64].law_kind == |cit|::OPERAND_LAW_COMMUTES);
+
+            mutable tnodes: [|law_arena|::LawTermNode; 4];
+            let tp: |adapter|::TermProjectResult = |adapter|::symbolic_extract_law_terms(@cat.math_signature, @mutable tnodes[..]);
+            require_true(tp.ok && tp.term_count == 1u64 && tnodes[0u64].aux == 99u64);
+
+            let mc_ok: |adapter|::MachineClausesExtractResult = |adapter|::symbolic_lookup_machine_contract_counts(@cat, 7u32);
+            let mc_miss: |adapter|::MachineClausesExtractResult = |adapter|::symbolic_lookup_machine_contract_counts(@cat, 999u32);
+            require_true(mc_ok.found && mc_ok.requires_count == 2u64 && mc_ok.ensures_count == 3u64 && !mc_miss.found);
+
+            |stbl|::symbolic_catalog_release(move cat);
+        }
+    };
+}

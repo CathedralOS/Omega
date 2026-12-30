@@ -1,0 +1,1151 @@
+// Stage 06 post-retention loan conflict verification, cleanup cohort transport,
+// cleanup reference authorization, private-carrier return escape refusal,
+// reserved-before-use, and successor-borrow / successor-cleanup conflict checks.
+//
+// 1:1 Omega port of:
+// - `source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/conflicts.rs`
+//   (`uses_retained_loan`, `prepared_conflict_check`, `returned_borrow_leaves_private_carrier`,
+//    `build_cleanup_cohorts`, `authorized_cleanup_reference`, `authorized_reference`,
+//    `selected_choice_authorizes`, `successor_conflict`, `successor_borrows`,
+//    `reserved_before_use`)
+//
+// Uses growable `DynamicBuffer` storage with ZERO fixed stack arrays and ZERO
+// 64-bit `co_live_mask` caps.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use conflicts.omg as conf;
+use loans_verification.omg as lv;
+use sources_and_formation.omg as sf;
+
+public const RET_STATUS_OK: u8 = 0u8;
+public const RET_STATUS_CONFLICT: u8 = 1u8;
+public const RET_STATUS_PRIVATE_CARRIER_ESCAPE: u8 = 2u8;
+public const RET_STATUS_UNAUTHORIZED_CLEANUP: u8 = 3u8;
+public const RET_STATUS_INVALID_INPUT: u8 = 4u8;
+public const RET_STATUS_OUT_OF_MEMORY: u8 = 5u8;
+
+public data PostRetentionLoanRow [copy] {
+    obligation: u64;
+    access: u64;
+    lender_kind: u64;
+    parent_obligation: u64;
+    region: |lv|::LoanRegionFullSpec;
+    provider_id: u64;
+    stored_carrier_place: u64;
+    has_stored_carrier: bool8;
+    is_returned_loan: bool8;
+    is_private_carrier: bool8;
+    is_live_after_retention: bool8;
+    reserved_start_pos: u64;
+    activated_pos: u64;
+    has_reservation_window: bool8;
+}
+
+public data SelectedParentEdge [copy] {
+    child_obligation: u64;
+    parent_obligation: u64;
+}
+
+public data CleanupCohortSeed [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+    loan_obligation: u64;
+    header_ended: bool8;
+    is_must_authorized: bool8;
+    is_surviving: bool8;
+    carrier_backing: |lv|::BackingSpec;
+}
+
+public data ConsumedCarrierPrefix [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+    consumed_backing: |lv|::BackingSpec;
+}
+
+public data CleanupCohortEntry [copy] {
+    edge_id: u64;
+    action_ordinal: u32;
+    loan_obligation: u64;
+    is_must_authorized: bool8;
+    is_surviving: bool8;
+}
+
+public data CleanupCohortsOutcome [copy] {
+    status: u8;
+    entry_count: u64;
+}
+
+public data LoanEventRow [copy] {
+    kind: u64;
+    block_id: u64;
+    position: u64;
+    edge_id: u64;
+    action_ordinal: u32;
+    site_id: u64;
+    released_loan: u64;
+    touch_kind: u64;
+    effect_kind: u64;
+    target_provider: u64;
+    target_region: |lv|::LoanRegionFullSpec;
+    has_stored_input_spare: bool8;
+    spared_loan: u64;
+    releases_view_slot: bool8;
+    view_slot_place: u64;
+    is_replacing_store: bool8;
+    has_active_cleanup_loan: bool8;
+    active_cleanup_loan: u64;
+}
+
+public data ActiveLoanAtSite [copy] {
+    event_index: u64;
+    loan_index: u64;
+}
+
+public data RetainedConflictRecord [copy] {
+    event_index: u64;
+    site_id: u64;
+    loan_obligation: u64;
+    conflict_code: u64;
+    detail_code: u64;
+}
+
+public data RetainedCheckOutcome [copy] {
+    status: u8;
+    conflict_count: u64;
+}
+
+public data SuccessorBorrowEdgeRow [copy] {
+    edge_id: u64;
+    loan_index: u64;
+    is_cleanup_action: bool8;
+    cleanup_touch_kind: u64;
+    cleanup_target_region: |lv|::LoanRegionFullSpec;
+}
+
+// ---------------------------------------------------------------------------
+// Section 1: Reservation window & private-carrier return escape checks
+// ---------------------------------------------------------------------------
+
+// 1:1 `conflicts.rs::reserved_before_use`: a mutable/write-only borrow is still
+// reserved (non-conflicting with shared reads) strictly before its activation point.
+public machine reserved_before_use(
+    loan: PostRetentionLoanRow,
+    site_position: u64
+) -> bool8
+    reaches none
+{
+    loan.has_reservation_window && site_position >= loan.reserved_start_pos && site_position < loan.activated_pos
+}
+
+// 1:1 `conflicts.rs::returned_borrow_leaves_private_carrier`: fails closed when
+// a returned borrow rests on a private local carrier or an unreturned local owner.
+public machine returned_borrow_leaves_private_carrier(
+    loan: PostRetentionLoanRow
+) -> bool8
+    reaches none
+{
+    loan.is_returned_loan && (loan.is_private_carrier || loan.lender_kind == |conf|::LENDER_OWNER)
+}
+
+// ---------------------------------------------------------------------------
+// Section 2: Unbounded dynamic ancestry descent check (ZERO fixed stack / 64-bit cap)
+// ---------------------------------------------------------------------------
+
+machine find_loan_index_by_obligation(
+    loans: @[PostRetentionLoanRow],
+    cursor: u64,
+    target_obligation: u64
+) -> u64
+    requires cursor <= loans.length
+    terminates by loans.length - cursor
+    reaches none
+{
+    let outcome: u64 = match cursor < loans.length {
+        false -> |conf|::ABSENT_U64,
+        true ->
+            match loans[cursor].obligation == target_obligation {
+                true -> cursor,
+                false -> find_loan_index_by_obligation(loans, cursor + 1u64, target_obligation)
+            }
+    };
+    outcome
+}
+
+machine push_selected_parents_step(
+    selected_edges: @[SelectedParentEdge],
+    cursor: u64,
+    child_obligation: u64,
+    loans: @[PostRetentionLoanRow],
+    visited: @mutable [bool8],
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires cursor <= selected_edges.length && visited.length >= loans.length
+    terminates by selected_edges.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < selected_edges.length {
+        false -> true,
+        true -> {
+            let edge: SelectedParentEdge = selected_edges[cursor];
+            match edge.child_obligation == child_obligation {
+                false -> push_selected_parents_step(selected_edges, cursor + 1u64, child_obligation, loans, visited, worklist),
+                true -> {
+                    let parent_idx: u64 = find_loan_index_by_obligation(loans, 0u64, edge.parent_obligation);
+                    match parent_idx < loans.length && !visited[parent_idx] {
+                        false -> push_selected_parents_step(selected_edges, cursor + 1u64, child_obligation, loans, visited, worklist),
+                        true -> {
+                            visited[parent_idx] = true;
+                            match |dynamic_buffer|::push_in_place::<u64>(worklist, parent_idx) {
+                                false -> false,
+                                true -> push_selected_parents_step(selected_edges, cursor + 1u64, child_obligation, loans, visited, worklist)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine read_u64_queue_at(
+    worklist: @|dynamic_buffer|::DynamicBuffer<u64>,
+    head: u64,
+    fallback: u64
+) -> u64
+    reaches none
+{
+    let slice_view: @[u64] = |dynamic_buffer|::as_slice::<u64>(worklist);
+    let outcome: u64 = match head < slice_view.length {
+        true -> slice_view[head],
+        false -> fallback
+    };
+    outcome
+}
+
+machine drain_ancestry_bfs_step(
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    ancestor_obligation: u64,
+    visited: @mutable [bool8],
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    head: u64,
+    fuel: u64
+) -> bool8
+    requires visited.length >= loans.length
+    terminates by fuel
+    reaches |virtual_memory|::OsPageMemory
+{
+    let queue_len: u64 = |dynamic_buffer|::len::<u64>(worklist);
+    let outcome: bool8 = match fuel == 0u64 || head >= queue_len {
+        true -> false,
+        false -> {
+            let current_idx: u64 = read_u64_queue_at(worklist, head, |conf|::ABSENT_U64);
+            match current_idx < loans.length {
+                false -> false,
+                true -> {
+                    let current: PostRetentionLoanRow = loans[current_idx];
+                    match current.obligation == ancestor_obligation {
+                        true -> true,
+                        false -> {
+                            let pushed_single: bool8 = match current.lender_kind == |conf|::LENDER_LOAN {
+                                false -> true,
+                                true -> {
+                                    let p_idx: u64 = find_loan_index_by_obligation(loans, 0u64, current.parent_obligation);
+                                    match p_idx < loans.length && !visited[p_idx] {
+                                        false -> true,
+                                        true -> {
+                                            visited[p_idx] = true;
+                                            |dynamic_buffer|::push_in_place::<u64>(worklist, p_idx)
+                                        }
+                                    }
+                                }
+                            };
+                            let pushed_sel: bool8 = match pushed_single && current.lender_kind == |conf|::LENDER_SELECTED {
+                                false -> pushed_single,
+                                true -> push_selected_parents_step(selected_edges, 0u64, current.obligation, loans, visited, worklist)
+                            };
+                            match pushed_sel {
+                                false -> false,
+                                true -> drain_ancestry_bfs_step(loans, selected_edges, ancestor_obligation, visited, worklist, head +| 1u64, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Returns true iff `child_obligation` equals or descends from `ancestor_obligation`
+// via `LENDER_LOAN` or `LENDER_SELECTED` edges (unbounded `DynamicBuffer` walk).
+public machine loan_may_descend_dynamic(
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    child_obligation: u64,
+    ancestor_obligation: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match child_obligation == ancestor_obligation {
+        true -> true,
+        false -> {
+            let start_idx: u64 = find_loan_index_by_obligation(loans, 0u64, child_obligation);
+            match start_idx < loans.length {
+                false -> false,
+                true ->
+                    match |dynamic_buffer|::allocate_zeroed::<bool8>(loans.length) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_init } -> {
+                            mutable vis_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move vis_init;
+                            let found: bool8 = match |dynamic_buffer|::allocate::<u64>(8u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as wl_init } -> {
+                                    mutable wl_buf: |dynamic_buffer|::DynamicBuffer<u64> = move wl_init;
+                                    let vis_slice: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable vis_buf);
+                                    vis_slice[start_idx] = true;
+                                    let ok: bool8 = match |dynamic_buffer|::push_in_place::<u64>(@mutable wl_buf, start_idx) {
+                                        false -> false,
+                                        true ->
+                                            drain_ancestry_bfs_step(
+                                                loans,
+                                                selected_edges,
+                                                ancestor_obligation,
+                                                vis_slice,
+                                                @mutable wl_buf,
+                                                0u64,
+                                                loans.length +| 1u64
+                                            )
+                                    };
+                                    |dynamic_buffer|::release::<u64>(move wl_buf);
+                                    ok
+                                }
+                            };
+                            |dynamic_buffer|::release::<bool8>(move vis_buf);
+                            found
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: Cleanup cohorts & cleanup reference authorization
+// ---------------------------------------------------------------------------
+
+machine carrier_killed_by_prior_cleanup(
+    consumed: @[ConsumedCarrierPrefix],
+    cursor: u64,
+    edge_id: u64,
+    action_ordinal: u32,
+    carrier_backing: |lv|::BackingSpec,
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair]
+) -> bool8
+    requires cursor <= consumed.length
+    terminates by consumed.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < consumed.length {
+        false -> false,
+        true -> {
+            let row: ConsumedCarrierPrefix = consumed[cursor];
+            let prior_same_edge: bool8 = row.edge_id == edge_id && row.action_ordinal < action_ordinal;
+            match prior_same_edge && |lv|::backing_regions_overlap(row.consumed_backing, carrier_backing, segments, field_overlaps, field_overlaps.length) {
+                true -> true,
+                false -> carrier_killed_by_prior_cleanup(consumed, cursor + 1u64, edge_id, action_ordinal, carrier_backing, segments, field_overlaps)
+            }
+        }
+    };
+    outcome
+}
+
+machine filter_cleanup_cohorts_step(
+    seeds: @[CleanupCohortSeed],
+    cursor: u64,
+    consumed: @[ConsumedCarrierPrefix],
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair],
+    out_cohorts: @mutable |dynamic_buffer|::DynamicBuffer<CleanupCohortEntry>
+) -> u8
+    requires cursor <= seeds.length
+    terminates by seeds.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor < seeds.length {
+        false -> RET_STATUS_OK,
+        true -> {
+            let seed: CleanupCohortSeed = seeds[cursor];
+            let killed: bool8 = seed.header_ended || carrier_killed_by_prior_cleanup(
+                consumed,
+                0u64,
+                seed.edge_id,
+                seed.action_ordinal,
+                seed.carrier_backing,
+                segments,
+                field_overlaps
+            );
+            match killed || (!seed.is_must_authorized && !seed.is_surviving) {
+                true -> filter_cleanup_cohorts_step(seeds, cursor + 1u64, consumed, segments, field_overlaps, out_cohorts),
+                false ->
+                    match |dynamic_buffer|::push_in_place::<CleanupCohortEntry>(
+                            out_cohorts,
+                            CleanupCohortEntry {
+                                edge_id: seed.edge_id,
+                                action_ordinal: seed.action_ordinal,
+                                loan_obligation: seed.loan_obligation,
+                                is_must_authorized: seed.is_must_authorized,
+                                is_surviving: seed.is_surviving
+                            }
+                        ) {
+                        false -> RET_STATUS_OUT_OF_MEMORY,
+                        true -> filter_cleanup_cohorts_step(seeds, cursor + 1u64, consumed, segments, field_overlaps, out_cohorts)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 `conflicts.rs::build_cleanup_cohorts`: filters ended `BorrowedHeaderEnd`s,
+// kills entries whose carrier prefix was consumed by an earlier cleanup action on
+// the same edge, and transports surviving/MUST-authorized entries into `out_cohorts`.
+public machine build_cleanup_cohorts_dynamic(
+    seeds: @[CleanupCohortSeed],
+    consumed_prefixes: @[ConsumedCarrierPrefix],
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair],
+    out_cohorts: @mutable |dynamic_buffer|::DynamicBuffer<CleanupCohortEntry>
+) -> CleanupCohortsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<CleanupCohortEntry>(out_cohorts);
+    let status: u8 = filter_cleanup_cohorts_step(seeds, 0u64, consumed_prefixes, segments, field_overlaps, out_cohorts);
+    CleanupCohortsOutcome {
+        status: status,
+        entry_count: |dynamic_buffer|::len::<CleanupCohortEntry>(out_cohorts)
+    }
+}
+
+// 1:1 `conflicts.rs::authorized_reference` & `selected_choice_authorizes`:
+// checks whether `active_loan_obligation` authorizes access through `target_loan_obligation`
+// (either directly or by descending from it with sufficient access).
+public machine authorized_reference_dynamic(
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    active_loan_obligation: u64,
+    target_loan_obligation: u64,
+    requires_exclusive: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let active_idx: u64 = find_loan_index_by_obligation(loans, 0u64, active_loan_obligation);
+    let outcome: bool8 = match active_idx < loans.length {
+        false -> false,
+        true -> {
+            let active_loan: PostRetentionLoanRow = loans[active_idx];
+            let access_ok: bool8 = match requires_exclusive {
+                true -> |conf|::access_is_exclusive(active_loan.access),
+                false -> active_loan.access == |conf|::REF_SHARED || active_loan.access == |conf|::REF_MUTABLE
+            };
+            match access_ok {
+                false -> false,
+                true -> loan_may_descend_dynamic(loans, selected_edges, active_loan_obligation, target_loan_obligation)
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_cleanup_cohort_auth_step(
+    cohorts: @[CleanupCohortEntry],
+    cursor: u64,
+    edge_id: u64,
+    action_ordinal: u32,
+    required_loan: u64,
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    saw_must_match: bool8,
+    saw_any_surviving: bool8,
+    all_surviving_descend: bool8
+) -> bool8
+    requires cursor <= cohorts.length
+    terminates by cohorts.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < cohorts.length {
+        false -> saw_must_match || (saw_any_surviving && all_surviving_descend),
+        true -> {
+            let entry: CleanupCohortEntry = cohorts[cursor];
+            match entry.edge_id == edge_id && entry.action_ordinal == action_ordinal {
+                false ->
+                    scan_cleanup_cohort_auth_step(
+                        cohorts,
+                        cursor + 1u64,
+                        edge_id,
+                        action_ordinal,
+                        required_loan,
+                        loans,
+                        selected_edges,
+                        saw_must_match,
+                        saw_any_surviving,
+                        all_surviving_descend
+                    ),
+                true -> {
+                    let must_hit: bool8 = saw_must_match || (entry.is_must_authorized && entry.loan_obligation == required_loan);
+                    let next_any_surv: bool8 = saw_any_surviving || entry.is_surviving;
+                    let next_all_desc: bool8 = match entry.is_surviving && all_surviving_descend {
+                        false -> all_surviving_descend,
+                        true -> loan_may_descend_dynamic(loans, selected_edges, entry.loan_obligation, required_loan)
+                    };
+                    scan_cleanup_cohort_auth_step(
+                        cohorts,
+                        cursor + 1u64,
+                        edge_id,
+                        action_ordinal,
+                        required_loan,
+                        loans,
+                        selected_edges,
+                        must_hit,
+                        next_any_surv,
+                        next_all_desc
+                    )
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 `conflicts.rs::authorized_cleanup_reference`: returns true iff the cleanup
+// action at `(edge_id, action_ordinal)` is MUST-authorized for `required_loan` OR
+// has at least one surviving cohort entry and EVERY surviving entry descends from `required_loan`.
+public machine authorized_cleanup_reference_dynamic(
+    cohorts: @[CleanupCohortEntry],
+    edge_id: u64,
+    action_ordinal: u32,
+    required_loan: u64,
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    scan_cleanup_cohort_auth_step(cohorts, 0u64, edge_id, action_ordinal, required_loan, loans, selected_edges, false, false, true)
+}
+
+// ---------------------------------------------------------------------------
+// Section 4: `prepared_conflict_check` (all 6 `Touch` kinds, sparing, distinct index)
+// ---------------------------------------------------------------------------
+
+machine touch_kind_is_valid(
+    touch_kind: u64
+) -> bool8
+    reaches none
+{
+    touch_kind == |sf|::TOUCH_NATIVE_WRITE || touch_kind == |sf|::TOUCH_CALL_UPGRADE || touch_kind == |sf|::TOUCH_READ || touch_kind == |sf|::TOUCH_CHANGE
+        || touch_kind == |sf|::TOUCH_REPLACE || touch_kind == |sf|::TOUCH_ATOMIC_CHANGE
+}
+
+// 1:1 `conflicts.rs::prepared_conflict_check`: evaluates a single `LoanEventRow`
+// against one live `PostRetentionLoanRow`, handling:
+// - stored-input & stored-view sparing (`spared_loan`, `releases_view_slot`, `is_replacing_store`)
+// - `reserved_before_use` (spares shared reads while exclusive borrow is reserved)
+// - `proved_distinct_elements` via `IndexProofEntry` oracle
+// - all 6 `Touch` kinds (`TOUCH_NATIVE_WRITE`, `TOUCH_CALL_UPGRADE`, `TOUCH_READ`,
+//   `TOUCH_CHANGE`, `TOUCH_REPLACE`, `TOUCH_ATOMIC_CHANGE`) with fail-closed default!
+public machine prepared_conflict_check(
+    event_row: LoanEventRow,
+    loan: PostRetentionLoanRow,
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair],
+    window_query: |lv|::WindowElementQuery,
+    oracle_entries: @[|lv|::IndexProofEntry]
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match !loan.is_live_after_retention {
+        true -> |conf|::CONFLICT_NONE,
+        false ->
+            match !touch_kind_is_valid(event_row.touch_kind) {
+                true -> |conf|::CONFLICT_CHANGE_WHILE_BORROWED,
+                false -> {
+                    // Stored-input / stored-view / replacing-store sparing checks.
+                    let spared_by_input: bool8 = event_row.has_stored_input_spare && event_row.spared_loan == loan.obligation;
+                    let spared_by_view_release: bool8 = event_row.releases_view_slot && loan.has_stored_carrier && loan.stored_carrier_place == event_row.view_slot_place;
+                    let spared_by_replace: bool8 = event_row.touch_kind == |sf|::TOUCH_REPLACE && event_row.is_replacing_store && loan.has_stored_carrier
+                        && loan.stored_carrier_place == event_row.target_region.backing.root_place;
+                    match spared_by_input || spared_by_view_release || spared_by_replace {
+                        true -> |conf|::CONFLICT_NONE,
+                        false -> {
+                            // Provider carrier-slot overlap check.
+                            let provider_mismatch: bool8 = loan.region.kind == |conf|::REGION_PROVIDER && event_row.target_region.kind == |conf|::REGION_PROVIDER
+                                && loan.provider_id != event_row.target_provider;
+                            match provider_mismatch {
+                                true -> |conf|::CONFLICT_NONE,
+                                false -> {
+                                    // Index disjointness proof check (`proved_distinct_elements`).
+                                    let distinct: bool8 = |lv|::proved_distinct_elements(
+                                        loan.region,
+                                        event_row.target_region,
+                                        segments,
+                                        event_row.block_id,
+                                        event_row.position,
+                                        window_query,
+                                        oracle_entries,
+                                        oracle_entries.length
+                                    );
+                                    match distinct {
+                                        true -> |conf|::CONFLICT_NONE,
+                                        false -> {
+                                            let touch_access: u64 = match {
+                                                event_row.touch_kind == |sf|::TOUCH_READ -> |conf|::REF_SHARED,
+                                                event_row.touch_kind == |sf|::TOUCH_ATOMIC_CHANGE -> |conf|::REF_SHARED,
+                                                _ -> |conf|::REF_MUTABLE
+                                            };
+                                            let raw_conflict: u64 = |lv|::competing_borrows(
+                                                loan.access,
+                                                loan.region,
+                                                touch_access,
+                                                event_row.target_region,
+                                                segments,
+                                                field_overlaps,
+                                                field_overlaps.length
+                                            );
+                                            match raw_conflict == |conf|::CONFLICT_NONE {
+                                                true -> |conf|::CONFLICT_NONE,
+                                                false ->
+                                                    match event_row.touch_kind == |sf|::TOUCH_READ {
+                                                        true ->
+                                                            match reserved_before_use(loan, event_row.position) {
+                                                                true -> |conf|::CONFLICT_NONE,
+                                                                false -> |conf|::CONFLICT_OBSERVE_WHILE_EXCLUSIVE
+                                                            },
+                                                        false ->
+                                                            match event_row.touch_kind == |sf|::TOUCH_ATOMIC_CHANGE {
+                                                                true ->
+                                                                    match |conf|::access_is_exclusive(loan.access) {
+                                                                        true -> |conf|::CONFLICT_CHANGE_WHILE_BORROWED,
+                                                                        false -> |conf|::CONFLICT_NONE
+                                                                    },
+                                                                false ->
+                                                                    match event_row.touch_kind == |sf|::TOUCH_NATIVE_WRITE {
+                                                                        true -> |conf|::CONFLICT_CHANGE_WHILE_BORROWED,
+                                                                        false -> |conf|::CONFLICT_CHANGE_WHILE_BORROWED
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 5: `uses_retained_loan_dynamic` (full event loop across Release/Op/Term/Cleanup)
+// ---------------------------------------------------------------------------
+
+machine check_release_children_step(
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    active_links: @[ActiveLoanAtSite],
+    cursor: u64,
+    event_index: u64,
+    event_row: LoanEventRow,
+    out_conflicts: @mutable |dynamic_buffer|::DynamicBuffer<RetainedConflictRecord>
+) -> u8
+    requires cursor <= active_links.length
+    terminates by active_links.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor < active_links.length {
+        false -> RET_STATUS_OK,
+        true -> {
+            let link: ActiveLoanAtSite = active_links[cursor];
+            match link.event_index == event_index {
+                false -> check_release_children_step(loans, selected_edges, active_links, cursor + 1u64, event_index, event_row, out_conflicts),
+                true ->
+                    match link.loan_index < loans.length {
+                        false -> RET_STATUS_INVALID_INPUT,
+                        true -> {
+                            let child: PostRetentionLoanRow = loans[link.loan_index];
+                            let is_strict_child: bool8 = child.is_live_after_retention && child.obligation != event_row.released_loan && loan_may_descend_dynamic(
+                                loans,
+                                selected_edges,
+                                child.obligation,
+                                event_row.released_loan
+                            );
+                            match is_strict_child {
+                                false -> check_release_children_step(loans, selected_edges, active_links, cursor + 1u64, event_index, event_row, out_conflicts),
+                                true ->
+                                    match |dynamic_buffer|::push_in_place::<RetainedConflictRecord>(
+                                            out_conflicts,
+                                            RetainedConflictRecord {
+                                                event_index: event_index,
+                                                site_id: event_row.site_id,
+                                                loan_obligation: child.obligation,
+                                                conflict_code: |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN,
+                                                detail_code: |lv|::DETAIL_RELEASE_BEFORE_CHILDREN
+                                            }
+                                        ) {
+                                        false -> RET_STATUS_OUT_OF_MEMORY,
+                                        true ->
+                                            check_release_children_step(
+                                                loans,
+                                                selected_edges,
+                                                active_links,
+                                                cursor + 1u64,
+                                                event_index,
+                                                event_row,
+                                                out_conflicts
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_site_active_loans_step(
+    loans: @[PostRetentionLoanRow],
+    active_links: @[ActiveLoanAtSite],
+    cursor: u64,
+    event_index: u64,
+    event_row: LoanEventRow,
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair],
+    window_query: |lv|::WindowElementQuery,
+    oracle_entries: @[|lv|::IndexProofEntry],
+    out_conflicts: @mutable |dynamic_buffer|::DynamicBuffer<RetainedConflictRecord>
+) -> u8
+    requires cursor <= active_links.length
+    terminates by active_links.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor < active_links.length {
+        false -> RET_STATUS_OK,
+        true -> {
+            let link: ActiveLoanAtSite = active_links[cursor];
+            match link.event_index == event_index {
+                false ->
+                    check_site_active_loans_step(
+                        loans,
+                        active_links,
+                        cursor + 1u64,
+                        event_index,
+                        event_row,
+                        segments,
+                        field_overlaps,
+                        window_query,
+                        oracle_entries,
+                        out_conflicts
+                    ),
+                true ->
+                    match link.loan_index < loans.length {
+                        false -> RET_STATUS_INVALID_INPUT,
+                        true -> {
+                            let loan: PostRetentionLoanRow = loans[link.loan_index];
+                            let conflict: u64 = prepared_conflict_check(event_row, loan, segments, field_overlaps, window_query, oracle_entries);
+                            match conflict == |conf|::CONFLICT_NONE {
+                                true ->
+                                    check_site_active_loans_step(
+                                        loans,
+                                        active_links,
+                                        cursor + 1u64,
+                                        event_index,
+                                        event_row,
+                                        segments,
+                                        field_overlaps,
+                                        window_query,
+                                        oracle_entries,
+                                        out_conflicts
+                                    ),
+                                false ->
+                                    match |dynamic_buffer|::push_in_place::<RetainedConflictRecord>(
+                                            out_conflicts,
+                                            RetainedConflictRecord {
+                                                event_index: event_index,
+                                                site_id: event_row.site_id,
+                                                loan_obligation: loan.obligation,
+                                                conflict_code: conflict,
+                                                detail_code: |lv|::conflict_detail_code(conflict)
+                                            }
+                                        ) {
+                                        false -> RET_STATUS_OUT_OF_MEMORY,
+                                        true ->
+                                            check_site_active_loans_step(
+                                                loans,
+                                                active_links,
+                                                cursor + 1u64,
+                                                event_index,
+                                                event_row,
+                                                segments,
+                                                field_overlaps,
+                                                window_query,
+                                                oracle_entries,
+                                                out_conflicts
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine evaluate_events_step(
+    events: @[LoanEventRow],
+    cursor: u64,
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    active_links: @[ActiveLoanAtSite],
+    cohorts: @[CleanupCohortEntry],
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair],
+    window_query: |lv|::WindowElementQuery,
+    oracle_entries: @[|lv|::IndexProofEntry],
+    out_conflicts: @mutable |dynamic_buffer|::DynamicBuffer<RetainedConflictRecord>
+) -> u8
+    requires cursor <= events.length
+    terminates by events.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor < events.length {
+        false -> RET_STATUS_OK,
+        true -> {
+            let event_row: LoanEventRow = events[cursor];
+            let step_status: u8 = match {
+                event_row.kind == |sf|::EVENT_RELEASE ->
+                    check_release_children_step(loans, selected_edges, active_links, 0u64, cursor, event_row, out_conflicts),
+                event_row.kind == |sf|::EVENT_OPERATION || event_row.kind == |sf|::EVENT_TERMINATOR ->
+                    check_site_active_loans_step(
+                        loans,
+                        active_links,
+                        0u64,
+                        cursor,
+                        event_row,
+                        segments,
+                        field_overlaps,
+                        window_query,
+                        oracle_entries,
+                        out_conflicts
+                    ),
+                event_row.kind == |sf|::EVENT_CLEANUP -> {
+                    let auth_ok: bool8 = match event_row.has_active_cleanup_loan {
+                        false -> true,
+                        true ->
+                            authorized_cleanup_reference_dynamic(
+                                cohorts,
+                                event_row.edge_id,
+                                event_row.action_ordinal,
+                                event_row.active_cleanup_loan,
+                                loans,
+                                selected_edges
+                            )
+                    };
+                    match auth_ok {
+                        false -> RET_STATUS_UNAUTHORIZED_CLEANUP,
+                        true ->
+                            check_site_active_loans_step(
+                                loans,
+                                active_links,
+                                0u64,
+                                cursor,
+                                event_row,
+                                segments,
+                                field_overlaps,
+                                window_query,
+                                oracle_entries,
+                                out_conflicts
+                            )
+                    }
+                },
+                _ -> RET_STATUS_INVALID_INPUT
+            };
+            match step_status == RET_STATUS_OK {
+                false -> step_status,
+                true ->
+                    evaluate_events_step(
+                        events,
+                        cursor + 1u64,
+                        loans,
+                        selected_edges,
+                        active_links,
+                        cohorts,
+                        segments,
+                        field_overlaps,
+                        window_query,
+                        oracle_entries,
+                        out_conflicts
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine check_private_return_loans_step(
+    loans: @[PostRetentionLoanRow],
+    cursor: u64
+) -> bool8
+    requires cursor <= loans.length
+    terminates by loans.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < loans.length {
+        false -> false,
+        true ->
+            match returned_borrow_leaves_private_carrier(loans[cursor]) {
+                true -> true,
+                false -> check_private_return_loans_step(loans, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+// 1:1 `conflicts.rs::uses_retained_loan`: checks private-carrier return escapes
+// and evaluates every `LoanEventRow` (`Release`, `Operation`, `Terminator`, `Cleanup`)
+// against post-retention live loans and cleanup cohorts.
+public machine uses_retained_loan_dynamic(
+    events: @[LoanEventRow],
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    active_links: @[ActiveLoanAtSite],
+    cohorts: @[CleanupCohortEntry],
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair],
+    window_query: |lv|::WindowElementQuery,
+    oracle_entries: @[|lv|::IndexProofEntry],
+    out_conflicts: @mutable |dynamic_buffer|::DynamicBuffer<RetainedConflictRecord>
+) -> RetainedCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<RetainedConflictRecord>(out_conflicts);
+    let outcome: RetainedCheckOutcome = match check_private_return_loans_step(loans, 0u64) {
+        true -> RetainedCheckOutcome {
+                status: RET_STATUS_PRIVATE_CARRIER_ESCAPE,
+                conflict_count: 0u64
+            },
+        false -> {
+            let status: u8 = evaluate_events_step(
+                events,
+                0u64,
+                loans,
+                selected_edges,
+                active_links,
+                cohorts,
+                segments,
+                field_overlaps,
+                window_query,
+                oracle_entries,
+                out_conflicts
+            );
+            let conflict_count: u64 = |dynamic_buffer|::len::<RetainedConflictRecord>(out_conflicts);
+            let final_status: u8 = match status == RET_STATUS_OK && conflict_count > 0u64 {
+                true -> RET_STATUS_CONFLICT,
+                false -> status
+            };
+            RetainedCheckOutcome { status: final_status, conflict_count: conflict_count }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Section 6: `successor_conflict` & `successor_borrows_dynamic`
+// ---------------------------------------------------------------------------
+
+// 1:1 `conflicts.rs::successor_conflict`: evaluates a single pair of borrows or
+// borrow-vs-cleanup-action on the same successor edge.
+public machine successor_conflict_dynamic(
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    left_row: SuccessorBorrowEdgeRow,
+    right_row: SuccessorBorrowEdgeRow,
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u64 = match left_row.edge_id != right_row.edge_id {
+        true -> |conf|::CONFLICT_NONE,
+        false ->
+            match !left_row.is_cleanup_action && !right_row.is_cleanup_action {
+                true ->
+                    match left_row.loan_index < loans.length && right_row.loan_index < loans.length {
+                        false -> |conf|::CONFLICT_ACCESS_EXCEEDS_PARENT,
+                        true -> {
+                            let left_loan: PostRetentionLoanRow = loans[left_row.loan_index];
+                            let right_loan: PostRetentionLoanRow = loans[right_row.loan_index];
+                            match left_loan.obligation == right_loan.obligation {
+                                true -> |conf|::CONFLICT_NONE,
+                                false -> {
+                                    // Parent/child reborrows in the same ancestry chain do not compete pairwise here.
+                                    let related: bool8 = loan_may_descend_dynamic(loans, selected_edges, left_loan.obligation, right_loan.obligation)
+                                        || loan_may_descend_dynamic(loans, selected_edges, right_loan.obligation, left_loan.obligation);
+                                    match related {
+                                        true -> |conf|::CONFLICT_NONE,
+                                        false ->
+                                            |lv|::competing_borrows(
+                                                left_loan.access,
+                                                left_loan.region,
+                                                right_loan.access,
+                                                right_loan.region,
+                                                segments,
+                                                field_overlaps,
+                                                field_overlaps.length
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match left_row.is_cleanup_action && right_row.is_cleanup_action {
+                        true -> |conf|::CONFLICT_NONE,
+                        false -> {
+                            let borrow_row: SuccessorBorrowEdgeRow = match left_row.is_cleanup_action {
+                                true -> right_row,
+                                false -> left_row
+                            };
+                            let cleanup_row: SuccessorBorrowEdgeRow = match left_row.is_cleanup_action {
+                                true -> left_row,
+                                false -> right_row
+                            };
+                            match borrow_row.loan_index < loans.length {
+                                false -> |conf|::CONFLICT_CHANGE_WHILE_BORROWED,
+                                true -> {
+                                    let borrow_loan: PostRetentionLoanRow = loans[borrow_row.loan_index];
+                                    let cleanup_access: u64 = match cleanup_row.cleanup_touch_kind == |sf|::TOUCH_READ {
+                                        true -> |conf|::REF_SHARED,
+                                        false -> |conf|::REF_MUTABLE
+                                    };
+                                    let raw: u64 = |lv|::competing_borrows(
+                                        borrow_loan.access,
+                                        borrow_loan.region,
+                                        cleanup_access,
+                                        cleanup_row.cleanup_target_region,
+                                        segments,
+                                        field_overlaps,
+                                        field_overlaps.length
+                                    );
+                                    match raw == |conf|::CONFLICT_NONE {
+                                        true -> |conf|::CONFLICT_NONE,
+                                        false -> |conf|::CONFLICT_CHANGE_WHILE_BORROWED
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine successor_inner_step(
+    rows: @[SuccessorBorrowEdgeRow],
+    outer_idx: u64,
+    inner_idx: u64,
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair],
+    out_conflicts: @mutable |dynamic_buffer|::DynamicBuffer<RetainedConflictRecord>
+) -> u8
+    requires outer_idx < rows.length && inner_idx <= rows.length
+    terminates by rows.length - inner_idx
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match inner_idx < rows.length {
+        false -> RET_STATUS_OK,
+        true -> {
+            let conflict: u64 = successor_conflict_dynamic(loans, selected_edges, rows[outer_idx], rows[inner_idx], segments, field_overlaps);
+            match conflict == |conf|::CONFLICT_NONE {
+                true -> successor_inner_step(rows, outer_idx, inner_idx + 1u64, loans, selected_edges, segments, field_overlaps, out_conflicts),
+                false -> {
+                    let record_loan: u64 = match rows[outer_idx].loan_index < loans.length {
+                        true -> loans[rows[outer_idx].loan_index].obligation,
+                        false -> 0u64
+                    };
+                    match |dynamic_buffer|::push_in_place::<RetainedConflictRecord>(
+                            out_conflicts,
+                            RetainedConflictRecord {
+                                event_index: outer_idx,
+                                site_id: rows[outer_idx].edge_id,
+                                loan_obligation: record_loan,
+                                conflict_code: conflict,
+                                detail_code: |lv|::conflict_detail_code(conflict)
+                            }
+                        ) {
+                        false -> RET_STATUS_OUT_OF_MEMORY,
+                        true -> successor_inner_step(rows, outer_idx, inner_idx + 1u64, loans, selected_edges, segments, field_overlaps, out_conflicts)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine successor_outer_step(
+    rows: @[SuccessorBorrowEdgeRow],
+    outer_idx: u64,
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair],
+    out_conflicts: @mutable |dynamic_buffer|::DynamicBuffer<RetainedConflictRecord>
+) -> u8
+    requires outer_idx <= rows.length
+    terminates by rows.length - outer_idx
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match outer_idx < rows.length {
+        false -> RET_STATUS_OK,
+        true -> {
+            let status: u8 = successor_inner_step(rows, outer_idx, outer_idx + 1u64, loans, selected_edges, segments, field_overlaps, out_conflicts);
+            match status == RET_STATUS_OK {
+                false -> status,
+                true -> successor_outer_step(rows, outer_idx + 1u64, loans, selected_edges, segments, field_overlaps, out_conflicts)
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 `conflicts.rs::successor_borrows`: checks pairwise competing borrows and
+// borrow-vs-cleanup conflicts across all successor edge rows.
+public machine successor_borrows_dynamic(
+    rows: @[SuccessorBorrowEdgeRow],
+    loans: @[PostRetentionLoanRow],
+    selected_edges: @[SelectedParentEdge],
+    segments: @[|conf|::PathSegment],
+    field_overlaps: @[|lv|::FieldOverlapPair],
+    out_conflicts: @mutable |dynamic_buffer|::DynamicBuffer<RetainedConflictRecord>
+) -> RetainedCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<RetainedConflictRecord>(out_conflicts);
+    let status: u8 = successor_outer_step(rows, 0u64, loans, selected_edges, segments, field_overlaps, out_conflicts);
+    let count: u64 = |dynamic_buffer|::len::<RetainedConflictRecord>(out_conflicts);
+    let final_status: u8 = match status == RET_STATUS_OK && count > 0u64 {
+        true -> RET_STATUS_CONFLICT,
+        false -> status
+    };
+    RetainedCheckOutcome { status: final_status, conflict_count: count }
+}

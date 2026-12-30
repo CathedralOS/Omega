@@ -1484,22 +1484,25 @@ public machine emit_container(
     )
 }
 
-// Static ELF containers only admit inline Linux syscalls; any non-syscall
-// import or unresolved indirect slot call requires a dynamic ELF linker path
-// and must fail closed rather than publishing unpatched call placeholders.
-machine elf_has_non_syscall_import(
+// The public container entry can be called independently of batch encoding.
+// Validate even unused locators before choosing static or dynamic layout.
+machine valid_linux_table(
     entries: @[|publication|::ExternalImportEntry],
-    count: u64,
+    names: @[u8],
     index: u64
 ) -> bool8
-    requires index <= count && count <= entries.length
-    terminates by count - index
+    requires index <= entries.length
+    terminates by entries.length - index
 {
-    transition {
-        index >= count -> false,
-        !entries[index].is_linux_syscall -> true,
-        _ -> elf_has_non_syscall_import(entries, count, index + 1u64)
-    }
+    let ok: bool8 = match index == entries.length {
+        true -> true,
+        false ->
+            match |publication|::valid_linux_import(entries[index], names) {
+                true -> valid_linux_table(entries, names, index + 1),
+                false -> false
+            }
+    };
+    ok
 }
 
 public machine emit_container_with_unwind(
@@ -1539,29 +1542,24 @@ public machine emit_container_with_unwind(
         native_target.object_format == |target_profile_mod|::FMT_ELF -> {
             let elf_import_count: u64 = imports.count;
             let elf_slot_call_count: u64 = workspace.slot_call_count;
-            let elf_imports_refused: bool8 = match elf_import_count > import_entries.length || imports.name_len > import_names.length || elf_slot_call_count > slot_calls.length
-                    || elf_slot_call_count > 0u64 {
-                true -> true,
-                false -> elf_has_non_syscall_import(import_entries, elf_import_count, 0u64)
-            };
-            match elf_imports_refused {
-                true -> {
-                    let refusal_site: u64 = match elf_slot_call_count > 0u64 {
-                        true -> elf_slot_call_count,
-                        false -> elf_import_count
-                    };
-                    |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, refusal_site, selected_profile)
-                },
+            match elf_import_count > import_entries.length || imports.name_len > import_names.length || elf_slot_call_count > slot_calls.length
+                    || !valid_linux_table(@import_entries[..elf_import_count], @import_names[..imports.name_len], 0) {
+                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, elf_import_count, selected_profile),
                 false -> {
-                    let emitted: |elf_static|::StaticEmitResult = |elf_static|::emit_static_elf_executable(
-                        image_output,
-                        native_target.architecture,
-                        text_slice,
-                        empty_slice,
-                        entry_offset,
-                        0u64,
-                        16u64
-                    );
+                    let emitted: |elf_static|::StaticEmitResult = match elf_slot_call_count == 0 {
+                        true -> |elf_static|::emit_static_elf_executable(image_output, native_target.architecture, text_slice, empty_slice, entry_offset, 0, 16),
+                        false ->
+                            |elf_static|::emit_dynamic_elf_executable(
+                                image_output,
+                                native_target.architecture,
+                                selected_profile,
+                                text_slice,
+                                entry_offset,
+                                @import_entries[..elf_import_count],
+                                @import_names[..imports.name_len],
+                                @slot_calls[..elf_slot_call_count]
+                            )
+                    };
                     match {
                         emitted.status == |elf_static|::ELF_OK -> {
                             let elf_symbol_capacity: u64 = container_scratch.length / 2u64;
@@ -1575,7 +1573,8 @@ public machine emit_container_with_unwind(
                                 elf_symbol_capacity,
                                 elf_str_capacity
                             );
-                            let final_bytes: u64 = match elf_symbols.nsyms > 1u64 && elf_symbols.nlist_len <= elf_symbol_capacity && elf_symbols.strtab_len <= elf_str_capacity {
+                            let final_bytes: u64 = match elf_slot_call_count == 0 && elf_symbols.nsyms > 1u64 && elf_symbols.nlist_len <= elf_symbol_capacity
+                                    && elf_symbols.strtab_len <= elf_str_capacity {
                                 true ->
                                     |elf_static|::append_elf64_local_symtab(
                                         image_output,

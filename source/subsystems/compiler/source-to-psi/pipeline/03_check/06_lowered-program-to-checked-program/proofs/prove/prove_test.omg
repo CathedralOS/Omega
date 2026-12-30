@@ -1,0 +1,885 @@
+// Comprehensive positive + fail-closed negative twin suite for Wave 2A `W2-1A`:
+// 1. 64-byte `TrailWatermark` size + O(1) push/pop rollback isolation across sibling branches.
+// 2. Signed/unsigned intervals, exact & saturating arithmetic order, OperationSafety,
+//    and fail-closed refusal on wrapping arithmetic order & overflowing exact ops.
+// 3. Disequality guards (`x != y`), boolean equivalence, 2-arm short-circuit join elimination,
+//    and fail-closed refusal when neither disjunction arm is refuted.
+// 4. Structural `Case` elimination & unsigned bitwise/remainder/divide/shift images.
+// 5. Online `TrailBatch` + `TrailProofStream` linear verification and fail-closed tamper refusal.
+// 6. Unified `Prover` + `ProverScratchPool` fast path + `ordering/{order,comparison}` escalation
+//    + `#30362` high-water scratch trim verification.
+
+use {compiler_foundation}/numerics/integer_carrier.omg as ic;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {stage06_proof_ordering}/comparison.omg as cmp;
+use {stage06_proof_ordering}/order.omg as ord;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use dominator_trail.omg as trail;
+use prover.omg as prov;
+use trail_batch.omg as tb;
+
+public trait ProveTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    ensures ok
+    reaches none
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine intern_u64_scalar(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |sc|::SCALAR_TYPE_INTEGER,
+            int_carrier: |sc|::INT_CARRIER_FIXED,
+            int_sign: |ic|::SIGN_UNSIGNED,
+            float_format: 0u8,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    )
+}
+
+machine intern_i64_scalar(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |sc|::SCALAR_TYPE_INTEGER,
+            int_carrier: |sc|::INT_CARRIER_FIXED,
+            int_sign: |ic|::SIGN_SIGNED,
+            float_format: 0u8,
+            int_bits: 64u16,
+            callable_contract_id: 0u64
+        }
+    )
+}
+
+machine intern_bool_scalar(
+    arena: @mutable |sa|::SymbolicPropArena
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    |sa|::symbolic_arena_intern_scalar_type(
+        arena,
+        |sa|::ScalarTypeRow {
+            kind: |sc|::SCALAR_TYPE_BOOLEAN,
+            int_carrier: 0u8,
+            int_sign: 0u8,
+            float_format: 0u8,
+            int_bits: 8u16,
+            callable_contract_id: 0u64
+        }
+    )
+}
+
+// Twin 1: Exact 64-byte `TrailWatermark` + sibling branch rollback isolation.
+public machine test_watermark_size_and_sibling_rollback_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Exact 64-byte L1d watermark layout (16 x u32).
+    require_true(size_of::<|trail|::TrailWatermark>() == 64u64);
+
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as state_init } -> {
+                    mutable state: |trail|::DominatorTrailState = move state_init;
+
+                    let u64_sc: u32 = intern_u64_scalar(@mutable arena);
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |sc|::INT_CARRIER_FIXED,
+                            sign: |ic|::SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let v_x: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+                    let v_y: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_sc);
+                    let c_10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 10u64, false);
+                    let c_20: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 20u64, false);
+                    let c_5: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 5u64, false);
+
+                    let p_x_le_20: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_x, c_20);
+                    let p_x_le_5: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_x, c_5);
+                    let p_x_eq_y: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_x, v_y);
+                    let p_y_le_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_y, c_10);
+                    let p_x_le_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_x, c_10);
+
+                    require_true(|trail|::trail_begin(@mutable state, 16u64, 64u64, 64u64));
+                    // Parent block: `x <= 20`.
+                    |trail|::trail_assume_row(@mutable state, @arena, 1u32, p_x_le_20, false);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_x_le_20).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_x_le_10).proved);
+
+                    // Enter Child Branch A: assume `x <= 5` and `x == y` -> `y <= 10` and `x <= 10` hold!
+                    let mark_a: |trail|::TrailWatermark = |trail|::trail_push_watermark(@state);
+                    |trail|::trail_assume_row(@mutable state, @arena, 2u32, p_x_le_5, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 3u32, p_x_eq_y, false);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_x_le_10).proved);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_y_le_10).proved);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_x_eq_y).proved);
+
+                    // Pop Child Branch A -> enter Sibling Branch B: ZERO facts from A may leak!
+                    |trail|::trail_pop_watermark(@mutable state, mark_a);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_x_le_20).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_x_le_10).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_y_le_10).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_x_eq_y).proved);
+
+                    // Child contradiction must also roll back cleanly without poisoning sibling!
+                    let mark_contra: |trail|::TrailWatermark = |trail|::trail_push_watermark(@state);
+                    let p_false: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable arena);
+                    |trail|::trail_assume_row(@mutable state, @arena, 4u32, p_false, false);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_y_le_10).proved);
+                    |trail|::trail_pop_watermark(@mutable state, mark_contra);
+                    require_true(|trail|::trail_contradiction_source(@state) == 0u32);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_y_le_10).proved);
+
+                    |trail|::trail_release(move state);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}
+
+// Twin 2: Signed/unsigned intervals, exact + saturating arithmetic, OperationSafety, and wrapping refusal.
+public machine test_arith_saturating_wrapping_and_safety_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as state_init } -> {
+                    mutable state: |trail|::DominatorTrailState = move state_init;
+
+                    let u64_sc: u32 = intern_u64_scalar(@mutable arena);
+                    let i64_sc: u32 = intern_i64_scalar(@mutable arena);
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |sc|::INT_CARRIER_FIXED,
+                            sign: |ic|::SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let i64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |sc|::INT_CARRIER_FIXED,
+                            sign: |ic|::SIGN_SIGNED,
+                            bits: 64u16
+                        }
+                    );
+
+                    let v_a: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+                    let v_b: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_sc);
+                    let v_ex: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, u64_sc);
+                    let v_sat: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, u64_sc);
+                    let v_wrap: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 5u32, u64_sc);
+                    let v_s1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 6u32, i64_sc);
+                    let v_s2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 7u32, i64_sc);
+
+                    let c_100: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 100u64, false);
+                    let c_50: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 50u64, false);
+                    let c_1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 1u64, false);
+                    let c_150: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 150u64, false);
+                    let c_neg5: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, i64_ty, 5u64, true);
+                    let c_pos3: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, i64_ty, 3u64, false);
+
+                    let t_ex_add: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, v_a, c_50, u64_ty);
+                    let t_sat_add: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_ADD, v_b, c_50, u64_ty);
+                    let t_wrap_add: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_ADD, v_b, c_1, u64_ty);
+
+                    require_true(|trail|::trail_begin(@mutable state, 16u64, 64u64, 64u64));
+                    |trail|::trail_assume_row(
+                        @mutable state,
+                        @arena,
+                        1u32,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_a, c_100),
+                        false
+                    );
+                    |trail|::trail_assume_row(
+                        @mutable state,
+                        @arena,
+                        2u32,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_ex, t_ex_add),
+                        true
+                    );
+                    |trail|::trail_assume_row(
+                        @mutable state,
+                        @arena,
+                        3u32,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_sat, t_sat_add),
+                        true
+                    );
+                    |trail|::trail_assume_row(
+                        @mutable state,
+                        @arena,
+                        4u32,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_wrap, t_wrap_add),
+                        true
+                    );
+                    |trail|::trail_assume_row(
+                        @mutable state,
+                        @arena,
+                        5u32,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_s1, c_neg5),
+                        false
+                    );
+                    |trail|::trail_assume_row(
+                        @mutable state,
+                        @arena,
+                        6u32,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, c_pos3, v_s2),
+                        false
+                    );
+
+                    // Exact add: `v_ex <= 150` AND `v_a < v_ex` AND OperationSafety `v_a + 50` safe!
+                    require_true(|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_ex, c_150)
+                    ).proved);
+                    require_true(|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_a, v_ex)
+                    ).proved);
+                    require_true(|trail|::trail_check_operation_safety(@mutable state, @arena, |st|::SCALAR_KIND_EXACT_ADD, v_a, c_50).proved);
+
+                    // Negative twin: unbounded `v_b + 50` can overflow `u64::MAX` -> OperationSafety MUST fail closed!
+                    require_true(!|trail|::trail_check_operation_safety(@mutable state, @arena, |st|::SCALAR_KIND_EXACT_ADD, v_b, c_50).proved);
+                    // Negative twin: unbounded `v_b` divisor could be `0` -> exact div MUST fail closed!
+                    require_true(!|trail|::trail_check_operation_safety(@mutable state, @arena, |st|::SCALAR_KIND_EXACT_DIVIDE, v_a, v_b).proved);
+
+                    // Saturating add: `v_b <= v_sat` holds, but `v_b < v_sat` MUST fail closed (clamps at u64::MAX)!
+                    require_true(|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_b, v_sat)
+                    ).proved);
+                    require_true(!|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_b, v_sat)
+                    ).proved);
+
+                    // Wrapping add: `v_b <= v_wrap` MUST fail closed (can wrap to 0)!
+                    require_true(!|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_b, v_wrap)
+                    ).proved);
+
+                    // Signed intervals: `v_s1 <= -5` and `3 <= v_s2` -> `v_s1 < v_s2` holds, reverse fails closed!
+                    require_true(|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_s1, v_s2)
+                    ).proved);
+                    require_true(!|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_s2, v_s1)
+                    ).proved);
+
+                    |trail|::trail_release(move state);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}
+
+// Twin 3: Disequality refinement, boolean equivalence, case elimination, unsigned images, and 2-arm join elimination.
+public machine test_disequality_case_images_and_join_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as state_init } -> {
+                    mutable state: |trail|::DominatorTrailState = move state_init;
+
+                    let u64_sc: u32 = intern_u64_scalar(@mutable arena);
+                    let bool_sc: u32 = intern_bool_scalar(@mutable arena);
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |sc|::INT_CARRIER_FIXED,
+                            sign: |ic|::SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+
+                    let v_x: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+                    let v_y: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_sc);
+                    let v_flag: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, bool_sc);
+                    let v_masked: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, u64_sc);
+                    let v_rem: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 5u32, u64_sc);
+                    let c_false: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, false);
+                    let c_255: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 255u64, false);
+                    let c_16: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 16u64, false);
+                    let c_15: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 15u64, false);
+
+                    let t_eq_xy: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, v_x, v_y, u64_ty);
+                    let t_mask: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_AND, v_x, c_255, u64_ty);
+                    let t_rem: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_REMAINDER, v_x, c_16, u64_ty);
+
+                    let empty_path: [|sa|::PathSegmentRow; 0] = [];
+                    let subj: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable arena, 42u64, @empty_path[..]);
+                    let p_case1: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, subj, 1u64);
+                    let p_case2: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, subj, 2u64);
+
+                    let p_x_le_y: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_x, v_y);
+                    let p_x_lt_y: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_x, v_y);
+                    let p_flag_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_flag, t_eq_xy);
+                    let p_flag_false: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_flag, c_false);
+                    let p_x_eq_y: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_x, v_y);
+                    let p_false: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable arena);
+                    let p_ne_imp: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, p_x_eq_y, p_false);
+
+                    require_true(|trail|::trail_begin(@mutable state, 16u64, 64u64, 64u64));
+                    // Assume `x <= y`, `flag == (x == y)`, `flag == false` -> proves `x < y` AND `(x == y) -> false`!
+                    |trail|::trail_assume_row(@mutable state, @arena, 1u32, p_x_le_y, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 2u32, p_flag_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 3u32, p_flag_false, false);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_x_lt_y).proved);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_ne_imp).proved);
+
+                    // Unsigned images: `masked == x & 255` -> `masked <= 255`, `rem == x % 16` -> `rem <= 15` and `rem < 16`.
+                    |trail|::trail_assume_row(
+                        @mutable state,
+                        @arena,
+                        4u32,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_masked, t_mask),
+                        true
+                    );
+                    |trail|::trail_assume_row(
+                        @mutable state,
+                        @arena,
+                        5u32,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_rem, t_rem),
+                        true
+                    );
+                    require_true(|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_masked, c_255)
+                    ).proved);
+                    require_true(|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_rem, c_15)
+                    ).proved);
+                    require_true(|trail|::trail_query(
+                        @mutable state,
+                        @arena,
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_rem, c_16)
+                    ).proved);
+
+                    // Case elimination: `Case(s, 1)` + `(Case(s, 2) || (x <= 255))` proves `x <= 255`!
+                    let p_x_le_255: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_x, c_255);
+                    let disj_arms: [u32; 2] = [p_case2, p_x_le_255];
+                    let p_disj: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @disj_arms[..]);
+
+                    // Negative twin BEFORE asserting `Case(s, 1)`: disjunction alone MUST NOT prove `x <= 255`!
+                    let mark_unsettled: |trail|::TrailWatermark = |trail|::trail_push_watermark(@state);
+                    |trail|::trail_assume_row(@mutable state, @arena, 6u32, p_disj, false);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_x_le_255).proved);
+                    |trail|::trail_pop_watermark(@mutable state, mark_unsettled);
+
+                    // Positive twin AFTER asserting `Case(s, 1)`: arm 0 (`Case(s, 2)`) is refuted -> arm 1 (`x <= 255`) holds!
+                    |trail|::trail_assume_row(@mutable state, @arena, 7u32, p_case1, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 8u32, p_disj, false);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_case1).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_case2).proved);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_x_le_255).proved);
+
+                    |trail|::trail_release(move state);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}
+
+// Twin 4: Online `TrailBatch` + `TrailProofStream` linear verification + fail-closed tamper refusal.
+public machine test_trail_batch_stream_and_tamper_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |prov|::prover_pool_create() {
+                |prov|::ProverScratchPoolCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |prov|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
+                    mutable pool: |prov|::ProverScratchPool = move pool_init;
+
+                    let u64_sc: u32 = intern_u64_scalar(@mutable arena);
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |sc|::INT_CARRIER_FIXED,
+                            sign: |ic|::SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let v_a: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+                    let v_b: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_sc);
+                    let c_10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 10u64, false);
+                    let c_20: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 20u64, false);
+
+                    let p_a_le_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_a, c_10);
+                    let p_a_le_20: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_a, c_20);
+                    let p_b_le_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_b, c_10);
+
+                    require_true(|prov|::prover_begin_machine(@mutable pool, 16u64, 64u64, 64u64));
+                    require_true(|prov|::prover_assume_row(@mutable pool, @arena, 101u32, p_a_le_10, false));
+
+                    // Discharge valid batch of 2 goals and verify stream linearly -> ALL VERIFIED!
+                    let r1: |prov|::ProverOutcome = |prov|::prover_discharge_goal(@mutable pool, @arena, 0u32, p_a_le_10, true);
+                    let r2: |prov|::ProverOutcome = |prov|::prover_discharge_goal(@mutable pool, @arena, 1u32, p_a_le_20, true);
+                    require_true(r1.status == |prov|::PROVE_STATUS_PROVED_TRAIL);
+                    require_true(r2.status == |prov|::PROVE_STATUS_PROVED_TRAIL);
+                    let vr_ok: |tb|::StreamVerifyResult = |tb|::trail_batch_verify_stream(@arena, @mutable pool.batch);
+                    require_true(vr_ok.all_verified && vr_ok.verified_items == 2u64 && vr_ok.rejected_items == 0u64 && !vr_ok.tamper_detected);
+
+                    // Negative twin 1: Tamper with token 0's `primary_source` to a forged row ID `999` -> FAILS CLOSED!
+                    let tok_mut: @mutable [|tb|::TrailStepToken] = |dynamic_buffer|::as_mut_slice::<|tb|::TrailStepToken>(@mutable pool.batch.tokens);
+                    require_true(tok_mut.length >= 2u64);
+                    let saved_src: u32 = tok_mut[0u64].primary_source;
+                    tok_mut[0u64].primary_source = 999u32;
+                    let vr_bad_src: |tb|::StreamVerifyResult = |tb|::trail_batch_verify_stream(@arena, @mutable pool.batch);
+                    require_true(!vr_bad_src.all_verified && vr_bad_src.tamper_detected && vr_bad_src.rejected_items == 1u64);
+
+                    // Negative twin 2: Restore source, forge goal prop mismatch on item 1 -> FAILS CLOSED!
+                    let tok_mut2: @mutable [|tb|::TrailStepToken] = |dynamic_buffer|::as_mut_slice::<|tb|::TrailStepToken>(@mutable pool.batch.tokens);
+                    require_true(tok_mut2.length >= 2u64);
+                    tok_mut2[0u64].primary_source = saved_src;
+                    tok_mut2[1u64].prop_id = p_b_le_10;
+                    let vr_bad_goal: |tb|::StreamVerifyResult = |tb|::trail_batch_verify_stream(@arena, @mutable pool.batch);
+                    require_true(!vr_bad_goal.all_verified && vr_bad_goal.tamper_detected);
+
+                    // Negative twin 3: Unknown rule tag `250` -> FAILS CLOSED!
+                    let tok_mut3: @mutable [|tb|::TrailStepToken] = |dynamic_buffer|::as_mut_slice::<|tb|::TrailStepToken>(@mutable pool.batch.tokens);
+                    require_true(tok_mut3.length >= 2u64);
+                    tok_mut3[1u64].prop_id = p_a_le_20;
+                    tok_mut3[1u64].rule = 250u8;
+                    let vr_bad_rule: |tb|::StreamVerifyResult = |tb|::trail_batch_verify_stream(@arena, @mutable pool.batch);
+                    require_true(!vr_bad_rule.all_verified && vr_bad_rule.tamper_detected);
+
+                    |prov|::prover_pool_release(move pool);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}
+
+// Twin 5: Unified `Prover` escalation (`ordering/{order,comparison}` + implication worklist) + `#30362` high-water trim.
+public machine test_unified_prover_escalation_and_trim_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |prov|::prover_pool_create() {
+                |prov|::ProverScratchPoolCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |prov|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
+                    mutable pool: |prov|::ProverScratchPool = move pool_init;
+
+                    let u64_sc: u32 = intern_u64_scalar(@mutable arena);
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |sc|::INT_CARRIER_FIXED,
+                            sign: |ic|::SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+
+                    let v_count: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+                    let v_cur: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_sc);
+                    let v_next: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, u64_sc);
+                    let m_count: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_ty, 1u32);
+                    let m_cur: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_ty, 2u32);
+                    let m_next: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_ty, 3u32);
+                    let m_after: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, m_count, m_next);
+                    let m_before: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, m_count, m_cur);
+
+                    let p_cur_lt_next: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_cur, v_next);
+                    let p_next_le_cnt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_next, v_count);
+                    let p_desc: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_after, m_before);
+                    let p_imp_desc: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, p_cur_lt_next, p_desc);
+
+                    require_true(|prov|::prover_begin_machine(@mutable pool, 16u64, 64u64, 64u64));
+                    require_true(|prov|::prover_assume_row(@mutable pool, @arena, 1u32, p_next_le_cnt, false));
+
+                    // Positive: implication `cur < next -> (count - next < count - cur)` escalates cleanly through worklist -> `ordering`!
+                    let r_imp: |prov|::ProverOutcome = |prov|::prover_discharge_goal(@mutable pool, @arena, 0u32, p_imp_desc, true);
+                    require_true(r_imp.status == |prov|::PROVE_STATUS_PROVED_ESCALATED);
+
+                    // Negative twin: without `cur < next` in scope (implication scope popped cleanly!), bare `count - next < count - cur` MUST fail closed!
+                    let r_bare: |prov|::ProverOutcome = |prov|::prover_discharge_goal(@mutable pool, @arena, 1u32, p_desc, false);
+                    require_true(r_bare.status == |prov|::PROVE_STATUS_UNPROVED);
+
+                    // Verify online batch stream accepted the escalated implication proof cleanly!
+                    let vr: |tb|::StreamVerifyResult = |tb|::trail_batch_verify_stream(@arena, @mutable pool.batch);
+                    require_true(vr.all_verified && vr.verified_items == 1u64);
+
+                    // Verify `#30362` high-water trim triggers when buffer exceeds `PROVER_RETAINED_VEC_TRIM` (1024).
+                    require_true(|dynamic_buffer|::ensure_capacity_in_place::<|prov|::EscalationFrame>(@mutable pool.escalation_work, 2048u64));
+                    let trims_before: u64 = pool.trim_count;
+                    |prov|::prover_pool_reset_and_trim(@mutable pool);
+                    require_true(pool.trim_count > trims_before && pool.trim_count - trims_before == 1u64);
+                    require_true(|dynamic_buffer|::capacity::<|prov|::EscalationFrame>(@pool.escalation_work) == 0u64);
+
+                    |prov|::prover_pool_release(move pool);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Positive + fail-closed negative twin suite for `order.omg` + `comparison.omg`.
+// ---------------------------------------------------------------------------
+
+public trait OrderComparisonTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+public machine test_order_carrier_and_difference_descent_twins()
+    satisfies OrderComparisonTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |cmp|::comparison_scratch_create() {
+                |cmp|::ComparisonScratchCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |cmp|::ComparisonScratchCreateOutcome::Ok { scratch as scratch_init } -> {
+                    mutable scratch: |cmp|::ComparisonScratch = move scratch_init;
+
+                    let u64_scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |sc|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |sc|::INT_CARRIER_FIXED,
+                            int_sign: |ic|::SIGN_UNSIGNED,
+                            float_format: 0u8,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let u16_scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |sc|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |sc|::INT_CARRIER_FIXED,
+                            int_sign: |ic|::SIGN_UNSIGNED,
+                            float_format: 0u8,
+                            int_bits: 16u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |sc|::INT_CARRIER_FIXED,
+                            sign: |ic|::SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let u16_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |sc|::INT_CARRIER_FIXED,
+                            sign: |ic|::SIGN_UNSIGNED,
+                            bits: 16u16
+                        }
+                    );
+
+                    let v_count: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_scalar);
+                    let v_cur: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_scalar);
+                    let v_next: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, u64_scalar);
+                    let v_small16: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, u16_scalar);
+                    let v_big16: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 5u32, u16_scalar);
+
+                    let m_count: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_int, 1u32);
+                    let m_cur: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_int, 2u32);
+                    let m_next: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, u64_int, 3u32);
+                    let m_after: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, m_count, m_next);
+                    let m_before: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, m_count, m_cur);
+
+                    let fact_cur_lt_next: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_cur, v_next);
+                    let fact_next_le_count: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_next, v_count);
+                    let fact_small_le_big: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_small16, v_big16);
+
+                    let facts_pos: [|ord|::OrderFactRow; 3] = [
+                        |ord|::OrderFactRow { prop_id: fact_cur_lt_next, source_id: 10u32, is_axiom: false },
+                        |ord|::OrderFactRow {
+                            prop_id: fact_next_le_count,
+                            source_id: 11u32,
+                            is_axiom: false
+                        },
+                        |ord|::OrderFactRow {
+                            prop_id: fact_small_le_big,
+                            source_id: 12u32,
+                            is_axiom: false
+                        }
+                    ];
+
+                    // Positive 1: `difference_pair_order` proves `unit_count - next_in < unit_count - in_offset`.
+                    let goal_desc: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_after, m_before);
+                    let res_desc: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_pos[..], goal_desc, @mutable scratch);
+                    require_true(res_desc.proved && res_desc.rule == |cmp|::CMP_RULE_DELEGATED_ORDER);
+
+                    // Negative twin 1: non-strict `in_offset <= next_in` must NOT prove strict descent `<`!
+                    let fact_cur_le_next: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_cur, v_next);
+                    let facts_nonstrict: [|ord|::OrderFactRow; 2] = [
+                        |ord|::OrderFactRow { prop_id: fact_cur_le_next, source_id: 20u32, is_axiom: false },
+                        |ord|::OrderFactRow {
+                            prop_id: fact_next_le_count,
+                            source_id: 21u32,
+                            is_axiom: false
+                        }
+                    ];
+                    let res_desc_neg: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_nonstrict[..], goal_desc, @mutable scratch);
+                    require_true(!res_desc_neg.proved);
+
+                    // Positive 2: `carrier_order` lifts `v_cur < v_next` to `m_cur < m_next`.
+                    let goal_lift: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_cur, m_next);
+                    let res_lift: |ord|::OrderProofOutcome = |ord|::carrier_order(@arena, @facts_pos[..], goal_lift);
+                    require_true(res_lift.proved && res_lift.rule == |ord|::ORDER_RULE_CARRIER_LIFT);
+
+                    // Positive 3: `order_through_cast` proves `widen(u16->u64, small) <= widen(u16->u64, big)`.
+                    let w_small: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, v_small16, u16_int, u64_int);
+                    let w_big: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, v_big16, u16_int, u64_int);
+                    let goal_widen: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, w_small, w_big);
+                    let res_widen: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_pos[..], goal_widen, @mutable scratch);
+                    require_true(res_widen.proved);
+
+                    // Negative twin 3: reverse cast order `widen(big) < widen(small)` must fail closed!
+                    let goal_widen_bad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, w_big, w_small);
+                    let res_widen_bad: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_pos[..], goal_widen_bad, @mutable scratch);
+                    require_true(!res_widen_bad.proved);
+
+                    // Negative twin 4: mismatched carriers (`u16 <= u64`) must fail closed!
+                    let goal_mismatch: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_small16, v_count);
+                    let res_mismatch: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts_pos[..], goal_mismatch, @mutable scratch);
+                    require_true(!res_mismatch.proved);
+
+                    |cmp|::comparison_scratch_release(move scratch);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}
+
+public machine test_comparison_bfs_arith_and_fail_closed_twins()
+    satisfies OrderComparisonTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |cmp|::comparison_scratch_create() {
+                |cmp|::ComparisonScratchCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |cmp|::ComparisonScratchCreateOutcome::Ok { scratch as scratch_init } -> {
+                    mutable scratch: |cmp|::ComparisonScratch = move scratch_init;
+
+                    let u64_scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |sc|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |sc|::INT_CARRIER_FIXED,
+                            int_sign: |ic|::SIGN_UNSIGNED,
+                            float_format: 0u8,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |sc|::INT_CARRIER_FIXED,
+                            sign: |ic|::SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+
+                    let v_a: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, u64_scalar);
+                    let v_b: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 11u32, u64_scalar);
+                    let v_c: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 12u32, u64_scalar);
+                    let v_d: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 13u32, u64_scalar);
+                    let v_div: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 14u32, u64_scalar);
+                    let c_one: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 1u64, false);
+                    let c_zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 0u64, false);
+                    let c_mask: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 255u64, false);
+
+                    let p_ab: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_a, v_b);
+                    let p_bc: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_b, v_c);
+                    let p_cd: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_c, v_d);
+                    let p_div_pos: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, c_zero, v_div);
+
+                    let t_wrap_add: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_ADD, v_a, c_one, u64_int);
+                    let v_wrap: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 15u32, u64_scalar);
+                    let p_wrap_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_wrap, t_wrap_add);
+
+                    let t_exact_add: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, v_a, c_one, u64_int);
+                    let v_exact: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 16u32, u64_scalar);
+                    let p_exact_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_exact, t_exact_add);
+
+                    let t_mask: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_AND, v_a, c_mask, u64_int);
+                    let t_rem: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_REMAINDER, v_a, v_div, u64_int);
+                    let t_sat_sub: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_SUBTRACT, v_d, c_one, u64_int);
+
+                    let facts: [|ord|::OrderFactRow; 6] = [
+                        |ord|::OrderFactRow { prop_id: p_ab, source_id: 1u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_bc, source_id: 2u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_cd, source_id: 3u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_div_pos, source_id: 4u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: p_wrap_def, source_id: 5u32, is_axiom: true },
+                        |ord|::OrderFactRow { prop_id: p_exact_def, source_id: 6u32, is_axiom: true }
+                    ];
+
+                    // Positive 1: multi-hop BFS `a < d` (3 hops: a <= b == c < d).
+                    let goal_ad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_a, v_d);
+                    let res_ad: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @facts[..], goal_ad, @mutable scratch);
+                    require_true(res_ad.proved && res_ad.rule == |cmp|::CMP_RULE_RELATION_BFS && res_ad.step_count == 3u32);
+
+                    // Negative twin 1: reverse `d <= a` MUST fail closed!
+                    let goal_da: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_d, v_a);
+                    require_true(!|cmp|::compare_goal(@arena, @facts[..], goal_da, @mutable scratch).proved);
+
+                    // Positive 2: exact add `a < v_exact` proved.
+                    let goal_a_lt_ex: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_a, v_exact);
+                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_a_lt_ex, @mutable scratch).proved);
+
+                    // Negative twin 2: wrapping add `a <= v_wrap` MUST fail closed!
+                    let goal_a_le_wrap: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_a, v_wrap);
+                    require_true(!|cmp|::compare_goal(@arena, @facts[..], goal_a_le_wrap, @mutable scratch).proved);
+
+                    // Positive 3: unsigned mask `(a & 255) <= 255` and `(a & 255) < d`.
+                    let goal_mask_255: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_mask, c_mask);
+                    let goal_mask_d: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_mask, v_d);
+                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_mask_255, @mutable scratch).proved);
+                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_mask_d, @mutable scratch).proved);
+
+                    // Positive 4: unsigned remainder `(a % div) < div`.
+                    let goal_rem: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_rem, v_div);
+                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_rem, @mutable scratch).proved);
+
+                    // Negative twin 4: remainder with unguarded divisor `b` MUST fail closed!
+                    let t_rem_bad: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_REMAINDER, v_a, v_b, u64_int);
+                    let goal_rem_bad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_rem_bad, v_b);
+                    require_true(!|cmp|::compare_goal(@arena, @facts[..], goal_rem_bad, @mutable scratch).proved);
+
+                    // Positive 5: saturating sub `(d -| 1) <= d`.
+                    let goal_sat_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_sat_sub, v_d);
+                    require_true(|cmp|::compare_goal(@arena, @facts[..], goal_sat_le, @mutable scratch).proved);
+
+                    // Negative twin 5: `(a -| 1) < a` MUST fail closed when `a` could be `0`!
+                    let t_sat_zero: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_SUBTRACT, v_a, c_one, u64_int);
+                    let goal_sat_zero_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_sat_zero, v_a);
+                    require_true(!|cmp|::compare_goal(@arena, @facts[..], goal_sat_zero_lt, @mutable scratch).proved);
+
+                    |cmp|::comparison_scratch_release(move scratch);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}

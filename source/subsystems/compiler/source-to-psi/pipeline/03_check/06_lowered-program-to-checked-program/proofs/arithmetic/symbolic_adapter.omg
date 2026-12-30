@@ -1,0 +1,848 @@
+// Zero-copy `SymbolicPropArena` IR adapter for Stage 06 `proofs/arithmetic`
+// (`linear`, `bounds_and_images`, `ranges`, `widths`) AND `proofs/ordering`
+// (`premise_order`, `counterexample`).
+//
+// Strictly tail-recursive explicit worklist stacks, zero fixed caps, fail-closed
+// on any invalid `SymbolicPropArena` handle or unsupported tag.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {stage06_proof_ordering}/premise_order.omg as ord_po;
+use linear.omg as lin;
+use ranges.omg as rng;
+
+public data LinearLowerFrame [copy] {
+    is_math: bool8;
+    term_id: u32;
+    stage: u8;
+    left_node: u64;
+}
+
+public data LinearLowerResult [copy] {
+    ok: bool8;
+    root_node: u64;
+    next_node_count: u64;
+}
+
+public data OrderEdgeExtractResult [copy] {
+    ok: bool8;
+    node_count: u64;
+    edge_count: u64;
+}
+
+public data SymbolicPropEvalResult [copy] {
+    ok: bool8;
+    value: u8;
+    term_count: u64;
+    prop_count: u64;
+}
+
+machine find_u32_in_slice(
+    table: @[u32],
+    index: u64,
+    count: u64,
+    needle: u32
+) -> u64
+    requires index <= count
+    requires count <= table.length
+    ensures result <= count
+    terminates by count - index
+    reaches none
+{
+    let outcome: u64 = match index < count {
+        false -> count,
+        true ->
+            match table[index] == needle {
+                true -> index,
+                false -> find_u32_in_slice(table, index + 1u64, count, needle)
+            }
+    };
+    outcome
+}
+
+machine map_int_carrier_to_linear(
+    arena: @|sa|::SymbolicPropArena,
+    int_type_id: u32
+) -> u8
+    reaches none
+{
+    let lk: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, int_type_id);
+    let outcome: u8 = match !lk.found {
+        true -> |lin|::CARRIER_NON_LINEAR,
+        false ->
+            match {
+                lk.row.carrier == 1u8 -> |lin|::CARRIER_ADDRESS,
+                lk.row.sign != 0u8 -> |lin|::CARRIER_SIGNED_COMPUTATIONAL,
+                _ -> |lin|::CARRIER_UNSIGNED_COMPUTATIONAL
+            }
+    };
+    outcome
+}
+
+machine int_type_bits_u64(
+    arena: @|sa|::SymbolicPropArena,
+    int_type_id: u32
+) -> u64
+    reaches none
+{
+    let lk: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, int_type_id);
+    transition lk.found {
+        true -> lk.row.bits as u64,
+        false -> 0u64
+    }
+}
+
+machine map_scalar_carrier_to_linear(
+    arena: @|sa|::SymbolicPropArena,
+    scalar_type_id: u32
+) -> u8
+    reaches none
+{
+    let lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar_type_id);
+    let outcome: u8 = match !lk.found || lk.row.kind != 1u8 {
+        true -> |lin|::CARRIER_NON_LINEAR,
+        false ->
+            match {
+                lk.row.int_carrier == 1u8 -> |lin|::CARRIER_ADDRESS,
+                lk.row.int_sign != 0u8 -> |lin|::CARRIER_SIGNED_COMPUTATIONAL,
+                _ -> |lin|::CARRIER_UNSIGNED_COMPUTATIONAL
+            }
+    };
+    outcome
+}
+
+machine scalar_type_bits_u64(
+    arena: @|sa|::SymbolicPropArena,
+    scalar_type_id: u32
+) -> u64
+    reaches none
+{
+    let lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar_type_id);
+    transition lk.found && lk.row.kind == 1u8 {
+        true -> lk.row.int_bits as u64,
+        false -> 0u64
+    }
+}
+
+machine math_inline_literal_i64(
+    node: |sa|::MathTermNode
+) -> |lin|::OptionalI64
+    reaches none
+{
+    let mag: u64 = (node.a as u64) | ((node.b as u64) *| 4294967296u64);
+    let is_neg: bool8 = node.sign_flag != 0u8;
+    let outcome: |lin|::OptionalI64 = match node.flags != |sa|::MATH_LIT_INLINE {
+        true -> |lin|::OptionalI64 { present: false, value: 0i64 },
+        false ->
+            match is_neg {
+                false ->
+                    match mag <= 9223372036854775807u64 {
+                        true -> |lin|::OptionalI64 { present: true, value: mag as i64 },
+                        false -> |lin|::OptionalI64 { present: false, value: 0i64 }
+                    },
+                true ->
+                    match mag <= 9223372036854775807u64 {
+                        true -> |lin|::OptionalI64 { present: true, value: 0i64 - (mag as i64) },
+                        false -> |lin|::OptionalI64 { present: false, value: 0i64 }
+                    }
+            }
+    };
+    outcome
+}
+
+machine scalar_inline_literal_i64(
+    node: |sa|::ScalarTermNode
+) -> |lin|::OptionalI64
+    reaches none
+{
+    let mag: u64 = (node.b as u64) | ((node.aux as u64) *| 4294967296u64);
+    let is_neg: bool8 = node.flags != 0u16;
+    let outcome: |lin|::OptionalI64 = match is_neg {
+        false ->
+            match mag <= 9223372036854775807u64 {
+                true -> |lin|::OptionalI64 { present: true, value: mag as i64 },
+                false -> |lin|::OptionalI64 { present: false, value: 0i64 }
+            },
+        true ->
+            match mag <= 9223372036854775807u64 {
+                true -> |lin|::OptionalI64 { present: true, value: 0i64 - (mag as i64) },
+                false -> |lin|::OptionalI64 { present: false, value: 0i64 }
+            }
+    };
+    outcome
+}
+
+machine lower_linear_step(
+    arena: @|sa|::SymbolicPropArena,
+    fuel: u64,
+    stack: @mutable [LinearLowerFrame],
+    sp: u64,
+    last_node: u64,
+    out_nodes: @mutable [|lin|::LinearExprNode],
+    node_count: u64
+) -> LinearLowerResult
+    requires sp <= stack.length
+    requires node_count <= out_nodes.length
+    ensures result.next_node_count <= out_nodes.length
+    terminates by fuel
+    reaches none
+{
+    let fail: LinearLowerResult = LinearLowerResult { ok: false, root_node: 0u64, next_node_count: node_count };
+    let outcome: LinearLowerResult = match sp == 0u64 {
+        true -> LinearLowerResult { ok: true, root_node: last_node, next_node_count: node_count },
+        false ->
+            match fuel == 0u64 {
+                true -> fail,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let f: LinearLowerFrame = stack[top_idx];
+                    match f.is_math {
+                        true -> {
+                            let mlk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, f.term_id);
+                            match !mlk.found {
+                                true -> fail,
+                                false ->
+                                    match f.stage {
+                                        0u8 ->
+                                            match {
+                                                mlk.node.kind == |st|::MATH_KIND_LITERAL -> {
+                                                    let lit: |lin|::OptionalI64 = math_inline_literal_i64(mlk.node);
+                                                    match !lit.present || node_count >= out_nodes.length {
+                                                        true -> fail,
+                                                        false -> {
+                                                            out_nodes[node_count] = |lin|::LinearExprNode {
+                                                                kind: |lin|::LINEAR_EXPR_LITERAL,
+                                                                carrier_kind: |lin|::CARRIER_MATHEMATICAL,
+                                                                target_carrier_kind: |lin|::CARRIER_MATHEMATICAL,
+                                                                source_bit_width: 0u64,
+                                                                target_bit_width: 0u64,
+                                                                literal_value: lit.value,
+                                                                atom_symbol: 0u64,
+                                                                left_child: 0u64,
+                                                                right_child: 0u64,
+                                                                is_scalar: false
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
+                                                        }
+                                                    }
+                                                },
+                                                mlk.node.kind == |st|::MATH_KIND_VALUE ->
+                                                    match node_count >= out_nodes.length {
+                                                        true -> fail,
+                                                        false -> {
+                                                            let ck: u8 = map_int_carrier_to_linear(arena, mlk.node.a);
+                                                            let bw: u64 = int_type_bits_u64(arena, mlk.node.a);
+                                                            out_nodes[node_count] = |lin|::LinearExprNode {
+                                                                kind: |lin|::LINEAR_EXPR_ATOM,
+                                                                carrier_kind: ck,
+                                                                target_carrier_kind: |lin|::CARRIER_MATHEMATICAL,
+                                                                source_bit_width: bw,
+                                                                target_bit_width: 0u64,
+                                                                literal_value: 0i64,
+                                                                atom_symbol: mlk.node.b as u64,
+                                                                left_child: 0u64,
+                                                                right_child: 0u64,
+                                                                is_scalar: false
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
+                                                        }
+                                                    },
+                                                mlk.node.kind == |st|::MATH_KIND_EMBED ->
+                                                    match sp < stack.length {
+                                                        false -> fail,
+                                                        true -> {
+                                                            stack[top_idx] = LinearLowerFrame {
+                                                                is_math: true,
+                                                                term_id: f.term_id,
+                                                                stage: 2u8,
+                                                                left_node: 0u64
+                                                            };
+                                                            stack[sp] = LinearLowerFrame {
+                                                                is_math: false,
+                                                                term_id: mlk.node.a,
+                                                                stage: 0u8,
+                                                                left_node: 0u64
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, sp + 1u64, last_node, out_nodes, node_count)
+                                                        }
+                                                    },
+                                                mlk.node.kind == |st|::MATH_KIND_ADD || mlk.node.kind == |st|::MATH_KIND_SUBTRACT || mlk.node.kind == |st|::MATH_KIND_MULTIPLY ->
+                                                    match sp < stack.length {
+                                                        false -> fail,
+                                                        true -> {
+                                                            stack[top_idx] = LinearLowerFrame {
+                                                                is_math: true,
+                                                                term_id: f.term_id,
+                                                                stage: 1u8,
+                                                                left_node: 0u64
+                                                            };
+                                                            stack[sp] = LinearLowerFrame {
+                                                                is_math: true,
+                                                                term_id: mlk.node.a,
+                                                                stage: 0u8,
+                                                                left_node: 0u64
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, sp + 1u64, last_node, out_nodes, node_count)
+                                                        }
+                                                    },
+                                                _ -> fail
+                                            },
+                                        1u8 ->
+                                            match sp < stack.length {
+                                                false -> fail,
+                                                true -> {
+                                                    stack[top_idx] = LinearLowerFrame {
+                                                        is_math: true,
+                                                        term_id: f.term_id,
+                                                        stage: 2u8,
+                                                        left_node: last_node
+                                                    };
+                                                    stack[sp] = LinearLowerFrame {
+                                                        is_math: true,
+                                                        term_id: mlk.node.b,
+                                                        stage: 0u8,
+                                                        left_node: 0u64
+                                                    };
+                                                    lower_linear_step(arena, fuel - 1u64, stack, sp + 1u64, last_node, out_nodes, node_count)
+                                                }
+                                            },
+                                        _ ->
+                                            match node_count >= out_nodes.length {
+                                                true -> fail,
+                                                false ->
+                                                    match {
+                                                        mlk.node.kind == |st|::MATH_KIND_EMBED ->
+                                                            lower_linear_step(arena, fuel - 1u64, stack, top_idx, last_node, out_nodes, node_count),
+                                                        mlk.node.kind == |st|::MATH_KIND_ADD || mlk.node.kind == |st|::MATH_KIND_SUBTRACT || mlk.node.kind == |st|::MATH_KIND_MULTIPLY -> {
+                                                            let lkind: u8 = match {
+                                                                mlk.node.kind == |st|::MATH_KIND_ADD -> |lin|::LINEAR_EXPR_ADD,
+                                                                mlk.node.kind == |st|::MATH_KIND_SUBTRACT -> |lin|::LINEAR_EXPR_SUBTRACT,
+                                                                _ -> |lin|::LINEAR_EXPR_MULTIPLY
+                                                            };
+                                                            out_nodes[node_count] = |lin|::LinearExprNode {
+                                                                kind: lkind,
+                                                                carrier_kind: |lin|::CARRIER_MATHEMATICAL,
+                                                                target_carrier_kind: |lin|::CARRIER_MATHEMATICAL,
+                                                                source_bit_width: 0u64,
+                                                                target_bit_width: 0u64,
+                                                                literal_value: 0i64,
+                                                                atom_symbol: 0u64,
+                                                                left_child: f.left_node,
+                                                                right_child: last_node,
+                                                                is_scalar: false
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
+                                                        },
+                                                        _ -> fail
+                                                    }
+                                            }
+                                    }
+                            }
+                        },
+                        false -> {
+                            let slk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, f.term_id);
+                            match !slk.found {
+                                true -> fail,
+                                false ->
+                                    match f.stage {
+                                        0u8 ->
+                                            match {
+                                                slk.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                                                    let lit: |lin|::OptionalI64 = scalar_inline_literal_i64(slk.node);
+                                                    let ck: u8 = map_int_carrier_to_linear(arena, slk.node.a);
+                                                    let bw: u64 = int_type_bits_u64(arena, slk.node.a);
+                                                    match !lit.present || node_count >= out_nodes.length {
+                                                        true -> fail,
+                                                        false -> {
+                                                            out_nodes[node_count] = |lin|::LinearExprNode {
+                                                                kind: |lin|::LINEAR_EXPR_LITERAL,
+                                                                carrier_kind: ck,
+                                                                target_carrier_kind: ck,
+                                                                source_bit_width: bw,
+                                                                target_bit_width: bw,
+                                                                literal_value: lit.value,
+                                                                atom_symbol: 0u64,
+                                                                left_child: 0u64,
+                                                                right_child: 0u64,
+                                                                is_scalar: true
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
+                                                        }
+                                                    }
+                                                },
+                                                slk.node.kind == |st|::SCALAR_KIND_VALUE ->
+                                                    match node_count >= out_nodes.length {
+                                                        true -> fail,
+                                                        false -> {
+                                                            let ck: u8 = map_scalar_carrier_to_linear(arena, slk.node.b);
+                                                            let bw: u64 = scalar_type_bits_u64(arena, slk.node.b);
+                                                            out_nodes[node_count] = |lin|::LinearExprNode {
+                                                                kind: |lin|::LINEAR_EXPR_ATOM,
+                                                                carrier_kind: ck,
+                                                                target_carrier_kind: ck,
+                                                                source_bit_width: bw,
+                                                                target_bit_width: bw,
+                                                                literal_value: 0i64,
+                                                                atom_symbol: slk.node.a as u64,
+                                                                left_child: 0u64,
+                                                                right_child: 0u64,
+                                                                is_scalar: true
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
+                                                        }
+                                                    },
+                                                slk.node.kind == |st|::SCALAR_KIND_EXACT_ADD || slk.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || slk.node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY ->
+                                                    match sp < stack.length {
+                                                        false -> fail,
+                                                        true -> {
+                                                            stack[top_idx] = LinearLowerFrame {
+                                                                is_math: false,
+                                                                term_id: f.term_id,
+                                                                stage: 1u8,
+                                                                left_node: 0u64
+                                                            };
+                                                            stack[sp] = LinearLowerFrame {
+                                                                is_math: false,
+                                                                term_id: slk.node.a,
+                                                                stage: 0u8,
+                                                                left_node: 0u64
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, sp + 1u64, last_node, out_nodes, node_count)
+                                                        }
+                                                    },
+                                                _ -> fail
+                                            },
+                                        1u8 ->
+                                            match sp < stack.length {
+                                                false -> fail,
+                                                true -> {
+                                                    stack[top_idx] = LinearLowerFrame {
+                                                        is_math: false,
+                                                        term_id: f.term_id,
+                                                        stage: 2u8,
+                                                        left_node: last_node
+                                                    };
+                                                    stack[sp] = LinearLowerFrame {
+                                                        is_math: false,
+                                                        term_id: slk.node.b,
+                                                        stage: 0u8,
+                                                        left_node: 0u64
+                                                    };
+                                                    lower_linear_step(arena, fuel - 1u64, stack, sp + 1u64, last_node, out_nodes, node_count)
+                                                }
+                                            },
+                                        _ ->
+                                            match node_count >= out_nodes.length {
+                                                true -> fail,
+                                                false -> {
+                                                    let ck: u8 = map_int_carrier_to_linear(arena, slk.node.aux);
+                                                    let bw: u64 = int_type_bits_u64(arena, slk.node.aux);
+                                                    let lkind: u8 = match {
+                                                        slk.node.kind == |st|::SCALAR_KIND_EXACT_ADD -> |lin|::LINEAR_EXPR_ADD,
+                                                        slk.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT -> |lin|::LINEAR_EXPR_SUBTRACT,
+                                                        _ -> |lin|::LINEAR_EXPR_MULTIPLY
+                                                    };
+                                                    out_nodes[node_count] = |lin|::LinearExprNode {
+                                                        kind: lkind,
+                                                        carrier_kind: ck,
+                                                        target_carrier_kind: ck,
+                                                        source_bit_width: bw,
+                                                        target_bit_width: bw,
+                                                        literal_value: 0i64,
+                                                        atom_symbol: 0u64,
+                                                        left_child: f.left_node,
+                                                        right_child: last_node,
+                                                        is_scalar: true
+                                                    };
+                                                    lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Lowers a `SymbolicPropArena` `MathTermNode` or `ScalarTermNode` iteratively into `linear::LinearExprNode`.
+public machine symbolic_lower_linear_term(
+    arena: @|sa|::SymbolicPropArena,
+    is_math: bool8,
+    term_id: u32,
+    worklist: @mutable [LinearLowerFrame],
+    out_nodes: @mutable [|lin|::LinearExprNode],
+    node_count: u64
+) -> LinearLowerResult
+    requires node_count <= out_nodes.length
+    ensures result.next_node_count <= out_nodes.length
+    reaches none
+{
+    let outcome: LinearLowerResult = match worklist.length == 0u64 {
+        true -> LinearLowerResult { ok: false, root_node: 0u64, next_node_count: node_count },
+        false -> {
+            worklist[0u64] = LinearLowerFrame {
+                is_math: is_math,
+                term_id: term_id,
+                stage: 0u8,
+                left_node: 0u64
+            };
+            let fuel: u64 = (out_nodes.length *| 4u64) +| 16u64;
+            lower_linear_step(arena, fuel, worklist, 1u64, 0u64, out_nodes, node_count)
+        }
+    };
+    outcome
+}
+
+// Zero-copy `SymbolicPropArena` -> `stage06_proof_ordering::premise_order` edge extractor.
+// Maps integer `Equal`/`LessThan`/`LessOrEqual` + `MathEqual`/`MathLessThan`/`MathLessOrEqual`
+// over `(Value +/- literal)` endpoints directly into dense `OrderEdge` rows (node 0 = SUBJECT_ZERO).
+machine bind_order_subject(
+    value_ids: @mutable [u32],
+    carriers: @mutable [u64],
+    node_count: u64,
+    value_id: u32,
+    carrier_code: u64
+) -> u64
+    requires node_count >= 1u64
+    requires node_count <= value_ids.length
+    requires node_count <= carriers.length
+    ensures result <= value_ids.length
+    reaches none
+{
+    let existing: u64 = find_u32_in_slice(@value_ids[..], 1u64, node_count, value_id);
+    let outcome: u64 = match existing < node_count {
+        true -> existing,
+        false ->
+            match node_count < value_ids.length && node_count < carriers.length {
+                true -> {
+                    value_ids[node_count] = value_id;
+                    carriers[node_count] = carrier_code;
+                    node_count
+                },
+                false -> value_ids.length
+            }
+    };
+    outcome
+}
+
+machine scalar_type_to_order_carrier(
+    arena: @|sa|::SymbolicPropArena,
+    scalar_type_id: u32
+) -> u64
+    reaches none
+{
+    let lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, scalar_type_id);
+    let outcome: u64 = match !lk.found || lk.row.kind != 1u8 {
+        true -> |ord_po|::CARRIER_NONE,
+        false ->
+            match {
+                lk.row.int_sign != 0u8 && lk.row.int_bits == 8u16 -> |ord_po|::CARRIER_I8,
+                lk.row.int_sign != 0u8 && lk.row.int_bits == 16u16 -> |ord_po|::CARRIER_I16,
+                lk.row.int_sign != 0u8 && lk.row.int_bits == 32u16 -> |ord_po|::CARRIER_I32,
+                lk.row.int_sign != 0u8 && lk.row.int_bits == 64u16 -> |ord_po|::CARRIER_I64,
+                lk.row.int_sign == 0u8 && lk.row.int_bits == 8u16 -> |ord_po|::CARRIER_U8,
+                lk.row.int_sign == 0u8 && lk.row.int_bits == 16u16 -> |ord_po|::CARRIER_U16,
+                lk.row.int_sign == 0u8 && lk.row.int_bits == 32u16 -> |ord_po|::CARRIER_U32,
+                lk.row.int_sign == 0u8 && lk.row.int_bits == 64u16 -> |ord_po|::CARRIER_U64,
+                _ -> |ord_po|::CARRIER_NONE
+            }
+    };
+    outcome
+}
+
+public data EndpointBindResult [copy] {
+    ok: bool8;
+    endpoint: |ord_po|::Endpoint;
+    next_node_count: u64;
+}
+
+public machine symbolic_bind_scalar_order_endpoint(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32,
+    value_ids: @mutable [u32],
+    carriers: @mutable [u64],
+    node_count: u64
+) -> EndpointBindResult
+    requires node_count >= 1u64
+    requires node_count <= value_ids.length
+    requires node_count <= carriers.length
+    ensures result.next_node_count >= 1u64
+    ensures result.next_node_count <= value_ids.length
+    ensures result.next_node_count <= carriers.length
+    reaches none
+{
+    let fail: EndpointBindResult = EndpointBindResult {
+        ok: false,
+        endpoint: |ord_po|::Endpoint { subject: 0u64, offset: 0i64 },
+        next_node_count: node_count
+    };
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: EndpointBindResult = match !lk.found {
+        true -> fail,
+        false ->
+            match {
+                lk.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                    let lit: |lin|::OptionalI64 = scalar_inline_literal_i64(lk.node);
+                    match lit.present {
+                        true ->
+                            EndpointBindResult {
+                                ok: true,
+                                endpoint: |ord_po|::Endpoint { subject: |ord_po|::SUBJECT_ZERO, offset: lit.value },
+                                next_node_count: node_count
+                            },
+                        false -> fail
+                    }
+                },
+                lk.node.kind == |st|::SCALAR_KIND_VALUE -> {
+                    let cc: u64 = scalar_type_to_order_carrier(arena, lk.node.b);
+                    let slot: u64 = bind_order_subject(value_ids, carriers, node_count, lk.node.a, cc);
+                    match slot < value_ids.length && slot < carriers.length {
+                        false -> fail,
+                        true -> {
+                            let next_nc: u64 = match slot == node_count {
+                                true -> node_count + 1u64,
+                                false -> node_count
+                            };
+                            EndpointBindResult {
+                                ok: true,
+                                endpoint: |ord_po|::Endpoint { subject: slot, offset: 0i64 },
+                                next_node_count: next_nc
+                            }
+                        }
+                    }
+                },
+                lk.node.kind == |st|::SCALAR_KIND_EXACT_ADD || lk.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT -> {
+                    let l_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lk.node.a);
+                    let r_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, lk.node.b);
+                    match l_lk.found && r_lk.found && l_lk.node.kind == |st|::SCALAR_KIND_VALUE && r_lk.node.kind == |st|::SCALAR_KIND_INTEGER {
+                        false -> fail,
+                        true -> {
+                            let lit: |lin|::OptionalI64 = scalar_inline_literal_i64(r_lk.node);
+                            let off_opt: |ord_po|::OptI64 = match !lit.present {
+                                true -> |ord_po|::OptI64 { present: false, value: 0i64 },
+                                false ->
+                                    match lk.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT {
+                                        true -> |ord_po|::checked_neg_i64(lit.value),
+                                        false -> |ord_po|::OptI64 { present: true, value: lit.value }
+                                    }
+                            };
+                            match !off_opt.present {
+                                true -> fail,
+                                false -> {
+                                    let cc: u64 = scalar_type_to_order_carrier(arena, l_lk.node.b);
+                                    let slot: u64 = bind_order_subject(value_ids, carriers, node_count, l_lk.node.a, cc);
+                                    match slot < value_ids.length && slot < carriers.length {
+                                        false -> fail,
+                                        true -> {
+                                            let next_nc: u64 = match slot == node_count {
+                                                true -> node_count + 1u64,
+                                                false -> node_count
+                                            };
+                                            EndpointBindResult {
+                                                ok: true,
+                                                endpoint: |ord_po|::Endpoint { subject: slot, offset: off_opt.value },
+                                                next_node_count: next_nc
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> fail
+            }
+    };
+    outcome
+}
+
+machine extract_order_edges_step(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    index: u64,
+    prop_count: u64,
+    value_ids: @mutable [u32],
+    carriers: @mutable [u64],
+    node_count: u64,
+    out_edges: @mutable [|ord_po|::OrderEdge],
+    edge_count: u64
+) -> OrderEdgeExtractResult
+    requires index <= prop_count
+    requires prop_count <= prop_ids.length
+    requires node_count >= 1u64
+    requires node_count <= value_ids.length
+    requires node_count <= carriers.length
+    requires edge_count <= out_edges.length
+    ensures result.node_count >= 1u64
+    ensures result.node_count <= value_ids.length
+    ensures result.node_count <= carriers.length
+    ensures result.edge_count <= out_edges.length
+    terminates by prop_count - index
+    reaches none
+{
+    let outcome: OrderEdgeExtractResult = match index < prop_count {
+        false -> OrderEdgeExtractResult { ok: true, node_count: node_count, edge_count: edge_count },
+        true -> {
+            let p_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_ids[index]);
+            match !p_lk.found {
+                true -> OrderEdgeExtractResult { ok: false, node_count: node_count, edge_count: edge_count },
+                false -> {
+                    let is_s_rel: bool8 = p_lk.node.kind == |sa|::PROP_NODE_EQUAL || p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN;
+                    match !is_s_rel {
+                        true -> extract_order_edges_step(arena, prop_ids, index + 1u64, prop_count, value_ids, carriers, node_count, out_edges, edge_count),
+                        false ->
+                            match edge_count >= out_edges.length {
+                                true -> OrderEdgeExtractResult { ok: false, node_count: node_count, edge_count: edge_count },
+                                false -> {
+                                    let lb: EndpointBindResult = symbolic_bind_scalar_order_endpoint(arena, p_lk.node.a, value_ids, carriers, node_count);
+                                    match !lb.ok {
+                                        true ->
+                                            extract_order_edges_step(
+                                                arena,
+                                                prop_ids,
+                                                index + 1u64,
+                                                prop_count,
+                                                value_ids,
+                                                carriers,
+                                                node_count,
+                                                out_edges,
+                                                edge_count
+                                            ),
+                                        false -> {
+                                            let rb: EndpointBindResult = symbolic_bind_scalar_order_endpoint(
+                                                arena,
+                                                p_lk.node.b,
+                                                value_ids,
+                                                carriers,
+                                                lb.next_node_count
+                                            );
+                                            match !rb.ok {
+                                                true ->
+                                                    extract_order_edges_step(
+                                                        arena,
+                                                        prop_ids,
+                                                        index + 1u64,
+                                                        prop_count,
+                                                        value_ids,
+                                                        carriers,
+                                                        lb.next_node_count,
+                                                        out_edges,
+                                                        edge_count
+                                                    ),
+                                                false -> {
+                                                    let rel: u64 = match {
+                                                        p_lk.node.kind == |sa|::PROP_NODE_LESS_THAN -> |ord_po|::REL_LESS_THAN,
+                                                        p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> |ord_po|::REL_LESS_OR_EQUAL,
+                                                        _ -> |ord_po|::REL_EQUAL
+                                                    };
+                                                    out_edges[edge_count] = |ord_po|::OrderEdge {
+                                                        left: lb.endpoint,
+                                                        right: rb.endpoint,
+                                                        relation: rel,
+                                                        fact_index: index
+                                                    };
+                                                    extract_order_edges_step(
+                                                        arena,
+                                                        prop_ids,
+                                                        index + 1u64,
+                                                        prop_count,
+                                                        value_ids,
+                                                        carriers,
+                                                        rb.next_node_count,
+                                                        out_edges,
+                                                        edge_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Extracts scalar difference-constraint `OrderEdge` rows directly from `SymbolicPropArena`
+// for `stage06_proof_ordering::premise_order::build_order_graph` + `meet_at_zero_search`.
+public machine symbolic_extract_order_edges(
+    arena: @|sa|::SymbolicPropArena,
+    prop_ids: @[u32],
+    prop_count: u64,
+    value_ids: @mutable [u32],
+    carriers: @mutable [u64],
+    out_edges: @mutable [|ord_po|::OrderEdge]
+) -> OrderEdgeExtractResult
+    requires prop_count <= prop_ids.length
+    requires value_ids.length >= 1u64
+    requires carriers.length >= 1u64
+    ensures result.node_count >= 1u64
+    ensures result.node_count <= value_ids.length
+    ensures result.node_count <= carriers.length
+    ensures result.edge_count <= out_edges.length
+    reaches none
+{
+    value_ids[0u64] = 0u32;
+    carriers[0u64] = |ord_po|::CARRIER_NONE;
+    extract_order_edges_step(arena, prop_ids, 0u64, prop_count, value_ids, carriers, 1u64, out_edges, 0u64)
+}
+
+// Zero-copy `SymbolicPropArena` saturating-cancellation check driving `ranges::prove_guarded_saturating_cancellation`.
+public machine symbolic_check_saturating_cancellation(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    guard_y_le_x_proved: bool8,
+    guard_sum_le_max_proved: bool8,
+    x_in_unsigned_range: bool8
+) -> |rng|::SaturatingCancelResult
+    reaches none
+{
+    let none: |rng|::SaturatingCancelResult = |rng|::SaturatingCancelResult { proved: false, rule_kind: |rng|::SAT_CANCEL_NONE };
+    let p_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let is_eq_or_le: bool8 = p_lk.found && (p_lk.node.kind == |sa|::PROP_NODE_EQUAL || p_lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL);
+    let outcome: |rng|::SaturatingCancelResult = match !is_eq_or_le {
+        true -> none,
+        false -> {
+            let l_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, p_lk.node.a);
+            let r_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, p_lk.node.b);
+            match !l_lk.found || !r_lk.found {
+                true -> none,
+                false -> {
+                    let outer_sat_add: bool8 = l_lk.node.kind == |st|::SCALAR_KIND_SATURATING_ADD;
+                    let outer_sat_sub: bool8 = l_lk.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT;
+                    match !outer_sat_add && !outer_sat_sub {
+                        true -> none,
+                        false -> {
+                            let inner_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, l_lk.node.a);
+                            let ty_lk: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(arena, l_lk.node.aux);
+                            match !inner_lk.found || !ty_lk.found {
+                                true -> none,
+                                false ->
+                                    |rng|::prove_guarded_saturating_cancellation(|rng|::SatCancelQuery {
+                                        goal_is_eq_or_le: true,
+                                        carrier_is_unsigned: ty_lk.row.sign == 0u8,
+                                        outer_is_sat_add: outer_sat_add,
+                                        outer_is_sat_sub: outer_sat_sub,
+                                        inner_is_sat_add: inner_lk.node.kind == |st|::SCALAR_KIND_SATURATING_ADD,
+                                        inner_is_sat_sub: inner_lk.node.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT,
+                                        target_matches_x: inner_lk.node.a == p_lk.node.b,
+                                        operand_matches_inner: inner_lk.node.b == l_lk.node.b,
+                                        guard_y_le_x_proved: guard_y_le_x_proved,
+                                        guard_sum_le_max_proved: guard_sum_le_max_proved,
+                                        x_in_unsigned_range: x_in_unsigned_range
+                                    })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

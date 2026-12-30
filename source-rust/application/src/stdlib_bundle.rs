@@ -213,7 +213,7 @@ fn emit_stdlib_bundle_inner(
                 std::sync::Arc::clone(core_tree)
             };
             for product in stdlib_bundle::bundled_products(owner) {
-                package_manager::project::clear_in_process_bundled_records();
+                stdlib_bundle::clear_in_process_stdlib_ledgers();
                 let package_name = product.name();
                 let planned = match product {
                     StdlibProduct::Package(name) => std::rc::Rc::new(

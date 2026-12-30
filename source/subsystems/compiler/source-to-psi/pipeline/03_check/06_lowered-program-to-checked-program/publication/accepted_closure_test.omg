@@ -1,0 +1,309 @@
+// Positive and fail-closed negative twins for:
+// - `accepted_closure.omg` (AcceptedClosure lifecycle, seal push validation, release_proofs)
+// - `verdict_publication::judge_publication_pass_one` (zero-opt Pass-1 publication gate)
+// - `pass_two_proof_preservation.omg` dynamic-buffer `values_provably_equal` (zero [64]/[32] cap!)
+
+use {stage06_verdict_publication}/advisories_and_math.omg as adv_math;
+use {stage06_verdict_publication}/verdict_publication.omg as vpub;
+use {system}/virtual_memory/virtual_memory.omg;
+use accepted_closure.omg as closure_mod;
+use optimization.omg as opt;
+use pass_two_proof_preservation.omg as p2p;
+
+public trait AcceptedClosureAndPubTests {
+    machine run()
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. AcceptedClosure positive + fail-closed negative twins.
+public machine test_accepted_closure_seals_and_release_proofs()
+    satisfies AcceptedClosureAndPubTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Negative twin: unknown publication purpose fails closed.
+    let bad_purpose_rejected: bool8 = match |closure_mod|::accepted_closure_create(99u8, 4u32) {
+        |closure_mod|::AcceptedClosureCreateOutcome::Failed -> true,
+        |closure_mod|::AcceptedClosureCreateOutcome::Ok { closure as bad_closure } -> {
+            |closure_mod|::accepted_closure_release(move bad_closure);
+            false
+        }
+    };
+    assert_true(bad_purpose_rejected);
+
+    let closure_checks_ok: bool8 = match |closure_mod|::accepted_closure_create(|closure_mod|::CLOSURE_PURPOSE_PROGRAM, 3u32) {
+        |closure_mod|::AcceptedClosureCreateOutcome::Failed -> false,
+        |closure_mod|::AcceptedClosureCreateOutcome::Ok { closure as created } -> {
+            mutable closure: |closure_mod|::AcceptedClosure = move created;
+            let ok1: bool8 = |closure_mod|::accepted_closure_push_seal(
+                @mutable closure,
+                |closure_mod|::AcceptedSealRow {
+                    machine_id: 1u32,
+                    obligation_id: 0u32,
+                    evidence_identity: 101u64,
+                    payload_offset: 0u64,
+                    payload_len: 32u64
+                }
+            );
+            // Negative twin: out-of-range machine_id or zero evidence_identity fails closed.
+            let ok2: bool8 = !|closure_mod|::accepted_closure_push_seal(
+                @mutable closure,
+                |closure_mod|::AcceptedSealRow {
+                    machine_id: 4u32,
+                    obligation_id: 0u32,
+                    evidence_identity: 102u64,
+                    payload_offset: 32u64,
+                    payload_len: 32u64
+                }
+            );
+            let ok3: bool8 = !|closure_mod|::accepted_closure_push_seal(
+                @mutable closure,
+                |closure_mod|::AcceptedSealRow {
+                    machine_id: 1u32,
+                    obligation_id: 1u32,
+                    evidence_identity: 0u64,
+                    payload_offset: 32u64,
+                    payload_len: 32u64
+                }
+            );
+            let ok4: bool8 = |closure_mod|::accepted_closure_push_deferred_warning(
+                @mutable closure,
+                |closure_mod|::DeferredWarningSpan {
+                    machine_id: 2u32,
+                    branch_start: 0u32,
+                    branch_len: 3u32,
+                    materialized: false
+                }
+            );
+            let ok5: bool8 = |closure_mod|::accepted_closure_seal_count(@closure) == 1u64;
+
+            // Release accepted proofs: clears deferred warnings and seals further pushes closed!
+            |closure_mod|::accepted_closure_release_proofs(@mutable closure);
+            let ok6: bool8 = closure.proofs_released && closure.deferred_warnings.length == 0u64;
+            let ok7: bool8 = !|closure_mod|::accepted_closure_push_seal(
+                @mutable closure,
+                |closure_mod|::AcceptedSealRow {
+                    machine_id: 2u32,
+                    obligation_id: 0u32,
+                    evidence_identity: 103u64,
+                    payload_offset: 32u64,
+                    payload_len: 16u64
+                }
+            );
+            |closure_mod|::accepted_closure_release(move closure);
+            ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
+        }
+    };
+    assert_true(closure_checks_ok);
+}
+
+// 2. Clean zero-opt Pass-1 `judge_publication_pass_one` twins (accepted, discarded/eager advisories,
+//    unsupported precedence, and witness-only failure isolation).
+public machine test_judge_publication_pass_one_twins()
+    satisfies AcceptedClosureAndPubTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let accepted_row: |vpub|::RouteVerdictSummary = |vpub|::RouteVerdictSummary {
+        kind: |vpub|::VERDICT_ACCEPTED,
+        definite_failure_count: 0u64,
+        incomplete_failure_count: 0u64,
+        unproved_law_count: 0u64
+    };
+    let verdicts_ok: [|vpub|::RouteVerdictSummary; 2] = [accepted_row, accepted_row];
+    let part_advisories: [|adv_math|::DiagnosticSummary; 2] = [
+        |adv_math|::DiagnosticSummary {
+            severity: |adv_math|::SEV_WARNING,
+            has_span: true,
+            span_id: 10u64,
+            message_id: 1u64,
+            refusal_kind: 0u64,
+            has_exceeded_provision: false
+        },
+        |adv_math|::DiagnosticSummary {
+            severity: |adv_math|::SEV_WARNING,
+            has_span: true,
+            span_id: 10u64,
+            message_id: 1u64,
+            refusal_kind: 0u64,
+            has_exceeded_provision: false
+        }
+    ];
+    let math_rows: [|adv_math|::MathCarrierRow; 1] = [|adv_math|::MathCarrierRow { type_identity: 7u64, carrier_key: 42u64 }];
+    mutable out_adv: [|adv_math|::DiagnosticSummary; 4];
+    mutable out_math: [|adv_math|::MathCarrierRow; 4];
+    mutable out_witnesses: [u64; 4];
+
+    // Positive twin with eager advisories: deduplicates identical warnings and publishes math carriers!
+    let res_eager: |vpub|::PassOnePublicationOutcome = |vpub|::judge_publication_pass_one(
+        |vpub|::PassOnePublicationRequest {
+            verdict_count: 2u64,
+            witness_start_idx: 1u64,
+            witness_count: 1u64,
+            advisory_mode: |vpub|::ADVISORY_REQUEST_EAGER
+        },
+        @verdicts_ok[..],
+        @part_advisories[..],
+        @math_rows[..],
+        @mutable out_adv[..],
+        @mutable out_math[..],
+        @mutable out_witnesses[..]
+    );
+    assert_true(res_eager.accepted && res_eager.advisories_len == 1u64 && res_eager.math_carriers_len == 1u64);
+
+    // Positive twin with discarded advisories: emits 0 advisories while keeping math carriers.
+    let res_discard: |vpub|::PassOnePublicationOutcome = |vpub|::judge_publication_pass_one(
+        |vpub|::PassOnePublicationRequest {
+            verdict_count: 2u64,
+            witness_start_idx: 1u64,
+            witness_count: 1u64,
+            advisory_mode: |vpub|::ADVISORY_REQUEST_DISCARD
+        },
+        @verdicts_ok[..],
+        @part_advisories[..],
+        @math_rows[..],
+        @mutable out_adv[..],
+        @mutable out_math[..],
+        @mutable out_witnesses[..]
+    );
+    assert_true(res_discard.accepted && res_discard.advisories_len == 0u64 && res_discard.math_carriers_len == 1u64);
+
+    // Negative twin: VERDICT_UNSUPPORTED rejects compilation cleanly (non-witness).
+    let unsupported_row: |vpub|::RouteVerdictSummary = |vpub|::RouteVerdictSummary {
+        kind: |vpub|::VERDICT_UNSUPPORTED,
+        definite_failure_count: 0u64,
+        incomplete_failure_count: 0u64,
+        unproved_law_count: 0u64
+    };
+    let verdicts_unsup: [|vpub|::RouteVerdictSummary; 2] = [unsupported_row, accepted_row];
+    let res_unsup: |vpub|::PassOnePublicationOutcome = |vpub|::judge_publication_pass_one(
+        |vpub|::PassOnePublicationRequest {
+            verdict_count: 2u64,
+            witness_start_idx: 1u64,
+            witness_count: 1u64,
+            advisory_mode: |vpub|::ADVISORY_REQUEST_DISCARD
+        },
+        @verdicts_unsup[..],
+        @part_advisories[..],
+        @math_rows[..],
+        @mutable out_adv[..],
+        @mutable out_math[..],
+        @mutable out_witnesses[..]
+    );
+    assert_true(!res_unsup.accepted && !res_unsup.witness_only_failure);
+}
+
+// 3. `pass_two_proof_preservation.omg` dynamic `EqProofScratch` twin:
+//    verifies `values_provably_equal_with_scratch` handles deep commutative binary
+//    DAGs cleanly without fixed `[64]`/`[32]` stack arrays.
+public machine test_pass_two_dynamic_eq_scratch()
+    satisfies AcceptedClosureAndPubTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    let u64_desc: |opt|::TypeDescriptor = |opt|::TypeDescriptor {
+        type_kind: |opt|::TYPE_KIND_INT,
+        is_rigid: false,
+        is_address_int: false,
+        is_callable: false,
+        qualification_set_id: 0u32
+    };
+    let param_row: |p2p|::ScalarValueRow = |p2p|::ScalarValueRow {
+        present: true,
+        descriptor: u64_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: true,
+        def_position: 0u32,
+        is_protected: false,
+        pure_expr_kind: |p2p|::PURE_EXPR_NONE,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: false
+    };
+    let add_ab: |p2p|::ScalarValueRow = |p2p|::ScalarValueRow {
+        present: true,
+        descriptor: u64_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 1u32,
+        is_protected: false,
+        pure_expr_kind: |p2p|::PURE_EXPR_WRAPPING_INTEGER_ADD,
+        sub_op_tag: 0u8,
+        operand_left: 0u32,
+        operand_right: 1u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: false
+    };
+    let add_ba: |p2p|::ScalarValueRow = |p2p|::ScalarValueRow {
+        present: true,
+        descriptor: u64_desc,
+        is_signed: false,
+        bit_width: 64u16,
+        def_block: 0u32,
+        def_is_param: false,
+        def_position: 2u32,
+        is_protected: false,
+        pure_expr_kind: |p2p|::PURE_EXPR_WRAPPING_INTEGER_ADD,
+        sub_op_tag: 0u8,
+        operand_left: 1u32,
+        operand_right: 0u32,
+        bool_literal: false,
+        int_literal_bits: 0u64,
+        int_literal_negative: false,
+        is_dead_eliminable: false
+    };
+    let values: [|p2p|::ScalarValueRow; 4] = [param_row, param_row, add_ab, add_ba];
+    let empty_unwraps: [|p2p|::BooleanUnwrapEdge; 1] = [|p2p|::BooleanUnwrapEdge { .. }];
+    let eq_checks_ok: bool8 = match |p2p|::eq_proof_scratch_create() {
+        |p2p|::EqProofScratchCreateOutcome::Failed -> false,
+        |p2p|::EqProofScratchCreateOutcome::Ok { scratch as created } -> {
+            mutable scratch: |p2p|::EqProofScratch = move created;
+            // Commutative match: a + b == b + a succeeds dynamically!
+            let ok_comm: bool8 = |p2p|::values_provably_equal_with_scratch(
+                @values[..],
+                @empty_unwraps[..0u64],
+                2u32,
+                3u32,
+                |p2p|::PURE_EQUIVALENCE_DEPTH_BUDGET,
+                @mutable scratch
+            );
+            // Negative twin: distinct parameters 0 != 1 fail closed.
+            let ok_neq: bool8 = !|p2p|::values_provably_equal_with_scratch(
+                @values[..],
+                @empty_unwraps[..0u64],
+                0u32,
+                1u32,
+                |p2p|::PURE_EQUIVALENCE_DEPTH_BUDGET,
+                @mutable scratch
+            );
+            |p2p|::eq_proof_scratch_release(move scratch);
+            ok_comm && ok_neq
+        }
+    };
+    assert_true(eq_checks_ok);
+}

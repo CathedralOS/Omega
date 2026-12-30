@@ -30,7 +30,6 @@ impl PackagePolicyRecoveryLimits {
     }
 
     // Callers may tighten any ceiling below the format default, but `min` prevents raising a limit above it.
-    #[cfg(any(test, feature = "full-policy-recovery"))]
     pub(in crate::encoding) fn bounded(self) -> Self {
         let default = Self::default();
         Self::new(

@@ -1877,7 +1877,7 @@ machine count_callee_blocks(
     si_instructions: @[|selected_ir|::SelectedInstructionEntry],
     si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
     b_assigned_preg: @[u8],
-    b_assigned_spill: @[u16],
+    b_assigned_spill: @[u32],
     block_count: u64,
     inst_count: u64,
     block_cursor: u64,
@@ -1965,7 +1965,7 @@ machine count_callee_blocks(
         sp: |bound_ir|::SpillRegisters,
         insts: @[|selected_ir|::SelectedInstructionEntry],
         pregs: @[u8],
-        spill_slots: @[u16],
+        spill_slots: @[u32],
         cursor: u64,
         end_idx: u64,
         ni: u64,
@@ -2396,7 +2396,7 @@ public machine record_stream_callee_clobbers(
     pool_in_use_by_vreg: @[u64],
     pool_len: u64,
     b_assigned_preg: @[u8],
-    b_assigned_spill: @[u16]
+    b_assigned_spill: @[u32]
 )
     requires pool_len <= pool_reg_codes.length && pool_len <= pool_is_callee_saved.length && pool_len <= pool_in_use_by_vreg.length
     reaches |vm|::OsPageMemory

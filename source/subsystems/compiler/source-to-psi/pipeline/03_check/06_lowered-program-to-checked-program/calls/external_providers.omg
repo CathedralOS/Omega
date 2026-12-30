@@ -1,0 +1,736 @@
+// Port of Stage 06 `calls/external_providers.rs`:
+// Validates native external-provider candidates against their boundary headers,
+// operational envelopes, retained structural boundary contract soundness guard,
+// and kernel refinement goals before publishing sorted deduplicated `external_providers`.
+
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const EXT_PROVIDER_OK: u8 = 0u8;
+public const EXT_PROVIDER_ERR_FOREIGN_IDENTITY: u8 = 1u8;
+public const EXT_PROVIDER_ERR_UNSUPPORTED: u8 = 2u8;
+public const EXT_PROVIDER_ERR_CONFLICT: u8 = 3u8;
+public const EXT_PROVIDER_ERR_UNPROVED: u8 = 4u8;
+public const EXT_PROVIDER_ERR_ALLOC_FAILED: u8 = 5u8;
+
+public const CRASH_POLICY_CLOSED: u8 = 0u8;
+public const CRASH_POLICY_OPEN: u8 = 1u8;
+
+public const EXT_ROLE_CALLABLE: u8 = 0u8;
+public const EXT_ROLE_OTHER: u8 = 1u8;
+
+public const EXT_BOUNDARY_KIND_MACHINE: u8 = 0u8;
+public const EXT_BOUNDARY_KIND_TRAIT: u8 = 1u8;
+
+public data ProviderHeaderSpec [copy] {
+    crash_policy: u8;
+    param_order_start: u32;
+    param_order_len: u32;
+    scalar_param_start: u32;
+    scalar_param_len: u32;
+    structural_param_start: u32;
+    structural_param_len: u32;
+    declared_root_start: u32;
+    declared_root_len: u32;
+    result_kind: u8;
+    result_type_id: u32;
+    result_multiplicity: u8;
+    result_quals_hash: u64;
+    result_projected_quals_hash: u64;
+    result_reference_sources_hash: u64;
+    requires_start: u32;
+    requires_len: u32;
+    ensures_start: u32;
+    ensures_len: u32;
+    crash_routes_hash: u64;
+    source_checked_requires_len: u32;
+    erased_scalar_formals_len: u32;
+    erased_proof_formals_len: u32;
+    outcome_specific_ensures_len: u32;
+}
+
+public data BoundaryHeaderSpec [copy] {
+    boundary_id: u32;
+    has_declaration: bool8;
+    role: u8;
+    kind: u8;
+    identity: u64;
+    completion: u8;
+    source_machine_hash: u64;
+    source_param_types_hash: u64;
+    source_result_type_hash: u64;
+    source_full_hash: u64;
+    published_service_ceiling_hash: u64;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
+    param_order_start: u32;
+    param_order_len: u32;
+    scalar_param_start: u32;
+    scalar_param_len: u32;
+    structural_param_start: u32;
+    structural_param_len: u32;
+    requires_root_start: u32;
+    requires_root_len: u32;
+    result_kind: u8;
+    result_type_id: u32;
+    result_multiplicity: u8;
+    result_quals_hash: u64;
+    result_projected_quals_hash: u64;
+    scalar_requires_start: u32;
+    scalar_requires_len: u32;
+    scalar_ensures_start: u32;
+    scalar_ensures_len: u32;
+    crash_routes_hash: u64;
+    // Retained structural boundary contract fields that trigger `Unsupported` until verified.
+    normal_qualifications_len: u32;
+    scalar_domain_requirements_len: u32;
+    reference_outputs_len: u32;
+    content_guarantees_len: u32;
+    result_reference_regions_len: u32;
+    program_local_root_introductions_len: u32;
+}
+
+public data StructuralParamQualRow [copy] {
+    structural_type: u32;
+    multiplicity: u8;
+    access: u8;
+    qualifications_hash: u64;
+    projected_qualifications_hash: u64;
+    additional_input_qualifications_hash: u64;
+}
+
+public data ExternalEnvelopeSummary [copy] {
+    valid: bool8;
+    service_reach_hash: u64;
+    suspends: bool8;
+    blocks: bool8;
+}
+
+public data ExternalProviderConformanceRow [copy] {
+    requirement_hash: u64;
+    requirement_identity: u64;
+    realization_machine_hash: u64;
+    realization_param_types_hash: u64;
+    realization_result_type_hash: u64;
+    realization_full_hash: u64;
+    realization_may_suspend: bool8;
+    realization_may_block: bool8;
+    identities_valid: bool8;
+    canonical_sort_key: u64;
+}
+
+public data ExternalProviderCandidateRow [copy] {
+    requirement_boundary_id: u32;
+    completion: u8;
+    has_native_boundary: bool8;
+    native_boundary_id: u32;
+    required: ProviderHeaderSpec;
+    supplied: ProviderHeaderSpec;
+    required_envelope: ExternalEnvelopeSummary;
+    supplied_envelope: ExternalEnvelopeSummary;
+    envelope_refines: bool8;
+    goals_start: u32;
+    goals_len: u32;
+    conformance: ExternalProviderConformanceRow;
+}
+
+public data ExternalRefinementGoal [copy] {
+    prop_id: u32;
+    proved: bool8;
+}
+
+public data ExternalPublishOutcome [copy] {
+    status: u8;
+    published_count: u64;
+    fault_candidate_index: u64;
+}
+
+machine u8_ranges_equal_loop(
+    left: @[u8],
+    left_start: u64,
+    right: @[u8],
+    right_start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires left_start <= left.length
+    requires count <= left.length - left_start
+    requires right_start <= right.length
+    requires count <= right.length - right_start
+    requires offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true ->
+            match left[left_start + offset] == right[right_start + offset] {
+                false -> false,
+                true -> u8_ranges_equal_loop(left, left_start, right, right_start, count, offset + 1u64)
+            }
+    };
+    outcome
+}
+
+machine u32_ranges_equal_loop(
+    left: @[u32],
+    left_start: u64,
+    right: @[u32],
+    right_start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires left_start <= left.length
+    requires count <= left.length - left_start
+    requires right_start <= right.length
+    requires count <= right.length - right_start
+    requires offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true ->
+            match left[left_start + offset] == right[right_start + offset] {
+                false -> false,
+                true -> u32_ranges_equal_loop(left, left_start, right, right_start, count, offset + 1u64)
+            }
+    };
+    outcome
+}
+
+machine structural_params_equal_loop(
+    params: @[StructuralParamQualRow],
+    left_start: u64,
+    right_start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires left_start <= params.length
+    requires count <= params.length - left_start
+    requires right_start <= params.length
+    requires count <= params.length - right_start
+    requires offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true -> {
+            let left: StructuralParamQualRow = params[left_start + offset];
+            let right: StructuralParamQualRow = params[right_start + offset];
+            let same: bool8 = left.structural_type == right.structural_type && left.multiplicity == right.multiplicity && left.access == right.access
+                && left.qualifications_hash == right.qualifications_hash && left.projected_qualifications_hash == right.projected_qualifications_hash
+                && left.additional_input_qualifications_hash == right.additional_input_qualifications_hash;
+            match same {
+                false -> false,
+                true -> structural_params_equal_loop(params, left_start, right_start, count, offset + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine structural_quals_match_loop(
+    params: @[StructuralParamQualRow],
+    req_start: u64,
+    sup_start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires req_start <= params.length
+    requires count <= params.length - req_start
+    requires sup_start <= params.length
+    requires count <= params.length - sup_start
+    requires offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true -> {
+            let req: StructuralParamQualRow = params[req_start + offset];
+            let sup: StructuralParamQualRow = params[sup_start + offset];
+            let same: bool8 = req.qualifications_hash == sup.qualifications_hash && req.projected_qualifications_hash == sup.projected_qualifications_hash
+                && req.additional_input_qualifications_hash == sup.additional_input_qualifications_hash;
+            match same {
+                false -> false,
+                true -> structural_quals_match_loop(params, req_start, sup_start, count, offset + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Port of `external_providers.rs::header_matches_boundary`.
+public machine header_matches_boundary(
+    header: @ProviderHeaderSpec,
+    boundary: @BoundaryHeaderSpec,
+    param_orders: @[u8],
+    scalar_types: @[u32],
+    structural_params: @[StructuralParamQualRow],
+    root_domains: @[u32],
+    prop_ids: @[u32]
+) -> bool8
+    reaches none
+{
+    let lengths_match: bool8 = header.param_order_len == boundary.param_order_len && header.scalar_param_len == boundary.scalar_param_len && header.structural_param_len == boundary.structural_param_len
+        && header.declared_root_len == boundary.requires_root_len && header.requires_len == boundary.scalar_requires_len && header.ensures_len == boundary.scalar_ensures_len;
+    let empty_erased: bool8 = header.source_checked_requires_len == 0u32 && header.erased_scalar_formals_len == 0u32 && header.erased_proof_formals_len == 0u32
+        && header.outcome_specific_ensures_len == 0u32;
+    let result_matches: bool8 = header.result_kind == boundary.result_kind && header.result_type_id == boundary.result_type_id && header.result_multiplicity == boundary.result_multiplicity
+        && header.result_quals_hash == boundary.result_quals_hash && header.result_projected_quals_hash == boundary.result_projected_quals_hash
+        && header.crash_routes_hash == boundary.crash_routes_hash;
+    let po_l: u64 = header.param_order_start as u64;
+    let po_r: u64 = boundary.param_order_start as u64;
+    let po_n: u64 = header.param_order_len as u64;
+    let sc_l: u64 = header.scalar_param_start as u64;
+    let sc_r: u64 = boundary.scalar_param_start as u64;
+    let sc_n: u64 = header.scalar_param_len as u64;
+    let st_l: u64 = header.structural_param_start as u64;
+    let st_r: u64 = boundary.structural_param_start as u64;
+    let st_n: u64 = header.structural_param_len as u64;
+    let rd_l: u64 = header.declared_root_start as u64;
+    let rd_r: u64 = boundary.requires_root_start as u64;
+    let rd_n: u64 = header.declared_root_len as u64;
+    let rq_l: u64 = header.requires_start as u64;
+    let rq_r: u64 = boundary.scalar_requires_start as u64;
+    let rq_n: u64 = header.requires_len as u64;
+    let en_l: u64 = header.ensures_start as u64;
+    let en_r: u64 = boundary.scalar_ensures_start as u64;
+    let en_n: u64 = header.ensures_len as u64;
+    let spans_ok: bool8 = lengths_match && empty_erased && result_matches && po_l <= param_orders.length && po_n <= param_orders.length - po_l
+        && po_r <= param_orders.length && po_n <= param_orders.length - po_r && sc_l <= scalar_types.length && sc_n <= scalar_types.length - sc_l
+        && sc_r <= scalar_types.length && sc_n <= scalar_types.length - sc_r && st_l <= structural_params.length && st_n <= structural_params.length - st_l
+        && st_r <= structural_params.length && st_n <= structural_params.length - st_r && rd_l <= root_domains.length && rd_n <= root_domains.length - rd_l
+        && rd_r <= root_domains.length && rd_n <= root_domains.length - rd_r && rq_l <= prop_ids.length && rq_n <= prop_ids.length - rq_l && rq_r <= prop_ids.length
+        && rq_n <= prop_ids.length - rq_r && en_l <= prop_ids.length && en_n <= prop_ids.length - en_l && en_r <= prop_ids.length && en_n <= prop_ids.length - en_r;
+    let outcome: bool8 = match !spans_ok {
+        true -> false,
+        false ->
+            u8_ranges_equal_loop(param_orders, po_l, param_orders, po_r, po_n, 0u64) && u32_ranges_equal_loop(
+                scalar_types,
+                sc_l,
+                scalar_types,
+                sc_r,
+                sc_n,
+                0u64
+            ) && structural_params_equal_loop(structural_params, st_l, st_r, st_n, 0u64) && u32_ranges_equal_loop(
+                root_domains,
+                rd_l,
+                root_domains,
+                rd_r,
+                rd_n,
+                0u64
+            ) && u32_ranges_equal_loop(prop_ids, rq_l, prop_ids, rq_r, rq_n, 0u64) && u32_ranges_equal_loop(prop_ids, en_l, prop_ids, en_r, en_n, 0u64)
+    };
+    outcome
+}
+
+machine find_boundary_by_id_loop(
+    boundaries: @[BoundaryHeaderSpec],
+    boundary_id: u32,
+    index: u64
+) -> u64
+    requires index <= boundaries.length
+    terminates by boundaries.length - index
+    reaches none
+{
+    let outcome: u64 = match index < boundaries.length {
+        false -> boundaries.length,
+        true ->
+            match boundaries[index].boundary_id == boundary_id {
+                true -> index,
+                false -> find_boundary_by_id_loop(boundaries, boundary_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+data MatchingHeadersCount [copy] {
+    count: u64;
+    first_index: u64;
+}
+
+machine count_matching_realization_headers_loop(
+    boundaries: @[BoundaryHeaderSpec],
+    realization_machine_hash: u64,
+    index: u64,
+    found_count: u64,
+    first_index: u64
+) -> MatchingHeadersCount
+    requires index <= boundaries.length
+    terminates by boundaries.length - index
+    reaches none
+{
+    let outcome: MatchingHeadersCount = match index < boundaries.length {
+        false -> MatchingHeadersCount { count: found_count, first_index: first_index },
+        true -> {
+            let b: BoundaryHeaderSpec = boundaries[index];
+            let matched: bool8 = b.has_declaration && b.source_machine_hash == realization_machine_hash;
+            let next_count: u64 = match matched {
+                true -> found_count +| 1u64,
+                false -> found_count
+            };
+            let next_first: u64 = match matched && found_count == 0u64 {
+                true -> index,
+                false -> first_index
+            };
+            count_matching_realization_headers_loop(boundaries, realization_machine_hash, index + 1u64, next_count, next_first)
+        }
+    };
+    outcome
+}
+
+machine check_external_goals_loop(
+    arena: @|sa|::SymbolicPropArena,
+    goals: @[ExternalRefinementGoal],
+    start: u64,
+    count: u64,
+    offset: u64
+) -> u8
+    requires start <= goals.length
+    requires count <= goals.length - start
+    requires offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: u8 = match offset < count {
+        false -> EXT_PROVIDER_OK,
+        true -> {
+            let goal: ExternalRefinementGoal = goals[start + offset];
+            let prop_ok: bool8 = |sa|::symbolic_arena_get_prop(arena, goal.prop_id).found;
+            match {
+                !prop_ok -> EXT_PROVIDER_ERR_FOREIGN_IDENTITY,
+                !goal.proved -> EXT_PROVIDER_ERR_UNPROVED,
+                _ -> check_external_goals_loop(arena, goals, start, count, offset + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine conformance_cmp(
+    left: ExternalProviderConformanceRow,
+    right: ExternalProviderConformanceRow
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        left.canonical_sort_key < right.canonical_sort_key -> 0u8,
+        left.canonical_sort_key > right.canonical_sort_key -> 2u8,
+        left.requirement_hash < right.requirement_hash -> 0u8,
+        left.requirement_hash > right.requirement_hash -> 2u8,
+        left.requirement_identity < right.requirement_identity -> 0u8,
+        left.requirement_identity > right.requirement_identity -> 2u8,
+        left.realization_machine_hash < right.realization_machine_hash -> 0u8,
+        left.realization_machine_hash > right.realization_machine_hash -> 2u8,
+        _ -> 1u8
+    };
+    outcome
+}
+
+machine insert_conformance_loop(
+    rows: @mutable [ExternalProviderConformanceRow],
+    position: u64
+) -> bool8
+    requires position < rows.length
+    terminates by position
+    reaches none
+{
+    let done: bool8 = match position == 0u64 {
+        true -> true,
+        false -> {
+            let left: ExternalProviderConformanceRow = rows[position - 1u64];
+            let right: ExternalProviderConformanceRow = rows[position];
+            match conformance_cmp(left, right) == 2u8 {
+                false -> true,
+                true -> {
+                    rows[position - 1u64] = right;
+                    rows[position] = left;
+                    insert_conformance_loop(rows, position - 1u64)
+                }
+            }
+        }
+    };
+    done
+}
+
+machine sort_conformances_loop(
+    rows: @mutable [ExternalProviderConformanceRow],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+    reaches none
+{
+    let done: bool8 = match index < rows.length {
+        false -> true,
+        true -> {
+            _ = insert_conformance_loop(rows, index);
+            sort_conformances_loop(rows, index + 1u64)
+        }
+    };
+    done
+}
+
+machine has_duplicate_conformance_loop(
+    rows: @[ExternalProviderConformanceRow],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+    reaches none
+{
+    let outcome: bool8 = match rows.length >= 2u64 && index < rows.length - 1u64 {
+        false -> false,
+        true ->
+            match conformance_cmp(rows[index], rows[index + 1u64]) == 1u8 {
+                true -> true,
+                false -> has_duplicate_conformance_loop(rows, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine verify_one_candidate(
+    arena: @|sa|::SymbolicPropArena,
+    candidate: @ExternalProviderCandidateRow,
+    boundaries: @[BoundaryHeaderSpec],
+    param_orders: @[u8],
+    scalar_types: @[u32],
+    structural_params: @[StructuralParamQualRow],
+    root_domains: @[u32],
+    prop_ids: @[u32],
+    goals: @[ExternalRefinementGoal]
+) -> u8
+    reaches none
+{
+    let req_b_idx: u64 = find_boundary_by_id_loop(boundaries, candidate.requirement_boundary_id, 0u64);
+    let outcome: u8 = match candidate.required.crash_policy != CRASH_POLICY_CLOSED || candidate.supplied.crash_policy != CRASH_POLICY_CLOSED || req_b_idx >= boundaries.length {
+        true -> EXT_PROVIDER_ERR_FOREIGN_IDENTITY,
+        false -> {
+            let required_b: BoundaryHeaderSpec = boundaries[req_b_idx];
+            let header_ok: bool8 = required_b.has_declaration && required_b.role == EXT_ROLE_CALLABLE && required_b.source_machine_hash == candidate.conformance.requirement_hash
+                && required_b.identity == candidate.conformance.requirement_identity && required_b.completion == candidate.completion && required_b.source_param_types_hash == candidate.conformance.realization_param_types_hash
+                && required_b.source_result_type_hash == candidate.conformance.realization_result_type_hash && header_matches_boundary(
+                @candidate.required,
+                @required_b,
+                param_orders,
+                scalar_types,
+                structural_params,
+                root_domains,
+                prop_ids
+            ) && candidate.required_envelope.service_reach_hash == required_b.published_service_ceiling_hash && candidate.required_envelope.suspends == required_b.published_may_suspend
+                && candidate.required_envelope.blocks == required_b.published_may_block;
+            // Fail closed with `Unsupported` if any retained structural boundary contract
+            // field is populated (exact parity with `external_providers.rs::publish`).
+            let has_unverified_structural: bool8 = required_b.normal_qualifications_len > 0u32 || required_b.scalar_domain_requirements_len > 0u32
+                || required_b.reference_outputs_len > 0u32 || required_b.content_guarantees_len > 0u32 || required_b.result_reference_regions_len > 0u32
+                || required_b.program_local_root_introductions_len > 0u32;
+            let req_st_start: u64 = candidate.required.structural_param_start as u64;
+            let sup_st_start: u64 = candidate.supplied.structural_param_start as u64;
+            let st_len: u64 = candidate.required.structural_param_len as u64;
+            let st_quals_ok: bool8 = candidate.required.structural_param_len == candidate.supplied.structural_param_len && req_st_start <= structural_params.length
+                && st_len <= structural_params.length - req_st_start && sup_st_start <= structural_params.length && st_len <= structural_params.length - sup_st_start
+                && structural_quals_match_loop(structural_params, req_st_start, sup_st_start, st_len, 0u64);
+            let res_quals_ok: bool8 = !(candidate.required.result_kind == 2u8 && candidate.supplied.result_kind == 2u8) || (candidate.required.result_quals_hash == candidate.supplied.result_quals_hash
+                && candidate.required.result_projected_quals_hash == candidate.supplied.result_projected_quals_hash && candidate.required.result_reference_sources_hash == candidate.supplied.result_reference_sources_hash);
+            let supplied_op_ok: bool8 = candidate.conformance.realization_may_suspend == candidate.supplied_envelope.suspends && candidate.conformance.realization_may_block == candidate.supplied_envelope.blocks;
+            let g_start: u64 = candidate.goals_start as u64;
+            let g_len: u64 = candidate.goals_len as u64;
+            let goals_bounds_ok: bool8 = g_start <= goals.length && g_len <= goals.length - g_start;
+            let matching_native: MatchingHeadersCount = count_matching_realization_headers_loop(
+                boundaries,
+                candidate.conformance.realization_machine_hash,
+                0u64,
+                0u64,
+                0u64
+            );
+            let native_assoc_ok: bool8 = match candidate.has_native_boundary {
+                false -> matching_native.count == 0u64,
+                true ->
+                    match matching_native.count == 1u64 && matching_native.first_index < boundaries.length {
+                        false -> false,
+                        true -> {
+                            let nb: BoundaryHeaderSpec = boundaries[matching_native.first_index];
+                            nb.boundary_id == candidate.native_boundary_id && nb.has_declaration && nb.kind == EXT_BOUNDARY_KIND_MACHINE && nb.source_full_hash == candidate.conformance.realization_full_hash
+                                && nb.completion == candidate.completion && header_matches_boundary(
+                                @candidate.supplied,
+                                @nb,
+                                param_orders,
+                                scalar_types,
+                                structural_params,
+                                root_domains,
+                                prop_ids
+                            ) && nb.published_service_ceiling_hash == candidate.supplied_envelope.service_reach_hash
+                        }
+                    }
+            };
+            match {
+                !header_ok -> EXT_PROVIDER_ERR_FOREIGN_IDENTITY,
+                has_unverified_structural -> EXT_PROVIDER_ERR_UNSUPPORTED,
+                !candidate.required_envelope.valid || !candidate.supplied_envelope.valid -> EXT_PROVIDER_ERR_FOREIGN_IDENTITY,
+                !candidate.envelope_refines -> EXT_PROVIDER_ERR_CONFLICT,
+                !supplied_op_ok || !st_quals_ok || !res_quals_ok -> EXT_PROVIDER_ERR_FOREIGN_IDENTITY,
+                !goals_bounds_ok -> EXT_PROVIDER_ERR_FOREIGN_IDENTITY,
+                _ -> {
+                    let goals_status: u8 = check_external_goals_loop(arena, goals, g_start, g_len, 0u64);
+                    match goals_status != EXT_PROVIDER_OK {
+                        true -> goals_status,
+                        false ->
+                            match native_assoc_ok && candidate.conformance.identities_valid {
+                                true -> EXT_PROVIDER_OK,
+                                false -> EXT_PROVIDER_ERR_FOREIGN_IDENTITY
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_candidates_loop(
+    arena: @|sa|::SymbolicPropArena,
+    candidates: @[ExternalProviderCandidateRow],
+    boundaries: @[BoundaryHeaderSpec],
+    param_orders: @[u8],
+    scalar_types: @[u32],
+    structural_params: @[StructuralParamQualRow],
+    root_domains: @[u32],
+    prop_ids: @[u32],
+    goals: @[ExternalRefinementGoal],
+    published_out: @mutable |dynamic_buffer|::DynamicBuffer<ExternalProviderConformanceRow>,
+    index: u64
+) -> ExternalPublishOutcome
+    requires index <= candidates.length
+    terminates by candidates.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExternalPublishOutcome = match index < candidates.length {
+        false -> ExternalPublishOutcome {
+                status: EXT_PROVIDER_OK,
+                published_count: published_out.length,
+                fault_candidate_index: 0u64
+            },
+        true -> {
+            let cand: ExternalProviderCandidateRow = candidates[index];
+            let st: u8 = verify_one_candidate(arena, @cand, boundaries, param_orders, scalar_types, structural_params, root_domains, prop_ids, goals);
+            match st != EXT_PROVIDER_OK {
+                true -> ExternalPublishOutcome {
+                        status: st,
+                        published_count: 0u64,
+                        fault_candidate_index: index
+                    },
+                false ->
+                    match |dynamic_buffer|::push_in_place::<ExternalProviderConformanceRow>(published_out, cand.conformance) {
+                        false -> ExternalPublishOutcome {
+                                status: EXT_PROVIDER_ERR_ALLOC_FAILED,
+                                published_count: 0u64,
+                                fault_candidate_index: index
+                            },
+                        true ->
+                            verify_candidates_loop(
+                                arena,
+                                candidates,
+                                boundaries,
+                                param_orders,
+                                scalar_types,
+                                structural_params,
+                                root_domains,
+                                prop_ids,
+                                goals,
+                                published_out,
+                                index + 1u64
+                            )
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Port of `external_providers.rs::publish`.
+public machine publish_external_providers(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    candidates: @[ExternalProviderCandidateRow],
+    boundaries: @[BoundaryHeaderSpec],
+    param_orders: @[u8],
+    scalar_types: @[u32],
+    structural_params: @[StructuralParamQualRow],
+    root_domains: @[u32],
+    prop_ids: @[u32],
+    goals: @[ExternalRefinementGoal],
+    published_out: @mutable |dynamic_buffer|::DynamicBuffer<ExternalProviderConformanceRow>
+) -> ExternalPublishOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExternalPublishOutcome = match candidates.length == 0u64 && published_out.length == 0u64 {
+        true -> ExternalPublishOutcome {
+                status: EXT_PROVIDER_OK,
+                published_count: 0u64,
+                fault_candidate_index: 0u64
+            },
+        false ->
+            match published_out.length > 0u64 {
+                true -> ExternalPublishOutcome {
+                        status: EXT_PROVIDER_ERR_FOREIGN_IDENTITY,
+                        published_count: 0u64,
+                        fault_candidate_index: 0u64
+                    },
+                false -> {
+                    let verified: ExternalPublishOutcome = verify_candidates_loop(
+                        @catalog.contract_props,
+                        candidates,
+                        boundaries,
+                        param_orders,
+                        scalar_types,
+                        structural_params,
+                        root_domains,
+                        prop_ids,
+                        goals,
+                        published_out,
+                        0u64
+                    );
+                    match verified.status != EXT_PROVIDER_OK {
+                        true -> {
+                            |dynamic_buffer|::clear::<ExternalProviderConformanceRow>(published_out);
+                            verified
+                        },
+                        false -> {
+                            let pub_mut: @mutable [ExternalProviderConformanceRow] = |dynamic_buffer|::as_mut_slice::<ExternalProviderConformanceRow>(published_out);
+                            match pub_mut.length > 1u64 {
+                                true -> {
+                                    _ = sort_conformances_loop(pub_mut, 1u64);
+                                },
+                                false -> {}
+                            };
+                            let has_dup: bool8 = has_duplicate_conformance_loop(
+                                |dynamic_buffer|::as_slice::<ExternalProviderConformanceRow>(@$published_out),
+                                0u64
+                            );
+                            match has_dup {
+                                true -> {
+                                    |dynamic_buffer|::clear::<ExternalProviderConformanceRow>(published_out);
+                                    ExternalPublishOutcome {
+                                        status: EXT_PROVIDER_ERR_FOREIGN_IDENTITY,
+                                        published_count: 0u64,
+                                        fault_candidate_index: 0u64
+                                    }
+                                },
+                                false -> ExternalPublishOutcome {
+                                        status: EXT_PROVIDER_OK,
+                                        published_count: published_out.length,
+                                        fault_candidate_index: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}

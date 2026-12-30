@@ -7,22 +7,35 @@
 // - `arrivals_and_captured_contracts/`: arrival and captured-contract subpackage.
 // - `calls_test.omg`: Psi + native verification suite.
 
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {stage06_arrivals_and_captured_contracts}/callable_arrivals.omg as c_callable;
 use {stage06_arrivals_and_captured_contracts}/captured.omg as c_captured;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use call_contracts.omg;
+use contract_validation.omg;
+use external_providers.omg;
 use machine_inputs.omg;
 use nominal_calls.omg;
-use contract_validation.omg;
+use refinement.omg;
+use static_contracts.omg;
 
 public machine callable_witness_status(
     input_err: bool8,
     discharge_err: bool8
-) -> u64 {
-    mutable witness: |c_callable|::ArrivalWitnessSpec = |c_callable|::empty_witness();
-    witness.input_err = input_err;
-    witness.discharge_err = discharge_err;
-    let outcome: |c_callable|::WitnessCheckOutcome = |c_callable|::check_witness(@witness);
+) -> u64
+    reaches none
+{
+    let empty_nominals: [|c_callable|::NominalPremiseRow; 0] = [];
+    let empty_inputs: [u64; 0] = [];
+    let empty_machines: [|c_callable|::DischargedMachineRow; 0] = [];
+    let outcome: |c_callable|::WitnessCheckOutcome = |c_callable|::check_witness_slices(
+        input_err,
+        discharge_err,
+        @empty_nominals[..],
+        @empty_inputs[..],
+        @empty_machines[..]
+    );
     outcome.status
 }
 
@@ -31,14 +44,40 @@ public machine captured_header_status(
     result_place: u64,
     captured_count: u64,
     is_machine_impl: bool8
-) -> u64 {
-    mutable spec: |c_captured|::CapturedHeaderSpec;
-    spec.has_provider_boundary = has_provider_boundary;
-    spec.result_place = result_place;
-    spec.captured_count = captured_count;
-    spec.is_machine_impl = is_machine_impl;
-    let outcome: |c_captured|::CheckingHeaderResult = |c_captured|::checking_header(@spec);
-    outcome.status
+) -> u64
+    reaches none
+{
+    let empty_memberships: [|c_captured|::MembershipRow; 0] = [];
+    let empty_scalars: [|c_captured|::ScalarParam; 0] = [];
+    let empty_captured: [u64; 0] = [];
+    let one_captured: [u64; 1] = [64u64];
+    let summary: |c_captured|::CheckingHeaderSummary = match captured_count == 0u64 {
+        true ->
+            |c_captured|::checking_header_slices(
+                has_provider_boundary,
+                result_place,
+                0u64,
+                is_machine_impl,
+                0u64,
+                @empty_memberships[..],
+                @empty_scalars[..],
+                @empty_captured[..],
+                @empty_scalars[..]
+            ),
+        false ->
+            |c_captured|::checking_header_slices(
+                has_provider_boundary,
+                result_place,
+                0u64,
+                is_machine_impl,
+                0u64,
+                @empty_memberships[..],
+                @empty_scalars[..],
+                @one_captured[..],
+                @empty_scalars[..]
+            )
+    };
+    summary.status
 }
 
 public machine calls_prepare_machine_inputs(
@@ -1527,5 +1566,93 @@ public machine calls_validate_static_termination_premises(
         declared_domain_count,
         runtime_formal_is_structural,
         runtime_formal_count
+    )
+}
+
+// --- W2-6 Symbolic IR facades (`call_contracts`, `static_contracts`, `refinement`, `external_providers`, `nominal_calls`) ---
+
+public machine calls_terminator_site(
+    terminator_kind: u8,
+    edge_id: u32
+) -> |call_contracts|::InvocationSiteKey
+    reaches none
+{
+    |call_contracts|::terminator_site(terminator_kind, edge_id)
+}
+
+public machine calls_prove_callable_refinement(
+    tables: @|sym_tables|::WaveCheckTables,
+    machines: @[|refinement|::WitnessMachineVerdictRow],
+    obligation_verdicts: @[u8],
+    declared_excesses: @[|refinement|::DeclaredCeilingExcessRow]
+) -> |refinement|::RefinementOutcome
+    reaches none
+{
+    |refinement|::prove_callable_refinement(tables, machines, obligation_verdicts, declared_excesses)
+}
+
+public machine calls_validate_callable_interfaces(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    descriptors: @[|refinement|::CallableDescriptorRow]
+) -> |refinement|::RefinementOutcome
+    reaches none
+{
+    |refinement|::validate_callable_interfaces(catalog, descriptors)
+}
+
+public machine calls_header_matches_boundary(
+    header: @|external_providers|::ProviderHeaderSpec,
+    boundary: @|external_providers|::BoundaryHeaderSpec,
+    param_orders: @[u8],
+    scalar_types: @[u32],
+    structural_params: @[|external_providers|::StructuralParamQualRow],
+    root_domains: @[u32],
+    prop_ids: @[u32]
+) -> bool8
+    reaches none
+{
+    |external_providers|::header_matches_boundary(header, boundary, param_orders, scalar_types, structural_params, root_domains, prop_ids)
+}
+
+public machine calls_external_completion_providers(
+    rows: @[|static_contracts|::ExternalCompletionProviderRow]
+) -> |static_contracts|::StaticContractOutcome
+    reaches none
+{
+    |static_contracts|::external_completion_providers(rows)
+}
+
+public machine calls_validate_nominal_calls_symbolic(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    tables: @|sym_tables|::WaveCheckTables,
+    machine_count: u64,
+    type_count: u64,
+    call_count: u64,
+    machines: @[|nominal_calls|::MachineRosterRow],
+    formals: @[|nominal_calls|::StructuralFormalRow],
+    sites: @[|nominal_calls|::EmittedCallSiteRow],
+    actual_args: @[|nominal_calls|::ActualStructuralArgRow],
+    nominal_types: @[|nominal_calls|::NominalTypePair],
+    nominal_calls: @[|nominal_calls|::NominalCallRow],
+    const_args: @[|nominal_calls|::ConstArgBindingRow]
+) -> |nominal_calls|::NominalValidationResult
+    requires machine_count <= machines.length
+    requires type_count <= nominal_types.length
+    requires call_count <= nominal_calls.length
+    reaches none
+{
+    |nominal_calls|::validate_nominal_calls_symbolic(
+        catalog,
+        tables,
+        machine_count,
+        type_count,
+        call_count,
+        machines,
+        formals,
+        sites,
+        actual_args,
+        nominal_types,
+        nominal_calls,
+        const_args
     )
 }

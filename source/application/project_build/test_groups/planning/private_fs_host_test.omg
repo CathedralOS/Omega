@@ -1,4 +1,9 @@
 use planning/private_fs_host.omg;
+use {omega_interpreter}/boundaries.omg as bounds;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/engine/descriptor_io.omg as descriptors;
+use {omega_interpreter}/engine/filesystem_io.omg as files;
+use {psi_declaration_encoding}/tags.omg;
 use {backend_target}/target_profile.omg as targets;
 use {interpreter_host_filesystem}/private_filesystem.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -35,13 +40,10 @@ public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
     check(|private_fs_host|::supported(|targets|::PROFILE_MACOS_ARM64));
     check(|private_fs_host|::supported(|targets|::PROFILE_MACOS_X64));
 
-    // Negative twin: unsupported targets (including Windows targets, which use
-    // Win32 APIs rather than POSIX syscall emulation, and WASI targets) fail
-    // closed before VM launch.
-    check(!|private_fs_host|::supported(|targets|::PROFILE_WINDOWS_X64));
-    check(!|private_fs_host|::supported(|targets|::PROFILE_WINDOWS_ARM64));
-    check(|private_fs_host|::abi_for_target(|targets|::PROFILE_WINDOWS_X64) in |private_fs_host|::TargetAbi::Unsupported);
-    check(|private_fs_host|::abi_for_target(|targets|::PROFILE_WINDOWS_ARM64) in |private_fs_host|::TargetAbi::Unsupported);
+    check(|private_fs_host|::supported(|targets|::PROFILE_WINDOWS_X64));
+    check(|private_fs_host|::supported(|targets|::PROFILE_WINDOWS_ARM64));
+
+    // Targets without a guest adapter remain unavailable.
     check(!|private_fs_host|::supported(|targets|::PROFILE_WASM32_WASI));
     check(!|private_fs_host|::supported(|targets|::PROFILE_WASM64_WASI));
     check(!|private_fs_host|::supported(|targets|::PROFILE_LINUX_RISCV64));
@@ -64,17 +66,18 @@ public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
             let before_enable: |private_filesystem|::FixtureReadOutcome = |private_fs_host|::read_file(@host_slot, "work/input.txt", @mutable output[..]);
             check(before_enable.status == |private_filesystem|::FIXTURE_READ_ERROR && before_enable.errno == |private_filesystem|::ENOENT);
 
-            // Negative twin: unsupported targets (RISC-V and Windows) fail closed and keep private fs inactive.
-            check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_LINUX_RISCV64, true));
+            // A Windows guest cannot use a different host's adapter.
+            let host: u8 = |targets|::PROFILE_LINUX_X64;
+            check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_LINUX_RISCV64, host, true));
             check(!|storage|::has_private_fs(@interpreter));
-            check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_WINDOWS_X64, true));
+            check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_WINDOWS_X64, host, true));
             check(!|storage|::has_private_fs(@interpreter));
-            check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_WINDOWS_ARM64, true));
+            check(!|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_WINDOWS_ARM64, host, true));
             check(!|storage|::has_private_fs(@interpreter));
             check(!|private_fs_host|::seed_file(@mutable host_slot, "work/input.txt", "hello"));
 
             // Positive twin: Linux x86-64 private filesystem seeds and reads exact bytes.
-            check(|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_LINUX_X64, true));
+            check(|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_LINUX_X64, host, true));
             check(|storage|::has_private_fs(@interpreter));
             // Negative twin: absolute and escaping fixture paths fail closed.
             check(!|private_fs_host|::seed_file(@mutable host_slot, "/work/input.txt", "bad"));
@@ -91,7 +94,7 @@ public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
 
             // Negative twin: sibling test with `private_filesystem = false` disables
             // custody so no prior files or active filesystem leak across groups.
-            check(|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_LINUX_X64, false));
+            check(|private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, |targets|::PROFILE_LINUX_X64, host, false));
             check(!|storage|::has_private_fs(@interpreter));
             check(!|private_fs_host|::seed_file(@mutable host_slot, "work/leak.txt", "bad"));
             let after_disable: |private_filesystem|::FixtureReadOutcome = |private_fs_host|::read_file(@host_slot, "work/input.txt", @mutable output[..]);
@@ -101,4 +104,91 @@ public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
             |storage|::release_interpreter_state(move interpreter);
         }
     };
+}
+
+public machine test_windows_private_files_are_local_and_use_win32_calls()
+    satisfies PrivateFsHostTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    windows_guest(|targets|::PROFILE_WINDOWS_X64, |targets|::PROFILE_WINDOWS_ARM64);
+    windows_guest(|targets|::PROFILE_WINDOWS_ARM64, |targets|::PROFILE_WINDOWS_X64)
+}
+
+machine windows_guest(
+    target: u8,
+    other: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CreateStateOutcome::Ok { vm as live } -> {
+            mutable interpreter: |storage|::InterpreterState = move live;
+            mutable slot: |private_fs_host|::PrivateFsHostSlot = |private_fs_host|::create_slot();
+            mutable output: [u8; 8];
+            check(|private_fs_host|::prepare_slot(@mutable slot, @mutable interpreter, target, target, true));
+            check(|storage|::has_private_fs(@interpreter));
+            check(|private_fs_host|::seed_file(@mutable slot, "a", "seed"));
+            check(!|private_fs_host|::seed_file(@mutable slot, "a:stream", "bad"));
+            check(!|private_fs_host|::seed_file(@mutable slot, "dir\\a", "bad"));
+            check(!|private_fs_host|::seed_file(@mutable slot, "../a", "bad"));
+            let bad_name: [u8; 1] = [255u8];
+            check(!|private_fs_host|::seed_file(@mutable slot, @bad_name[..], "bad"));
+            let invalid: |private_filesystem|::FixtureReadOutcome = |private_fs_host|::read_file(@slot, "a:stream", @mutable output[..]);
+            check(invalid.status == |private_filesystem|::FIXTURE_READ_ERROR);
+
+            // Simulate the interpreter installing a verified DeleteFileW
+            // descriptor. An unbound platform must not be treated as POSIX.
+            let path: [u8; 4] = [97u8, 0u8, 0u8, 0u8];
+            let unbound: |engine|::OpOutcome = delete_windows_file(@mutable interpreter, @mutable slot, @path[..]);
+            check(unbound.kind == 2u8 && unbound.event in |engine|::RunEvent::SynchronizationRefused);
+            check(|files|::set_platform(@mutable interpreter, |files|::FS_PLATFORM_WINDOWS));
+            let escape: [u8; 10] = [46u8, 0u8, 46u8, 0u8, 47u8, 0u8, 97u8, 0u8, 0u8, 0u8];
+            let refused: |engine|::OpOutcome = delete_windows_file(@mutable interpreter, @mutable slot, @escape[..]);
+            check(refused.kind == 0u8 && |descriptors|::get_win32_last_error(@interpreter) == |files|::WIN32_ERROR_ACCESS_DENIED);
+            let present: |private_filesystem|::FixtureReadOutcome = |private_fs_host|::read_file(@slot, "a", @mutable output[..]);
+            check(present.status == |private_filesystem|::FIXTURE_READ_PRESENT && present.length == 4u64 && output[0] == 115u8);
+            let deleted: |engine|::OpOutcome = delete_windows_file(@mutable interpreter, @mutable slot, @path[..]);
+            check(deleted.kind == 0u8 && |descriptors|::get_win32_last_error(@interpreter) == |files|::WIN32_ERROR_SUCCESS);
+            let absent: |private_filesystem|::FixtureReadOutcome = |private_fs_host|::read_file(@slot, "a", @mutable output[..]);
+            check(absent.status == |private_filesystem|::FIXTURE_READ_ABSENT);
+            check(|private_fs_host|::seed_file(@mutable slot, "b", "private"));
+            check(!|private_fs_host|::prepare_slot(@mutable slot, @mutable interpreter, target, other, true));
+            check(!|storage|::has_private_fs(@interpreter));
+            let retired: |private_filesystem|::FixtureReadOutcome = |private_fs_host|::read_file(@slot, "b", @mutable output[..]);
+            check(retired.status == |private_filesystem|::FIXTURE_READ_ERROR);
+            let inactive: |engine|::OpOutcome = delete_windows_file(@mutable interpreter, @mutable slot, @path[..]);
+            check(inactive.kind == 2u8 && inactive.event in |engine|::RunEvent::SynchronizationRefused);
+            |private_fs_host|::release_slot(move slot);
+            |storage|::release_interpreter_state(move interpreter);
+        }
+    };
+}
+
+machine delete_windows_file(
+    interpreter: @mutable |storage|::InterpreterState,
+    slot: @mutable |private_fs_host|::PrivateFsHostSlot,
+    path: @[u8]
+) -> |engine|::OpOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let operand: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_SEMANTIC,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        len: path.length,
+        cap: path.length,
+        ..
+    };
+    check(|storage|::set_tmp_place_plain(interpreter, 0u64, operand));
+    interpreter.pending_file = |storage|::PendingFilesystem {
+        host_kind: |bounds|::HOST_BOUNDARY_FS_UNLINKAT,
+        structural_count: 1u64,
+        ..
+    };
+    |private_fs_host|::dispatch_pending(path, interpreter, slot)
 }

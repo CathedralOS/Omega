@@ -1,0 +1,809 @@
+// Human-readable rejection statements, unreachable-branch premises, owner
+// locations, scalar syntax formatting, and order counterexamples.
+//
+// 1:1 port of `source-rust/.../06_lowered-program-to-checked-program/src/reports/describe.rs`:
+// - Renders directly into a growable `DynamicBuffer<u8>` (`TextSink`, zero fixed
+//   byte caps, zero `Unsafe`).
+// - Covers all 21 `lp_obl::OBL_*` obligation kinds, all 11 `lp_obl::ASM_*`
+//   assembly contracts, all 12 `lp_val::JUST_*` premise justifications,
+//   operation safety, indexed extent, crash coverage, and deduplicating
+//   counterexample formatting.
+// - States only what the checker failed to prove (never infers falsehood from
+//   failed proof search) and fails closed on unknown tags.
+
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// ============================================================================
+// Growable UTF-8 text sink backed by `DynamicBuffer<u8>` (zero fixed buffer)
+// ============================================================================
+
+public data TextSink [linear] {
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    ok: bool8;
+}
+
+public data TextSinkCreateOutcome {
+    case Ok(sink: TextSink);
+    case Failed;
+}
+
+public machine text_sink_create(
+) -> TextSinkCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: TextSinkCreateOutcome = match |dynamic_buffer|::allocate::<u8>(128u64) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> TextSinkCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as bytes } -> TextSinkCreateOutcome::Ok { sink: TextSink { bytes: move bytes, ok: true } }
+    };
+    outcome
+}
+
+public machine text_sink_release(
+    sink: TextSink
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { bytes, ok as _ } = move sink;
+    |dynamic_buffer|::release::<u8>(move bytes);
+}
+
+public machine text_sink_clear(
+    sink: @mutable TextSink
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u8>(@mutable sink.bytes);
+    sink.ok = true;
+}
+
+public machine text_sink_slice<'view>(
+    sink: @'view TextSink
+) -> @'view [u8]
+    reaches none
+{
+    |dynamic_buffer|::as_slice::<u8>(@sink.bytes)
+}
+
+public machine text_sink_push_bytes(
+    sink: @mutable TextSink,
+    text: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = match !sink.ok {
+        true -> false,
+        false ->
+            match |dynamic_buffer|::extend_bytes_in_place(@mutable sink.bytes, text) {
+                true -> true,
+                false -> {
+                    sink.ok = false;
+                    false
+                }
+            }
+    };
+    ok
+}
+
+public machine text_sink_push_u64(
+    sink: @mutable TextSink,
+    value: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = match !sink.ok {
+        true -> false,
+        false -> {
+            let start_pos: u64 = sink.bytes.length;
+            let pushed: bool8 = match value == 0u64 {
+                true -> |dynamic_buffer|::push_in_place::<u8>(@mutable sink.bytes, 48u8),
+                false -> push_digits_reversed(@mutable sink.bytes, value)
+            };
+            match !pushed {
+                true -> {
+                    sink.ok = false;
+                    false
+                },
+                false -> {
+                    let end_pos: u64 = sink.bytes.length;
+                    match start_pos < end_pos {
+                        true -> reverse_range(|dynamic_buffer|::as_mut_slice::<u8>(@mutable sink.bytes), start_pos, end_pos - 1u64),
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    };
+    ok
+
+    machine push_digits_reversed(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let done: bool8 = match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let digit: u8 = ((remaining % 10u64) as u8) +% 48u8;
+                match |dynamic_buffer|::push_in_place::<u8>(buf, digit) {
+                    false -> false,
+                    true -> push_digits_reversed(buf, remaining / 10u64)
+                }
+            }
+        };
+        done
+    }
+
+    machine reverse_range(
+        slice: @mutable [u8],
+        left: u64,
+        right: u64
+    )
+        requires left <= slice.length && right < slice.length
+        terminates by right -| left
+    {
+        match left < right {
+            false -> {},
+            true -> {
+                let tmp: u8 = slice[left];
+                slice[left] = slice[right];
+                slice[right] = tmp;
+                reverse_range(slice, left + 1u64, right - 1u64)
+            }
+        };
+    }
+}
+
+public machine text_sink_push_i128(
+    sink: @mutable TextSink,
+    value: i128
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = match value < 0i128 {
+        false -> push_nonneg_i128(sink, value),
+        true ->
+            match !text_sink_push_bytes(sink, "-") {
+                true -> false,
+                false -> {
+                    // Handle i128::MIN without overflow by peeling one digit first.
+                    let q: i128 = value / 10i128;
+                    let r: i128 = value % 10i128;
+                    let last_digit: u64 = (0i128 - r) as u64;
+                    let prefix_ok: bool8 = match q == 0i128 {
+                        true -> true,
+                        false -> push_nonneg_i128(sink, 0i128 - q)
+                    };
+                    match prefix_ok {
+                        true -> text_sink_push_u64(sink, last_digit),
+                        false -> false
+                    }
+                }
+            }
+    };
+    ok
+
+    machine push_nonneg_i128(
+        sink: @mutable TextSink,
+        nonneg: i128
+    ) -> bool8
+        requires nonneg >= 0i128
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let start_pos: u64 = sink.bytes.length;
+        let pushed: bool8 = match nonneg == 0i128 {
+            true -> |dynamic_buffer|::push_in_place::<u8>(@mutable sink.bytes, 48u8),
+            false -> push_i128_digits(@mutable sink.bytes, nonneg, 40u64)
+        };
+        let done: bool8 = match !pushed {
+            true -> {
+                sink.ok = false;
+                false
+            },
+            false -> {
+                let end_pos: u64 = sink.bytes.length;
+                match start_pos < end_pos {
+                    true -> reverse_i128_range(|dynamic_buffer|::as_mut_slice::<u8>(@mutable sink.bytes), start_pos, end_pos - 1u64),
+                    false -> {}
+                };
+                true
+            }
+        };
+        done
+    }
+
+    machine push_i128_digits(
+        buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        remaining: i128,
+        fuel: u64
+    ) -> bool8
+        requires remaining >= 0i128
+        terminates by fuel
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok_step: bool8 = match {
+            remaining == 0i128 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let rem: i128 = remaining % 10i128;
+                let digit: u8 = (rem as u8) +% 48u8;
+                match |dynamic_buffer|::push_in_place::<u8>(buf, digit) {
+                    false -> false,
+                    true -> push_i128_digits(buf, remaining / 10i128, fuel - 1u64)
+                }
+            }
+        };
+        ok_step
+    }
+
+    machine reverse_i128_range(
+        slice: @mutable [u8],
+        left: u64,
+        right: u64
+    )
+        requires left <= slice.length && right < slice.length
+        terminates by right -| left
+    {
+        match left < right {
+            false -> {},
+            true -> {
+                let tmp: u8 = slice[left];
+                slice[left] = slice[right];
+                slice[right] = tmp;
+                reverse_i128_range(slice, left + 1u64, right - 1u64)
+            }
+        };
+    }
+}
+
+// ============================================================================
+// Scalar primitive syntax (`describe.rs::primitive`)
+// ============================================================================
+
+public const SCALAR_DESC_BOOL: u8 = 0u8;
+public const SCALAR_DESC_FLOAT: u8 = 1u8;
+public const SCALAR_DESC_CALLABLE: u8 = 2u8;
+public const SCALAR_DESC_INTEGER: u8 = 3u8;
+
+public data ScalarTypeDescribe [copy] {
+    kind: u8;
+    signed: bool8;
+    is_address: bool8;
+    has_width_bits: bool8;
+    has_width_param: bool8;
+    width_bits: u16;
+    contract_id: u64;
+}
+
+public machine describe_primitive(
+    scalar: ScalarTypeDescribe,
+    sink: @mutable TextSink
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        scalar.kind == SCALAR_DESC_BOOL -> text_sink_push_bytes(sink, "bool") && text_sink_push_u64(sink, scalar.width_bits as u64),
+        scalar.kind == SCALAR_DESC_FLOAT -> text_sink_push_bytes(sink, "float"),
+        scalar.kind == SCALAR_DESC_CALLABLE -> text_sink_push_bytes(sink, "machine contract ") && text_sink_push_u64(sink, scalar.contract_id),
+        scalar.kind == SCALAR_DESC_INTEGER ->
+            match scalar.is_address {
+                true -> text_sink_push_bytes(sink, "address"),
+                false -> {
+                    let sign_ok: bool8 = match scalar.signed {
+                        true -> text_sink_push_bytes(sink, "i"),
+                        false -> text_sink_push_bytes(sink, "u")
+                    };
+                    match sign_ok {
+                        false -> false,
+                        true ->
+                            match scalar.has_width_bits {
+                                true -> text_sink_push_u64(sink, scalar.width_bits as u64),
+                                false ->
+                                    match scalar.has_width_param {
+                                        true -> text_sink_push_bytes(sink, "<width parameter>"),
+                                        false -> true
+                                    }
+                            }
+                    }
+                }
+            },
+        _ -> false
+    };
+    outcome
+}
+
+// ============================================================================
+// Owner formatting (`describe.rs::owner`)
+// ============================================================================
+
+public const BINDER_NONE: u8 = 0u8;
+public const BINDER_LOCAL: u8 = 1u8;
+public const BINDER_RETURN_VALUE: u8 = 2u8;
+
+public data OwnerDescribe [copy] {
+    has_names: bool8;
+    machine_off: u64;
+    machine_len: u64;
+    state_off: u64;
+    state_len: u64;
+    binder_kind: u8;
+    binder_off: u64;
+    binder_len: u64;
+}
+
+machine text_sink_push_pool_span(
+    sink: @mutable TextSink,
+    pool: @[u8],
+    off: u64,
+    len: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok: bool8 = match off <= pool.length && len <= pool.length - off {
+        false -> false,
+        true -> text_sink_push_bytes(sink, @pool[off..off + len])
+    };
+    ok
+}
+
+public machine describe_owner(
+    owner: OwnerDescribe,
+    names_pool: @[u8],
+    sink: @mutable TextSink
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match !owner.has_names {
+        true -> text_sink_push_bytes(sink, "this machine"),
+        false -> {
+            let head_ok: bool8 = text_sink_push_bytes(sink, "machine `") && text_sink_push_pool_span(sink, names_pool, owner.machine_off, owner.machine_len)
+                && text_sink_push_bytes(sink, "` state `") && text_sink_push_pool_span(sink, names_pool, owner.state_off, owner.state_len) && text_sink_push_bytes(
+                sink,
+                "`"
+            );
+            match {
+                !head_ok -> false,
+                owner.binder_kind == BINDER_NONE -> true,
+                owner.binder_kind == BINDER_RETURN_VALUE -> text_sink_push_bytes(sink, " return value"),
+                owner.binder_kind == BINDER_LOCAL ->
+                    text_sink_push_bytes(sink, " local `") && text_sink_push_pool_span(sink, names_pool, owner.binder_off, owner.binder_len) && text_sink_push_bytes(
+                        sink,
+                        "`"
+                    ),
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+// ============================================================================
+// Unreachable-branch premise formatting (`describe.rs::premise`, all 12 kinds)
+// ============================================================================
+
+public machine describe_premise(
+    justification_kind: u8,
+    sink: @mutable TextSink
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        justification_kind == |lp_val|::JUST_ENTRY_REQUIREMENT -> text_sink_push_bytes(sink, "the entry `requires` clause"),
+        justification_kind == |lp_val|::JUST_THEOREM_GUARANTEE -> text_sink_push_bytes(sink, "a theorem guarantee"),
+        justification_kind == |lp_val|::JUST_CALLEE_GUARANTEE -> text_sink_push_bytes(sink, "what an earlier call ensures"),
+        justification_kind == |lp_val|::JUST_CALL_CONGRUENCE -> text_sink_push_bytes(sink, "that equal arguments to a pure machine return equal results"),
+        justification_kind == |lp_val|::JUST_REALIZATION_GUARANTEE -> text_sink_push_bytes(sink, "what a member of the same implementation ensures of itself"),
+        justification_kind == |lp_val|::JUST_BRANCH_CONDITION -> text_sink_push_bytes(sink, "an earlier branch condition"),
+        justification_kind == |lp_val|::JUST_EXCLUDED_DISPATCH_CASE -> text_sink_push_bytes(sink, "the dispatch observes a different case on every arrival"),
+        justification_kind == |lp_val|::JUST_DISPATCH_BINDING -> text_sink_push_bytes(sink, "the case a dispatch selected"),
+        justification_kind == |lp_val|::JUST_BLOCK_INVARIANT -> text_sink_push_bytes(sink, "a block invariant"),
+        justification_kind == |lp_val|::JUST_FORMAL_TYPE -> text_sink_push_bytes(sink, "the declared type of a formal"),
+        justification_kind == |lp_val|::JUST_DERIVED || justification_kind == |lp_val|::JUST_OPERATION_SEMANTICS -> text_sink_push_bytes(sink, "a derived fact"),
+        _ -> false
+    };
+    outcome
+}
+
+// ============================================================================
+// Unproved obligation formatting (`describe.rs::unproved`, all 21 OBL_* kinds)
+// ============================================================================
+
+public const SAFETY_OP_GENERIC: u8 = 0u8;
+public const SAFETY_OP_SUBSLICE: u8 = 1u8;
+public const SAFETY_OP_EXACT_ARITH: u8 = 2u8;
+public const SAFETY_OP_EXACT_SHL: u8 = 3u8;
+public const SAFETY_OP_EXACT_SHR: u8 = 4u8;
+public const SAFETY_OP_EXACT_CAST: u8 = 5u8;
+public const SAFETY_OP_EXACT_DIV: u8 = 6u8;
+public const SAFETY_OP_EXACT_REM: u8 = 7u8;
+public const SAFETY_OP_BLOCK_INDEX: u8 = 8u8;
+
+public const EXTENT_NONE: u8 = 0u8;
+public const EXTENT_FIXED: u8 = 1u8;
+public const EXTENT_RUNTIME: u8 = 2u8;
+public const EXTENT_VIEW: u8 = 3u8;
+
+public data UnprovedDescribeInput [copy] {
+    obligation_kind: u8;
+    assembly_check: u8;
+    clause_index: u32;
+    is_cleanup_call: bool8;
+    rank_claims_non_strict: bool8;
+    safety_op: u8;
+    safety_signed: bool8;
+    carrier_scalar: ScalarTypeDescribe;
+    has_carrier_scalar: bool8;
+    extent_kind: u8;
+    fixed_extent: u64;
+    has_index_name: bool8;
+    index_name_off: u64;
+    index_name_len: u64;
+    has_formal_name: bool8;
+    formal_name_off: u64;
+    formal_name_len: u64;
+    owner: OwnerDescribe;
+}
+
+machine describe_assembly_check(
+    check_kind: u8,
+    sink: @mutable TextSink
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        check_kind == |lp_obl|::ASM_CR3_ROOT_ADDRESS ->
+            text_sink_push_bytes(sink, "cannot prove mov cr3 operand is a 4 KiB page-aligned canonical physical page-table root address"),
+        check_kind == |lp_obl|::ASM_IRET_CANONICAL_RIP -> text_sink_push_bytes(sink, "cannot prove iretq return RIP is a canonical x86-64 address"),
+        check_kind == |lp_obl|::ASM_IRET_CANONICAL_RSP -> text_sink_push_bytes(sink, "cannot prove iretq return RSP is a canonical x86-64 address"),
+        check_kind == |lp_obl|::ASM_IRET_SELECTORS ->
+            text_sink_push_bytes(sink, "cannot prove iretq CS and SS are valid Ring-0 or Ring-3 GDT segment selectors matching the return privilege level"),
+        check_kind == |lp_obl|::ASM_TRAP_SAFE_RFLAGS ->
+            text_sink_push_bytes(sink, "cannot prove trap-exit RFLAGS satisfies the safe flag mask (bit 1 set, no IOPL, NT, VM, TF, or reserved bits)"),
+        check_kind == |lp_obl|::ASM_SYSRET_CANONICAL_USER_RIP ->
+            text_sink_push_bytes(sink, "cannot prove sysret user RIP (RCX) is a canonical lower-half user address"),
+        check_kind == |lp_obl|::ASM_SYSRET_CANONICAL_USER_RSP ->
+            text_sink_push_bytes(sink, "cannot prove sysret user RSP is a canonical lower-half user address"),
+        check_kind == |lp_obl|::ASM_SYSRET_STAR_CONFIGURATION ->
+            text_sink_push_bytes(sink, "cannot prove IA32_STAR (MSR 0xC0000081) holds a valid privilege-transition selector configuration before sysret"),
+        check_kind == |lp_obl|::ASM_SYSRET_LSTAR_CONFIGURATION ->
+            text_sink_push_bytes(sink, "cannot prove IA32_LSTAR (MSR 0xC0000082) holds a non-zero canonical entry address before sysret"),
+        check_kind == |lp_obl|::ASM_MSR_SEALED_ENTRY_INDEX ->
+            text_sink_push_bytes(sink, "cannot prove wrmsr with a sealed entry-stub identity targets IA32_LSTAR (MSR 0xC0000082)"),
+        check_kind == |lp_obl|::ASM_FX_STATE_BUFFER_ALIGNMENT ->
+            text_sink_push_bytes(sink, "cannot prove fxsave64/fxrstor64 512-byte buffer is at least 16-byte aligned"),
+        _ -> false
+    };
+    outcome
+}
+
+machine describe_operation_safety(
+    input: @UnprovedDescribeInput,
+    names_pool: @[u8],
+    sink: @mutable TextSink
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let base_ok: bool8 = match {
+        input.extent_kind == EXTENT_RUNTIME ->
+            text_sink_push_bytes(sink, "cannot prove storage index bounds in ") && describe_owner(input.owner, names_pool, sink),
+        input.safety_op == SAFETY_OP_BLOCK_INDEX ->
+            text_sink_push_bytes(sink, "cannot prove storage index bounds in ") && describe_owner(input.owner, names_pool, sink),
+        input.safety_op == SAFETY_OP_SUBSLICE ->
+            text_sink_push_bytes(sink, "cannot prove subslice range in ") && describe_owner(input.owner, names_pool, sink) && text_sink_push_bytes(
+                sink,
+                ": need start <= end <= slice length"
+            ),
+        input.safety_op == SAFETY_OP_EXACT_ARITH ->
+            text_sink_push_bytes(sink, "exact arithmetic in ") && describe_owner(input.owner, names_pool, sink) && text_sink_push_bytes(sink, " may overflow `")
+                && push_carrier_text(input, sink) && text_sink_push_bytes(
+                sink,
+                "`: the operands are not provably in range (decision 17 -- exact arithmetic is a proof obligation)"
+            ),
+        input.safety_op == SAFETY_OP_EXACT_SHL ->
+            text_sink_push_bytes(sink, "exact arithmetic in ") && describe_owner(input.owner, names_pool, sink) && text_sink_push_bytes(sink, " may overflow `")
+                && push_carrier_text(input, sink) && text_sink_push_bytes(
+                sink,
+                "`: the shift count is not provably below the operand width or the shifted value is not provably in range"
+            ),
+        input.safety_op == SAFETY_OP_EXACT_SHR ->
+            text_sink_push_bytes(sink, "shift count in ") && describe_owner(input.owner, names_pool, sink) && text_sink_push_bytes(
+                sink,
+                " is not provably below the operand width for `"
+            ) && push_carrier_text(input, sink) && text_sink_push_bytes(sink, "`"),
+        input.safety_op == SAFETY_OP_EXACT_CAST ->
+            text_sink_push_bytes(sink, "Exact integer cast in ") && describe_owner(input.owner, names_pool, sink) && text_sink_push_bytes(sink, " to `")
+                && push_carrier_text(input, sink) && text_sink_push_bytes(
+                sink,
+                "` is not provably representable; constrain the source with a range or dominating guard, or use a named Wrapping, Saturating, or Trapping conversion"
+            ),
+        input.safety_op == SAFETY_OP_EXACT_DIV -> describe_partial_div_rem(input, "division", names_pool, sink),
+        input.safety_op == SAFETY_OP_EXACT_REM -> describe_partial_div_rem(input, "remainder", names_pool, sink),
+        input.safety_op == SAFETY_OP_GENERIC -> text_sink_push_bytes(sink, "cannot prove operation safety in ") && describe_owner(input.owner, names_pool, sink),
+        _ -> false
+    };
+    let outcome: bool8 = match {
+        !base_ok -> false,
+        input.extent_kind == EXTENT_NONE || input.extent_kind == EXTENT_RUNTIME -> true,
+        input.extent_kind == EXTENT_VIEW -> text_sink_push_bytes(sink, ": cannot prove index is within length"),
+        input.extent_kind == EXTENT_FIXED ->
+            match input.has_index_name {
+                true ->
+                    text_sink_push_bytes(sink, ": cannot prove index `") && text_sink_push_pool_span(
+                        sink,
+                        names_pool,
+                        input.index_name_off,
+                        input.index_name_len
+                    ) && text_sink_push_bytes(sink, "` is within length ") && text_sink_push_u64(sink, input.fixed_extent),
+                false -> text_sink_push_bytes(sink, ": cannot prove index is within length ") && text_sink_push_u64(sink, input.fixed_extent)
+            },
+        _ -> false
+    };
+    outcome
+
+    machine push_carrier_text(
+        input: @UnprovedDescribeInput,
+        sink: @mutable TextSink
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match input.has_carrier_scalar {
+            true -> describe_primitive(input.carrier_scalar, sink),
+            false -> text_sink_push_bytes(sink, "?")
+        };
+        ok
+    }
+
+    machine describe_partial_div_rem(
+        input: @UnprovedDescribeInput,
+        op_label: @[u8],
+        names_pool: @[u8],
+        sink: @mutable TextSink
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let head: bool8 = text_sink_push_bytes(sink, "partial exact ") && text_sink_push_bytes(sink, op_label) && text_sink_push_bytes(sink, " in ")
+            && describe_owner(input.owner, names_pool, sink) && text_sink_push_bytes(sink, ": ");
+        let ok: bool8 = match !head {
+            true -> false,
+            false ->
+                match input.safety_signed {
+                    true -> text_sink_push_bytes(sink, "the divisor must be proven nonzero and the signed `MIN / -1` primitive pair must be excluded"),
+                    false -> text_sink_push_bytes(sink, "the divisor must be proven nonzero")
+                }
+        };
+        ok
+    }
+}
+
+public machine describe_unproved(
+    input: @UnprovedDescribeInput,
+    names_pool: @[u8],
+    sink: @mutable TextSink
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let clause_one_based: u64 = (input.clause_index as u64) +| 1u64;
+    let outcome: bool8 = match {
+        input.obligation_kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP ->
+            text_sink_push_bytes(sink, "this executable membership test requires retained authorized provenance on the tested value"),
+        input.obligation_kind == |lp_obl|::OBL_IRREFUTABLE_CASE ->
+            text_sink_push_bytes(sink, "a case `let` pattern requires live facts that prove the subject holds that case"),
+        input.obligation_kind == |lp_obl|::OBL_INTEGER_WIDTH_POSITIVE ->
+            match input.has_formal_name {
+                false -> text_sink_push_bytes(sink, "cannot prove integer width is positive"),
+                true ->
+                    text_sink_push_bytes(sink, "cannot prove integer width `") && text_sink_push_pool_span(
+                        sink,
+                        names_pool,
+                        input.formal_name_off,
+                        input.formal_name_len
+                    ) && text_sink_push_bytes(sink, "` is positive")
+            },
+        input.obligation_kind == |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY -> text_sink_push_bytes(sink, "cannot prove same-family record indices are equal"),
+        input.obligation_kind == |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT -> describe_assembly_check(input.assembly_check, sink),
+        input.obligation_kind == |lp_obl|::OBL_THEOREM_REQUIREMENT ->
+            text_sink_push_bytes(sink, "cannot prove premise ") && text_sink_push_u64(sink, clause_one_based) && text_sink_push_bytes(
+                sink,
+                " of the supplied theorem"
+            ),
+        input.obligation_kind == |lp_obl|::OBL_CALL_REQUIREMENT ->
+            match input.is_cleanup_call {
+                true ->
+                    text_sink_push_bytes(sink, "cannot prove requires clause ") && text_sink_push_u64(sink, clause_one_based) && text_sink_push_bytes(
+                        sink,
+                        " for automatic cleanup in "
+                    ) && describe_owner(input.owner, names_pool, sink),
+                false ->
+                    text_sink_push_bytes(sink, "cannot prove requires clause ") && text_sink_push_u64(sink, clause_one_based) && text_sink_push_bytes(
+                        sink,
+                        " of call in "
+                    ) && describe_owner(input.owner, names_pool, sink)
+            },
+        input.obligation_kind == |lp_obl|::OBL_COLLECTION_REQUIREMENT ->
+            text_sink_push_bytes(sink, "cannot prove requires clause ") && text_sink_push_u64(sink, clause_one_based) && text_sink_push_bytes(
+                sink,
+                " of collection operation in "
+            ) && describe_owner(input.owner, names_pool, sink),
+        input.obligation_kind == |lp_obl|::OBL_OPERATION_SAFETY -> describe_operation_safety(input, names_pool, sink),
+        input.obligation_kind == |lp_obl|::OBL_DATA_DOMAIN ->
+            text_sink_push_bytes(sink, "cannot prove requires clause ") && text_sink_push_u64(sink, clause_one_based) && text_sink_push_bytes(
+                sink,
+                " of a data type in "
+            ) && describe_owner(input.owner, names_pool, sink),
+        input.obligation_kind == |lp_obl|::OBL_ARRIVAL_INVARIANT ->
+            text_sink_push_bytes(sink, "cannot prove block invariant in ") && describe_owner(input.owner, names_pool, sink),
+        input.obligation_kind == |lp_obl|::OBL_NORMAL_GUARANTEE || input.obligation_kind == |lp_obl|::OBL_PUBLISHED_GUARANTEE ->
+            text_sink_push_bytes(sink, "cannot prove ensures clause ") && text_sink_push_u64(sink, clause_one_based) && text_sink_push_bytes(sink, " in ")
+                && describe_owner(input.owner, names_pool, sink),
+        input.obligation_kind == |lp_obl|::OBL_CRASH_COVERAGE ->
+            text_sink_push_bytes(sink, "cannot prove crash route is covered in ") && describe_owner(input.owner, names_pool, sink),
+        input.obligation_kind == |lp_obl|::OBL_WELL_FOUNDEDNESS ->
+            text_sink_push_bytes(sink, "cannot prove termination on every cycle in ") && describe_owner(input.owner, names_pool, sink) && text_sink_push_bytes(
+                sink,
+                " using its `terminates by` measure"
+            ),
+        input.obligation_kind == |lp_obl|::OBL_RANK_COMPARISON ->
+            match input.rank_claims_non_strict {
+                true ->
+                    text_sink_push_bytes(sink, "cannot prove the `terminates by` measure does not grow in ") && describe_owner(input.owner, names_pool, sink),
+                false ->
+                    text_sink_push_bytes(sink, "cannot prove the `terminates by` measure decreases at this call in ") && describe_owner(
+                        input.owner,
+                        names_pool,
+                        sink
+                    ) && text_sink_push_bytes(sink, " (each complete cycle requires strict descent; establish it via a guard or a `requires` of this machine)")
+            },
+        input.obligation_kind == |lp_obl|::OBL_CLAIM || input.obligation_kind == |lp_obl|::OBL_LOAN || input.obligation_kind == |lp_obl|::OBL_RESTORATION_WINDOW || input.obligation_kind == |lp_obl|::OBL_DOMAIN_DEBT || input.obligation_kind == |lp_obl|::OBL_ESTABLISHMENT_DEBT ->
+            text_sink_push_bytes(sink, "cannot prove conserved obligation in ") && describe_owner(input.owner, names_pool, sink),
+        _ -> false
+    };
+    outcome
+}
+
+// ============================================================================
+// Counterexample formatting with `(name, value)` dedup (`describe.rs::counterexample`)
+// ============================================================================
+
+public data CounterexampleEntry [copy] {
+    name_off: u64;
+    name_len: u64;
+    value: i128;
+}
+
+machine bytes_equal_span(
+    pool: @[u8],
+    left_off: u64,
+    left_len: u64,
+    right_off: u64,
+    right_len: u64
+) -> bool8
+    requires left_off <= pool.length && left_len <= pool.length - left_off
+    requires right_off <= pool.length && right_len <= pool.length - right_off
+{
+    let outcome: bool8 = match left_len != right_len {
+        true -> false,
+        false -> scan_eq(pool, left_off, right_off, left_len, 0u64)
+    };
+    outcome
+
+    machine scan_eq(
+        pool: @[u8],
+        left_off: u64,
+        right_off: u64,
+        len: u64,
+        idx: u64
+    ) -> bool8
+        requires left_off <= pool.length && len <= pool.length - left_off
+        requires right_off <= pool.length && len <= pool.length - right_off
+        requires idx <= len
+        terminates by len - idx
+    {
+        let same: bool8 = match idx == len {
+            true -> true,
+            false ->
+                match pool[left_off + idx] != pool[right_off + idx] {
+                    true -> false,
+                    false -> scan_eq(pool, left_off, right_off, len, idx + 1u64)
+                }
+        };
+        same
+    }
+}
+
+// Formats `name = value, ...`, deduplicating identical `(name, value)` pairs
+// while preserving distinct values that share a source name (1:1 `describe.rs:1504-1522`).
+public machine describe_counterexample(
+    entries: @[CounterexampleEntry],
+    entry_count: u64,
+    names_pool: @[u8],
+    sink: @mutable TextSink
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match entry_count > entries.length {
+        true -> false,
+        false -> format_step(entries, entry_count, names_pool, sink, 0u64, 0u64)
+    };
+    outcome
+
+    machine already_seen(
+        entries: @[CounterexampleEntry],
+        names_pool: @[u8],
+        cur_off: u64,
+        cur_len: u64,
+        cur_value: i128,
+        limit: u64,
+        cursor: u64
+    ) -> bool8
+        requires limit <= entries.length && cursor <= limit
+        requires cur_off <= names_pool.length && cur_len <= names_pool.length - cur_off
+        terminates by limit - cursor
+    {
+        let found: bool8 = match cursor == limit {
+            true -> false,
+            false -> {
+                let prior: CounterexampleEntry = entries[cursor];
+                let p_off: u64 = prior.name_off;
+                let p_len: u64 = prior.name_len;
+                let is_dup: bool8 = match p_off <= names_pool.length && p_len <= names_pool.length - p_off && prior.value == cur_value {
+                    true -> bytes_equal_span(names_pool, p_off, p_len, cur_off, cur_len),
+                    false -> false
+                };
+                match is_dup {
+                    true -> true,
+                    false -> already_seen(entries, names_pool, cur_off, cur_len, cur_value, limit, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine format_step(
+        entries: @[CounterexampleEntry],
+        entry_count: u64,
+        names_pool: @[u8],
+        sink: @mutable TextSink,
+        cursor: u64,
+        emitted: u64
+    ) -> bool8
+        requires entry_count <= entries.length && cursor <= entry_count && emitted <= cursor
+        terminates by entry_count - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match cursor == entry_count {
+            true -> true,
+            false -> {
+                let row: CounterexampleEntry = entries[cursor];
+                let r_off: u64 = row.name_off;
+                let r_len: u64 = row.name_len;
+                match r_off <= names_pool.length && r_len <= names_pool.length - r_off {
+                    false -> false,
+                    true ->
+                        match already_seen(entries, names_pool, r_off, r_len, row.value, cursor, 0u64) {
+                            true -> format_step(entries, entry_count, names_pool, sink, cursor + 1u64, emitted),
+                            false -> {
+                                let sep_ok: bool8 = match emitted > 0u64 {
+                                    true -> text_sink_push_bytes(sink, ", "),
+                                    false -> true
+                                };
+                                let written: bool8 = sep_ok && text_sink_push_bytes(sink, @names_pool[r_off..r_off + r_len]) && text_sink_push_bytes(
+                                    sink,
+                                    " = "
+                                ) && text_sink_push_i128(sink, row.value);
+                                match !written {
+                                    true -> false,
+                                    false -> format_step(entries, entry_count, names_pool, sink, cursor + 1u64, emitted + 1u64)
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        ok
+    }
+}

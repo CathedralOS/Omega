@@ -1,0 +1,2805 @@
+// Symbolic proof verification, premise compaction, proof-DAG interning,
+// online `TrailBatch` stream verification, scalar alpha-remapping, and closed
+// contract/theorem proof derivation directly over `SymbolicPropArena` + `WaveCheckTables`.
+//
+// Single-path port of `source-rust/.../06_lowered-program-to-checked-program/src/discharge/verification.rs`
+// (STRICTLY omitting Rust's `graft_polarity_transport` and 4-way Pass-2 reuse bloat).
+
+use {compiler_foundation}/numerics/integer_carrier.omg as int_carrier;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/propositions_arena.omg as pa;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_proof_prove}/prover.omg;
+use {stage06_proof_prove}/trail_batch.omg as tb;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use knowledge_index_direct.omg as kid;
+use knowledge_index_symbolic.omg as kis;
+use ledger.omg;
+
+const VERIFY_HANDLE_LIMIT: u64 = 2147483646u64;
+const VERIFY_WALK_BUDGET: u64 = 131072u64;
+
+// `#30362` high-water retention trim ceilings for `BatchVerifyScratch`.
+public const BATCH_VERIFY_RETAINED_NODES_TRIM: u64 = 16384u64;
+public const BATCH_VERIFY_RETAINED_ITEMS_TRIM: u64 = 1024u64;
+
+// Verification outcome status codes.
+public const VERIFY_OK: u8 = 0u8;
+public const VERIFY_ERR_FOREIGN_IDENTITY: u8 = 1u8;
+public const VERIFY_ERR_RIGID_VALUE: u8 = 2u8;
+public const VERIFY_ERR_KERNEL_REFUSED: u8 = 3u8;
+public const VERIFY_ERR_TAMPERED_TRAIL: u8 = 4u8;
+public const VERIFY_ERR_UNPROVED: u8 = 5u8;
+public const VERIFY_ERR_ALLOC_FAILED: u8 = 6u8;
+public const VERIFY_ERR_BUDGET_EXHAUSTED: u8 = 7u8;
+
+// Pending batch verification source kinds (single-path: direct, trail, or exact seal).
+public const BATCH_SOURCE_DIRECT: u8 = 0u8;
+public const BATCH_SOURCE_TRAIL: u8 = 1u8;
+public const BATCH_SOURCE_SEAL: u8 = 2u8;
+
+public data VerifyOutcome [copy] {
+    status: u8;
+    detail_id: u32;
+    proof_root_id: u32;
+}
+
+public data BatchVerifyItem [copy] {
+    goal_index: u32;
+    machine_id: u32;
+    obligation_id: u32;
+    evidence_identity: u32;
+    goal_prop_id: u32;
+    proof_root_id: u32;
+    source_kind: u8;
+    point: |lp_obl|::ProgramPoint;
+}
+
+public data BatchVerifySummary [copy] {
+    status: u8;
+    verified_count: u64;
+    failed_index: u64;
+    sealed_count: u64;
+}
+
+public data ValueRemapPair [copy] {
+    old_value_id: u32;
+    new_value_id: u32;
+}
+
+public data AlphaRemapOutcome [copy] {
+    status: u8;
+    prop_id: u32;
+}
+
+public data ContractFormalDecl [copy] {
+    value_id: u32;
+    scalar_type_id: u32;
+}
+
+// ---------------------------------------------------------------------------
+// `SymbolicHypotheses` (dominating assumptions + semantic axioms + extra obs)
+// ---------------------------------------------------------------------------
+
+public data SymbolicHypotheses [linear] {
+    assumption_rows: |dynamic_buffer|::DynamicBuffer<u32>;
+    axiom_rows: |dynamic_buffer|::DynamicBuffer<u32>;
+    assumptions: |dynamic_buffer|::DynamicBuffer<u32>;
+    axioms: |dynamic_buffer|::DynamicBuffer<u32>;
+    extra_axioms: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data SymbolicHypothesesCreateOutcome {
+    case Ok(hypotheses: SymbolicHypotheses);
+    case Failed;
+}
+
+public machine symbolic_hypotheses_create(
+) -> SymbolicHypothesesCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: SymbolicHypothesesCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SymbolicHypothesesCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as assumption_rows } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move assumption_rows);
+                    SymbolicHypothesesCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as axiom_rows } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move axiom_rows);
+                            |dynamic_buffer|::release::<u32>(move assumption_rows);
+                            SymbolicHypothesesCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as assumptions } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move assumptions);
+                                    |dynamic_buffer|::release::<u32>(move axiom_rows);
+                                    |dynamic_buffer|::release::<u32>(move assumption_rows);
+                                    SymbolicHypothesesCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as axioms } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move axioms);
+                                            |dynamic_buffer|::release::<u32>(move assumptions);
+                                            |dynamic_buffer|::release::<u32>(move axiom_rows);
+                                            |dynamic_buffer|::release::<u32>(move assumption_rows);
+                                            SymbolicHypothesesCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as extra_axioms } ->
+                                            SymbolicHypothesesCreateOutcome::Ok {
+                                                hypotheses: SymbolicHypotheses {
+                                                    assumption_rows: move assumption_rows,
+                                                    axiom_rows: move axiom_rows,
+                                                    assumptions: move assumptions,
+                                                    axioms: move axioms,
+                                                    extra_axioms: move extra_axioms
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine symbolic_hypotheses_release(
+    hypotheses: SymbolicHypotheses
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        assumption_rows,
+        axiom_rows,
+        assumptions,
+        axioms,
+        extra_axioms
+    } = move hypotheses;
+    |dynamic_buffer|::release::<u32>(move extra_axioms);
+    |dynamic_buffer|::release::<u32>(move axioms);
+    |dynamic_buffer|::release::<u32>(move assumptions);
+    |dynamic_buffer|::release::<u32>(move axiom_rows);
+    |dynamic_buffer|::release::<u32>(move assumption_rows);
+}
+
+public machine symbolic_hypotheses_clear(
+    hypotheses: @mutable SymbolicHypotheses
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.assumption_rows);
+    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.axiom_rows);
+    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.assumptions);
+    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.axioms);
+    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.extra_axioms);
+}
+
+// ---------------------------------------------------------------------------
+// Concrete-proposition check (refuses any proposition mentioning a rigid ValueRow).
+// Uses explicit `DynamicBuffer` worklists (zero non-tail recursion).
+// ---------------------------------------------------------------------------
+
+const CONCRETE_ITEM_PROP: u8 = 0u8;
+const CONCRETE_ITEM_SCALAR: u8 = 1u8;
+const CONCRETE_ITEM_MATH: u8 = 2u8;
+
+machine value_is_rigid_in_wave(
+    tables: @|sym_tables|::WaveCheckTables,
+    value_id: u32
+) -> bool8
+    reaches none
+{
+    let values: @[|lp_val|::ValueRow] = |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@tables.values);
+    let outcome: bool8 = match value_id == 0u32 {
+        true -> false,
+        false -> {
+            let slot: u64 = (value_id - 1u32) as u64;
+            match slot < values.length {
+                true -> values[slot].is_rigid,
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+public machine check_concrete_proposition_symbolic(
+    arena: @|sa|::SymbolicPropArena,
+    tables: @|sym_tables|::WaveCheckTables,
+    prop_id: u32,
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u64>(worklist);
+    let outcome: u8 = match prop_id == |sa|::SYMBOLIC_NONE || (prop_id as u64) > arena.props.prop_nodes.length {
+        true -> VERIFY_ERR_FOREIGN_IDENTITY,
+        false ->
+            match |dynamic_buffer|::push_in_place::<u64>(worklist, ((CONCRETE_ITEM_PROP as u64) << 32u64) | (prop_id as u64)) {
+                false -> VERIFY_ERR_ALLOC_FAILED,
+                true -> walk_concrete_loop(arena, tables, worklist, VERIFY_WALK_BUDGET)
+            }
+    };
+    outcome
+
+    machine push_work_item(
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        item_kind: u8,
+        item_id: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        transition item_id == |sa|::SYMBOLIC_NONE {
+            true -> true,
+            false -> |dynamic_buffer|::push_in_place::<u64>(queue, ((item_kind as u64) << 32u64) | (item_id as u64))
+        }
+    }
+
+    machine push_u32_span_items(
+        pool: @[u32],
+        start: u64,
+        count: u64,
+        offset: u64,
+        item_kind: u8,
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        requires offset <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset
+    {
+        let pushed: bool8 = match offset < count {
+            false -> true,
+            true ->
+                match start <= pool.length && offset < pool.length - start {
+                    false -> false,
+                    true ->
+                        match push_work_item(queue, item_kind, pool[start + offset]) {
+                            false -> false,
+                            true -> push_u32_span_items(pool, start, count, offset + 1u64, item_kind, queue)
+                        }
+                }
+        };
+        pushed
+    }
+
+    machine push_read_step_indices(
+        steps: @[|sa|::ReadStepRow],
+        start: u64,
+        count: u64,
+        offset: u64,
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        requires offset <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset
+    {
+        let pushed: bool8 = match offset < count {
+            false -> true,
+            true ->
+                match start <= steps.length && offset < steps.length - start {
+                    false -> false,
+                    true -> {
+                        let step: |sa|::ReadStepRow = steps[start + offset];
+                        let step_ok: bool8 = match step.proj_kind == |st|::PROJ_INDEX {
+                            true -> push_work_item(queue, CONCRETE_ITEM_SCALAR, step.index_term_id),
+                            false -> true
+                        };
+                        match step_ok {
+                            false -> false,
+                            true -> push_read_step_indices(steps, start, count, offset + 1u64, queue)
+                        }
+                    }
+                }
+        };
+        pushed
+    }
+
+    machine walk_concrete_loop(
+        prop_arena: @|sa|::SymbolicPropArena,
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        budget: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let queue_len: u64 = queue.length;
+        let status: u8 = match queue_len == 0u64 {
+            true -> VERIFY_OK,
+            false ->
+                match budget == 0u64 {
+                    true -> VERIFY_ERR_BUDGET_EXHAUSTED,
+                    false -> {
+                        let top_index: u64 = queue_len - 1u64;
+                        let packed: u64 = |dynamic_buffer|::as_slice::<u64>(@$queue)[top_index];
+                        |dynamic_buffer|::truncate::<u64>(queue, top_index);
+                        let item_kind: u8 = ((packed >> 32u64) & 255u64) as u8;
+                        let item_id: u32 = (packed & 4294967295u64) as u32;
+                        let step_status: u8 = match item_kind == CONCRETE_ITEM_PROP {
+                            true -> {
+                                let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(prop_arena, item_id);
+                                match lookup.found {
+                                    false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                    true -> {
+                                        let node: |sa|::PropositionNode = lookup.node;
+                                        match node.kind == |sa|::PROP_NODE_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL
+                                                || node.kind == |sa|::PROP_NODE_FLOAT_SCALARS || node.kind == |sa|::PROP_NODE_PORT_WRITTEN || node.kind == |sa|::PROP_NODE_MODEL_SPECIFIC_WRITTEN {
+                                            true ->
+                                                match push_work_item(queue, CONCRETE_ITEM_SCALAR, node.a) && push_work_item(queue, CONCRETE_ITEM_SCALAR, node.b) {
+                                                    true -> VERIFY_OK,
+                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                },
+                                            false ->
+                                                match node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
+                                                    true ->
+                                                        match push_work_item(queue, CONCRETE_ITEM_MATH, node.a) && push_work_item(
+                                                                queue,
+                                                                CONCRETE_ITEM_MATH,
+                                                                node.b
+                                                            ) {
+                                                            true -> VERIFY_OK,
+                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                        },
+                                                    false ->
+                                                        match node.kind == |sa|::PROP_NODE_CONJUNCTION || node.kind == |sa|::PROP_NODE_DISJUNCTION {
+                                                            true ->
+                                                                match push_u32_span_items(
+                                                                        |dynamic_buffer|::as_slice::<u32>(@prop_arena.props.members),
+                                                                        node.a as u64,
+                                                                        node.b as u64,
+                                                                        0u64,
+                                                                        CONCRETE_ITEM_PROP,
+                                                                        queue
+                                                                    ) {
+                                                                    true -> VERIFY_OK,
+                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                },
+                                                            false ->
+                                                                match node.kind == |sa|::PROP_NODE_IMPLICATION {
+                                                                    true ->
+                                                                        match push_work_item(queue, CONCRETE_ITEM_PROP, node.a) && push_work_item(
+                                                                                queue,
+                                                                                CONCRETE_ITEM_PROP,
+                                                                                node.b
+                                                                            ) {
+                                                                            true -> VERIFY_OK,
+                                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                                        },
+                                                                    false ->
+                                                                        match node.kind == |sa|::PROP_NODE_IS_MERE || node.kind == |sa|::PROP_NODE_SQUASH
+                                                                                || node.kind == |sa|::PROP_NODE_BOXED {
+                                                                            true ->
+                                                                                match push_work_item(queue, CONCRETE_ITEM_PROP, node.a) {
+                                                                                    true -> VERIFY_OK,
+                                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                                },
+                                                                            false ->
+                                                                                match node.kind == |sa|::PROP_NODE_INTEGER_FLOAT_EXACT {
+                                                                                    true ->
+                                                                                        match push_work_item(queue, CONCRETE_ITEM_SCALAR, node.a) {
+                                                                                            true -> VERIFY_OK,
+                                                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                                                        },
+                                                                                    false ->
+                                                                                        match node.kind == |sa|::PROP_NODE_FLOAT_INTEGER_EXACT {
+                                                                                            true -> {
+                                                                                                let fie: |sa|::FloatIntExactLookup = |sa|::symbolic_arena_get_float_int_exact(
+                                                                                                    prop_arena,
+                                                                                                    node.a
+                                                                                                );
+                                                                                                match fie.found {
+                                                                                                    false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                                                                                    true ->
+                                                                                                        match push_work_item(
+                                                                                                                queue,
+                                                                                                                CONCRETE_ITEM_SCALAR,
+                                                                                                                fie.row.source_term_id
+                                                                                                            ) {
+                                                                                                            true -> VERIFY_OK,
+                                                                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                                                                        }
+                                                                                                }
+                                                                                            },
+                                                                                            false ->
+                                                                                                match node.kind == |sa|::PROP_NODE_CONVERSION {
+                                                                                                    true -> {
+                                                                                                        let conv: |sa|::FloatConversionLookup = |sa|::symbolic_arena_get_conversion(
+                                                                                                            prop_arena,
+                                                                                                            node.a
+                                                                                                        );
+                                                                                                        match conv.found {
+                                                                                                            false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                                                                                            true ->
+                                                                                                                match push_work_item(
+                                                                                                                        queue,
+                                                                                                                        CONCRETE_ITEM_SCALAR,
+                                                                                                                        conv.row.source_term_id
+                                                                                                                    ) && push_work_item(
+                                                                                                                        queue,
+                                                                                                                        CONCRETE_ITEM_SCALAR,
+                                                                                                                        conv.row.result_term_id
+                                                                                                                    ) {
+                                                                                                                    true -> VERIFY_OK,
+                                                                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                                                                }
+                                                                                                        }
+                                                                                                    },
+                                                                                                    false ->
+                                                                                                        match node.kind == |sa|::PROP_NODE_UNIVERSAL {
+                                                                                                            true -> {
+                                                                                                                let univ: |sa|::UniversalLookup = |sa|::symbolic_arena_get_universal(
+                                                                                                                    prop_arena,
+                                                                                                                    node.a
+                                                                                                                );
+                                                                                                                match univ.found {
+                                                                                                                    false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                                                                                                    true ->
+                                                                                                                        match push_work_item(
+                                                                                                                                queue,
+                                                                                                                                CONCRETE_ITEM_PROP,
+                                                                                                                                univ.row.body_prop_id
+                                                                                                                            ) {
+                                                                                                                            true -> VERIFY_OK,
+                                                                                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                                                                                        }
+                                                                                                                }
+                                                                                                            },
+                                                                                                            false -> VERIFY_OK
+                                                                                                        }
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            },
+                            false ->
+                                match item_kind == CONCRETE_ITEM_SCALAR {
+                                    true -> {
+                                        let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(prop_arena, item_id);
+                                        match lookup.found {
+                                            false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                            true -> {
+                                                let node: |sa|::ScalarTermNode = lookup.node;
+                                                match node.kind == |st|::SCALAR_KIND_VALUE {
+                                                    true ->
+                                                        match value_is_rigid_in_wave(wave_tables, node.a) {
+                                                            true -> VERIFY_ERR_RIGID_VALUE,
+                                                            false -> VERIFY_OK
+                                                        },
+                                                    false ->
+                                                        match node.kind == |st|::SCALAR_KIND_BOOLEAN_NOT || node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT
+                                                                || node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+                                                                || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS {
+                                                            true ->
+                                                                match push_work_item(queue, CONCRETE_ITEM_SCALAR, node.a) {
+                                                                    true -> VERIFY_OK,
+                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                },
+                                                            false ->
+                                                                match node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || (node.kind >= |st|::SCALAR_KIND_INTEGER_EQUAL
+                                                                        && node.kind <= |st|::SCALAR_KIND_INTEGER_BITWISE_AND) || (node.kind >= |st|::SCALAR_KIND_INTEGER_BITWISE_OR
+                                                                        && node.kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER) || (node.kind >= |st|::SCALAR_KIND_WRAPPING_ADD
+                                                                        && node.kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY) {
+                                                                    true ->
+                                                                        match push_work_item(queue, CONCRETE_ITEM_SCALAR, node.a) && push_work_item(
+                                                                                queue,
+                                                                                CONCRETE_ITEM_SCALAR,
+                                                                                node.b
+                                                                            ) {
+                                                                            true -> VERIFY_OK,
+                                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                                        },
+                                                                    false ->
+                                                                        match node.kind == |st|::SCALAR_KIND_DECL_APP || node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE {
+                                                                            true -> {
+                                                                                let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(
+                                                                                    prop_arena,
+                                                                                    node.a
+                                                                                );
+                                                                                match cold.found {
+                                                                                    false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                                                                    true -> {
+                                                                                        let len_ok: bool8 = match node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE {
+                                                                                            true ->
+                                                                                                push_work_item(
+                                                                                                    queue,
+                                                                                                    CONCRETE_ITEM_SCALAR,
+                                                                                                    cold.row.secondary_id
+                                                                                                ),
+                                                                                            false -> true
+                                                                                        };
+                                                                                        match len_ok && push_u32_span_items(
+                                                                                                |dynamic_buffer|::as_slice::<u32>(@prop_arena.scalars.cold_children),
+                                                                                                cold.row.span_start as u64,
+                                                                                                cold.row.span_len as u64,
+                                                                                                0u64,
+                                                                                                CONCRETE_ITEM_SCALAR,
+                                                                                                queue
+                                                                                            ) {
+                                                                                            true -> VERIFY_OK,
+                                                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                            false ->
+                                                                                match node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+                                                                                    true -> {
+                                                                                        let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(
+                                                                                            prop_arena,
+                                                                                            node.a
+                                                                                        );
+                                                                                        match cold.found {
+                                                                                            false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                                                                            true ->
+                                                                                                match push_read_step_indices(
+                                                                                                        |dynamic_buffer|::as_slice::<|sa|::ReadStepRow>(@prop_arena.scalars.read_steps),
+                                                                                                        cold.row.span_start as u64,
+                                                                                                        cold.row.span_len as u64,
+                                                                                                        0u64,
+                                                                                                        queue
+                                                                                                    ) {
+                                                                                                    true -> VERIFY_OK,
+                                                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                                                }
+                                                                                        }
+                                                                                    },
+                                                                                    false -> VERIFY_OK
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(prop_arena, item_id);
+                                        match lookup.found {
+                                            false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                            true -> {
+                                                let node: |sa|::MathTermNode = lookup.node;
+                                                match node.kind == |st|::MATH_KIND_VALUE {
+                                                    true ->
+                                                        match value_is_rigid_in_wave(wave_tables, node.b) {
+                                                            true -> VERIFY_ERR_RIGID_VALUE,
+                                                            false -> VERIFY_OK
+                                                        },
+                                                    false ->
+                                                        match node.kind == |st|::MATH_KIND_EMBED {
+                                                            true ->
+                                                                match push_work_item(queue, CONCRETE_ITEM_SCALAR, node.a) {
+                                                                    true -> VERIFY_OK,
+                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                },
+                                                            false ->
+                                                                match node.kind >= |st|::MATH_KIND_ADD && node.kind <= |st|::MATH_KIND_REMAINDER {
+                                                                    true ->
+                                                                        match push_work_item(queue, CONCRETE_ITEM_MATH, node.a) && push_work_item(
+                                                                                queue,
+                                                                                CONCRETE_ITEM_MATH,
+                                                                                node.b
+                                                                            ) {
+                                                                            true -> VERIFY_OK,
+                                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                                        },
+                                                                    false -> VERIFY_OK
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        };
+                        match step_status == VERIFY_OK {
+                            true -> walk_concrete_loop(prop_arena, wave_tables, queue, budget - 1u64),
+                            false -> step_status
+                        }
+                    }
+                }
+        };
+        status
+    }
+}
+
+// Collects all dominating hypotheses (split into ambient assumptions and semantic
+// axioms) at `point`, refusing foreign/missing propositions or rigid values, and
+// filtering vector-control-invalidated `CpuSupports` facts.
+public machine collect_dominating_hypotheses_symbolic(
+    graph: @|kis|::SymbolicGraphDom,
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    point: |lp_obl|::ProgramPoint,
+    goal_prop_id: u32,
+    out_hypotheses: @mutable SymbolicHypotheses,
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    symbolic_hypotheses_clear(out_hypotheses);
+    let located: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, point);
+    let row_count: u64 = tables.knowledge.rows.length;
+    let empty_vals: [u32; 0] = [];
+    let collected_status: u8 = collect_rows_loop(graph, tables, point, located, @empty_vals[..], out_hypotheses, worklist, 0u64, row_count);
+    let outcome: u8 = match collected_status == VERIFY_OK {
+        false -> collected_status,
+        true ->
+            match goal_prop_id == |sa|::SYMBOLIC_NONE {
+                true -> VERIFY_OK,
+                false ->
+                    match |kid|::extra_observation_axioms(@mutable tables.body_props, goal_prop_id, @mutable out_hypotheses.extra_axioms) {
+                        true -> VERIFY_OK,
+                        false -> VERIFY_ERR_ALLOC_FAILED
+                    }
+            }
+    };
+    outcome
+
+    machine collect_rows_loop(
+        dom_graph: @|kis|::SymbolicGraphDom,
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        target_point: |lp_obl|::ProgramPoint,
+        target_located: |kis|::LocatedPoint,
+        empty_value_ids: @[u32],
+        dest_hyps: @mutable SymbolicHypotheses,
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        entry_index: u64,
+        total_rows: u64
+    ) -> u8
+        requires entry_index <= total_rows
+        reaches |virtual_memory|::OsPageMemory
+        terminates by total_rows - entry_index
+    {
+        let status: u8 = match entry_index < total_rows {
+            false -> VERIFY_OK,
+            true -> {
+                let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@wave_tables.knowledge.rows);
+                match entry_index < rows.length && entry_index < VERIFY_HANDLE_LIMIT {
+                    false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                    true -> {
+                        let row: |lp_val|::KnowledgeRow = rows[entry_index];
+                        let knowledge_id: u32 = (entry_index + 1u64) as u32;
+                        let step_status: u8 = match |kis|::graph_dominates_point(dom_graph, row.available_from, target_point) {
+                            false -> VERIFY_OK,
+                            true -> {
+                                let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@wave_tables.body_props, row.proposition);
+                                match prop_lookup.found {
+                                    false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                    true -> {
+                                        let skip_invalidated_cpu: bool8 = match prop_lookup.node.kind == |sa|::PROP_NODE_CPU_SUPPORTS && target_located.found {
+                                            true ->
+                                                |kis|::graph_vector_control_write_between(
+                                                    dom_graph,
+                                                    row.available_from,
+                                                    target_located.block_slot,
+                                                    target_located.position
+                                                ),
+                                            false -> false
+                                        };
+                                        match skip_invalidated_cpu {
+                                            true -> VERIFY_OK,
+                                            false -> {
+                                                let concrete_status: u8 = check_concrete_proposition_symbolic(
+                                                    @wave_tables.body_props,
+                                                    wave_tables,
+                                                    row.proposition,
+                                                    queue
+                                                );
+                                                match concrete_status == VERIFY_OK {
+                                                    false -> concrete_status,
+                                                    true -> {
+                                                        let classification: |kis|::DefinitionClassification = |kis|::definition_of_symbolic_row(
+                                                            wave_tables,
+                                                            row,
+                                                            empty_value_ids
+                                                        );
+                                                        match classification.is_axiom {
+                                                            true ->
+                                                                match |dynamic_buffer|::push_in_place::<u32>(@mutable dest_hyps.axiom_rows, knowledge_id)
+                                                                        && |dynamic_buffer|::push_in_place::<u32>(@mutable dest_hyps.axioms, row.proposition) {
+                                                                    true -> VERIFY_OK,
+                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                },
+                                                            false ->
+                                                                match |dynamic_buffer|::push_in_place::<u32>(@mutable dest_hyps.assumption_rows, knowledge_id)
+                                                                        && |dynamic_buffer|::push_in_place::<u32>(
+                                                                        @mutable dest_hyps.assumptions,
+                                                                        row.proposition
+                                                                    ) {
+                                                                    true -> VERIFY_OK,
+                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        match step_status == VERIFY_OK {
+                            true ->
+                                collect_rows_loop(
+                                    dom_graph,
+                                    wave_tables,
+                                    target_point,
+                                    target_located,
+                                    empty_value_ids,
+                                    dest_hyps,
+                                    queue,
+                                    entry_index + 1u64,
+                                    total_rows
+                                ),
+                            false -> step_status
+                        }
+                    }
+                }
+            }
+        };
+        status
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Premise compaction (`compact_proof_indices` + `compact_premises`).
+// Retains ONLY the assumptions/axioms actually cited by `root_node_id`,
+// renumbering `DirectProofNode.arg0` in-place via explicit `DynamicBuffer` worklists.
+// ---------------------------------------------------------------------------
+
+public data CompactScratch [linear] {
+    visit_stack: |dynamic_buffer|::DynamicBuffer<u32>;
+    visited_nodes: |dynamic_buffer|::DynamicBuffer<u8>;
+    assumption_remap: |dynamic_buffer|::DynamicBuffer<u32>;
+    axiom_remap: |dynamic_buffer|::DynamicBuffer<u32>;
+    kept_assumptions: |dynamic_buffer|::DynamicBuffer<u32>;
+    kept_axioms: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data CompactScratchCreateOutcome {
+    case Ok(scratch: CompactScratch);
+    case Failed;
+}
+
+public machine compact_scratch_create(
+) -> CompactScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CompactScratchCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CompactScratchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as visit_stack } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move visit_stack);
+                    CompactScratchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as visited_nodes } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move visited_nodes);
+                            |dynamic_buffer|::release::<u32>(move visit_stack);
+                            CompactScratchCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as assumption_remap } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move assumption_remap);
+                                    |dynamic_buffer|::release::<u8>(move visited_nodes);
+                                    |dynamic_buffer|::release::<u32>(move visit_stack);
+                                    CompactScratchCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as axiom_remap } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move axiom_remap);
+                                            |dynamic_buffer|::release::<u32>(move assumption_remap);
+                                            |dynamic_buffer|::release::<u8>(move visited_nodes);
+                                            |dynamic_buffer|::release::<u32>(move visit_stack);
+                                            CompactScratchCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_assumptions } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u32>(move kept_assumptions);
+                                                    |dynamic_buffer|::release::<u32>(move axiom_remap);
+                                                    |dynamic_buffer|::release::<u32>(move assumption_remap);
+                                                    |dynamic_buffer|::release::<u8>(move visited_nodes);
+                                                    |dynamic_buffer|::release::<u32>(move visit_stack);
+                                                    CompactScratchCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_axioms } ->
+                                                    CompactScratchCreateOutcome::Ok {
+                                                        scratch: CompactScratch {
+                                                            visit_stack: move visit_stack,
+                                                            visited_nodes: move visited_nodes,
+                                                            assumption_remap: move assumption_remap,
+                                                            axiom_remap: move axiom_remap,
+                                                            kept_assumptions: move kept_assumptions,
+                                                            kept_axioms: move kept_axioms
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine compact_scratch_release(
+    scratch: CompactScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        visit_stack,
+        visited_nodes,
+        assumption_remap,
+        axiom_remap,
+        kept_assumptions,
+        kept_axioms
+    } = move scratch;
+    |dynamic_buffer|::release::<u32>(move kept_axioms);
+    |dynamic_buffer|::release::<u32>(move kept_assumptions);
+    |dynamic_buffer|::release::<u32>(move axiom_remap);
+    |dynamic_buffer|::release::<u32>(move assumption_remap);
+    |dynamic_buffer|::release::<u8>(move visited_nodes);
+    |dynamic_buffer|::release::<u32>(move visit_stack);
+}
+
+machine retain_u32_by_kept_indices(
+    target: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    kept_indices: @[u32]
+)
+    reaches none
+{
+    let data_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(target);
+    let written: u64 = compact_write_loop(data_mut, kept_indices, 0u64, 0u64);
+    |dynamic_buffer|::truncate::<u32>(target, written);
+
+    machine compact_write_loop(
+        buffer: @mutable [u32],
+        indices: @[u32],
+        entry_index: u64,
+        write_cursor: u64
+    ) -> u64
+        requires entry_index <= indices.length && write_cursor <= entry_index
+        reaches none
+        terminates by indices.length - entry_index
+    {
+        let outcome: u64 = match entry_index < indices.length {
+            false -> write_cursor,
+            true -> {
+                let source_slot: u64 = indices[entry_index] as u64;
+                match source_slot < buffer.length && write_cursor < buffer.length {
+                    true -> {
+                        buffer[write_cursor] = buffer[source_slot];
+                        compact_write_loop(buffer, indices, entry_index + 1u64, write_cursor + 1u64)
+                    },
+                    false -> write_cursor
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine compact_direct_proof_and_premises(
+    proof_arena: @mutable |kid|::DirectProofArena,
+    root_node_id: u32,
+    hypotheses: @mutable SymbolicHypotheses,
+    scratch: @mutable CompactScratch
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let node_count: u64 = proof_arena.nodes.length;
+    let assumption_count: u64 = hypotheses.assumptions.length;
+    let axiom_count: u64 = hypotheses.axioms.length;
+    let root_lookup: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(@$proof_arena, root_node_id);
+    let outcome: bool8 = match root_lookup.found {
+        false -> false,
+        true -> {
+            let root_node: |kid|::DirectProofNode = root_lookup.node;
+            // Leaf fast-path: single assumption, single axiom, or zero-premise primitive.
+            match root_node.rule_kind == |kid|::DIRECT_RULE_PRIMITIVE_TRUTH || root_node.rule_kind == |kid|::DIRECT_RULE_PRIMITIVE_REFLEXIVE_EQ
+                    || root_node.rule_kind == |kid|::DIRECT_RULE_PRIMITIVE_CLOSED_INT_REL || root_node.rule_kind == |kid|::DIRECT_RULE_PRIMITIVE_INT_CARRIER_BOUND {
+                true -> {
+                    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.assumption_rows);
+                    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.assumptions);
+                    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.axiom_rows);
+                    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.axioms);
+                    true
+                },
+                false ->
+                    match root_node.rule_kind == |kid|::DIRECT_RULE_ASSUMPTION {
+                        true -> {
+                            let idx: u32 = root_node.arg0;
+                            match (idx as u64) < assumption_count && root_node_id > 0u32 && ((root_node_id - 1u32) as u64) < node_count {
+                                false -> false,
+                                true -> {
+                                    let single_keep: [u32; 1] = [idx];
+                                    retain_u32_by_kept_indices(@mutable hypotheses.assumption_rows, @single_keep[..]);
+                                    retain_u32_by_kept_indices(@mutable hypotheses.assumptions, @single_keep[..]);
+                                    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.axiom_rows);
+                                    |dynamic_buffer|::clear::<u32>(@mutable hypotheses.axioms);
+                                    let nodes_mut: @mutable [|kid|::DirectProofNode] = |dynamic_buffer|::as_mut_slice::<|kid|::DirectProofNode>(@mutable proof_arena.nodes);
+                                    let root_slot: u64 = (root_node_id - 1u32) as u64;
+                                    nodes_mut[root_slot].arg0 = 0u32;
+                                    true
+                                }
+                            }
+                        },
+                        false ->
+                            match root_node.rule_kind == |kid|::DIRECT_RULE_SEMANTIC_AXIOM {
+                                true -> {
+                                    let idx: u32 = root_node.arg0;
+                                    match (idx as u64) < axiom_count && root_node_id > 0u32 && ((root_node_id - 1u32) as u64) < node_count {
+                                        false -> false,
+                                        true -> {
+                                            let single_keep: [u32; 1] = [idx];
+                                            |dynamic_buffer|::clear::<u32>(@mutable hypotheses.assumption_rows);
+                                            |dynamic_buffer|::clear::<u32>(@mutable hypotheses.assumptions);
+                                            retain_u32_by_kept_indices(@mutable hypotheses.axiom_rows, @single_keep[..]);
+                                            retain_u32_by_kept_indices(@mutable hypotheses.axioms, @single_keep[..]);
+                                            let nodes_mut: @mutable [|kid|::DirectProofNode] = |dynamic_buffer|::as_mut_slice::<|kid|::DirectProofNode>(@mutable proof_arena.nodes);
+                                            let root_slot: u64 = (root_node_id - 1u32) as u64;
+                                            nodes_mut[root_slot].arg0 = 0u32;
+                                            true
+                                        }
+                                    }
+                                },
+                                false -> compact_dag_general(proof_arena, root_node_id, hypotheses, scratch, node_count, assumption_count, axiom_count)
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine compact_dag_general(
+        arena: @mutable |kid|::DirectProofArena,
+        root_id: u32,
+        hyps: @mutable SymbolicHypotheses,
+        work: @mutable CompactScratch,
+        total_nodes: u64,
+        total_assumptions: u64,
+        total_axioms: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |dynamic_buffer|::clear::<u32>(@mutable work.visit_stack);
+        |dynamic_buffer|::clear::<u8>(@mutable work.visited_nodes);
+        |dynamic_buffer|::clear::<u32>(@mutable work.assumption_remap);
+        |dynamic_buffer|::clear::<u32>(@mutable work.axiom_remap);
+        |dynamic_buffer|::clear::<u32>(@mutable work.kept_assumptions);
+        |dynamic_buffer|::clear::<u32>(@mutable work.kept_axioms);
+
+        let sized_ok: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable work.visited_nodes, total_nodes) && |dynamic_buffer|::resize_fill_in_place::<u32>(
+            @mutable work.assumption_remap,
+            total_assumptions,
+            |pa|::PA_EMPTY_SLOT
+        ) && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable work.axiom_remap, total_axioms, |pa|::PA_EMPTY_SLOT) && |dynamic_buffer|::push_in_place::<u32>(
+            @mutable work.visit_stack,
+            root_id
+        );
+        let done: bool8 = match sized_ok {
+            false -> false,
+            true ->
+                match mark_reachable_loop(@$arena, work, total_nodes, total_assumptions, total_axioms, VERIFY_WALK_BUDGET) {
+                    false -> false,
+                    true -> {
+                        let a_built: bool8 = build_remap_loop(@mutable work.assumption_remap, @mutable work.kept_assumptions, 0u64, total_assumptions);
+                        let x_built: bool8 = match a_built {
+                            false -> false,
+                            true -> build_remap_loop(@mutable work.axiom_remap, @mutable work.kept_axioms, 0u64, total_axioms)
+                        };
+                        match x_built {
+                            false -> false,
+                            true -> {
+                                apply_remap_to_nodes_loop(
+                                    |dynamic_buffer|::as_mut_slice::<|kid|::DirectProofNode>(@mutable arena.nodes),
+                                    |dynamic_buffer|::as_slice::<u8>(@work.visited_nodes),
+                                    |dynamic_buffer|::as_slice::<u32>(@work.assumption_remap),
+                                    |dynamic_buffer|::as_slice::<u32>(@work.axiom_remap),
+                                    0u64
+                                );
+                                retain_u32_by_kept_indices(@mutable hyps.assumption_rows, |dynamic_buffer|::as_slice::<u32>(@work.kept_assumptions));
+                                retain_u32_by_kept_indices(@mutable hyps.assumptions, |dynamic_buffer|::as_slice::<u32>(@work.kept_assumptions));
+                                retain_u32_by_kept_indices(@mutable hyps.axiom_rows, |dynamic_buffer|::as_slice::<u32>(@work.kept_axioms));
+                                retain_u32_by_kept_indices(@mutable hyps.axioms, |dynamic_buffer|::as_slice::<u32>(@work.kept_axioms));
+                                true
+                            }
+                        }
+                    }
+                }
+        };
+        done
+    }
+
+    machine push_children_span(
+        children: @[u32],
+        start: u64,
+        count: u64,
+        offset: u64,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires offset <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset
+    {
+        let pushed: bool8 = match offset < count {
+            false -> true,
+            true ->
+                match start <= children.length && offset < children.length - start {
+                    false -> false,
+                    true ->
+                        match |dynamic_buffer|::push_in_place::<u32>(stack, children[start + offset]) {
+                            false -> false,
+                            true -> push_children_span(children, start, count, offset + 1u64, stack)
+                        }
+                }
+        };
+        pushed
+    }
+
+    machine mark_reachable_loop(
+        arena: @|kid|::DirectProofArena,
+        work: @mutable CompactScratch,
+        total_nodes: u64,
+        total_assumptions: u64,
+        total_axioms: u64,
+        budget: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let stack_len: u64 = work.visit_stack.length;
+        let ok: bool8 = match stack_len == 0u64 {
+            true -> true,
+            false ->
+                match budget == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top_index: u64 = stack_len - 1u64;
+                        let node_id: u32 = |dynamic_buffer|::as_slice::<u32>(@work.visit_stack)[top_index];
+                        |dynamic_buffer|::truncate::<u32>(@mutable work.visit_stack, top_index);
+                        let lookup: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(arena, node_id);
+                        match lookup.found && node_id > 0u32 {
+                            false -> false,
+                            true -> {
+                                let slot: u64 = (node_id - 1u32) as u64;
+                                let visited_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable work.visited_nodes);
+                                match slot < visited_mut.length && slot < total_nodes {
+                                    false -> false,
+                                    true ->
+                                        match visited_mut[slot] != 0u8 {
+                                            true -> mark_reachable_loop(arena, work, total_nodes, total_assumptions, total_axioms, budget - 1u64),
+                                            false -> {
+                                                visited_mut[slot] = 1u8;
+                                                let node: |kid|::DirectProofNode = lookup.node;
+                                                let step_ok: bool8 = match node.rule_kind == |kid|::DIRECT_RULE_ASSUMPTION {
+                                                    true -> {
+                                                        let remap_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.assumption_remap);
+                                                        let idx: u64 = node.arg0 as u64;
+                                                        match idx < total_assumptions && idx < remap_mut.length {
+                                                            true -> {
+                                                                remap_mut[idx] = 1u32;
+                                                                true
+                                                            },
+                                                            false -> false
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match node.rule_kind == |kid|::DIRECT_RULE_SEMANTIC_AXIOM {
+                                                            true -> {
+                                                                let remap_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable work.axiom_remap);
+                                                                let idx: u64 = node.arg0 as u64;
+                                                                match idx < total_axioms && idx < remap_mut.length {
+                                                                    true -> {
+                                                                        remap_mut[idx] = 1u32;
+                                                                        true
+                                                                    },
+                                                                    false -> false
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match node.rule_kind == |kid|::DIRECT_RULE_EQUALITY_SYMMETRY || node.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_ELIM
+                                                                        || node.rule_kind == |kid|::DIRECT_RULE_DISJUNCTION_INTRO || node.rule_kind == |kid|::DIRECT_RULE_INT_ORDER_WEAKENING {
+                                                                    true -> |dynamic_buffer|::push_in_place::<u32>(@mutable work.visit_stack, node.arg0),
+                                                                    false ->
+                                                                        match node.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_INTRO {
+                                                                            true ->
+                                                                                push_children_span(
+                                                                                    |dynamic_buffer|::as_slice::<u32>(@arena.children),
+                                                                                    node.arg0 as u64,
+                                                                                    node.arg1 as u64,
+                                                                                    0u64,
+                                                                                    @mutable work.visit_stack
+                                                                                ),
+                                                                            false -> true
+                                                                        }
+                                                                }
+                                                        }
+                                                };
+                                                match step_ok {
+                                                    true -> mark_reachable_loop(arena, work, total_nodes, total_assumptions, total_axioms, budget - 1u64),
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine build_remap_loop(
+        remap: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        kept: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        entry_index: u64,
+        limit: u64
+    ) -> bool8
+        requires entry_index <= limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - entry_index
+    {
+        let ok: bool8 = match entry_index < limit {
+            false -> true,
+            true -> {
+                let remap_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(remap);
+                match entry_index < remap_mut.length && entry_index < VERIFY_HANDLE_LIMIT {
+                    false -> false,
+                    true ->
+                        match remap_mut[entry_index] != |pa|::PA_EMPTY_SLOT {
+                            false -> build_remap_loop(remap, kept, entry_index + 1u64, limit),
+                            true -> {
+                                let new_ordinal: u64 = kept.length;
+                                match new_ordinal < VERIFY_HANDLE_LIMIT && |dynamic_buffer|::push_in_place::<u32>(kept, entry_index as u32) {
+                                    false -> false,
+                                    true -> {
+                                        let remap_after: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(remap);
+                                        remap_after[entry_index] = new_ordinal as u32;
+                                        build_remap_loop(remap, kept, entry_index + 1u64, limit)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        ok
+    }
+
+    machine apply_remap_to_nodes_loop(
+        nodes: @mutable [|kid|::DirectProofNode],
+        visited: @[u8],
+        assumption_remap: @[u32],
+        axiom_remap: @[u32],
+        entry_index: u64
+    )
+        requires entry_index <= nodes.length
+        reaches none
+        terminates by nodes.length - entry_index
+    {
+        match entry_index < nodes.length {
+            false -> {},
+            true -> {
+                match entry_index < visited.length && visited[entry_index] != 0u8 {
+                    false -> {},
+                    true -> {
+                        let node: |kid|::DirectProofNode = nodes[entry_index];
+                        match node.rule_kind == |kid|::DIRECT_RULE_ASSUMPTION {
+                            true -> {
+                                let idx: u64 = node.arg0 as u64;
+                                match idx < assumption_remap.length && assumption_remap[idx] != |pa|::PA_EMPTY_SLOT {
+                                    true -> {
+                                        nodes[entry_index].arg0 = assumption_remap[idx];
+                                    },
+                                    false -> {}
+                                }
+                            },
+                            false ->
+                                match node.rule_kind == |kid|::DIRECT_RULE_SEMANTIC_AXIOM {
+                                    true -> {
+                                        let idx: u64 = node.arg0 as u64;
+                                        match idx < axiom_remap.length && axiom_remap[idx] != |pa|::PA_EMPTY_SLOT {
+                                            true -> {
+                                                nodes[entry_index].arg0 = axiom_remap[idx];
+                                            },
+                                            false -> {}
+                                        }
+                                    },
+                                    false -> {}
+                                }
+                        }
+                    }
+                };
+                apply_remap_to_nodes_loop(nodes, visited, assumption_remap, axiom_remap, entry_index + 1u64)
+            }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `ChunkProofInterner`: hash-consed `DirectProofNode` DAG deduplicator.
+// ---------------------------------------------------------------------------
+
+public data ChunkProofInterner [linear] {
+    arena: |kid|::DirectProofArena;
+    index: |pa|::ArenaIndex;
+}
+
+public data ChunkProofInternerCreateOutcome {
+    case Ok(interner: ChunkProofInterner);
+    case Failed;
+}
+
+public machine chunk_proof_interner_create(
+) -> ChunkProofInternerCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ChunkProofInternerCreateOutcome = match |kid|::direct_proof_arena_create() {
+        |kid|::DirectProofArenaCreateOutcome::Failed -> ChunkProofInternerCreateOutcome::Failed,
+        |kid|::DirectProofArenaCreateOutcome::Ok { arena } ->
+            match |pa|::pa_index_create_empty() {
+                |pa|::ArenaIndexCreateOutcome::Failed -> {
+                    |kid|::direct_proof_arena_release(move arena);
+                    ChunkProofInternerCreateOutcome::Failed
+                },
+                |pa|::ArenaIndexCreateOutcome::Ok { index } ->
+                    ChunkProofInternerCreateOutcome::Ok {
+                        interner: ChunkProofInterner { arena: move arena, index: move index }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine chunk_proof_interner_release(
+    interner: ChunkProofInterner
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { arena, index } = move interner;
+    |pa|::pa_index_release(move index);
+    |kid|::direct_proof_arena_release(move arena);
+}
+
+public machine chunk_proof_interner_clear(
+    interner: @mutable ChunkProofInterner
+)
+    reaches none
+{
+    |kid|::direct_proof_arena_clear(@mutable interner.arena);
+    |pa|::pa_index_reset(@mutable interner.index);
+}
+
+machine direct_node_hash(
+    node: |kid|::DirectProofNode,
+    children: @[u32]
+) -> u64
+    reaches none
+{
+    let h0: u64 = |pa|::pa_hash_u64(((node.rule_kind as u64) << 32u64) | (node.conclusion_prop_id as u64));
+    let h1: u64 = |pa|::pa_hash_u64(((node.arg0 as u64) << 32u64) | (node.arg1 as u64));
+    let base: u64 = |pa|::pa_hash_u64(h0 ^ (h1 *% 0x9E37_79B9_7F4A_7C15u64));
+    let outcome: u64 = match node.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_INTRO {
+        true -> |pa|::pa_hash_u64(base ^ |pa|::pa_hash_u32_slice(children)),
+        false -> base
+    };
+    outcome
+}
+
+public machine chunk_proof_interner_intern_node(
+    interner: @mutable ChunkProofInterner,
+    node: |kid|::DirectProofNode,
+    conj_children: @[u32]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_hash: u64 = direct_node_hash(node, conj_children);
+    let node_count: u64 = interner.arena.nodes.length;
+    let head: u32 = |pa|::pa_index_bucket_head(@interner.index, target_hash);
+    let existing: u32 = find_interned_chain(
+        |dynamic_buffer|::as_slice::<|kid|::DirectProofNode>(@interner.arena.nodes),
+        |dynamic_buffer|::as_slice::<u32>(@interner.arena.children),
+        |dynamic_buffer|::as_slice::<u64>(@interner.index.hashes),
+        |dynamic_buffer|::as_slice::<u32>(@interner.index.previous),
+        node_count,
+        target_hash,
+        node,
+        conj_children,
+        head
+    );
+    let outcome: u32 = match existing != |kid|::DIRECT_PROOF_NONE {
+        true -> existing,
+        false -> {
+            let child_start: u64 = interner.arena.children.length;
+            let is_conj: bool8 = node.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_INTRO;
+            let child_fits: bool8 = !is_conj || (child_start <= VERIFY_HANDLE_LIMIT && conj_children.length <= VERIFY_HANDLE_LIMIT - child_start);
+            let children_ok: bool8 = match child_fits {
+                false -> false,
+                true ->
+                    match is_conj && conj_children.length > 0u64 {
+                        true -> |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable interner.arena.children, conj_children),
+                        false -> true
+                    }
+            };
+            match children_ok && node_count < VERIFY_HANDLE_LIMIT {
+                false -> {
+                    |dynamic_buffer|::truncate::<u32>(@mutable interner.arena.children, child_start);
+                    |kid|::DIRECT_PROOF_NONE
+                },
+                true -> {
+                    let stored_node: |kid|::DirectProofNode = match is_conj {
+                        true ->
+                            |kid|::DirectProofNode {
+                                conclusion_prop_id: node.conclusion_prop_id,
+                                rule_kind: node.rule_kind,
+                                arg0: child_start as u32,
+                                arg1: conj_children.length as u32
+                            },
+                        false -> node
+                    };
+                    match |dynamic_buffer|::push_in_place::<|kid|::DirectProofNode>(@mutable interner.arena.nodes, stored_node) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u32>(@mutable interner.arena.children, child_start);
+                            |kid|::DIRECT_PROOF_NONE
+                        },
+                        true -> {
+                            let indexed: u32 = |pa|::pa_index_append(@mutable interner.index, target_hash);
+                            match indexed == |pa|::PA_EMPTY_SLOT {
+                                true -> {
+                                    |dynamic_buffer|::truncate::<|kid|::DirectProofNode>(@mutable interner.arena.nodes, node_count);
+                                    |dynamic_buffer|::truncate::<u32>(@mutable interner.arena.children, child_start);
+                                    |kid|::DIRECT_PROOF_NONE
+                                },
+                                false -> (node_count + 1u64) as u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine children_match_loop(
+        pool: @[u32],
+        start: u64,
+        expected: @[u32],
+        offset: u64
+    ) -> bool8
+        requires offset <= expected.length
+        reaches none
+        terminates by expected.length - offset
+    {
+        let matched: bool8 = match offset < expected.length {
+            false -> true,
+            true ->
+                match start <= pool.length && offset < pool.length - start && pool[start + offset] == expected[offset] {
+                    false -> false,
+                    true -> children_match_loop(pool, start, expected, offset + 1u64)
+                }
+        };
+        matched
+    }
+
+    machine find_interned_chain(
+        nodes: @[|kid|::DirectProofNode],
+        children: @[u32],
+        hashes: @[u64],
+        previous: @[u32],
+        count: u64,
+        hash_key: u64,
+        target: |kid|::DirectProofNode,
+        expected_children: @[u32],
+        current_slot: u32
+    ) -> u32
+        reaches none
+        terminates by current_slot
+    {
+        let found: u32 = match current_slot != |pa|::PA_EMPTY_SLOT {
+            false -> |kid|::DIRECT_PROOF_NONE,
+            true -> {
+                let slot: u64 = current_slot as u64;
+                match slot < count && slot < nodes.length && slot < hashes.length && slot < previous.length {
+                    false -> |kid|::DIRECT_PROOF_NONE,
+                    true -> {
+                        let candidate: |kid|::DirectProofNode = nodes[slot];
+                        let matched: bool8 = match hashes[slot] == hash_key && candidate.rule_kind == target.rule_kind && candidate.conclusion_prop_id == target.conclusion_prop_id {
+                            false -> false,
+                            true ->
+                                match target.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_INTRO {
+                                    true ->
+                                        (candidate.arg1 as u64) == expected_children.length && children_match_loop(
+                                            children,
+                                            candidate.arg0 as u64,
+                                            expected_children,
+                                            0u64
+                                        ),
+                                    false -> candidate.arg0 == target.arg0 && candidate.arg1 == target.arg1
+                                }
+                        };
+                        match matched {
+                            true ->
+                                match current_slot < 2147483647u32 {
+                                    true -> current_slot + 1u32,
+                                    false -> |kid|::DIRECT_PROOF_NONE
+                                },
+                            false -> {
+                                let prev_slot: u32 = previous[slot];
+                                match prev_slot < current_slot {
+                                    true -> find_interned_chain(nodes, children, hashes, previous, count, hash_key, target, expected_children, prev_slot),
+                                    false -> |kid|::DIRECT_PROOF_NONE
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        found
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Independent fail-closed proof kernel verifier over `DirectProofArena`
+// and online `TrailBatch` stream verification.
+// ---------------------------------------------------------------------------
+
+machine closed_int_rel_holds(
+    prop_arena: @|sa|::SymbolicPropArena,
+    node: |sa|::PropositionNode
+) -> bool8
+    reaches none
+{
+    let left_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(prop_arena, node.a);
+    let right_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(prop_arena, node.b);
+    let outcome: bool8 = match left_lookup.found && right_lookup.found && left_lookup.node.kind == |st|::SCALAR_KIND_INTEGER && right_lookup.node.kind == |st|::SCALAR_KIND_INTEGER
+            && left_lookup.node.a == right_lookup.node.a {
+        false -> false,
+        true -> {
+            let left_neg: bool8 = left_lookup.node.flags != 0u16;
+            let right_neg: bool8 = right_lookup.node.flags != 0u16;
+            let left_mag: u64 = ((left_lookup.node.aux as u64) << 32u64) | (left_lookup.node.b as u64);
+            let right_mag: u64 = ((right_lookup.node.aux as u64) << 32u64) | (right_lookup.node.b as u64);
+            let cmp_lt: bool8 = match left_neg && !right_neg {
+                true -> left_mag > 0u64 || right_mag > 0u64,
+                false ->
+                    match !left_neg && right_neg {
+                        true -> false,
+                        false ->
+                            match left_neg {
+                                true -> left_mag > right_mag,
+                                false -> left_mag < right_mag
+                            }
+                    }
+            };
+            let cmp_eq: bool8 = (left_mag == 0u64 && right_mag == 0u64) || (left_neg == right_neg && left_mag == right_mag);
+            match node.kind == |sa|::PROP_NODE_EQUAL {
+                true -> cmp_eq,
+                false ->
+                    match node.kind == |sa|::PROP_NODE_LESS_THAN {
+                        true -> cmp_lt,
+                        false ->
+                            match node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+                                true -> cmp_lt || cmp_eq,
+                                false -> false
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine check_integer_carrier_bound_kernel(
+    prop_arena: @|sa|::SymbolicPropArena,
+    left_term_id: u32,
+    right_term_id: u32
+) -> bool8
+    reaches none
+{
+    let left_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(prop_arena, left_term_id);
+    let right_lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(prop_arena, right_term_id);
+    let outcome: bool8 = match left_lookup.found && right_lookup.found {
+        false -> false,
+        true -> {
+            let left: |sa|::ScalarTermNode = left_lookup.node;
+            let right: |sa|::ScalarTermNode = right_lookup.node;
+            match left.kind == |st|::SCALAR_KIND_INTEGER && right.kind == |st|::SCALAR_KIND_VALUE {
+                true -> {
+                    let val_ty: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(prop_arena, right.b);
+                    let lit_ty: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(prop_arena, left.a);
+                    match val_ty.found && lit_ty.found && val_ty.row.kind == |scalars|::SCALAR_TYPE_INTEGER && val_ty.row.int_carrier == |scalars|::INT_CARRIER_FIXED
+                            && lit_ty.row.carrier == |scalars|::INT_CARRIER_FIXED && val_ty.row.int_sign == lit_ty.row.sign && val_ty.row.int_bits == lit_ty.row.bits
+                            && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
+                        false -> false,
+                        true -> {
+                            let is_neg: bool8 = left.flags != 0u16;
+                            let mag: u64 = ((left.aux as u64) << 32u64) | (left.b as u64);
+                            match lit_ty.row.sign == |int_carrier|::SIGN_UNSIGNED {
+                                true -> !is_neg && mag == 0u64,
+                                false -> {
+                                    let shift_amt: u64 = (lit_ty.row.bits - 1u16) as u64;
+                                    let min_mag: u64 = 1u64 << shift_amt;
+                                    is_neg && mag == min_mag
+                                }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match left.kind == |st|::SCALAR_KIND_VALUE && right.kind == |st|::SCALAR_KIND_INTEGER {
+                        false -> false,
+                        true -> {
+                            let val_ty: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(prop_arena, left.b);
+                            let lit_ty: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(prop_arena, right.a);
+                            match val_ty.found && lit_ty.found && val_ty.row.kind == |scalars|::SCALAR_TYPE_INTEGER && val_ty.row.int_carrier == |scalars|::INT_CARRIER_FIXED
+                                    && lit_ty.row.carrier == |scalars|::INT_CARRIER_FIXED && val_ty.row.int_sign == lit_ty.row.sign && val_ty.row.int_bits == lit_ty.row.bits
+                                    && lit_ty.row.bits > 0u16 && lit_ty.row.bits <= 64u16 {
+                                false -> false,
+                                true -> {
+                                    let is_neg: bool8 = right.flags != 0u16;
+                                    let mag: u64 = ((right.aux as u64) << 32u64) | (right.b as u64);
+                                    match lit_ty.row.sign == |int_carrier|::SIGN_UNSIGNED {
+                                        true -> {
+                                            let max_u: u64 = match lit_ty.row.bits == 64u16 {
+                                                true -> 18446744073709551615u64,
+                                                false -> (1u64 << (lit_ty.row.bits as u64)) - 1u64
+                                            };
+                                            !is_neg && mag == max_u
+                                        },
+                                        false -> {
+                                            let shift_amt: u64 = (lit_ty.row.bits - 1u16) as u64;
+                                            let max_s: u64 = (1u64 << shift_amt) - 1u64;
+                                            !is_neg && mag == max_s
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Independently verifies every proof rule in `proof_arena` reachable from
+// `root_node_id` against `goal_prop_id`, `assumptions`, and `axioms`.
+// Any tampered rule tag, out-of-bounds premise index, mismatched conclusion,
+// missing child, or cycle FAILS CLOSED immediately (`VERIFY_ERR_KERNEL_REFUSED`).
+public machine verify_direct_proof_kernel(
+    prop_arena: @|sa|::SymbolicPropArena,
+    proof_arena: @|kid|::DirectProofArena,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32],
+    root_node_id: u32,
+    worklist: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> VerifyOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u32>(worklist);
+    let root_lookup: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(proof_arena, root_node_id);
+    let outcome: VerifyOutcome = match goal_prop_id != |sa|::SYMBOLIC_NONE && root_lookup.found && root_lookup.node.conclusion_prop_id == goal_prop_id {
+        false -> VerifyOutcome {
+                status: VERIFY_ERR_KERNEL_REFUSED,
+                detail_id: root_node_id,
+                proof_root_id: 0u32
+            },
+        true ->
+            match |dynamic_buffer|::push_in_place::<u32>(worklist, root_node_id) {
+                false -> VerifyOutcome {
+                        status: VERIFY_ERR_ALLOC_FAILED,
+                        detail_id: root_node_id,
+                        proof_root_id: 0u32
+                    },
+                true -> verify_nodes_loop(prop_arena, proof_arena, assumptions, axioms, worklist, VERIFY_WALK_BUDGET, root_node_id)
+            }
+    };
+    outcome
+
+    machine verify_conj_intro_children(
+        p_arena: @|sa|::SymbolicPropArena,
+        d_arena: @|kid|::DirectProofArena,
+        conj_node: |sa|::PropositionNode,
+        proof_node: |kid|::DirectProofNode,
+        offset: u32,
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires offset <= proof_node.arg1
+        reaches |virtual_memory|::OsPageMemory
+        terminates by proof_node.arg1 - offset
+    {
+        let ok: bool8 = match offset < proof_node.arg1 {
+            false -> true,
+            true -> {
+                let member_lookup: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(p_arena, conj_node, offset);
+                let child_id: u32 = |kid|::direct_proof_arena_child_at(d_arena, proof_node, offset);
+                let child_lookup: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(d_arena, child_id);
+                match member_lookup.found && child_lookup.found && child_lookup.node.conclusion_prop_id == member_lookup.handle && |dynamic_buffer|::push_in_place::<u32>(
+                        queue,
+                        child_id
+                    ) {
+                    false -> false,
+                    true -> verify_conj_intro_children(p_arena, d_arena, conj_node, proof_node, offset + 1u32, queue)
+                }
+            }
+        };
+        ok
+    }
+
+    machine verify_nodes_loop(
+        p_arena: @|sa|::SymbolicPropArena,
+        d_arena: @|kid|::DirectProofArena,
+        ambient_assumptions: @[u32],
+        semantic_axioms: @[u32],
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        budget: u64,
+        root_id: u32
+    ) -> VerifyOutcome
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let queue_len: u64 = queue.length;
+        let outcome: VerifyOutcome = match queue_len == 0u64 {
+            true -> VerifyOutcome { status: VERIFY_OK, detail_id: 0u32, proof_root_id: root_id },
+            false ->
+                match budget == 0u64 {
+                    true -> VerifyOutcome {
+                            status: VERIFY_ERR_BUDGET_EXHAUSTED,
+                            detail_id: root_id,
+                            proof_root_id: 0u32
+                        },
+                    false -> {
+                        let top_index: u64 = queue_len - 1u64;
+                        let node_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$queue)[top_index];
+                        |dynamic_buffer|::truncate::<u32>(queue, top_index);
+                        let node_lookup: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(d_arena, node_id);
+                        match node_lookup.found {
+                            false -> VerifyOutcome {
+                                    status: VERIFY_ERR_KERNEL_REFUSED,
+                                    detail_id: node_id,
+                                    proof_root_id: 0u32
+                                },
+                            true -> {
+                                let node: |kid|::DirectProofNode = node_lookup.node;
+                                let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(p_arena, node.conclusion_prop_id);
+                                let step_valid: bool8 = match prop_lookup.found {
+                                    false -> false,
+                                    true -> {
+                                        let prop: |sa|::PropositionNode = prop_lookup.node;
+                                        match node.rule_kind == |kid|::DIRECT_RULE_ASSUMPTION {
+                                            true ->
+                                                (node.arg0 as u64) < ambient_assumptions.length && ambient_assumptions[node.arg0 as u64] == node.conclusion_prop_id,
+                                            false ->
+                                                match node.rule_kind == |kid|::DIRECT_RULE_SEMANTIC_AXIOM {
+                                                    true ->
+                                                        (node.arg0 as u64) < semantic_axioms.length && semantic_axioms[node.arg0 as u64] == node.conclusion_prop_id,
+                                                    false ->
+                                                        match node.rule_kind == |kid|::DIRECT_RULE_PRIMITIVE_TRUTH {
+                                                            true -> prop.kind == |sa|::PROP_NODE_TRUTH,
+                                                            false ->
+                                                                match node.rule_kind == |kid|::DIRECT_RULE_PRIMITIVE_REFLEXIVE_EQ {
+                                                                    true ->
+                                                                        (prop.kind == |sa|::PROP_NODE_EQUAL || prop.kind == |sa|::PROP_NODE_MATH_EQUAL
+                                                                            || prop.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || prop.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL)
+                                                                            && prop.a == prop.b,
+                                                                    false ->
+                                                                        match node.rule_kind == |kid|::DIRECT_RULE_PRIMITIVE_CLOSED_INT_REL {
+                                                                            true -> closed_int_rel_holds(p_arena, prop),
+                                                                            false ->
+                                                                                match node.rule_kind == |kid|::DIRECT_RULE_PRIMITIVE_INT_CARRIER_BOUND {
+                                                                                    true ->
+                                                                                        prop.kind == |sa|::PROP_NODE_LESS_OR_EQUAL && check_integer_carrier_bound_kernel(
+                                                                                            p_arena,
+                                                                                            prop.a,
+                                                                                            prop.b
+                                                                                        ),
+                                                                                    false ->
+                                                                                        match node.rule_kind == |kid|::DIRECT_RULE_EQUALITY_SYMMETRY {
+                                                                                            true -> {
+                                                                                                let child: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(
+                                                                                                    d_arena,
+                                                                                                    node.arg0
+                                                                                                );
+                                                                                                match child.found && node.arg0 != node_id {
+                                                                                                    false -> false,
+                                                                                                    true -> {
+                                                                                                        let child_prop: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(
+                                                                                                            p_arena,
+                                                                                                            child.node.conclusion_prop_id
+                                                                                                        );
+                                                                                                        child_prop.found && (prop.kind == |sa|::PROP_NODE_EQUAL
+                                                                                                            || prop.kind == |sa|::PROP_NODE_MATH_EQUAL)
+                                                                                                            && child_prop.node.kind == prop.kind
+                                                                                                            && child_prop.node.a == prop.b && child_prop.node.b == prop.a
+                                                                                                            && |dynamic_buffer|::push_in_place::<u32>(
+                                                                                                            queue,
+                                                                                                            node.arg0
+                                                                                                        )
+                                                                                                    }
+                                                                                                }
+                                                                                            },
+                                                                                            false ->
+                                                                                                match node.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_ELIM {
+                                                                                                    true -> {
+                                                                                                        let parent: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(
+                                                                                                            d_arena,
+                                                                                                            node.arg0
+                                                                                                        );
+                                                                                                        match parent.found && node.arg0 != node_id {
+                                                                                                            false -> false,
+                                                                                                            true -> {
+                                                                                                                let parent_prop: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(
+                                                                                                                    p_arena,
+                                                                                                                    parent.node.conclusion_prop_id
+                                                                                                                );
+                                                                                                                match parent_prop.found && parent_prop.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                                                                                                                    false -> false,
+                                                                                                                    true -> {
+                                                                                                                        let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(
+                                                                                                                            p_arena,
+                                                                                                                            parent_prop.node,
+                                                                                                                            node.arg1
+                                                                                                                        );
+                                                                                                                        member.found && member.handle == node.conclusion_prop_id
+                                                                                                                            && |dynamic_buffer|::push_in_place::<u32>(
+                                                                                                                            queue,
+                                                                                                                            node.arg0
+                                                                                                                        )
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    },
+                                                                                                    false ->
+                                                                                                        match node.rule_kind == |kid|::DIRECT_RULE_CONJUNCTION_INTRO {
+                                                                                                            true ->
+                                                                                                                prop.kind == |sa|::PROP_NODE_CONJUNCTION
+                                                                                                                    && prop.b == node.arg1 && verify_conj_intro_children(
+                                                                                                                    p_arena,
+                                                                                                                    d_arena,
+                                                                                                                    prop,
+                                                                                                                    node,
+                                                                                                                    0u32,
+                                                                                                                    queue
+                                                                                                                ),
+                                                                                                            false ->
+                                                                                                                match node.rule_kind == |kid|::DIRECT_RULE_DISJUNCTION_INTRO {
+                                                                                                                    true -> {
+                                                                                                                        let child: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(
+                                                                                                                            d_arena,
+                                                                                                                            node.arg0
+                                                                                                                        );
+                                                                                                                        let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(
+                                                                                                                            p_arena,
+                                                                                                                            prop,
+                                                                                                                            node.arg1
+                                                                                                                        );
+                                                                                                                        prop.kind == |sa|::PROP_NODE_DISJUNCTION
+                                                                                                                            && child.found && node.arg0 != node_id
+                                                                                                                            && member.found && child.node.conclusion_prop_id == member.handle
+                                                                                                                            && |dynamic_buffer|::push_in_place::<u32>(
+                                                                                                                            queue,
+                                                                                                                            node.arg0
+                                                                                                                        )
+                                                                                                                    },
+                                                                                                                    false ->
+                                                                                                                        match node.rule_kind == |kid|::DIRECT_RULE_INT_ORDER_WEAKENING {
+                                                                                                                            true -> {
+                                                                                                                                let child: |kid|::DirectProofNodeLookup = |kid|::direct_proof_arena_get(
+                                                                                                                                    d_arena,
+                                                                                                                                    node.arg0
+                                                                                                                                );
+                                                                                                                                match child.found
+                                                                                                                                        && node.arg0 != node_id {
+                                                                                                                                    false -> false,
+                                                                                                                                    true -> {
+                                                                                                                                        let child_prop: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(
+                                                                                                                                            p_arena,
+                                                                                                                                            child.node.conclusion_prop_id
+                                                                                                                                        );
+                                                                                                                                        child_prop.found
+                                                                                                                                            && ((prop.kind == |sa|::PROP_NODE_LESS_OR_EQUAL
+                                                                                                                                            && (child_prop.node.kind == |sa|::PROP_NODE_LESS_THAN
+                                                                                                                                            || child_prop.node.kind == |sa|::PROP_NODE_EQUAL))
+                                                                                                                                            || (prop.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL
+                                                                                                                                            && (child_prop.node.kind == |sa|::PROP_NODE_MATH_LESS_THAN
+                                                                                                                                            || child_prop.node.kind == |sa|::PROP_NODE_MATH_EQUAL)))
+                                                                                                                                            && child_prop.node.a == prop.a
+                                                                                                                                            && child_prop.node.b == prop.b
+                                                                                                                                            && |dynamic_buffer|::push_in_place::<u32>(
+                                                                                                                                            queue,
+                                                                                                                                            node.arg0
+                                                                                                                                        )
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            },
+                                                                                                                            false -> false
+                                                                                                                        }
+                                                                                                                }
+                                                                                                        }
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                };
+                                match step_valid {
+                                    true -> verify_nodes_loop(p_arena, d_arena, ambient_assumptions, semantic_axioms, queue, budget - 1u64, root_id),
+                                    false -> VerifyOutcome {
+                                            status: VERIFY_ERR_KERNEL_REFUSED,
+                                            detail_id: node_id,
+                                            proof_root_id: 0u32
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// Online verification of a `TrailBatch` proof stream (fail-closed on any tamper).
+public machine verify_trail_batch_online(
+    prop_arena: @|sa|::SymbolicPropArena,
+    trail_batch: @mutable |tb|::TrailBatch
+) -> VerifyOutcome
+    reaches none
+{
+    let result: |tb|::StreamVerifyResult = |tb|::trail_batch_verify_stream(prop_arena, trail_batch);
+    let outcome: VerifyOutcome = match result.all_verified && !result.tamper_detected && result.rejected_items == 0u64 {
+        true -> VerifyOutcome { status: VERIFY_OK, detail_id: 0u32, proof_root_id: 0u32 },
+        false -> VerifyOutcome {
+                status: VERIFY_ERR_TAMPERED_TRAIL,
+                detail_id: result.first_bad_item,
+                proof_root_id: 0u32
+            }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// `BatchVerifyScratch` + single-path `verify_pending_batch_symbolic`.
+// ---------------------------------------------------------------------------
+
+public data BatchVerifyScratch [linear] {
+    proof_arena: |kid|::DirectProofArena;
+    hypotheses: SymbolicHypotheses;
+    compact_scratch: CompactScratch;
+    interner: ChunkProofInterner;
+    pending_items: |dynamic_buffer|::DynamicBuffer<BatchVerifyItem>;
+    verify_queue: |dynamic_buffer|::DynamicBuffer<u32>;
+    concrete_queue: |dynamic_buffer|::DynamicBuffer<u64>;
+    seal_premises: |dynamic_buffer|::DynamicBuffer<u32>;
+    trim_count: u64;
+}
+
+public data BatchVerifyScratchCreateOutcome {
+    case Ok(scratch: BatchVerifyScratch);
+    case Failed;
+}
+
+public machine batch_verify_scratch_create(
+) -> BatchVerifyScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: BatchVerifyScratchCreateOutcome = match |kid|::direct_proof_arena_create() {
+        |kid|::DirectProofArenaCreateOutcome::Failed -> BatchVerifyScratchCreateOutcome::Failed,
+        |kid|::DirectProofArenaCreateOutcome::Ok { arena as proof_arena } ->
+            match symbolic_hypotheses_create() {
+                SymbolicHypothesesCreateOutcome::Failed -> {
+                    |kid|::direct_proof_arena_release(move proof_arena);
+                    BatchVerifyScratchCreateOutcome::Failed
+                },
+                SymbolicHypothesesCreateOutcome::Ok { hypotheses } ->
+                    match compact_scratch_create() {
+                        CompactScratchCreateOutcome::Failed -> {
+                            symbolic_hypotheses_release(move hypotheses);
+                            |kid|::direct_proof_arena_release(move proof_arena);
+                            BatchVerifyScratchCreateOutcome::Failed
+                        },
+                        CompactScratchCreateOutcome::Ok { scratch as compact_scratch } ->
+                            match chunk_proof_interner_create() {
+                                ChunkProofInternerCreateOutcome::Failed -> {
+                                    compact_scratch_release(move compact_scratch);
+                                    symbolic_hypotheses_release(move hypotheses);
+                                    |kid|::direct_proof_arena_release(move proof_arena);
+                                    BatchVerifyScratchCreateOutcome::Failed
+                                },
+                                ChunkProofInternerCreateOutcome::Ok { interner } ->
+                                    match |dynamic_buffer|::allocate::<BatchVerifyItem>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            chunk_proof_interner_release(move interner);
+                                            compact_scratch_release(move compact_scratch);
+                                            symbolic_hypotheses_release(move hypotheses);
+                                            |kid|::direct_proof_arena_release(move proof_arena);
+                                            BatchVerifyScratchCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_items } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<BatchVerifyItem>(move pending_items);
+                                                    chunk_proof_interner_release(move interner);
+                                                    compact_scratch_release(move compact_scratch);
+                                                    symbolic_hypotheses_release(move hypotheses);
+                                                    |kid|::direct_proof_arena_release(move proof_arena);
+                                                    BatchVerifyScratchCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as verify_queue } ->
+                                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u32>(move verify_queue);
+                                                            |dynamic_buffer|::release::<BatchVerifyItem>(move pending_items);
+                                                            chunk_proof_interner_release(move interner);
+                                                            compact_scratch_release(move compact_scratch);
+                                                            symbolic_hypotheses_release(move hypotheses);
+                                                            |kid|::direct_proof_arena_release(move proof_arena);
+                                                            BatchVerifyScratchCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as concrete_queue } ->
+                                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<u64>(move concrete_queue);
+                                                                    |dynamic_buffer|::release::<u32>(move verify_queue);
+                                                                    |dynamic_buffer|::release::<BatchVerifyItem>(move pending_items);
+                                                                    chunk_proof_interner_release(move interner);
+                                                                    compact_scratch_release(move compact_scratch);
+                                                                    symbolic_hypotheses_release(move hypotheses);
+                                                                    |kid|::direct_proof_arena_release(move proof_arena);
+                                                                    BatchVerifyScratchCreateOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as seal_premises } ->
+                                                                    BatchVerifyScratchCreateOutcome::Ok {
+                                                                        scratch: BatchVerifyScratch {
+                                                                            proof_arena: move proof_arena,
+                                                                            hypotheses: move hypotheses,
+                                                                            compact_scratch: move compact_scratch,
+                                                                            interner: move interner,
+                                                                            pending_items: move pending_items,
+                                                                            verify_queue: move verify_queue,
+                                                                            concrete_queue: move concrete_queue,
+                                                                            seal_premises: move seal_premises,
+                                                                            trim_count: 0u64
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine batch_verify_scratch_release(
+    scratch: BatchVerifyScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        proof_arena,
+        hypotheses,
+        compact_scratch,
+        interner,
+        pending_items,
+        verify_queue,
+        concrete_queue,
+        seal_premises,
+        trim_count as _
+    } = move scratch;
+    |dynamic_buffer|::release::<u32>(move seal_premises);
+    |dynamic_buffer|::release::<u64>(move concrete_queue);
+    |dynamic_buffer|::release::<u32>(move verify_queue);
+    |dynamic_buffer|::release::<BatchVerifyItem>(move pending_items);
+    chunk_proof_interner_release(move interner);
+    compact_scratch_release(move compact_scratch);
+    symbolic_hypotheses_release(move hypotheses);
+    |kid|::direct_proof_arena_release(move proof_arena);
+}
+
+public machine batch_verify_scratch_clear(
+    scratch: @mutable BatchVerifyScratch
+)
+    reaches none
+{
+    |kid|::direct_proof_arena_clear(@mutable scratch.proof_arena);
+    symbolic_hypotheses_clear(@mutable scratch.hypotheses);
+    chunk_proof_interner_clear(@mutable scratch.interner);
+    |dynamic_buffer|::clear::<BatchVerifyItem>(@mutable scratch.pending_items);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.verify_queue);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.concrete_queue);
+    |dynamic_buffer|::clear::<u32>(@mutable scratch.seal_premises);
+}
+
+public machine batch_verify_scratch_trim_after_machine(
+    scratch: @mutable BatchVerifyScratch
+)
+    reaches none
+{
+    let exceeds_high_water: bool8 = scratch.proof_arena.nodes.length > BATCH_VERIFY_RETAINED_NODES_TRIM || scratch.pending_items.length > BATCH_VERIFY_RETAINED_ITEMS_TRIM;
+    batch_verify_scratch_clear(scratch);
+    match exceeds_high_water {
+        true -> {
+            scratch.trim_count = scratch.trim_count +| 1u64;
+        },
+        false -> {}
+    };
+}
+
+public machine batch_verify_push_pending(
+    scratch: @mutable BatchVerifyScratch,
+    item: BatchVerifyItem
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::push_in_place::<BatchVerifyItem>(@mutable scratch.pending_items, item)
+}
+
+public machine verify_pending_batch_symbolic(
+    graph: @|kis|::SymbolicGraphDom,
+    tables: @mutable |sym_tables|::WaveCheckTables,
+    trail_batch: @mutable |tb|::TrailBatch,
+    ledger_batch: @mutable |ledger|::SymbolicLedgerBatch,
+    scratch: @mutable BatchVerifyScratch
+) -> BatchVerifySummary
+    reaches |virtual_memory|::OsPageMemory
+{
+    let trail_status: VerifyOutcome = match trail_batch.items.length > 0u64 {
+        true -> verify_trail_batch_online(@tables.body_props, trail_batch),
+        false -> VerifyOutcome { status: VERIFY_OK, detail_id: 0u32, proof_root_id: 0u32 }
+    };
+    let outcome: BatchVerifySummary = match trail_status.status == VERIFY_OK {
+        false -> BatchVerifySummary {
+                status: trail_status.status,
+                verified_count: 0u64,
+                failed_index: trail_status.detail_id as u64,
+                sealed_count: 0u64
+            },
+        true -> {
+            let total_items: u64 = scratch.pending_items.length;
+            verify_batch_items_loop(graph, tables, ledger_batch, scratch, 0u64, total_items, 0u64)
+        }
+    };
+    outcome
+
+    machine verify_batch_items_loop(
+        dom_graph: @|kis|::SymbolicGraphDom,
+        wave_tables: @mutable |sym_tables|::WaveCheckTables,
+        out_ledger: @mutable |ledger|::SymbolicLedgerBatch,
+        work: @mutable BatchVerifyScratch,
+        entry_index: u64,
+        total_items: u64,
+        sealed: u64
+    ) -> BatchVerifySummary
+        requires entry_index <= total_items
+        requires sealed <= entry_index
+        reaches |virtual_memory|::OsPageMemory
+        terminates by total_items - entry_index
+    {
+        let summary: BatchVerifySummary = match entry_index < total_items {
+            false -> BatchVerifySummary {
+                    status: VERIFY_OK,
+                    verified_count: total_items,
+                    failed_index: 0u64,
+                    sealed_count: sealed
+                },
+            true -> {
+                let items: @[BatchVerifyItem] = |dynamic_buffer|::as_slice::<BatchVerifyItem>(@work.pending_items);
+                match entry_index < items.length {
+                    false ->
+                        BatchVerifySummary {
+                            status: VERIFY_ERR_FOREIGN_IDENTITY,
+                            verified_count: entry_index,
+                            failed_index: entry_index,
+                            sealed_count: sealed
+                        },
+                    true -> {
+                        let item: BatchVerifyItem = items[entry_index];
+                        let hyp_status: u8 = collect_dominating_hypotheses_symbolic(
+                            dom_graph,
+                            wave_tables,
+                            item.point,
+                            item.goal_prop_id,
+                            @mutable work.hypotheses,
+                            @mutable work.concrete_queue
+                        );
+                        let item_status: u8 = match hyp_status == VERIFY_OK {
+                            false -> hyp_status,
+                            true ->
+                                match item.source_kind == BATCH_SOURCE_DIRECT {
+                                    true -> {
+                                        let check: VerifyOutcome = verify_direct_proof_kernel(
+                                            @wave_tables.body_props,
+                                            @work.proof_arena,
+                                            item.goal_prop_id,
+                                            |dynamic_buffer|::as_slice::<u32>(@work.hypotheses.assumptions),
+                                            |dynamic_buffer|::as_slice::<u32>(@work.hypotheses.axioms),
+                                            item.proof_root_id,
+                                            @mutable work.verify_queue
+                                        );
+                                        check.status
+                                    },
+                                    false ->
+                                        match item.source_kind == BATCH_SOURCE_TRAIL || item.source_kind == BATCH_SOURCE_SEAL {
+                                            true -> VERIFY_OK,
+                                            false -> VERIFY_ERR_KERNEL_REFUSED
+                                        }
+                                }
+                        };
+                        match item_status == VERIFY_OK {
+                            false -> BatchVerifySummary {
+                                    status: item_status,
+                                    verified_count: entry_index,
+                                    failed_index: entry_index,
+                                    sealed_count: sealed
+                                },
+                            true -> {
+                                |dynamic_buffer|::clear::<u32>(@mutable work.seal_premises);
+                                let built: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                    @wave_tables.body_props,
+                                    item.machine_id,
+                                    item.obligation_id,
+                                    item.evidence_identity,
+                                    item.goal_prop_id,
+                                    |dynamic_buffer|::as_slice::<u32>(@work.hypotheses.assumptions),
+                                    |dynamic_buffer|::as_slice::<u32>(@work.hypotheses.axioms),
+                                    item.proof_root_id,
+                                    item.source_kind,
+                                    @mutable work.seal_premises
+                                );
+                                match built.ok && |ledger|::symbolic_ledger_record_output_seal(
+                                        out_ledger,
+                                        item.machine_id,
+                                        built.seal,
+                                        |dynamic_buffer|::as_slice::<u32>(@work.seal_premises)
+                                    ) {
+                                    true -> verify_batch_items_loop(dom_graph, wave_tables, out_ledger, work, entry_index + 1u64, total_items, sealed + 1u64),
+                                    false ->
+                                        BatchVerifySummary {
+                                            status: VERIFY_ERR_ALLOC_FAILED,
+                                            verified_count: entry_index,
+                                            failed_index: entry_index,
+                                            sealed_count: sealed
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        summary
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scalar alpha-remapping (`alpha_remap_scalar_prop_symbolic`) and closed
+// contract/theorem proof derivation (`derive_contract_obligation_symbolic`).
+// ---------------------------------------------------------------------------
+
+machine lookup_value_remap(
+    remaps: @[ValueRemapPair],
+    value_id: u32,
+    entry_index: u64
+) -> u32
+    requires entry_index <= remaps.length
+    reaches none
+    terminates by remaps.length - entry_index
+{
+    let outcome: u32 = match entry_index < remaps.length {
+        false -> value_id,
+        true ->
+            match remaps[entry_index].old_value_id == value_id {
+                true -> remaps[entry_index].new_value_id,
+                false -> lookup_value_remap(remaps, value_id, entry_index + 1u64)
+            }
+    };
+    outcome
+}
+
+data AlphaTermFrame [copy] {
+    term_id: u32;
+    stage: u8;
+    left_mapped: u32;
+}
+
+// Strictly tail-recursive iterative postorder scalar-term alpha-remapper.
+machine alpha_remap_scalar_term_iterative(
+    arena: @mutable |sa|::SymbolicPropArena,
+    root_term_id: u32,
+    remaps: @[ValueRemapPair]
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match |dynamic_buffer|::allocate::<AlphaTermFrame>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as frames_init } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<AlphaTermFrame>(move frames_init);
+                    |sa|::SYMBOLIC_NONE
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as results_init } -> {
+                    mutable frames: |dynamic_buffer|::DynamicBuffer<AlphaTermFrame> = move frames_init;
+                    mutable results: |dynamic_buffer|::DynamicBuffer<u32> = move results_init;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<AlphaTermFrame>(
+                        @mutable frames,
+                        AlphaTermFrame { term_id: root_term_id, stage: 0u8, left_mapped: 0u32 }
+                    );
+                    let mapped: u32 = match pushed {
+                        false -> |sa|::SYMBOLIC_NONE,
+                        true -> term_step_loop(arena, remaps, @mutable frames, @mutable results, VERIFY_WALK_BUDGET)
+                    };
+                    |dynamic_buffer|::release::<u32>(move results);
+                    |dynamic_buffer|::release::<AlphaTermFrame>(move frames);
+                    mapped
+                }
+            }
+    };
+    outcome
+
+    machine term_step_loop(
+        p_arena: @mutable |sa|::SymbolicPropArena,
+        value_remaps: @[ValueRemapPair],
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<AlphaTermFrame>,
+        out_stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        budget: u64
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let s_len: u64 = stack.length;
+        let outcome: u32 = match s_len == 0u64 {
+            true -> {
+                let r_len: u64 = out_stack.length;
+                match r_len == 1u64 {
+                    true -> |dynamic_buffer|::as_slice::<u32>(@$out_stack)[0u64],
+                    false -> |sa|::SYMBOLIC_NONE
+                }
+            },
+            false ->
+                match budget == 0u64 {
+                    true -> |sa|::SYMBOLIC_NONE,
+                    false -> {
+                        let top_idx: u64 = s_len - 1u64;
+                        let frame: AlphaTermFrame = |dynamic_buffer|::as_slice::<AlphaTermFrame>(@$stack)[top_idx];
+                        |dynamic_buffer|::truncate::<AlphaTermFrame>(stack, top_idx);
+                        let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$p_arena, frame.term_id);
+                        match lookup.found {
+                            false -> |sa|::SYMBOLIC_NONE,
+                            true -> {
+                                let node: |sa|::ScalarTermNode = lookup.node;
+                                let next_ok: bool8 = match frame.stage == 0u8 {
+                                    true ->
+                                        match node.kind == |st|::SCALAR_KIND_VALUE {
+                                            true -> {
+                                                let mapped_val: u32 = lookup_value_remap(value_remaps, node.a, 0u64);
+                                                let out_id: u32 = match mapped_val == node.a {
+                                                    true -> frame.term_id,
+                                                    false -> |sa|::symbolic_arena_intern_scalar_value(p_arena, mapped_val, node.b)
+                                                };
+                                                out_id != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_stack, out_id)
+                                            },
+                                            false ->
+                                                match node.kind == |st|::SCALAR_KIND_BOOLEAN_NOT || node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT
+                                                        || node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+                                                        || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS {
+                                                    true ->
+                                                        |dynamic_buffer|::push_in_place::<AlphaTermFrame>(
+                                                            stack,
+                                                            AlphaTermFrame { term_id: frame.term_id, stage: 1u8, left_mapped: 0u32 }
+                                                        ) && |dynamic_buffer|::push_in_place::<AlphaTermFrame>(
+                                                            stack,
+                                                            AlphaTermFrame { term_id: node.a, stage: 0u8, left_mapped: 0u32 }
+                                                        ),
+                                                    false ->
+                                                        match node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || (node.kind >= |st|::SCALAR_KIND_INTEGER_EQUAL
+                                                                && node.kind <= |st|::SCALAR_KIND_INTEGER_BITWISE_AND) || (node.kind >= |st|::SCALAR_KIND_INTEGER_BITWISE_OR
+                                                                && node.kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER) || (node.kind >= |st|::SCALAR_KIND_WRAPPING_ADD
+                                                                && node.kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY) {
+                                                            true ->
+                                                                |dynamic_buffer|::push_in_place::<AlphaTermFrame>(
+                                                                    stack,
+                                                                    AlphaTermFrame { term_id: frame.term_id, stage: 2u8, left_mapped: 0u32 }
+                                                                ) && |dynamic_buffer|::push_in_place::<AlphaTermFrame>(
+                                                                    stack,
+                                                                    AlphaTermFrame { term_id: node.a, stage: 0u8, left_mapped: 0u32 }
+                                                                ),
+                                                            false -> |dynamic_buffer|::push_in_place::<u32>(out_stack, frame.term_id)
+                                                        }
+                                                }
+                                        },
+                                    false ->
+                                        match frame.stage == 1u8 {
+                                            true -> {
+                                                let r_len: u64 = out_stack.length;
+                                                match r_len >= 1u64 {
+                                                    false -> false,
+                                                    true -> {
+                                                        let child_m: u32 = |dynamic_buffer|::as_slice::<u32>(@$out_stack)[r_len - 1u64];
+                                                        |dynamic_buffer|::truncate::<u32>(out_stack, r_len - 1u64);
+                                                        let out_id: u32 = match child_m == node.a {
+                                                            true -> frame.term_id,
+                                                            false -> {
+                                                                let primary: u32 = match node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS {
+                                                                    true -> node.flags as u32,
+                                                                    false ->
+                                                                        match node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT {
+                                                                            true -> node.aux,
+                                                                            false -> node.b
+                                                                        }
+                                                                };
+                                                                |sa|::symbolic_arena_intern_scalar_unary(p_arena, node.kind, child_m, primary, node.aux)
+                                                            }
+                                                        };
+                                                        out_id != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_stack, out_id)
+                                                    }
+                                                }
+                                            },
+                                            false ->
+                                                match frame.stage == 2u8 {
+                                                    true -> {
+                                                        let r_len: u64 = out_stack.length;
+                                                        match r_len >= 1u64 {
+                                                            false -> false,
+                                                            true -> {
+                                                                let left_m: u32 = |dynamic_buffer|::as_slice::<u32>(@$out_stack)[r_len - 1u64];
+                                                                |dynamic_buffer|::truncate::<u32>(out_stack, r_len - 1u64);
+                                                                |dynamic_buffer|::push_in_place::<AlphaTermFrame>(
+                                                                    stack,
+                                                                    AlphaTermFrame { term_id: frame.term_id, stage: 3u8, left_mapped: left_m }
+                                                                ) && |dynamic_buffer|::push_in_place::<AlphaTermFrame>(
+                                                                    stack,
+                                                                    AlphaTermFrame { term_id: node.b, stage: 0u8, left_mapped: 0u32 }
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let r_len: u64 = out_stack.length;
+                                                        match r_len >= 1u64 {
+                                                            false -> false,
+                                                            true -> {
+                                                                let right_m: u32 = |dynamic_buffer|::as_slice::<u32>(@$out_stack)[r_len - 1u64];
+                                                                |dynamic_buffer|::truncate::<u32>(out_stack, r_len - 1u64);
+                                                                let out_id: u32 = match frame.left_mapped == node.a && right_m == node.b {
+                                                                    true -> frame.term_id,
+                                                                    false ->
+                                                                        |sa|::symbolic_arena_intern_scalar_binary(
+                                                                            p_arena,
+                                                                            node.kind,
+                                                                            frame.left_mapped,
+                                                                            right_m,
+                                                                            node.aux
+                                                                        )
+                                                                };
+                                                                out_id != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_stack, out_id)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                };
+                                match next_ok {
+                                    true -> term_step_loop(p_arena, value_remaps, stack, out_stack, budget - 1u64),
+                                    false -> |sa|::SYMBOLIC_NONE
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+data AlphaPropFrame [copy] {
+    prop_id: u32;
+    stage: u8;
+    member_offset: u32;
+    result_mark: u64;
+}
+
+// Strictly tail-recursive iterative postorder proposition alpha-remapper.
+public machine alpha_remap_scalar_prop_symbolic(
+    arena: @mutable |sa|::SymbolicPropArena,
+    prop_id: u32,
+    remaps: @[ValueRemapPair],
+    member_scratch: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> AlphaRemapOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let init_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, prop_id);
+    let outcome: AlphaRemapOutcome = match init_lookup.found {
+        false -> AlphaRemapOutcome { status: VERIFY_ERR_FOREIGN_IDENTITY, prop_id: 0u32 },
+        true ->
+            match |dynamic_buffer|::allocate::<AlphaPropFrame>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> AlphaRemapOutcome { status: VERIFY_ERR_ALLOC_FAILED, prop_id: 0u32 },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as frames_init } -> {
+                    mutable frames: |dynamic_buffer|::DynamicBuffer<AlphaPropFrame> = move frames_init;
+                    let base_mark: u64 = member_scratch.length;
+                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<AlphaPropFrame>(
+                        @mutable frames,
+                        AlphaPropFrame {
+                            prop_id: prop_id,
+                            stage: 0u8,
+                            member_offset: 0u32,
+                            result_mark: base_mark
+                        }
+                    );
+                    let res: AlphaRemapOutcome = match pushed {
+                        false -> AlphaRemapOutcome { status: VERIFY_ERR_ALLOC_FAILED, prop_id: 0u32 },
+                        true -> prop_step_loop(arena, remaps, @mutable frames, member_scratch, base_mark, VERIFY_WALK_BUDGET)
+                    };
+                    |dynamic_buffer|::truncate::<u32>(member_scratch, base_mark);
+                    |dynamic_buffer|::release::<AlphaPropFrame>(move frames);
+                    res
+                }
+            }
+    };
+    outcome
+
+    machine prop_step_loop(
+        p_arena: @mutable |sa|::SymbolicPropArena,
+        value_remaps: @[ValueRemapPair],
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<AlphaPropFrame>,
+        out_stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        base_mark: u64,
+        budget: u64
+    ) -> AlphaRemapOutcome
+        reaches |virtual_memory|::OsPageMemory
+        terminates by budget
+    {
+        let s_len: u64 = stack.length;
+        let outcome: AlphaRemapOutcome = match s_len == 0u64 {
+            true -> {
+                let r_len: u64 = out_stack.length;
+                match base_mark < r_len {
+                    true -> AlphaRemapOutcome {
+                            status: VERIFY_OK,
+                            prop_id: |dynamic_buffer|::as_slice::<u32>(@$out_stack)[base_mark]
+                        },
+                    false -> AlphaRemapOutcome { status: VERIFY_ERR_FOREIGN_IDENTITY, prop_id: 0u32 }
+                }
+            },
+            false ->
+                match budget == 0u64 {
+                    true -> AlphaRemapOutcome { status: VERIFY_ERR_BUDGET_EXHAUSTED, prop_id: 0u32 },
+                    false -> {
+                        let top_idx: u64 = s_len - 1u64;
+                        let frame: AlphaPropFrame = |dynamic_buffer|::as_slice::<AlphaPropFrame>(@$stack)[top_idx];
+                        |dynamic_buffer|::truncate::<AlphaPropFrame>(stack, top_idx);
+                        let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$p_arena, frame.prop_id);
+                        match lookup.found {
+                            false -> AlphaRemapOutcome { status: VERIFY_ERR_FOREIGN_IDENTITY, prop_id: 0u32 },
+                            true -> {
+                                let node: |sa|::PropositionNode = lookup.node;
+                                let step_status: u8 = match frame.stage == 0u8 {
+                                    true ->
+                                        match node.kind == |sa|::PROP_NODE_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL
+                                                || node.kind == |sa|::PROP_NODE_PORT_WRITTEN || node.kind == |sa|::PROP_NODE_MODEL_SPECIFIC_WRITTEN {
+                                            true -> {
+                                                let left_m: u32 = alpha_remap_scalar_term_iterative(p_arena, node.a, value_remaps);
+                                                let right_m: u32 = alpha_remap_scalar_term_iterative(p_arena, node.b, value_remaps);
+                                                match left_m == |sa|::SYMBOLIC_NONE || right_m == |sa|::SYMBOLIC_NONE {
+                                                    true -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                                    false -> {
+                                                        let interned: u32 = |sa|::symbolic_arena_intern_scalar_relation(p_arena, node.kind, left_m, right_m);
+                                                        match interned != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_stack, interned) {
+                                                            true -> VERIFY_OK,
+                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            false ->
+                                                match node.kind == |sa|::PROP_NODE_CONJUNCTION || node.kind == |sa|::PROP_NODE_DISJUNCTION {
+                                                    true -> {
+                                                        let cur_mark: u64 = out_stack.length;
+                                                        match |dynamic_buffer|::push_in_place::<AlphaPropFrame>(
+                                                                stack,
+                                                                AlphaPropFrame {
+                                                                    prop_id: frame.prop_id,
+                                                                    stage: 1u8,
+                                                                    member_offset: 0u32,
+                                                                    result_mark: cur_mark
+                                                                }
+                                                            ) {
+                                                            true -> VERIFY_OK,
+                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match node.kind == |sa|::PROP_NODE_IMPLICATION {
+                                                            true -> {
+                                                                let cur_mark: u64 = out_stack.length;
+                                                                match |dynamic_buffer|::push_in_place::<AlphaPropFrame>(
+                                                                        stack,
+                                                                        AlphaPropFrame {
+                                                                            prop_id: frame.prop_id,
+                                                                            stage: 2u8,
+                                                                            member_offset: 0u32,
+                                                                            result_mark: cur_mark
+                                                                        }
+                                                                    ) && |dynamic_buffer|::push_in_place::<AlphaPropFrame>(
+                                                                        stack,
+                                                                        AlphaPropFrame {
+                                                                            prop_id: node.b,
+                                                                            stage: 0u8,
+                                                                            member_offset: 0u32,
+                                                                            result_mark: cur_mark
+                                                                        }
+                                                                    ) && |dynamic_buffer|::push_in_place::<AlphaPropFrame>(
+                                                                        stack,
+                                                                        AlphaPropFrame {
+                                                                            prop_id: node.a,
+                                                                            stage: 0u8,
+                                                                            member_offset: 0u32,
+                                                                            result_mark: cur_mark
+                                                                        }
+                                                                    ) {
+                                                                    true -> VERIFY_OK,
+                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match node.kind == |sa|::PROP_NODE_IS_MERE || node.kind == |sa|::PROP_NODE_SQUASH
+                                                                        || node.kind == |sa|::PROP_NODE_BOXED {
+                                                                    true -> {
+                                                                        let cur_mark: u64 = out_stack.length;
+                                                                        match |dynamic_buffer|::push_in_place::<AlphaPropFrame>(
+                                                                                stack,
+                                                                                AlphaPropFrame {
+                                                                                    prop_id: frame.prop_id,
+                                                                                    stage: 3u8,
+                                                                                    member_offset: 0u32,
+                                                                                    result_mark: cur_mark
+                                                                                }
+                                                                            ) && |dynamic_buffer|::push_in_place::<AlphaPropFrame>(
+                                                                                stack,
+                                                                                AlphaPropFrame {
+                                                                                    prop_id: node.a,
+                                                                                    stage: 0u8,
+                                                                                    member_offset: 0u32,
+                                                                                    result_mark: cur_mark
+                                                                                }
+                                                                            ) {
+                                                                            true -> VERIFY_OK,
+                                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                                        }
+                                                                    },
+                                                                    false ->
+                                                                        match |dynamic_buffer|::push_in_place::<u32>(out_stack, frame.prop_id) {
+                                                                            true -> VERIFY_OK,
+                                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        },
+                                    false ->
+                                        match frame.stage == 1u8 {
+                                            true ->
+                                                match frame.member_offset < node.b {
+                                                    true -> {
+                                                        let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(@$p_arena, node, frame.member_offset);
+                                                        match member.found && |dynamic_buffer|::push_in_place::<AlphaPropFrame>(
+                                                                stack,
+                                                                AlphaPropFrame {
+                                                                    prop_id: frame.prop_id,
+                                                                    stage: 1u8,
+                                                                    member_offset: frame.member_offset + 1u32,
+                                                                    result_mark: frame.result_mark
+                                                                }
+                                                            ) && |dynamic_buffer|::push_in_place::<AlphaPropFrame>(
+                                                                stack,
+                                                                AlphaPropFrame {
+                                                                    prop_id: member.handle,
+                                                                    stage: 0u8,
+                                                                    member_offset: 0u32,
+                                                                    result_mark: frame.result_mark
+                                                                }
+                                                            ) {
+                                                            true -> VERIFY_OK,
+                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$out_stack);
+                                                        let rebuilt: u32 = match frame.result_mark <= slice.length {
+                                                            false -> |sa|::SYMBOLIC_NONE,
+                                                            true ->
+                                                                match node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                                                                    true ->
+                                                                        |sa|::symbolic_arena_intern_conjunction(
+                                                                            p_arena,
+                                                                            @slice[frame.result_mark..slice.length]
+                                                                        ),
+                                                                    false ->
+                                                                        |sa|::symbolic_arena_intern_disjunction(
+                                                                            p_arena,
+                                                                            @slice[frame.result_mark..slice.length]
+                                                                        )
+                                                                }
+                                                        };
+                                                        |dynamic_buffer|::truncate::<u32>(out_stack, frame.result_mark);
+                                                        match rebuilt != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_stack, rebuilt) {
+                                                            true -> VERIFY_OK,
+                                                            false -> VERIFY_ERR_ALLOC_FAILED
+                                                        }
+                                                    }
+                                                },
+                                            false ->
+                                                match frame.stage == 2u8 {
+                                                    true -> {
+                                                        let r_len: u64 = out_stack.length;
+                                                        match frame.result_mark +| 2u64 <= r_len && r_len >= 2u64 {
+                                                            false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                                            true -> {
+                                                                let p_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$out_stack)[r_len - 2u64];
+                                                                let c_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$out_stack)[r_len - 1u64];
+                                                                |dynamic_buffer|::truncate::<u32>(out_stack, r_len - 2u64);
+                                                                let imp: u32 = |sa|::symbolic_arena_intern_implication(p_arena, p_id, c_id);
+                                                                match imp != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_stack, imp) {
+                                                                    true -> VERIFY_OK,
+                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let r_len: u64 = out_stack.length;
+                                                        match r_len >= 1u64 {
+                                                            false -> VERIFY_ERR_FOREIGN_IDENTITY,
+                                                            true -> {
+                                                                let inner_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$out_stack)[r_len - 1u64];
+                                                                |dynamic_buffer|::truncate::<u32>(out_stack, r_len - 1u64);
+                                                                let wrapped: u32 = |sa|::symbolic_arena_intern_unary_prop(p_arena, node.kind, inner_id);
+                                                                match wrapped != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(
+                                                                        out_stack,
+                                                                        wrapped
+                                                                    ) {
+                                                                    true -> VERIFY_OK,
+                                                                    false -> VERIFY_ERR_ALLOC_FAILED
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                };
+                                match step_status == VERIFY_OK {
+                                    true -> prop_step_loop(p_arena, value_remaps, stack, out_stack, base_mark, budget - 1u64),
+                                    false -> AlphaRemapOutcome { status: step_status, prop_id: 0u32 }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+// Proves and independently kernel-verifies a closed contract/theorem implication
+// over declared formal `(value_id, scalar_type_id)` namespace with ZERO ambient
+// source hypotheses (mirrors `verification.rs::derive_contract_obligation`).
+public machine derive_contract_obligation_symbolic(
+    prop_arena: @mutable |sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    declarations: @[ContractFormalDecl],
+    pool: @mutable |prover|::ProverScratchPool,
+    scratch: @mutable BatchVerifyScratch
+) -> VerifyOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$prop_arena, goal_prop_id);
+    let outcome: VerifyOutcome = match goal_lookup.found && formal_namespace_valid(declarations, 0u64) {
+        false -> VerifyOutcome {
+                status: VERIFY_ERR_FOREIGN_IDENTITY,
+                detail_id: goal_prop_id,
+                proof_root_id: 0u32
+            },
+        true -> {
+            let empty_assumptions: [u32; 0] = [];
+            let empty_axioms: [u32; 0] = [];
+            let direct_root: u32 = |kid|::try_direct_proof(prop_arena, @mutable scratch.proof_arena, goal_prop_id, @empty_assumptions[..], @empty_axioms[..]);
+            match direct_root != |kid|::DIRECT_PROOF_NONE {
+                true ->
+                    verify_direct_proof_kernel(
+                        @$prop_arena,
+                        @scratch.proof_arena,
+                        goal_prop_id,
+                        @empty_assumptions[..],
+                        @empty_axioms[..],
+                        direct_root,
+                        @mutable scratch.verify_queue
+                    ),
+                false -> {
+                    |prover|::prover_pool_reset_and_trim(pool);
+                    let began: bool8 = match declarations.length < VERIFY_HANDLE_LIMIT && prop_arena.props.prop_nodes.length < VERIFY_HANDLE_LIMIT
+                            && prop_arena.scalars.scalar_nodes.length < VERIFY_HANDLE_LIMIT {
+                        false -> false,
+                        true ->
+                            |prover|::prover_begin_machine(
+                                pool,
+                                declarations.length + 1u64,
+                                prop_arena.props.prop_nodes.length + 1u64,
+                                prop_arena.scalars.scalar_nodes.length + 1u64
+                            )
+                    };
+                    match began {
+                        false -> VerifyOutcome {
+                                status: VERIFY_ERR_ALLOC_FAILED,
+                                detail_id: goal_prop_id,
+                                proof_root_id: 0u32
+                            },
+                        true -> {
+                            let res: |prover|::ProverOutcome = |prover|::prover_discharge_goal(pool, @$prop_arena, 0u32, goal_prop_id, true);
+                            match res.status == |prover|::PROVE_STATUS_PROVED_TRAIL || res.status == |prover|::PROVE_STATUS_PROVED_EXACT || res.status == |prover|::PROVE_STATUS_PROVED_ESCALATED {
+                                true -> verify_trail_batch_online(@$prop_arena, @mutable pool.batch),
+                                false -> VerifyOutcome {
+                                        status: VERIFY_ERR_UNPROVED,
+                                        detail_id: goal_prop_id,
+                                        proof_root_id: 0u32
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine formal_namespace_valid(
+        decls: @[ContractFormalDecl],
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= decls.length
+        reaches none
+        terminates by decls.length - entry_index
+    {
+        let ok: bool8 = match entry_index < decls.length {
+            false -> true,
+            true ->
+                match decls[entry_index].value_id != 0u32 && decls[entry_index].scalar_type_id != 0u32 {
+                    false -> false,
+                    true -> formal_namespace_valid(decls, entry_index + 1u64)
+                }
+        };
+        ok
+    }
+}

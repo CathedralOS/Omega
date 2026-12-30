@@ -55,3 +55,101 @@ public machine judge_module_laws_and_theorems(
         inductive_status: ind_res.status
     }
 }
+
+// ============================================================================
+// Policy-governed signature law judging (`judge_with_policy_slice`, `judge_laws_slice`)
+// (Rust `proofs/laws/laws.rs`).
+// ============================================================================
+
+public data ProofWorkPolicySpec [copy] {
+    search_step_budget: u64;
+    computing_step_budget: u64;
+    index_expansion_budget: u64;
+    allow_fallback_proofs: bool8;
+}
+
+public data JudgeLawsOutcome [copy] {
+    ok: bool8;
+    proved_count: u64;
+    theorem_count: u64;
+    unproved_count: u64;
+    incomplete_count: u64;
+    effective_step_budget: u64;
+}
+
+machine count_incomplete_unproved_loop(
+    records: @[|judgment|::UnprovedLawRecord],
+    index: u64,
+    count: u64,
+    acc: u64
+) -> u64
+    requires index <= count
+    requires count <= records.length
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
+        false -> acc,
+        true -> {
+            let add: u64 = match |judgment|::cause_is_incomplete(records[index].cause) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_incomplete_unproved_loop(records, index + 1u64, count, acc +| add)
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `laws.rs::judge_with_policy`: validates policy budgets (fail-closed
+// on zero search/computing budget) and partitions all law verdicts via `judgment`.
+public machine judge_with_policy_slice(
+    policy: ProofWorkPolicySpec,
+    law_outcomes: @[|judgment|::LawOutcomeInput],
+    case_sites: @[|judgment|::LawCaseSite],
+    theorems_out: @mutable [u64],
+    unproved_out: @mutable [|judgment|::UnprovedLawRecord]
+) -> JudgeLawsOutcome {
+    let fail: JudgeLawsOutcome = JudgeLawsOutcome {
+        ok: false,
+        proved_count: 0u64,
+        theorem_count: 0u64,
+        unproved_count: 0u64,
+        incomplete_count: 0u64,
+        effective_step_budget: 0u64
+    };
+    let outcome: JudgeLawsOutcome = match policy.search_step_budget == 0u64 || policy.computing_step_budget == 0u64 {
+        true -> fail,
+        false -> {
+            let summary: |judgment|::LawVerdictSummary = |judgment|::partition_law_judgments(law_outcomes, case_sites, theorems_out, unproved_out);
+            let inc: u64 = match summary.unproved_count <= unproved_out.length {
+                true -> count_incomplete_unproved_loop(@unproved_out[..], 0u64, summary.unproved_count, 0u64),
+                false -> 0u64
+            };
+            JudgeLawsOutcome {
+                ok: summary.ok && summary.unproved_count == 0u64,
+                proved_count: summary.proved_count,
+                theorem_count: summary.theorem_count,
+                unproved_count: summary.unproved_count,
+                incomplete_count: inc,
+                effective_step_budget: policy.search_step_budget
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `laws.rs::judge_laws` using default Rust kernel/search step policies.
+public machine judge_laws_slice(
+    law_outcomes: @[|judgment|::LawOutcomeInput],
+    case_sites: @[|judgment|::LawCaseSite],
+    theorems_out: @mutable [u64],
+    unproved_out: @mutable [|judgment|::UnprovedLawRecord]
+) -> JudgeLawsOutcome {
+    let default_policy: ProofWorkPolicySpec = ProofWorkPolicySpec {
+        search_step_budget: |judgment|::SEARCH_STEPS,
+        computing_step_budget: |judgment|::SEARCH_COMPUTING,
+        index_expansion_budget: 64u64,
+        allow_fallback_proofs: true
+    };
+    judge_with_policy_slice(default_policy, law_outcomes, case_sites, theorems_out, unproved_out)
+}

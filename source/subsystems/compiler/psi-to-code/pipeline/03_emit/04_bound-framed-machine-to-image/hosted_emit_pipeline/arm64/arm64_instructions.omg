@@ -1544,7 +1544,10 @@ public machine emit_external_call(
                 slot >= slot_calls.length -> |text|::INVALID_OFFSET,
                 _ -> {
                     let sequence: [u8; 12] = |imports_and_thunks|::arm64_slot_call();
-                    let end: u64 = |text|::append_text_slice(@sequence[..], 12, offset, text_store);
+                    let end: u64 = match entry.version_len > 0 {
+                        true -> |text|::append_u32_le_text(0x94000000u32, offset, text_store),
+                        false -> |text|::append_text_slice(@sequence[..], 12, offset, text_store)
+                    };
                     match end <= |text|::REL32_SPAN && offset <= 4294967295u64 && index <= 4294967295u64 {
                         false -> |text|::INVALID_OFFSET,
                         true -> {

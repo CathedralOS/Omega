@@ -122,6 +122,37 @@ machine reset_refusal(
     typed.refusal = |typed_syntax_side_table|::TypeRefusal { .. };
 }
 
+// A raw integer cannot become Usable by returning it. The same work
+// item accepts an explicitly qualified value and rejects another domain.
+public machine test_scalar_result_domain_twins()
+    satisfies SemanticFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+    mutable stack: |work|::ExprWorkStack = |work|::ExprWorkStack { .. };
+    tables.expressions.count = 1u64;
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, 0u64, 3u32);
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 0u64, |typed_syntax_side_table|::TYPE_I64);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Integer { .. });
+    |worklist|::check_result_domain(@tables, @resolved, 1u32, |typed_syntax_side_table|::TYPE_I64, make_test_handle(0u64), @mutable stack, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+    reset_refusal(@mutable typed);
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 0u64, |exprs|::ExpressionNode::Name { .. });
+    |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 0u64, 2u32);
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, 1u64, 3u32);
+    |worklist|::check_result_domain(@tables, @resolved, 1u32, |typed_syntax_side_table|::TYPE_I64, make_test_handle(0u64), @mutable stack, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+    |typed_syntax_side_table|::binding_domains_set(@mutable typed, 1u64, 4u32);
+    |worklist|::check_result_domain(@tables, @resolved, 1u32, |typed_syntax_side_table|::TYPE_I64, make_test_handle(0u64), @mutable stack, @mutable typed);
+    assert_ok(typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
 public machine test_no_wrap_builtin_returns_bool()
     satisfies SemanticFixesTests::run
     reaches |virtual_memory|::OsPageMemory

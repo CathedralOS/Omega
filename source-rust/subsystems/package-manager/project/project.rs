@@ -9,12 +9,9 @@
 // entries (`successor_inputs.rs`), and joins independent registrations of the
 // same source (`dependency_executions.rs`) into one `ResolvedProject`.
 //
-// For immutable bundled packages, we check the custody-verified `bundled-build-store/v1`
-// (`bundled_store.rs`) before running a live Build. Restored entries skip Build
-// execution until a caller needs a live planning stage (for example, on a
-// `bundled-review-store/v1` miss or when a lockfile/validation pass requires
-// live sources), at which point we materialize the live Build and verify its
-// normalized product digest against the restored record.
+// The session retains immutable bundled Builds and their checked reviews.
+// A restored Build runs again only when a caller needs live planning inputs.
+// Its normalized product digest must match the session's record.
 //
 // `open_products` runs the root Build once for all requested targets, settles
 // lockfile deployment policies, validates explicitly selected dependencies
@@ -35,7 +32,7 @@ mod stages;
 mod successor_inputs;
 mod validation;
 mod workspace_check;
-pub use bundled_store::clear_in_process_bundled_records;
+pub(crate) use bundled_store::BundledStore;
 pub use workspace_check::{
     CheckSubject, GraphProduct, GraphSubject, ProjectGraph, discover_check_root,
     open_check_subjects, open_graph_subjects,
@@ -70,17 +67,15 @@ struct ResolvedProject {
 /// Completed Build executions from one package transaction; each Product opens
 /// against the exact source graph its Build acquired.
 ///
-/// Eligible immutable bundled dependencies restored from `bundled-build-store/v1`
-/// keep their evaluated Build and `bundled_store_key` without eagerly running a
-/// live Build; on a `bundled-review-store/v1` miss, the live Build is
-/// materialized lazily against the active `PackageBuildSession`.
+/// A bundled dependency can reuse its evaluated Build within the session.
+/// A review miss materializes the live Build and verifies the result before use.
 pub(crate) struct PackageReviewBuilds(Vec<PackageReviewBuildEntry>);
 
 struct BundledBuildContext {
     staged: bool,
     diagnostic_sink: DiagnosticSinkGrant,
     source: AcquiredBuildSource,
-    bundled_store_key: [u8; 32], // Domain-separated key into `bundled-build-store/v1`.
+    bundled_store_key: [u8; 32], // Domain-separated key for the session's bundled Build.
     profile: TargetProfile,      // Host Build profile used if live materialization is needed.
 }
 
@@ -500,7 +495,7 @@ type BuildLogSink<'a> = &'a dyn Fn(&[u8]) -> std::io::Result<()>;
 struct SourceHost<'session, 'policy> {
     // Invocation configuration and root grants.
     staged: bool, // True when running source-based without consulting a neighboring lockfile.
-    keep_live_bundled_builds: bool, // Retain live planning stages even after writing to `bundled-build-store/v1`.
+    keep_live_bundled_builds: bool, // Keep the live planning stage after retaining the bundled Build.
     check_log: Option<BuildLogSink<'session>>,
     root_programs: package_compilation::build_execution::BuildProgramInvocation,
     root_network: package_compilation::build_execution::BuildNetworkInvocation,
@@ -608,7 +603,10 @@ impl SourceHost<'_, '_> {
             .into_iter()
             .filter(|entry| entry.promoted.is_none())
             .map(|mut entry| {
-                let inputs = graph.compilation_inputs(entry.declaration.identity());
+                let inputs = graph.compilation_inputs_with_memo(
+                    entry.declaration.identity(),
+                    &mut self.session.nested_captures,
+                );
                 (entry.stage.take(), inputs, entry)
             })
             .collect();
@@ -681,15 +679,21 @@ impl SourceHost<'_, '_> {
                         {
                             continue;
                         }
-                        let current = graph.compilation_inputs(settled.declaration.identity())?;
+                        let current = graph.compilation_inputs_with_memo(
+                            settled.declaration.identity(),
+                            &mut self.session.nested_captures,
+                        )?;
                         if current.source_inputs() != settled.build.inputs().source_inputs() {
                             return Err("settled helper Build differs from the final source graph"
                                 .to_owned()
                                 .into());
                         }
                     }
-                    let inputs =
-                        graph.join_source_result(root_identity, &mut root.source_result()?)?;
+                    let inputs = graph.join_source_result_with_memo(
+                        root_identity,
+                        &mut root.source_result()?,
+                        &mut self.session.nested_captures,
+                    )?;
                     return Ok(ResolvedProject {
                         sources: graph,
                         root,
@@ -1342,15 +1346,28 @@ fn open_products_with(
 ) -> Result<OpenedRoot, Vec<diagnostics::Diagnostic>> {
     build_consent::source_acquisition::capture::reads::with_source_reads_or_current(|| {
         build_consent::source_acquisition::capture::with_workspace_tree_or_current(|| {
-            let opened = open_products_with_scoped(
+            let mut session = PackageBuildSession::create(&build_directory.join("package-manager"))
+                .map_err(|failure| open_error(failure.into()))?;
+            let result = open_products_with_scoped(
                 input,
                 profiles,
                 offline,
                 timings,
-                build_directory,
+                &mut session,
                 root_inputs,
                 purpose,
-            )?;
+            );
+            // Always close, preserving a primary planning error over a cleanup failure.
+            let dispose_start = timings.then(std::time::Instant::now);
+            let cleanup = session.close();
+            let mut opened = result?;
+            cleanup.map_err(|failure| open_error(failure.into()))?;
+            if let (Some(started), OpenedRoot::Product(products, _)) = (dispose_start, &mut opened)
+            {
+                products
+                    .2
+                    .add_completed(OPEN_DISPOSE_SESSION, started.elapsed().as_micros());
+            }
             build_consent::source_acquisition::capture::verify_current_workspace_tree().map_err(
                 |error| {
                     vec![Diagnostic::error(error.to_string()).with_refusal_kind(
@@ -1363,12 +1380,26 @@ fn open_products_with(
     })
 }
 
+fn open_error(error: PackageCommandError) -> Vec<Diagnostic> {
+    error
+        .compilation_failure()
+        .cloned()
+        .map(|failure| failure.into_diagnostics())
+        .unwrap_or_else(|| {
+            vec![
+                diagnostics::Diagnostic::error(error.to_string()).with_refusal_kind(
+                    diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                ),
+            ]
+        })
+}
+
 fn open_products_with_scoped(
     input: ProjectInput<'_>,
     profiles: &[TargetProfile],
     offline: bool,
     timings: bool,
-    build_directory: &Path,
+    session: &mut PackageBuildSession,
     root_inputs: RootBuildInputs,
     purpose: OpenPurpose<'_>,
 ) -> Result<OpenedRoot, Vec<diagnostics::Diagnostic>> {
@@ -1378,19 +1409,6 @@ fn open_products_with_scoped(
     use crate::operations::begin_local_project_preparation;
     use package_compilation::build_execution::BuildSnapshotCapture;
     let mut open_timings = planning_timings(timings);
-    let error = |error: PackageCommandError| {
-        error
-            .compilation_failure()
-            .cloned()
-            .map(|failure| failure.into_diagnostics())
-            .unwrap_or_else(|| {
-                vec![
-                    diagnostics::Diagnostic::error(error.to_string()).with_refusal_kind(
-                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
-                    ),
-                ]
-            })
-    };
     let profile = TargetProfile::host_if_supported().ok_or_else(|| {
         vec![
             diagnostics::Diagnostic::error("project Build execution needs a supported host")
@@ -1413,9 +1431,7 @@ fn open_products_with_scoped(
                 begin_local_project_preparation(root, profiles, offline)
             }
         })
-        .map_err(|failure| error(failure.into()))?;
-    let mut session = PackageBuildSession::create(&build_directory.join("package-manager"))
-        .map_err(|failure| error(failure.into()))?;
+        .map_err(|failure| open_error(failure.into()))?;
     let result = (|| -> Result<_, PackageCommandError> {
         let rejected: Vec<_> = preparation
             .requested_target_errors()
@@ -1471,7 +1487,7 @@ fn open_products_with_scoped(
             root_programs: root_inputs.programs,
             root_network: root_inputs.network,
             diagnostic_sink: root_inputs.diagnostic_sink,
-            session: &mut session,
+            session,
             acquisitions: &mut acquisitions,
             profile,
             timings,
@@ -1655,13 +1671,13 @@ fn open_products_with_scoped(
                                 match resolved_inputs {
                                     Ok(inputs) => break inputs,
                                     Err(services::HandoffFailure::Compile(failure)) => {
-                                        return Err(error(failure.into()));
+                                        return Err(open_error(failure.into()));
                                     }
                                     Err(services::HandoffFailure::NeedsLiveBuild(index)) => {
                                         let child = &mut settled[index];
                                         let bundled_store_key =
                                             child.bundled_store_key.ok_or_else(|| {
-                                                error(
+                                                open_error(
                                                     "missing bundled Build context"
                                                         .to_owned()
                                                         .into(),
@@ -1677,9 +1693,9 @@ fn open_products_with_scoped(
                                         child.build = materialize_bundled_live_build(
                                             &context,
                                             &child.build,
-                                            &mut session,
+                                            session,
                                         )
-                                        .map_err(|failure| error(failure.into()))?;
+                                        .map_err(|failure| open_error(failure.into()))?;
                                     }
                                 }
                             };
@@ -1729,7 +1745,7 @@ fn open_products_with_scoped(
                         match opened {
                             Ok((planned, rechecks)) => break (planned, rechecks, dependencies),
                             Err(services::HandoffFailure::Compile(failure)) => {
-                                return Err(error(failure.into()));
+                                return Err(open_error(failure.into()));
                             }
                             Err(services::HandoffFailure::NeedsLiveBuild(index)) => {
                                 // A target slot alone cannot prove the joined inputs match.
@@ -1738,7 +1754,9 @@ fn open_products_with_scoped(
                                 let child = &mut settled[index];
                                 let bundled_store_key =
                                     child.bundled_store_key.ok_or_else(|| {
-                                        error("missing bundled Build context".to_owned().into())
+                                        open_error(
+                                            "missing bundled Build context".to_owned().into(),
+                                        )
                                     })?;
                                 let context = BundledBuildContext {
                                     source: child.source.clone(),
@@ -1747,12 +1765,9 @@ fn open_products_with_scoped(
                                     staged,
                                     diagnostic_sink: root_inputs.diagnostic_sink,
                                 };
-                                child.build = materialize_bundled_live_build(
-                                    &context,
-                                    &child.build,
-                                    &mut session,
-                                )
-                                .map_err(|failure| error(failure.into()))?;
+                                child.build =
+                                    materialize_bundled_live_build(&context, &child.build, session)
+                                        .map_err(|failure| open_error(failure.into()))?;
                             }
                         }
                     };
@@ -1794,18 +1809,7 @@ fn open_products_with_scoped(
             name,
         ))
     })();
-    let (dispose_us, result) = if timings {
-        let dispose_start = std::time::Instant::now();
-        let disposed = session.dispose(result);
-        (Some(dispose_start.elapsed().as_micros()), disposed)
-    } else {
-        (None, session.dispose(result))
-    };
-    let mut products = result.map_err(error)?;
-    if let (Some(microseconds), OpenedRoot::Product(products, _)) = (dispose_us, &mut products) {
-        products.2.add_completed(OPEN_DISPOSE_SESSION, microseconds);
-    }
-    Ok(products)
+    result.map_err(open_error)
 }
 
 /// Opens a bundled `omega::` package (`Source::Bundled { name }`) as a full
@@ -1992,16 +1996,15 @@ mod bundled_review_tests {
         let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         package_compilation::toolchain_library::configure(&repository.join("source/library"))
             .unwrap();
-        bundled_store::clear_in_process_bundled_records();
+        let workspace = TemporaryDirectory::create("review-session", false).unwrap();
+        let mut session = PackageBuildSession::create(workspace.path()).unwrap();
         for (sample, cold) in [("horner_eval", true), ("insertion_sort", false)] {
-            // Retain in-process bundled records across the two consumers without disk persistence.
+            // Both consumers belong to this invocation.
             let fixture = repository.join("samples/programs/algorithms").join(sample);
             let project = TemporaryDirectory::create(sample, false).unwrap();
             for name in ["build.omg", "main.omg"] {
                 std::fs::copy(fixture.join(name), project.path().join(name)).unwrap();
             }
-            let workspace = TemporaryDirectory::create("review-session", false).unwrap();
-            let mut session = PackageBuildSession::create(workspace.path()).unwrap();
             let resolved = resolve_consumer(&mut session, project.path());
             let entry = system_entry(&resolved);
             let inputs = {
@@ -2011,6 +2014,10 @@ mod bundled_review_tests {
             };
             resolved.builds.product(&inputs, &mut session).unwrap();
             assert!(entry.build.lock().unwrap().has_live_source());
+            let key = entry.bundled_context.as_ref().unwrap().bundled_store_key;
+            assert!(session.bundled.build(&key).is_some());
+            let independent = PackageBuildSession::create(workspace.path()).unwrap();
+            assert!(independent.bundled.build(&key).is_none());
         }
     }
 
@@ -2049,15 +2056,21 @@ mod bundled_review_tests {
         assert_ne!(key_for(&[linux]), key_for(&[arm]));
         assert_eq!(key_for(&[linux, arm]), key_for(&[arm, linux, arm]));
         let key = context.bundled_store_key;
-        let stored = bundled_store::load_record(key).unwrap();
+        let stored = session.bundled.build(&key).unwrap();
         assert_eq!(
-            bundled_store::compilation_inputs_digest(&stored.inputs).unwrap(),
-            bundled_store::compilation_inputs_digest(&stored.inputs).unwrap()
+            stored.inputs.structural_content_digest(),
+            system_entry(&resolved)
+                .build
+                .lock()
+                .unwrap()
+                .inputs()
+                .structural_content_digest()
         );
         let mut other_key = key;
-        other_key[0] ^= 1;
-        assert!(bundled_store::load_record(other_key).is_none());
-        let stored = (*stored).clone();
+        other_key[31] ^= 1;
+        assert!(session.bundled.build(&other_key).is_none());
+        assert!(session.bundled.review(&key).is_none());
+        let stored = stored.clone();
         let restored = project_build::SettledDependency::from_restored_bundled(
             stored.evaluated.clone(),
             stored.inputs.clone(),
@@ -2139,7 +2152,7 @@ mod parallel_open_tests {
 
     #[test]
     fn bundled_and_transitive_products_agree_across_worker_counts() {
-        // The worker budget and retained bundled records are process-wide.
+        // The worker budget is process-wide.
         const FIXTURE: &str = "OMEGA_PRODUCT_WAVE_FIXTURE";
         if let Some(path) = std::env::var_os(FIXTURE) {
             let scratch = Path::new(&path);

@@ -1,0 +1,368 @@
+// Positive and fail-closed negative twin tests for symbolic formation:
+// - `form_clauses` fixed-point deferral across out-of-order clauses vs cycles
+// - `prove_requirement` divisor nonzero proving, zero-divisor refusal, and
+//   exact implication premise rollback
+// - `verify_formation` batched proof verification vs marker mismatch refusal
+// - `prepare_contract_checking` over `SymbolicCatalog` preserving first refusal.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use symbolic_checking.omg as sym_check;
+use symbolic_scope.omg as fscope;
+
+public trait SymbolicFormationTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool8
+)
+    ensures cond
+    reaches none
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_form_clauses_out_of_order_and_zero_divisor_twins()
+    satisfies SymbolicFormationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: 1u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let val_divisor: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, scalar_u64);
+            let lit_zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 0u64, false);
+            let lit_ten: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 10u64, false);
+            let lit_two: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 2u64, false);
+            let div_term: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_DIVIDE, lit_ten, val_divisor, int_u64);
+            let div_eq_two: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, div_term, lit_two);
+            let zero_lt_div: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, lit_zero, val_divisor);
+
+            // Positive twin: `10 / d == 2` precedes `0 < d`; fixed-point defers
+            // clause 0 on pass 1, admits `0 < d` on pass 1, and proves clause 0 on pass 2.
+            match |fscope|::formation_scope_create(1u32, false, true, 1u32, 7u32) {
+                |fscope|::FormationScopeCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |fscope|::FormationScopeCreateOutcome::Ok { scope as scope_init } -> {
+                    mutable scope: |fscope|::FormationScope = move scope_init;
+                    require_ok(|fscope|::formation_scope_register_value(
+                        @mutable scope,
+                        |fscope|::FormationValue {
+                            value_id: 1u32,
+                            scalar_type_id: scalar_u64,
+                            observation_kind: |fscope|::OBS_NONE,
+                            root_place_id: 0u32,
+                            path_start: 0u32,
+                            path_len: 0u32,
+                            version: 0u8
+                        }
+                    ));
+                    let out_of_order: [u32; 2] = [div_eq_two, zero_lt_div];
+                    let pos_out: |fscope|::FormationOutcome = |fscope|::form_clauses(@mutable arena, @mutable scope, @out_of_order[..]);
+                    require_ok(pos_out.status == |fscope|::FORM_OK);
+                    require_ok(pos_out.verified_count == 1u32);
+                    |fscope|::formation_scope_release(move scope);
+                }
+            };
+
+            // Negative twin 1: `10 / d == 2` alone without `0 < d` MUST fail closed (`FORM_ERR_UNPROVED`).
+            match |fscope|::formation_scope_create(2u32, false, true, 2u32, 7u32) {
+                |fscope|::FormationScopeCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |fscope|::FormationScopeCreateOutcome::Ok { scope as scope_init } -> {
+                    mutable scope: |fscope|::FormationScope = move scope_init;
+                    require_ok(|fscope|::formation_scope_register_value(
+                        @mutable scope,
+                        |fscope|::FormationValue {
+                            value_id: 1u32,
+                            scalar_type_id: scalar_u64,
+                            observation_kind: |fscope|::OBS_NONE,
+                            root_place_id: 0u32,
+                            path_start: 0u32,
+                            path_len: 0u32,
+                            version: 0u8
+                        }
+                    ));
+                    let unguarded: [u32; 1] = [div_eq_two];
+                    let neg_out: |fscope|::FormationOutcome = |fscope|::form_clauses(@mutable arena, @mutable scope, @unguarded[..]);
+                    require_ok(neg_out.status == |fscope|::FORM_ERR_UNPROVED);
+                    |fscope|::formation_scope_release(move scope);
+                }
+            };
+
+            // Negative twin 2: literal division by zero `10 / 0 == 2` MUST fail closed.
+            let zero_div_term: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_DIVIDE, lit_ten, lit_zero, int_u64);
+            let zero_div_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, zero_div_term, lit_two);
+            match |fscope|::formation_scope_create(3u32, false, true, 3u32, 7u32) {
+                |fscope|::FormationScopeCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |fscope|::FormationScopeCreateOutcome::Ok { scope as scope_init } -> {
+                    mutable scope: |fscope|::FormationScope = move scope_init;
+                    let zero_clause: [u32; 1] = [zero_div_eq];
+                    let zero_out: |fscope|::FormationOutcome = |fscope|::form_clauses(@mutable arena, @mutable scope, @zero_clause[..]);
+                    require_ok(zero_out.status == |fscope|::FORM_ERR_UNPROVED);
+                    |fscope|::formation_scope_release(move scope);
+                }
+            };
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_implication_rollback_and_write_only_access_twins()
+    satisfies SymbolicFormationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: 1u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let math_div: u32 = |sa|::symbolic_arena_intern_math_value(@mutable arena, int_u64, 5u32);
+            let math_zero: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 0u64, false);
+            let math_ten: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 10u64, false);
+            let math_quot: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_QUOTIENT, math_ten, math_div);
+            let quot_eq: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_EQUAL, math_quot, math_ten);
+            let guard_pos: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, math_zero, math_div);
+            let guarded_imp: u32 = |sa|::symbolic_arena_intern_implication(@mutable arena, guard_pos, quot_eq);
+
+            match |fscope|::formation_scope_create(10u32, false, true, 10u32, 3u32) {
+                |fscope|::FormationScopeCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |fscope|::FormationScopeCreateOutcome::Ok { scope as scope_init } -> {
+                    mutable scope: |fscope|::FormationScope = move scope_init;
+                    require_ok(|fscope|::formation_scope_register_value(
+                        @mutable scope,
+                        |fscope|::FormationValue {
+                            value_id: 5u32,
+                            scalar_type_id: scalar_u64,
+                            observation_kind: |fscope|::OBS_NONE,
+                            root_place_id: 0u32,
+                            path_start: 0u32,
+                            path_len: 0u32,
+                            version: 0u8
+                        }
+                    ));
+
+                    // Positive: `(0 < d) => (quot(10, d) == 10)` forms cleanly under implication premise.
+                    require_ok(|fscope|::form_clause_proposition(@mutable arena, @mutable scope, guarded_imp) == |fscope|::FORM_OK);
+                    let ver_ok: |fscope|::FormationOutcome = |fscope|::verify_formation(@arena, @mutable scope);
+                    require_ok(ver_ok.status == |fscope|::FORM_OK && ver_ok.verified_count == 1u32);
+
+                    // Negative twin: after implication exits, `d != 0` was popped AND `proved_goals`
+                    // rolled back, so bare `quot(10, d) == 10` MUST fail closed (`FORM_ERR_UNPROVED`)!
+                    require_ok(|fscope|::form_clause_proposition(@mutable arena, @mutable scope, quot_eq) == |fscope|::FORM_ERR_UNPROVED);
+
+                    // Negative twin: reading a write-only root MUST fail closed (`FORM_ERR_VIOLATION`).
+                    require_ok(|fscope|::formation_scope_add_root(
+                        @mutable scope,
+                        |fscope|::FormationRoot {
+                            place_id: 9u64,
+                            type_id: 1u32,
+                            access_kind: |fscope|::ACCESS_WRITE_ONLY,
+                            has_param_position: true,
+                            param_position: 0u32,
+                            is_result: false,
+                            is_erased: false
+                        }
+                    ));
+                    let segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+                    let wo_field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        |st|::PLACE_VERSION_CURRENT,
+                        0u8,
+                        9u64,
+                        int_u64,
+                        @segs[..]
+                    );
+                    let wo_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, wo_field, wo_field);
+                    require_ok(|fscope|::form_clause_proposition(@mutable arena, @mutable scope, wo_eq) == |fscope|::FORM_ERR_VIOLATION);
+
+                    |fscope|::formation_scope_release(move scope);
+                }
+            };
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_prepare_contract_checking_catalog_twins()
+    satisfies SymbolicFormationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::symbolic_catalog_create() {
+        |sym_tables|::SymbolicCatalogCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::SymbolicCatalogCreateOutcome::Ok { catalog as catalog_init } -> {
+            mutable catalog: |sym_tables|::SymbolicCatalog = move catalog_init;
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(@mutable catalog.contract_props, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable catalog.contract_props,
+                |sa|::ScalarTypeRow {
+                    kind: 1u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let param_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable catalog.contract_props, 1u32, scalar_u64);
+            let lit_zero: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable catalog.contract_props, int_u64, 0u64, false);
+            let lit_ten: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable catalog.contract_props, int_u64, 10u64, false);
+            let req_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable catalog.contract_props, |sa|::PROP_NODE_LESS_THAN, lit_zero, param_val);
+            let div_term: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                @mutable catalog.contract_props,
+                |st|::SCALAR_KIND_EXACT_DIVIDE,
+                lit_ten,
+                param_val,
+                int_u64
+            );
+            let ens_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable catalog.contract_props, |sa|::PROP_NODE_LESS_OR_EQUAL, div_term, lit_ten);
+
+            require_ok(|sym_tables|::symbolic_catalog_push_machine_requires(
+                @mutable catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 1u32,
+                    clause_index: 0u32,
+                    prop_id: req_prop,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            require_ok(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: 1u32,
+                    clause_index: 0u32,
+                    prop_id: ens_prop,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 1u32,
+                    requires_start: 0u32,
+                    requires_len: 1u32,
+                    ensures_start: 0u32,
+                    ensures_len: 1u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: 0u32,
+                    rank_len: 0u32,
+                    has_body_law_contract: false
+                }
+            ));
+
+            let truth_prop: u32 = |sa|::symbolic_arena_intern_truth(@mutable catalog.contract_props);
+            require_ok(|sym_tables|::symbolic_catalog_push_data_invariant(
+                @mutable catalog,
+                |sym_tables|::DataInvariantRow {
+                    type_id: 4u32,
+                    clause_index: 0u32,
+                    prop_id: truth_prop,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            require_ok(|sym_tables|::symbolic_catalog_push_domain_predicate(
+                @mutable catalog,
+                |sym_tables|::DomainPredicateRow {
+                    domain_id: 8u32,
+                    carrier_type_id: 4u32,
+                    binder_place_id: 1u32,
+                    prop_id: truth_prop,
+                    flags: 0u32
+                }
+            ) != 0u32);
+
+            let roots: [|fscope|::FormationRoot; 1] = [|fscope|::FormationRoot { place_id: 1u64, type_id: 4u32, access_kind: |fscope|::ACCESS_SHARED_BORROW, has_param_position: true, param_position: 0u32, is_result: false, is_erased: false }];
+            let values: [|fscope|::FormationValue; 1] = [|fscope|::FormationValue { value_id: 1u32, scalar_type_id: scalar_u64, observation_kind: |fscope|::OBS_NONE, root_place_id: 0u32, path_start: 0u32, path_len: 0u32, version: 0u8 }];
+
+            // Positive twin: `ensures (10 / param <= 10)` inherits `requires (0 < param)`.
+            let pos_summary: |sym_check|::FormedModuleSummary = |sym_check|::prepare_contract_checking(@mutable catalog, @roots[..], @values[..]);
+            require_ok(pos_summary.ok);
+            require_ok(pos_summary.formed_machines == 1u32);
+            require_ok(pos_summary.formed_data_invariants == 1u32);
+            require_ok(pos_summary.formed_domain_predicates == 1u32);
+            require_ok(pos_summary.verified_proofs == 1u32);
+
+            // Negative twin: add a second machine with unguarded `ensures (10 / param <= 10)`
+            // and no `requires (0 < param)`; module checking fails closed with machine 2's refusal.
+            require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: 2u32,
+                    requires_start: 0u32,
+                    requires_len: 0u32,
+                    ensures_start: 0u32,
+                    ensures_len: 1u32,
+                    membership_start: 0u32,
+                    membership_len: 0u32,
+                    rank_start: 0u32,
+                    rank_len: 0u32,
+                    has_body_law_contract: false
+                }
+            ));
+            let neg_summary: |sym_check|::FormedModuleSummary = |sym_check|::prepare_contract_checking(@mutable catalog, @roots[..], @values[..]);
+            require_ok(!neg_summary.ok);
+            require_ok(neg_summary.first_refusal_status == |fscope|::FORM_ERR_UNPROVED);
+            require_ok(neg_summary.first_refusal_owner_id == 2u32);
+
+            |sym_tables|::symbolic_catalog_release(move catalog);
+        }
+    };
+}

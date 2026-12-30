@@ -14,9 +14,9 @@ use crate::record::validation::{is_sorted_subset, is_sorted_subset_by, ordered, 
 use crate::record::{
     PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyCallables,
     PackagePolicyCrashGuard, PackagePolicyInferredCrash, PackagePolicyMachineParameterContract,
-    PackagePolicyTermination, PackagePolicyTypeParameterKind, PackageReviewCallableSupply,
-    PackageReviewCheckedServiceReach, PackageReviewCrashInterface, PackageReviewNominalOwner,
-    PackageReviewProgressSubject, PackageReviewSynchronousInvocation,
+    PackagePolicyServiceReach, PackagePolicyTermination, PackagePolicyTypeParameterKind,
+    PackageReviewCallableSupply, PackageReviewCheckedServiceReach, PackageReviewCrashInterface,
+    PackageReviewNominalOwner, PackageReviewProgressSubject, PackageReviewSynchronousInvocation,
 };
 pub(in crate::record) mod signature;
 pub(in crate::record) mod signature_contracts;
@@ -74,8 +74,7 @@ impl PackagePolicyCallables {
                     | PackagePolicyCallableRole::Boundary
                     | PackagePolicyCallableRole::PrivateAssumption
                     | PackagePolicyCallableRole::PrivateExternal
-            ) && (callable.published_service_reach().is_none()
-                || callable.declared_synchronous_invocations.is_none()
+            ) && (callable.declared_synchronous_invocations.is_none()
                 || callable.declared_may_suspend.is_none()
                 || callable.declared_may_block.is_none())
             {
@@ -148,8 +147,14 @@ pub(in crate::record) fn service_set(
 // are only valid on callables with checked bodies or portable target-family
 // heads (`Requirement`) that publish no explicit crash routes.
 fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
-    if let Some(ceiling) = &callable.declared_service_reach {
-        service_set(ceiling)?;
+    let ceiling = callable.published_service_reach();
+    service_set(ceiling)?;
+    if matches!(
+        callable.declared_service_reach,
+        PackagePolicyServiceReach::Inferred(_)
+    ) && callable.checked_service_reach.realized() != Some(ceiling)
+    {
+        return Err("inferred service ceiling differs from the checked body's reach");
     }
     let dependency = &callable.service_reach_dependency;
     service_set(&dependency.concrete)?;
@@ -204,9 +209,7 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
             return Err("callable service dependency has an incomplete member application");
         }
     }
-    if let Some(ceiling) = &callable.declared_service_reach
-        && !is_sorted_subset(&dependency.concrete, ceiling)
-    {
+    if !is_sorted_subset(&dependency.concrete, ceiling) {
         return Err("callable service-reach dependency exceeds its conservative bound");
     }
     if let PackageReviewCheckedServiceReach::CheckedBody { realized, concrete } =
@@ -214,7 +217,7 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
     {
         service_set(realized)?;
         service_set(concrete)?;
-        if !is_sorted_subset(concrete, realized) {
+        if !is_sorted_subset(realized, ceiling) || !is_sorted_subset(concrete, realized) {
             return Err("callable service reach exceeds its allowed bound");
         }
     }

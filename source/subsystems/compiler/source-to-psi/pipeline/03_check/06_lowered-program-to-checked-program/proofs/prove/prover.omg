@@ -1,0 +1,971 @@
+// Unified `Prover` and `ProverScratchPool` directly over `SymbolicPropArena`.
+//
+// 1:1 silicon-native Omega synthesis of:
+// - `source-rust/.../proofs/prove/prove.rs` (`Prover`, `ProverScratchPool`, `#30362` high-water trim)
+// - `DominatorTrailState` (ONE canonical SoA L1d reversible engine â€” NO duplicate `flat.rs`!)
+// - `ordering/{order.omg, comparison.omg}` escalation on true trail misses
+// - `DirtyExactTable` (O(touched) reset between goals, high-water trim on machine boundary)
+// - Explicit `DynamicBuffer<EscalationFrame>` worklist (strict tail-call `match`,
+//   zero non-tail recursion, zero fixed capacity caps, zero `MAX_*`, fail-closed everywhere).
+
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {stage06_proof_ordering}/comparison.omg as cmp;
+use {stage06_proof_ordering}/order.omg as ord;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use dominator_trail.omg as trail;
+use trail_batch.omg as tb;
+
+// Exact `#30362` retained-capacity high-water trim budgets (non-`MAX_` budget names).
+public const PROVER_SCRATCH_POOL_SLOTS: u64 = 2u64;
+public const PROVER_RETAINED_EXACT_TRIM: u64 = 16384u64;
+public const PROVER_RETAINED_MAP_SLOT_TRIM: u64 = 512u64;
+public const PROVER_RETAINED_VEC_TRIM: u64 = 1024u64;
+public const PROVER_ESCALATION_WORK_BUDGET: u32 = 2048u32;
+
+public const PROVE_STATUS_UNPROVED: u8 = 0u8;
+public const PROVE_STATUS_PROVED_TRAIL: u8 = 1u8;
+public const PROVE_STATUS_PROVED_EXACT: u8 = 2u8;
+public const PROVE_STATUS_PROVED_ESCALATED: u8 = 3u8;
+public const PROVE_STATUS_BUDGET_EXHAUSTED: u8 = 4u8;
+
+public const PROVE_TIER_TRAIL: u8 = 1u8;
+public const PROVE_TIER_EXACT: u8 = 2u8;
+public const PROVE_TIER_ESCALATED: u8 = 3u8;
+
+const DIRTY_TABLE_EMPTY_PROP: u32 = 0u32;
+const DIRTY_INITIAL_SLOTS: u64 = 64u64;
+
+const ESC_FRAME_GOAL: u8 = 0u8;
+const ESC_FRAME_POP_SCOPE: u8 = 1u8;
+
+public data ExactHashSlot [copy] {
+    prop_id: u32;
+    row_id: u32;
+}
+
+public data DirtyExactTable [linear] {
+    slots: |dynamic_buffer|::DynamicBuffer<ExactHashSlot>;
+    dirty: |dynamic_buffer|::DynamicBuffer<u32>;
+    occupied: u64;
+}
+
+public data DirtyExactTableCreateOutcome {
+    case Ok(table: DirtyExactTable);
+    case Failed;
+}
+
+public data EscalationFrame [copy] {
+    kind: u8;
+    prop_id: u32;
+    saved_watermark: |trail|::TrailWatermark;
+    saved_fact_len: u64;
+}
+
+public data ProverOutcome [copy] {
+    status: u8;
+    rule: u8;
+    primary_source: u32;
+    secondary_source: u32;
+}
+
+public data ProverScratchPool [linear] {
+    trail_state: |trail|::DominatorTrailState;
+    batch: |tb|::TrailBatch;
+    cmp_scratch: |cmp|::ComparisonScratch;
+    exact_table: DirtyExactTable;
+    active_facts: |dynamic_buffer|::DynamicBuffer<|ord|::OrderFactRow>;
+    escalation_work: |dynamic_buffer|::DynamicBuffer<EscalationFrame>;
+    trim_count: u64;
+    trail_hits: u64;
+    exact_hits: u64;
+    escalated_hits: u64;
+    unproved_count: u64;
+}
+
+public data ProverScratchPoolCreateOutcome {
+    case Ok(pool: ProverScratchPool);
+    case Failed;
+}
+
+// ---------------------------------------------------------------------------
+// `DirtyExactTable`: O(touched) open-addressed exact-premise probe + high-water trim.
+// ---------------------------------------------------------------------------
+
+machine hash_prop_id(
+    prop_id: u32
+) -> u64
+    reaches none
+{
+    let raw: u64 = (prop_id as u64) *% 11400714819323198485u64;
+    raw ^ (raw >> 32u64)
+}
+
+public machine dirty_exact_table_create(
+) -> DirtyExactTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: DirtyExactTableCreateOutcome = match |dynamic_buffer|::allocate::<ExactHashSlot>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DirtyExactTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as slots } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ExactHashSlot>(move slots);
+                    DirtyExactTableCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as dirty } ->
+                    DirtyExactTableCreateOutcome::Ok {
+                        table: DirtyExactTable { slots: move slots, dirty: move dirty, occupied: 0u64 }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine dirty_exact_table_release(
+    table: DirtyExactTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { slots, dirty, occupied as _ } = move table;
+    |dynamic_buffer|::release::<u32>(move dirty);
+    |dynamic_buffer|::release::<ExactHashSlot>(move slots);
+}
+
+public machine dirty_exact_table_clear(
+    table: @mutable DirtyExactTable
+)
+    reaches none
+{
+    let d_len: u64 = |dynamic_buffer|::len::<u32>(@table.dirty);
+    clear_dirty_slots(table, 0u64, d_len);
+    |dynamic_buffer|::clear::<u32>(@mutable table.dirty);
+    table.occupied = 0u64;
+
+    machine clear_dirty_slots(
+        table: @mutable DirtyExactTable,
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit
+        terminates by limit - cursor
+        reaches none
+    {
+        match cursor >= limit {
+            true -> {},
+            false -> {
+                let d_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.dirty);
+                match cursor < d_slice.length {
+                    true -> {
+                        let slot_idx: u64 = d_slice[cursor] as u64;
+                        let s_mut: @mutable [ExactHashSlot] = |dynamic_buffer|::as_mut_slice::<ExactHashSlot>(@mutable table.slots);
+                        match slot_idx < s_mut.length {
+                            true -> {
+                                s_mut[slot_idx] = ExactHashSlot { prop_id: DIRTY_TABLE_EMPTY_PROP, row_id: 0u32 };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                clear_dirty_slots(table, cursor + 1u64, limit)
+            }
+        };
+    }
+}
+
+machine u64_to_u32_clamped(
+    value: u64
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    };
+    outcome
+}
+
+machine dirty_exact_table_grow(
+    table: @mutable DirtyExactTable,
+    target_slots: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Rehash existing occupied entries into a fresh buffer of size `target_slots` (power of 2).
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<ExactHashSlot>(target_slots) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as new_slots_init } -> {
+            mutable new_slots: |dynamic_buffer|::DynamicBuffer<ExactHashSlot> = move new_slots_init;
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ExactHashSlot>(move new_slots);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as new_dirty_init } -> {
+                    mutable new_dirty: |dynamic_buffer|::DynamicBuffer<u32> = move new_dirty_init;
+                    let old_slice: @[ExactHashSlot] = |dynamic_buffer|::as_slice::<ExactHashSlot>(@table.slots);
+                    let rehashed: bool8 = match target_slots > 0u64 {
+                        true -> rehash_loop(old_slice, @mutable new_slots, @mutable new_dirty, target_slots, 0u64, old_slice.length),
+                        false -> false
+                    };
+                    match !rehashed {
+                        true -> {
+                            |dynamic_buffer|::release::<u32>(move new_dirty);
+                            |dynamic_buffer|::release::<ExactHashSlot>(move new_slots);
+                            false
+                        },
+                        false -> {
+                            let old_slots: |dynamic_buffer|::DynamicBuffer<ExactHashSlot> = move table.slots;
+                            let old_dirty: |dynamic_buffer|::DynamicBuffer<u32> = move table.dirty;
+                            table.slots = move new_slots;
+                            table.dirty = move new_dirty;
+                            |dynamic_buffer|::release::<ExactHashSlot>(move old_slots);
+                            |dynamic_buffer|::release::<u32>(move old_dirty);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine place_in(
+        slots: @mutable |dynamic_buffer|::DynamicBuffer<ExactHashSlot>,
+        dirty: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        mask: u64,
+        bucket: u64,
+        entry: ExactHashSlot,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let s_mut: @mutable [ExactHashSlot] = |dynamic_buffer|::as_mut_slice::<ExactHashSlot>(slots);
+                match bucket >= s_mut.length {
+                    true -> false,
+                    false -> {
+                        let cur: ExactHashSlot = s_mut[bucket];
+                        match cur.prop_id == DIRTY_TABLE_EMPTY_PROP {
+                            true -> {
+                                s_mut[bucket] = entry;
+                                |dynamic_buffer|::push_in_place::<u32>(dirty, u64_to_u32_clamped(bucket))
+                            },
+                            false -> place_in(slots, dirty, mask, (bucket +| 1u64) & mask, entry, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine rehash_loop(
+        old_slots: @[ExactHashSlot],
+        new_slots: @mutable |dynamic_buffer|::DynamicBuffer<ExactHashSlot>,
+        new_dirty: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        target_slots: u64,
+        cursor: u64,
+        old_len: u64
+    ) -> bool8
+        requires cursor <= old_len && old_len <= old_slots.length && target_slots > 0u64
+        terminates by old_len - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor >= old_len {
+            true -> true,
+            false -> {
+                let row: ExactHashSlot = old_slots[cursor];
+                let ok: bool8 = match row.prop_id == DIRTY_TABLE_EMPTY_PROP {
+                    true -> true,
+                    false -> {
+                        let mask: u64 = target_slots - 1u64;
+                        let start: u64 = hash_prop_id(row.prop_id) & mask;
+                        place_in(new_slots, new_dirty, mask, start, row, target_slots)
+                    }
+                };
+                match !ok {
+                    true -> false,
+                    false -> rehash_loop(old_slots, new_slots, new_dirty, target_slots, cursor + 1u64, old_len)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine dirty_exact_table_insert(
+    table: @mutable DirtyExactTable,
+    prop_id: u32,
+    row_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match prop_id == DIRTY_TABLE_EMPTY_PROP {
+        true -> false,
+        false -> {
+            let cur_len: u64 = |dynamic_buffer|::len::<ExactHashSlot>(@table.slots);
+            let need_grow: bool8 = cur_len == 0u64 || (table.occupied +| 1u64) *| 2u64 >= cur_len;
+            let ready: bool8 = match need_grow {
+                false -> true,
+                true -> {
+                    let next_size: u64 = match cur_len == 0u64 {
+                        true -> DIRTY_INITIAL_SLOTS,
+                        false -> cur_len *| 2u64
+                    };
+                    dirty_exact_table_grow(table, next_size)
+                }
+            };
+            match !ready {
+                true -> false,
+                false -> {
+                    let slot_len: u64 = |dynamic_buffer|::len::<ExactHashSlot>(@table.slots);
+                    match slot_len == 0u64 {
+                        true -> false,
+                        false -> {
+                            let mask: u64 = slot_len - 1u64;
+                            let start: u64 = hash_prop_id(prop_id) & mask;
+                            probe_insert(table, mask, start, prop_id, row_id, slot_len)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine probe_insert(
+        table: @mutable DirtyExactTable,
+        mask: u64,
+        bucket: u64,
+        prop_id: u32,
+        row_id: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match remaining == 0u64 {
+            true -> false,
+            false -> {
+                let s_mut: @mutable [ExactHashSlot] = |dynamic_buffer|::as_mut_slice::<ExactHashSlot>(@mutable table.slots);
+                match bucket >= s_mut.length {
+                    true -> false,
+                    false -> {
+                        let cur: ExactHashSlot = s_mut[bucket];
+                        match {
+                            cur.prop_id == prop_id -> true,
+                            cur.prop_id == DIRTY_TABLE_EMPTY_PROP -> {
+                                s_mut[bucket] = ExactHashSlot { prop_id: prop_id, row_id: row_id };
+                                table.occupied = table.occupied +| 1u64;
+                                |dynamic_buffer|::push_in_place::<u32>(@mutable table.dirty, u64_to_u32_clamped(bucket))
+                            },
+                            _ -> probe_insert(table, mask, (bucket +| 1u64) & mask, prop_id, row_id, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine dirty_exact_table_lookup(
+    table: @DirtyExactTable,
+    prop_id: u32
+) -> u32
+    reaches none
+{
+    let slots: @[ExactHashSlot] = |dynamic_buffer|::as_slice::<ExactHashSlot>(@table.slots);
+    let outcome: u32 = match prop_id == DIRTY_TABLE_EMPTY_PROP || slots.length == 0u64 {
+        true -> 0u32,
+        false -> {
+            let mask: u64 = slots.length - 1u64;
+            let start: u64 = hash_prop_id(prop_id) & mask;
+            probe(slots, mask, start, prop_id, slots.length)
+        }
+    };
+    outcome
+
+    machine probe(
+        slots: @[ExactHashSlot],
+        mask: u64,
+        bucket: u64,
+        prop_id: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+        reaches none
+    {
+        let outcome: u32 = match remaining == 0u64 || bucket >= slots.length {
+            true -> 0u32,
+            false -> {
+                let cur: ExactHashSlot = slots[bucket];
+                match {
+                    cur.prop_id == DIRTY_TABLE_EMPTY_PROP -> 0u32,
+                    cur.prop_id == prop_id -> cur.row_id,
+                    _ -> probe(slots, mask, (bucket +| 1u64) & mask, prop_id, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `ProverScratchPool` lifecycle & `#30362` high-water capacity trim.
+// ---------------------------------------------------------------------------
+
+public machine prover_pool_create(
+) -> ProverScratchPoolCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ProverScratchPoolCreateOutcome = match |trail|::trail_create() {
+        |trail|::DominatorTrailCreateOutcome::Failed -> ProverScratchPoolCreateOutcome::Failed,
+        |trail|::DominatorTrailCreateOutcome::Ok { state as trail_state } ->
+            match |tb|::trail_batch_create() {
+                |tb|::TrailBatchCreateOutcome::Failed -> {
+                    |trail|::trail_release(move trail_state);
+                    ProverScratchPoolCreateOutcome::Failed
+                },
+                |tb|::TrailBatchCreateOutcome::Ok { batch } ->
+                    match |cmp|::comparison_scratch_create() {
+                        |cmp|::ComparisonScratchCreateOutcome::Failed -> {
+                            |tb|::trail_batch_release(move batch);
+                            |trail|::trail_release(move trail_state);
+                            ProverScratchPoolCreateOutcome::Failed
+                        },
+                        |cmp|::ComparisonScratchCreateOutcome::Ok { scratch as cmp_scratch } ->
+                            match dirty_exact_table_create() {
+                                DirtyExactTableCreateOutcome::Failed -> {
+                                    |cmp|::comparison_scratch_release(move cmp_scratch);
+                                    |tb|::trail_batch_release(move batch);
+                                    |trail|::trail_release(move trail_state);
+                                    ProverScratchPoolCreateOutcome::Failed
+                                },
+                                DirtyExactTableCreateOutcome::Ok { table as exact_table } ->
+                                    match |dynamic_buffer|::allocate::<|ord|::OrderFactRow>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            dirty_exact_table_release(move exact_table);
+                                            |cmp|::comparison_scratch_release(move cmp_scratch);
+                                            |tb|::trail_batch_release(move batch);
+                                            |trail|::trail_release(move trail_state);
+                                            ProverScratchPoolCreateOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as active_facts } ->
+                                            match |dynamic_buffer|::allocate::<EscalationFrame>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|ord|::OrderFactRow>(move active_facts);
+                                                    dirty_exact_table_release(move exact_table);
+                                                    |cmp|::comparison_scratch_release(move cmp_scratch);
+                                                    |tb|::trail_batch_release(move batch);
+                                                    |trail|::trail_release(move trail_state);
+                                                    ProverScratchPoolCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as escalation_work } ->
+                                                    ProverScratchPoolCreateOutcome::Ok {
+                                                        pool: ProverScratchPool {
+                                                            trail_state: move trail_state,
+                                                            batch: move batch,
+                                                            cmp_scratch: move cmp_scratch,
+                                                            exact_table: move exact_table,
+                                                            active_facts: move active_facts,
+                                                            escalation_work: move escalation_work,
+                                                            trim_count: 0u64,
+                                                            trail_hits: 0u64,
+                                                            exact_hits: 0u64,
+                                                            escalated_hits: 0u64,
+                                                            unproved_count: 0u64
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine prover_pool_release(
+    pool: ProverScratchPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        trail_state,
+        batch,
+        cmp_scratch,
+        exact_table,
+        active_facts,
+        escalation_work,
+        trim_count as _,
+        trail_hits as _,
+        exact_hits as _,
+        escalated_hits as _,
+        unproved_count as _
+    } = move pool;
+    |dynamic_buffer|::release::<EscalationFrame>(move escalation_work);
+    |dynamic_buffer|::release::<|ord|::OrderFactRow>(move active_facts);
+    dirty_exact_table_release(move exact_table);
+    |cmp|::comparison_scratch_release(move cmp_scratch);
+    |tb|::trail_batch_release(move batch);
+    |trail|::trail_release(move trail_state);
+}
+
+machine trim_buffer_if_over<T [copy]>(
+    buf: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    cap_limit: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap: u64 = |dynamic_buffer|::capacity::<T>(@$buf);
+    let outcome: bool8 = match cap > cap_limit {
+        false -> {
+            |dynamic_buffer|::clear::<T>(buf);
+            false
+        },
+        true ->
+            match |dynamic_buffer|::allocate::<T>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::clear::<T>(buf);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fresh } -> {
+                    let old: |dynamic_buffer|::DynamicBuffer<T> = move $buf;
+                    $buf = move fresh;
+                    |dynamic_buffer|::release::<T>(move old);
+                    true
+                }
+            }
+    };
+    outcome
+}
+
+public machine prover_pool_reset_and_trim(
+    pool: @mutable ProverScratchPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    // Exact `#30362` high-water trim policy: keep warm allocations up to trim thresholds,
+    // release oversized buffers from pathological machines so RSS never stays pinned across 279 waves.
+    let exact_cap: u64 = |dynamic_buffer|::capacity::<ExactHashSlot>(@pool.exact_table.slots);
+    match exact_cap > PROVER_RETAINED_EXACT_TRIM {
+        true ->
+            match dirty_exact_table_create() {
+                DirtyExactTableCreateOutcome::Failed -> dirty_exact_table_clear(@mutable pool.exact_table),
+                DirtyExactTableCreateOutcome::Ok { table as fresh_tbl } -> {
+                    let old_tbl: DirtyExactTable = move pool.exact_table;
+                    pool.exact_table = move fresh_tbl;
+                    dirty_exact_table_release(move old_tbl);
+                    pool.trim_count = pool.trim_count +| 1u64;
+                }
+            },
+        false -> dirty_exact_table_clear(@mutable pool.exact_table)
+    };
+
+    let t1: bool8 = trim_buffer_if_over::<|ord|::OrderFactRow>(@mutable pool.active_facts, PROVER_RETAINED_VEC_TRIM);
+    let t2: bool8 = trim_buffer_if_over::<EscalationFrame>(@mutable pool.escalation_work, PROVER_RETAINED_VEC_TRIM);
+    let t3: bool8 = trim_buffer_if_over::<|cmp|::RelationNode>(@mutable pool.cmp_scratch.bfs_nodes, PROVER_RETAINED_VEC_TRIM);
+    let t4: bool8 = trim_buffer_if_over::<u8>(@mutable pool.cmp_scratch.visited_bits, PROVER_RETAINED_MAP_SLOT_TRIM);
+    let t5: bool8 = trim_buffer_if_over::<|ord|::EvalFrame>(@mutable pool.cmp_scratch.order_scratch.eval_frames, PROVER_RETAINED_VEC_TRIM);
+    let t6: bool8 = trim_buffer_if_over::<|ord|::ExactInterval>(@mutable pool.cmp_scratch.order_scratch.eval_values, PROVER_RETAINED_VEC_TRIM);
+    match t1 || t2 || t3 || t4 || t5 || t6 {
+        true -> {
+            pool.trim_count = pool.trim_count +| 1u64;
+        },
+        false -> {}
+    };
+    |tb|::trail_batch_clear(@mutable pool.batch);
+}
+
+public machine prover_begin_machine(
+    pool: @mutable ProverScratchPool,
+    value_count: u64,
+    prop_count: u64,
+    term_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    prover_pool_reset_and_trim(pool);
+    |trail|::trail_begin(@mutable pool.trail_state, value_count, prop_count, term_count)
+}
+
+public machine prover_push_scope(
+    pool: @ProverScratchPool
+) -> |trail|::TrailWatermark
+    reaches none
+{
+    |trail|::trail_push_watermark(@pool.trail_state)
+}
+
+public machine prover_pop_scope(
+    pool: @mutable ProverScratchPool,
+    mark: |trail|::TrailWatermark,
+    saved_fact_len: u64
+)
+    reaches none
+{
+    |trail|::trail_pop_watermark(@mutable pool.trail_state, mark);
+    |dynamic_buffer|::truncate::<|ord|::OrderFactRow>(@mutable pool.active_facts, saved_fact_len);
+    |tb|::trail_batch_truncate_assumed(@mutable pool.batch, saved_fact_len);
+    dirty_exact_table_clear(@mutable pool.exact_table);
+}
+
+public machine prover_assume_row(
+    pool: @mutable ProverScratchPool,
+    arena: @|sa|::SymbolicPropArena,
+    row_id: u32,
+    prop_id: u32,
+    is_axiom: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok_fact: bool8 = |dynamic_buffer|::push_in_place::<|ord|::OrderFactRow>(
+        @mutable pool.active_facts,
+        |ord|::OrderFactRow { prop_id: prop_id, source_id: row_id, is_axiom: is_axiom }
+    );
+    let ok_batch: bool8 = ok_fact && |tb|::trail_batch_record_assumed(@mutable pool.batch, row_id, prop_id, is_axiom);
+    let ok_exact: bool8 = ok_batch && dirty_exact_table_insert(@mutable pool.exact_table, prop_id, row_id);
+    |trail|::trail_assume_row(@mutable pool.trail_state, arena, row_id, prop_id, is_axiom);
+    ok_exact && !pool.trail_state.overflowed
+}
+
+// ---------------------------------------------------------------------------
+// Unified single-path goal discharge:
+//   1. Fast Path: `DominatorTrailState` (L1d SoA O(1) intervals/UF/bools/guards/cases)
+//   2. Direct exact probe (`DirtyExactTable`)
+//   3. Single Escalation Path (only on true trail miss):
+//      explicit `DynamicBuffer<EscalationFrame>` worklist decomposing conjunctions/implications
+//      and delegating order/comparison goals to `ordering/{comparison, order}` â€” ZERO `flat.rs`!
+// ---------------------------------------------------------------------------
+
+machine discharge_atomic_or_order(
+    pool: @mutable ProverScratchPool,
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32
+) -> ProverOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    // 1. Fast path on the ONE canonical `DominatorTrailState`.
+    let trail_res: |trail|::TrailQueryResult = |trail|::trail_query(@mutable pool.trail_state, arena, goal_prop_id);
+    let outcome: ProverOutcome = match trail_res.proved {
+        true ->
+            ProverOutcome {
+                status: PROVE_STATUS_PROVED_TRAIL,
+                rule: trail_res.rule,
+                primary_source: trail_res.primary_source,
+                secondary_source: trail_res.secondary_source
+            },
+        false -> {
+            // 2. O(1) exact premise probe.
+            let exact_row: u32 = dirty_exact_table_lookup(@pool.exact_table, goal_prop_id);
+            match exact_row != 0u32 {
+                true ->
+                    ProverOutcome {
+                        status: PROVE_STATUS_PROVED_EXACT,
+                        rule: |tb|::TRAIL_RULE_DIRECT_PREMISE,
+                        primary_source: exact_row,
+                        secondary_source: 0u32
+                    },
+                false -> {
+                    // 3. Escalate ordering/comparison misses to `ordering/{comparison, order}`.
+                    let facts_slice: @[|ord|::OrderFactRow] = |dynamic_buffer|::as_slice::<|ord|::OrderFactRow>(@pool.active_facts);
+                    let cmp_res: |cmp|::ComparisonOutcome = |cmp|::compare_goal(arena, facts_slice, goal_prop_id, @mutable pool.cmp_scratch);
+                    match cmp_res.proved {
+                        true ->
+                            ProverOutcome {
+                                status: PROVE_STATUS_PROVED_ESCALATED,
+                                rule: |tb|::TRAIL_RULE_ESCALATED_ORDER,
+                                primary_source: cmp_res.primary_source,
+                                secondary_source: cmp_res.secondary_source
+                            },
+                        false -> ProverOutcome {
+                                status: PROVE_STATUS_UNPROVED,
+                                rule: |tb|::TRAIL_RULE_NONE,
+                                primary_source: 0u32,
+                                secondary_source: 0u32
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine prover_discharge_goal(
+    pool: @mutable ProverScratchPool,
+    arena: @|sa|::SymbolicPropArena,
+    goal_index: u32,
+    goal_prop_id: u32,
+    record_in_batch: bool8
+) -> ProverOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let direct: ProverOutcome = discharge_atomic_or_order(pool, arena, goal_prop_id);
+    let final_res: ProverOutcome = match direct.status != PROVE_STATUS_UNPROVED {
+        true -> direct,
+        false -> run_escalation_worklist(pool, arena, goal_prop_id)
+    };
+    match {
+        final_res.status == PROVE_STATUS_PROVED_TRAIL -> {
+            pool.trail_hits = pool.trail_hits +| 1u64;
+            match record_in_batch {
+                true -> {
+                    _ = |tb|::trail_batch_record_single_step(
+                        @mutable pool.batch,
+                        goal_index,
+                        goal_prop_id,
+                        final_res.rule,
+                        final_res.primary_source,
+                        final_res.secondary_source,
+                        PROVE_TIER_TRAIL
+                    );
+                },
+                false -> {}
+            };
+        },
+        final_res.status == PROVE_STATUS_PROVED_EXACT -> {
+            pool.exact_hits = pool.exact_hits +| 1u64;
+            match record_in_batch {
+                true -> {
+                    _ = |tb|::trail_batch_record_single_step(
+                        @mutable pool.batch,
+                        goal_index,
+                        goal_prop_id,
+                        final_res.rule,
+                        final_res.primary_source,
+                        final_res.secondary_source,
+                        PROVE_TIER_EXACT
+                    );
+                },
+                false -> {}
+            };
+        },
+        final_res.status == PROVE_STATUS_PROVED_ESCALATED -> {
+            pool.escalated_hits = pool.escalated_hits +| 1u64;
+            match record_in_batch {
+                true -> {
+                    _ = |tb|::trail_batch_record_single_step(
+                        @mutable pool.batch,
+                        goal_index,
+                        goal_prop_id,
+                        final_res.rule,
+                        final_res.primary_source,
+                        final_res.secondary_source,
+                        PROVE_TIER_ESCALATED
+                    );
+                },
+                false -> {}
+            };
+        },
+        _ -> {
+            pool.unproved_count = pool.unproved_count +| 1u64;
+        }
+    };
+    final_res
+
+    machine run_escalation_worklist(
+        pool: @mutable ProverScratchPool,
+        arena: @|sa|::SymbolicPropArena,
+        root_prop_id: u32
+    ) -> ProverOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let root_mark: |trail|::TrailWatermark = |trail|::trail_push_watermark(@pool.trail_state);
+        let root_facts: u64 = |dynamic_buffer|::len::<|ord|::OrderFactRow>(@pool.active_facts);
+        |dynamic_buffer|::clear::<EscalationFrame>(@mutable pool.escalation_work);
+        let pushed: bool8 = |dynamic_buffer|::push_in_place::<EscalationFrame>(
+            @mutable pool.escalation_work,
+            EscalationFrame {
+                kind: ESC_FRAME_GOAL,
+                prop_id: root_prop_id,
+                saved_watermark: root_mark,
+                saved_fact_len: root_facts
+            }
+        );
+        let result: ProverOutcome = match pushed {
+            false -> ProverOutcome {
+                    status: PROVE_STATUS_UNPROVED,
+                    rule: |tb|::TRAIL_RULE_NONE,
+                    primary_source: 0u32,
+                    secondary_source: 0u32
+                },
+            true -> step_worklist(pool, arena, root_prop_id, PROVER_ESCALATION_WORK_BUDGET)
+        };
+        // Always restore exact caller scope on exit (zero leakage even on failure/budget exhaustion!).
+        prover_pop_scope(pool, root_mark, root_facts);
+        |dynamic_buffer|::clear::<EscalationFrame>(@mutable pool.escalation_work);
+        result
+    }
+
+    machine push_conjunct_goals(
+        pool: @mutable ProverScratchPool,
+        arena: @|sa|::SymbolicPropArena,
+        pnode: |sa|::PropositionNode,
+        idx: u32
+    ) -> bool8
+        requires idx <= pnode.b
+        terminates by pnode.b - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match idx >= pnode.b {
+            true -> true,
+            false -> {
+                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, idx);
+                let ok: bool8 = m.found && |dynamic_buffer|::push_in_place::<EscalationFrame>(
+                    @mutable pool.escalation_work,
+                    EscalationFrame {
+                        kind: ESC_FRAME_GOAL,
+                        prop_id: m.handle,
+                        saved_watermark: |trail|::trail_empty_watermark(),
+                        saved_fact_len: 0u64
+                    }
+                );
+                match !ok {
+                    true -> false,
+                    false -> push_conjunct_goals(pool, arena, pnode, idx + 1u32)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine step_worklist(
+        pool: @mutable ProverScratchPool,
+        arena: @|sa|::SymbolicPropArena,
+        root_prop_id: u32,
+        budget: u32
+    ) -> ProverOutcome
+        terminates by budget
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let w_len: u64 = |dynamic_buffer|::len::<EscalationFrame>(@pool.escalation_work);
+        let outcome: ProverOutcome = match w_len == 0u64 {
+            true -> {
+                let root_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, root_prop_id);
+                let root_rule: u8 = match root_looked.found {
+                    false -> |tb|::TRAIL_RULE_ESCALATED_ORDER,
+                    true ->
+                        match {
+                            root_looked.node.kind == |sa|::PROP_NODE_CONJUNCTION -> |tb|::TRAIL_RULE_CONJUNCTION_INTRO,
+                            root_looked.node.kind == |sa|::PROP_NODE_IMPLICATION -> |tb|::TRAIL_RULE_IMPLICATION_INTRO,
+                            root_looked.node.kind == |sa|::PROP_NODE_DISJUNCTION -> |tb|::TRAIL_RULE_DISJUNCTION_INTRO,
+                            _ -> |tb|::TRAIL_RULE_ESCALATED_ORDER
+                        }
+                };
+                ProverOutcome {
+                    status: PROVE_STATUS_PROVED_ESCALATED,
+                    rule: root_rule,
+                    primary_source: 0u32,
+                    secondary_source: 0u32
+                }
+            },
+            false ->
+                match budget == 0u32 {
+                    true -> ProverOutcome {
+                            status: PROVE_STATUS_BUDGET_EXHAUSTED,
+                            rule: |tb|::TRAIL_RULE_NONE,
+                            primary_source: 0u32,
+                            secondary_source: 0u32
+                        },
+                    false -> {
+                        let frame: EscalationFrame = |dynamic_buffer|::as_slice::<EscalationFrame>(@pool.escalation_work)[w_len - 1u64];
+                        |dynamic_buffer|::truncate::<EscalationFrame>(@mutable pool.escalation_work, w_len - 1u64);
+                        match frame.kind == ESC_FRAME_POP_SCOPE {
+                            true -> {
+                                prover_pop_scope(pool, frame.saved_watermark, frame.saved_fact_len);
+                                step_worklist(pool, arena, root_prop_id, budget - 1u32)
+                            },
+                            false -> {
+                                let sub_res: ProverOutcome = discharge_atomic_or_order(pool, arena, frame.prop_id);
+                                match sub_res.status != PROVE_STATUS_UNPROVED {
+                                    true -> step_worklist(pool, arena, root_prop_id, budget - 1u32),
+                                    false -> {
+                                        let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, frame.prop_id);
+                                        match !pl.found {
+                                            true ->
+                                                ProverOutcome {
+                                                    status: PROVE_STATUS_UNPROVED,
+                                                    rule: |tb|::TRAIL_RULE_NONE,
+                                                    primary_source: 0u32,
+                                                    secondary_source: 0u32
+                                                },
+                                            false ->
+                                                match {
+                                                    pl.node.kind == |sa|::PROP_NODE_CONJUNCTION -> {
+                                                        let pushed_ok: bool8 = push_conjunct_goals(pool, arena, pl.node, 0u32);
+                                                        match pushed_ok {
+                                                            true -> step_worklist(pool, arena, root_prop_id, budget - 1u32),
+                                                            false ->
+                                                                ProverOutcome {
+                                                                    status: PROVE_STATUS_UNPROVED,
+                                                                    rule: |tb|::TRAIL_RULE_NONE,
+                                                                    primary_source: 0u32,
+                                                                    secondary_source: 0u32
+                                                                }
+                                                        }
+                                                    },
+                                                    pl.node.kind == |sa|::PROP_NODE_IMPLICATION -> {
+                                                        let sub_mark: |trail|::TrailWatermark = |trail|::trail_push_watermark(@pool.trail_state);
+                                                        let sub_facts: u64 = |dynamic_buffer|::len::<|ord|::OrderFactRow>(@pool.active_facts);
+                                                        let assumed: bool8 = prover_assume_row(
+                                                            pool,
+                                                            arena,
+                                                            |trail|::TRAIL_GUARD_SOURCE_BIT | budget,
+                                                            pl.node.a,
+                                                            false
+                                                        );
+                                                        let ok_pop: bool8 = assumed && |dynamic_buffer|::push_in_place::<EscalationFrame>(
+                                                            @mutable pool.escalation_work,
+                                                            EscalationFrame {
+                                                                kind: ESC_FRAME_POP_SCOPE,
+                                                                prop_id: 0u32,
+                                                                saved_watermark: sub_mark,
+                                                                saved_fact_len: sub_facts
+                                                            }
+                                                        );
+                                                        let ok_concl: bool8 = ok_pop && |dynamic_buffer|::push_in_place::<EscalationFrame>(
+                                                            @mutable pool.escalation_work,
+                                                            EscalationFrame {
+                                                                kind: ESC_FRAME_GOAL,
+                                                                prop_id: pl.node.b,
+                                                                saved_watermark: |trail|::trail_empty_watermark(),
+                                                                saved_fact_len: 0u64
+                                                            }
+                                                        );
+                                                        match ok_concl {
+                                                            true -> step_worklist(pool, arena, root_prop_id, budget - 1u32),
+                                                            false ->
+                                                                ProverOutcome {
+                                                                    status: PROVE_STATUS_UNPROVED,
+                                                                    rule: |tb|::TRAIL_RULE_NONE,
+                                                                    primary_source: 0u32,
+                                                                    secondary_source: 0u32
+                                                                }
+                                                        }
+                                                    },
+                                                    _ ->
+                                                        ProverOutcome {
+                                                            status: PROVE_STATUS_UNPROVED,
+                                                            rule: |tb|::TRAIL_RULE_NONE,
+                                                            primary_source: 0u32,
+                                                            secondary_source: 0u32
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}

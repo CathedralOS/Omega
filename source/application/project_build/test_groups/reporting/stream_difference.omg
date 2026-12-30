@@ -27,6 +27,8 @@ public data End [copy] {
     case WorkExhausted;
     case InvalidPsi;
     case NoNativeHost;
+    case NoPrivateFilesystem;
+    case RequiredPrivateFilesystemUnavailable;
     case RequiredNativeUnavailable;
     case RequiresBuild;
     case Unsupported;
@@ -129,6 +131,12 @@ public machine write(
                 0,
                 "has no runnable engine (Psi interpreter: explicitly disabled by the Build group; native: explicitly disabled by the Build group); the test run is incomplete"
             ),
+        psi.termination in End::NoPrivateFilesystem && native.termination in End::NoNativeHost ->
+            |text|::append_bytes(
+                output,
+                0,
+                "has no runnable engine (Psi interpreter: the target has no private filesystem adapter; native: its target does not execute on this host); the test run is incomplete"
+            ),
         psi.termination in End::Disabled && native.termination in End::NoNativeHost ->
             |text|::append_bytes(
                 output,
@@ -185,6 +193,11 @@ public machine required_native_unavailable(
     "has an incomplete result on the native engine: required by the Build group but unavailable: its target does not execute on this host"
 }
 
+public machine required_private_filesystem_unavailable(
+) -> @[u8] {
+    "has an incomplete result on the native engine: required by the Build group but unavailable: the target has no private filesystem adapter"
+}
+
 machine append_failure(
     output: @mutable [u8],
     start: u64,
@@ -213,6 +226,13 @@ machine append_failure(
             |text|::append_bytes(output, separator(output, start), "invalid Psi execution state while running a registered test"),
         report.termination in End::RequiresBuild -> |text|::append_bytes(output, separator(output, start), requires_build()),
         report.termination in End::RequiredNativeUnavailable -> |text|::append_bytes(output, separator(output, start), required_native_unavailable()),
+        report.termination in End::RequiredPrivateFilesystemUnavailable ->
+            |text|::append_bytes(output, separator(output, start), required_private_filesystem_unavailable()),
+        report.termination in End::NoPrivateFilesystem -> {
+            let begin: u64 = |text|::append_bytes(output, separator(output, start), "not run on ");
+            let name: u64 = |text|::append_bytes(output, begin, engine);
+            |text|::append_bytes(output, name, ": the target has no private filesystem adapter")
+        },
         report.termination in End::NoNativeHost ->
             |text|::append_bytes(output, separator(output, start), "not run on native: its target does not execute on this host"),
         report.termination in End::Unsupported ->

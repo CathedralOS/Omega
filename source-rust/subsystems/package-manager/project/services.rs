@@ -528,7 +528,7 @@ impl SourceHost<'_, '_> {
         }
         let maybe_store_key = if super::bundled_store::is_eligible_bundled_child(child, backing) {
             let (toolchain_identity, toolchain_root) = self.toolchain_identity()?;
-            super::bundled_store::compute_bundled_store_key(
+            let candidate = super::bundled_store::compute_bundled_store_key(
                 child,
                 purpose,
                 self.profile,
@@ -538,24 +538,31 @@ impl SourceHost<'_, '_> {
                 &toolchain_identity,
                 &toolchain_root,
                 backing,
-            )
+            );
+            if let Some(key) = candidate
+                && let Some(index) = super::bundled_store::restore_bundled_into_host(
+                    self,
+                    child,
+                    purpose,
+                    key,
+                    backing,
+                    &toolchain_identity,
+                    &toolchain_root,
+                )?
+            {
+                self.session.record_source_completion(
+                    self.settled[index]
+                        .build
+                        .evaluated()
+                        .source_completion_accounting
+                        .clone(),
+                );
+                return Ok(super::dependency_executions::SettledRef::Settled(index));
+            }
+            candidate
         } else {
             None
         };
-        if super::bundled_store::has_retained_records()
-            && let Some(key) = maybe_store_key
-            && let Some(index) =
-                super::bundled_store::restore_bundled_into_host(self, child, purpose, key, backing)?
-        {
-            self.session.record_source_completion(
-                self.settled[index]
-                    .build
-                    .evaluated()
-                    .source_completion_accounting
-                    .clone(),
-            );
-            return Ok(super::dependency_executions::SettledRef::Settled(index));
-        }
         // Only eligible bundled children participate in `bundled_store` transitive
         // child tracking. Pushing a frame for `ExternalLocal` packages is dead work
         // and disables the settled-edge fast path in recursive `join_sources`.
@@ -747,15 +754,13 @@ impl SourceHost<'_, '_> {
                         .inputs()
                         .required_dependency_source_instances()
                         .is_empty();
-                let digest_result = super::bundled_store::compilation_inputs_digest(child_inputs);
+                let digest = child_inputs.structural_content_digest();
                 let sibling_build = if compute_sibling_build {
                     self.handoffs()
                         .select_dependency_inputs(&settled, DependencyPurpose::Build, self.profile)
                         .ok()
                         .and_then(|build_inputs| {
-                            let build_digest =
-                                super::bundled_store::compilation_inputs_digest(&build_inputs)
-                                    .ok()?;
+                            let build_digest = build_inputs.structural_content_digest();
                             let build_handoff = product
                                 .build_handoff_for_sibling_purpose(
                                     self.profile,
@@ -768,10 +773,6 @@ impl SourceHost<'_, '_> {
                 } else {
                     None
                 };
-                let Ok(digest) = digest_result else {
-                    precompute_ok = false;
-                    break;
-                };
                 if let Some((build_digest, build_handoff)) = sibling_build {
                     stored_handoffs.push((
                         (DependencyPurpose::Build, self.profile, build_digest),
@@ -783,7 +784,7 @@ impl SourceHost<'_, '_> {
             let stored_handoffs: Arc<[_]> = stored_handoffs.into();
             let transitive_children: Arc<[_]> = transitive_children.into();
             if precompute_ok {
-                let record = std::sync::Arc::new(super::bundled_store::BundledStoreRecord {
+                let record = super::bundled_store::BundledStoreRecord {
                     declaration,
                     build_entries: declared.build_entries().clone(),
                     source_requests,
@@ -791,8 +792,8 @@ impl SourceHost<'_, '_> {
                     inputs: settled.inputs().clone(),
                     stored_handoffs: Arc::clone(&stored_handoffs),
                     transitive_children: Arc::clone(&transitive_children),
-                });
-                super::bundled_store::store_record(key, record);
+                };
+                self.session.bundled.retain_build(key, record);
                 if !self.keep_live_bundled_builds {
                     settled = settled.into_restored_bundled();
                 }
@@ -1548,7 +1549,7 @@ impl HandoffSources<'_> {
                 products.settle()?;
                 let inputs = inputs?;
                 if let Some(handoff) =
-                    stored_handoff_from(child, first_slot_index, purpose, target, &inputs)?
+                    stored_handoff_from(child, first_slot_index, purpose, target, &inputs)
                 {
                     return Ok((inputs, handoff.clone()));
                 }
@@ -1640,7 +1641,7 @@ impl HandoffSources<'_> {
                             result.as_ref().ok().cloned()
                         })?;
                     if !keep_supplier
-                        && let Some(bundle) = stored_handoff(child, purpose, deployment, &joined)?
+                        && let Some(bundle) = stored_handoff(child, purpose, deployment, &joined)
                     {
                         formed[index] = Some((None, Ok(bundle.clone())));
                         return Ok(());
@@ -1833,14 +1834,14 @@ fn stored_handoff_from<'a>(
     purpose: DependencyPurpose,
     target: target::TargetProfile,
     inputs: &PackageCompilationInputs,
-) -> Result<Option<&'a PackageBuildHandoff>, CompileFailure> {
-    let digest = super::bundled_store::compilation_inputs_digest(inputs).map_err(refused)?;
-    Ok(child.stored_handoffs[first_slot_index..]
+) -> Option<&'a PackageBuildHandoff> {
+    let digest = inputs.structural_content_digest();
+    child.stored_handoffs[first_slot_index..]
         .iter()
         .find(|((stored_purpose, stored_target, stored_digest), _)| {
             *stored_purpose == purpose && *stored_target == target && *stored_digest == digest
         })
-        .map(|(_, handoff)| handoff))
+        .map(|(_, handoff)| handoff)
 }
 
 fn stored_handoff<'a>(
@@ -1848,10 +1849,8 @@ fn stored_handoff<'a>(
     purpose: DependencyPurpose,
     target: target::TargetProfile,
     inputs: &PackageCompilationInputs,
-) -> Result<Option<&'a PackageBuildHandoff>, CompileFailure> {
-    let Some(first_slot_index) = first_stored_handoff_slot(child, purpose, target) else {
-        return Ok(None);
-    };
+) -> Option<&'a PackageBuildHandoff> {
+    let first_slot_index = first_stored_handoff_slot(child, purpose, target)?;
     stored_handoff_from(child, first_slot_index, purpose, target, inputs)
 }
 

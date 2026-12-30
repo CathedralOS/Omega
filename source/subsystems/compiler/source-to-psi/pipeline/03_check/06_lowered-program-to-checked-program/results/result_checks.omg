@@ -1,3 +1,4 @@
+use invocations/entry_guards.omg;
 use {lowered_program_names}/call_facts.omg;
 use results/referent_guarantees.omg;
 use results/result_fields.omg;
@@ -1756,6 +1757,8 @@ machine proves_result(
         owner == 0 || owner > program.machine_meta.length || owner > program.machines.length -> false,
         |lowered_program|::impossible_return_at(program, owner - 1) || |lowered_program|::residual_ensures_at(program, owner - 1) -> false,
         !|postconditions|::proves(program, workspace, owner - 1, block_local_slot, value_id) -> false,
+        |lowered_program|::machine_meta_at(program, owner - 1u64).result_exclusion_count != 0u64 && !|entry_guards|::prove_exclusions(program, facts, workspace, verdict, machine_id, block_local_slot, value_id, |lowered_program|::machines_at(program, owner - 1u64).return_type, |lowered_program|::machine_meta_at(program, owner - 1u64).first_result_exclusion, |lowered_program|::machine_meta_at(program, owner - 1u64).result_exclusion_count, |cverdict|::Interval { .. }, false) ->
+            false,
         _ -> {
             let range_ok: bool8 = match |lowered_program|::machine_meta_at(program, owner - 1).result_range {
                 |lowered_program|::EntryRange::Unrestricted -> true,

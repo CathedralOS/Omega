@@ -46,9 +46,9 @@ public machine prepare(
     selected: @[bool8],
     discovered: @[|tests|::Entry],
     target: u8,
-    route: Route
+    invocation: |engine_plan|::Invocation
 ) -> Result {
-    prepare_for(plan, registrations, admitted, selected, discovered, target, route, Phase::Direct)
+    prepare_for(plan, registrations, admitted, selected, discovered, target, invocation, Phase::Direct)
 }
 
 // Candidate plans preserve each requested adapter for compiler validation.
@@ -60,9 +60,9 @@ public machine prepare_candidates(
     selected: @[bool8],
     discovered: @[|tests|::Entry],
     target: u8,
-    route: Route
+    invocation: |engine_plan|::Invocation
 ) -> Result {
-    prepare_for(plan, registrations, admitted, selected, discovered, target, route, Phase::Candidates)
+    prepare_for(plan, registrations, admitted, selected, discovered, target, invocation, Phase::Candidates)
 }
 
 machine prepare_for(
@@ -72,14 +72,14 @@ machine prepare_for(
     selected: @[bool8],
     discovered: @[|tests|::Entry],
     target: u8,
-    route: Route,
+    invocation: |engine_plan|::Invocation,
     phase: Phase
 ) -> Result {
     plan.count = 0;
     plan.group_count = 0;
     let result: Result = match {
         admitted.length != registrations.length || admitted.length > selected.length || admitted.length > plan.groups.length -> Result::Invalid,
-        _ -> visit(plan, registrations, admitted, selected, discovered, target, route, phase, 0)
+        _ -> visit(plan, registrations, admitted, selected, discovered, target, invocation, phase, 0)
     };
     // Publish only a complete plan. A refused later group must never
     // leave a runnable prefix, even when reusing the same workspace.
@@ -101,7 +101,7 @@ machine visit(
     selected: @[bool8],
     discovered: @[|tests|::Entry],
     target: u8,
-    route: Route,
+    invocation: |engine_plan|::Invocation,
     phase: Phase,
     index: u64
 ) -> Result
@@ -112,9 +112,9 @@ machine visit(
     let outcome: Result = match {
         index == admitted.length -> Result::Ready,
         _ -> {
-            let decision: Result = for_group(plan, @registrations[index], @admitted[index], selected[index], discovered, target, route, phase, index);
+            let decision: Result = for_group(plan, @registrations[index], @admitted[index], selected[index], discovered, target, invocation, phase, index);
             match {
-                decision in Result::Ready -> visit(plan, registrations, admitted, selected, discovered, target, route, phase, index + 1),
+                decision in Result::Ready -> visit(plan, registrations, admitted, selected, discovered, target, invocation, phase, index + 1),
                 _ -> decision
             }
         }
@@ -129,7 +129,7 @@ machine for_group(
     selected: bool8,
     discovered: @[|tests|::Entry],
     target: u8,
-    route: Route,
+    invocation: |engine_plan|::Invocation,
     phase: Phase,
     index: u64
 ) -> Result {
@@ -154,10 +154,7 @@ machine for_group(
                             Result::Ready
                         },
                         _ -> {
-                            let engines: |engine_plan|::Plan = match route {
-                                Route::Psi -> |engine_plan|::for_psi(registration, target),
-                                Route::Build { host, compare } -> |engine_plan|::for_build(registration, target, host, compare)
-                            };
+                            let engines: |engine_plan|::Plan = |engine_plan|::for_group(registration, target, invocation);
                             plan.groups[index] = |roster|::Group { engines: engines, end: plan.count, .. };
                             Result::Ready
                         }

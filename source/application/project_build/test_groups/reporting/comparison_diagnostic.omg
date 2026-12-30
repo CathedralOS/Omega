@@ -13,6 +13,8 @@ public data Failure [copy] {
     case PsiWorkExhausted;
     case PsiFailed;
     case PsiIncomplete;
+    case PsiPrivateFilesystemUnavailable;
+    case NativePrivateFilesystemUnavailable(required: bool8);
     case Expectations(psi: |streams|::Report, native: |streams|::Report, compared: bool8, verdict: u8, offset: u64);
     case NativeUnavailable(required: bool8);
     case RequiresBuild;
@@ -53,6 +55,7 @@ machine psi_report(
         Failure::Disabled -> |streams|::Report { termination: |streams|::End::Disabled, .. },
         Failure::None -> |streams|::Report { termination: |streams|::End::Returned, .. },
         Failure::PsiWorkExhausted -> |streams|::Report { termination: |streams|::End::WorkExhausted, .. },
+        Failure::PsiPrivateFilesystemUnavailable -> |streams|::Report { termination: |streams|::End::NoPrivateFilesystem, .. },
         Failure::PsiIncomplete -> |streams|::Report { termination: |streams|::End::Incomplete, .. },
         _ -> |streams|::Report { termination: |streams|::End::InvalidPsi, .. }
     }
@@ -66,6 +69,14 @@ machine native_report(
         Failure::Disabled -> |streams|::Report { termination: |streams|::End::Disabled, .. },
         Failure::None -> |streams|::Report { termination: |streams|::End::Returned, .. },
         Failure::RequiresBuild -> |streams|::Report { termination: |streams|::End::RequiresBuild, .. },
+        Failure::NativePrivateFilesystemUnavailable { required } ->
+            |streams|::Report {
+                termination: match required {
+                    true -> |streams|::End::RequiredPrivateFilesystemUnavailable,
+                    false -> |streams|::End::NoPrivateFilesystem
+                },
+                ..
+            },
         Failure::NativeUnavailable { required } ->
             |streams|::Report {
                 termination: match required {
@@ -185,6 +196,12 @@ machine description(
         Failure::PsiInvalid -> "invalid Psi execution state while running a registered test",
         Failure::PsiWorkExhausted -> "registered test exhausted Psi work budget",
         Failure::PsiIncomplete -> "registered test has an incomplete result on the Psi interpreter",
+        Failure::PsiPrivateFilesystemUnavailable -> "not run on Psi interpreter: the target has no private filesystem adapter",
+        Failure::NativePrivateFilesystemUnavailable { required } ->
+            match required {
+                true -> |streams|::required_private_filesystem_unavailable(),
+                false -> "not run on native: the target has no private filesystem adapter"
+            },
         Failure::Expectations { .. } -> "registered test failed stream expectations",
         Failure::PsiFailed -> "registered test failed on Psi interpreter",
         Failure::NativeUnsupported -> "native execution unavailable because this test requires unsupported services or termination handling",

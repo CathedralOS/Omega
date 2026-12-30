@@ -24,6 +24,15 @@ public data Native [copy] {
     case Observed(status: |assess|::ProcessExitObservation, stdout_length: u64, stderr_length: u64);
 }
 
+public machine native_unavailable(
+    plan: |engine_plan|::Plan
+) -> |diagnostic|::Failure {
+    transition plan.native_missing_adapter {
+        true -> |diagnostic|::Failure::NativePrivateFilesystemUnavailable { required: plan.native_required },
+        false -> |diagnostic|::Failure::NativeUnavailable { required: plan.native_required }
+    }
+}
+
 public machine judge(
     expected: @|streams|::Expectations,
     registration: u64,
@@ -74,16 +83,18 @@ public machine judge_with_native_exit(
                             |diagnostic|::Failure::NativeUnavailable { required: plan.native_required },
                         _ -> single(psi_result, |diagnostic|::Failure::Disabled, compare)
                     },
-                Native::Unavailable -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeUnavailable { required: plan.native_required }),
+                Native::Unavailable -> missing(plan, compare, psi_result, native_unavailable(plan)),
                 Native::Unsupported -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeUnsupported),
                 Native::SpawnFailed -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeSpawnFailed),
                 Native::EmissionFailed -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeEmissionFailed),
                 Native::StageFailed -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeStageFailed),
                 Native::Incomplete -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeIncomplete),
                 Native::Observed { status, stdout_length, stderr_length } -> {
+                    // A Psi observation cannot rule out an explicit exit that
+                    // native admission found reachable from this test.
                     let exits: bool8 = match psi {
                         Psi::Disabled -> native_can_exit,
-                        Psi::Ran { capture } -> capture.can_exit
+                        Psi::Ran { capture } -> native_can_exit || capture.can_exit
                     };
                     let term: |assess|::NativeTermination = |assess|::NativeTermination { target_profile: target, status: status, can_exit: exits };
                     match {
@@ -142,7 +153,8 @@ machine missing(
     psi: |diagnostic|::Failure,
     native: |diagnostic|::Failure
 ) -> |diagnostic|::Failure {
-    let unavailable: bool8 = native in |diagnostic|::Failure::NativeUnavailable || native in |diagnostic|::Failure::NativeUnsupported || native in |diagnostic|::Failure::NativeSpawnFailed;
+    let unavailable: bool8 = native in |diagnostic|::Failure::NativePrivateFilesystemUnavailable || native in |diagnostic|::Failure::NativeUnavailable
+        || native in |diagnostic|::Failure::NativeUnsupported || native in |diagnostic|::Failure::NativeSpawnFailed;
     transition {
         !plan.psi -> |diagnostic|::partial(|diagnostic|::Failure::Disabled, native, compare),
         unavailable && !compare && !plan.native_required && psi in |diagnostic|::Failure::None -> psi,

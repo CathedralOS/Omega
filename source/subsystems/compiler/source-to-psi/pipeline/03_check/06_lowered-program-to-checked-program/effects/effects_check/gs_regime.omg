@@ -1,6 +1,13 @@
 // Port of Stage 06 `effects/gs_regime.rs`: forward CFG lattice verifier for
 // persistent x86-64 `GS.base` regime tracking across `swapgs` transitions
 // (`wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions`).
+// Preserves the caller-slice `reaches none` verifier and adds unbounded
+// `DynamicBuffer` single-machine and module-wide verifiers attached to
+// `SymbolicCatalog` + `WaveCheckTables`.
+
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const GS_UNVISITED: u8 = 0u8;
 public const GS_KERNEL: u8 = 1u8;
@@ -524,7 +531,9 @@ public machine classify_gs_terminator(
     lowered_term_kind: u8,
     is_privilege_exit: bool8,
     priv_exit_kind: u8
-) -> u8 {
+) -> u8
+    reaches none
+{
     transition {
         is_privilege_exit && (priv_exit_kind == GS_PRIV_EXIT_SYSRET || priv_exit_kind == GS_PRIV_EXIT_SYSRET_FULL) -> GS_TERM_PRIV_SYSRET,
         is_privilege_exit && (priv_exit_kind == GS_PRIV_EXIT_IRET || priv_exit_kind == GS_PRIV_EXIT_IRET_FULL) -> GS_TERM_PRIV_OTHER,
@@ -534,4 +543,194 @@ public machine classify_gs_terminator(
         lowered_term_kind == GS_LOWERED_TERM_JUMP || lowered_term_kind == GS_LOWERED_TERM_BRANCH -> GS_TERM_BRANCH,
         _ -> GS_TERM_UNKNOWN
     }
+}
+
+// =========================================================================
+// Unbounded `DynamicBuffer` GS.base verifier attached to `SymbolicCatalog` +
+// `WaveCheckTables` (mirrors `gs_regime.rs::validate_machine` & `validate`).
+// =========================================================================
+
+public data GsMachineSpanRow [copy] {
+    machine_id: u32;
+    entry_idx: u32;
+    enters_with_user_gs: bool8;
+    block_start: u32;
+    block_len: u32;
+    op_start: u32;
+    op_len: u32;
+    succ_start: u32;
+    succ_len: u32;
+}
+
+public data GsModuleCheckResult [copy] {
+    error_code: u8;
+    machine_id: u32;
+    site_id: u32;
+}
+
+public data GsDynamicScratch [linear] {
+    entry_states: |dynamic_buffer|::DynamicBuffer<u8>;
+    worklist: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data GsDynamicScratchCreateOutcome {
+    case Ok(scratch: GsDynamicScratch);
+    case Failed;
+}
+
+public machine gs_dynamic_scratch_create(
+) -> GsDynamicScratchCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: GsDynamicScratchCreateOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> GsDynamicScratchCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entry_states } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move entry_states);
+                    GsDynamicScratchCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as worklist } ->
+                    GsDynamicScratchCreateOutcome::Ok {
+                        scratch: GsDynamicScratch { entry_states: move entry_states, worklist: move worklist }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine gs_dynamic_scratch_release(
+    scratch: GsDynamicScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { entry_states, worklist } = move scratch;
+    |dynamic_buffer|::release::<u32>(move worklist);
+    |dynamic_buffer|::release::<u8>(move entry_states);
+}
+
+public machine validate_gs_regime_dynamic(
+    entry_idx: u64,
+    enters_with_user_gs: bool8,
+    blocks: @[GsBlock],
+    ops: @[GsOp],
+    succs: @[u32],
+    scratch: @mutable GsDynamicScratch
+) -> GsCheckResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let block_count: u64 = blocks.length;
+    let outcome: GsCheckResult = match !enters_with_user_gs && !has_swapgs_op(ops, 0u64) {
+        true -> GsCheckResult { error_code: GS_OK, site_id: 0u32 },
+        false -> {
+            let wl_cap: u64 = (block_count *| 3u64) +| 1u64;
+            let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable scratch.entry_states, block_count) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+                @mutable scratch.worklist,
+                wl_cap
+            );
+            match !resized {
+                true -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: 0u32 },
+                false -> {
+                    let states: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.entry_states);
+                    let wl: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch.worklist);
+                    match block_count <= states.length && wl.length > 0u64 {
+                        false -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: 0u32 },
+                        true -> validate_gs_regime(block_count, entry_idx, enters_with_user_gs, blocks, ops, succs, states, wl)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine gs_wave_has_machine_loop(
+    spans: @[|sym_tables|::MachineWaveSpan],
+    machine_id: u32,
+    index: u64
+) -> bool8
+    requires index <= spans.length
+    terminates by spans.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < spans.length {
+        false -> false,
+        true ->
+            match spans[index].machine_id == machine_id {
+                true -> true,
+                false -> gs_wave_has_machine_loop(spans, machine_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine validate_gs_module_loop(
+    wave_spans: @[|sym_tables|::MachineWaveSpan],
+    machines: @[GsMachineSpanRow],
+    blocks: @[GsBlock],
+    ops: @[GsOp],
+    succs: @[u32],
+    index: u64,
+    scratch: @mutable GsDynamicScratch
+) -> GsModuleCheckResult
+    requires index <= machines.length
+    terminates by machines.length - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: GsModuleCheckResult = match index < machines.length {
+        false -> GsModuleCheckResult { error_code: GS_OK, machine_id: 0u32, site_id: 0u32 },
+        true -> {
+            let m: GsMachineSpanRow = machines[index];
+            let wave_ok: bool8 = wave_spans.length == 0u64 || gs_wave_has_machine_loop(wave_spans, m.machine_id, 0u64);
+            let bs: u64 = m.block_start as u64;
+            let bl: u64 = m.block_len as u64;
+            let os: u64 = m.op_start as u64;
+            let ol: u64 = m.op_len as u64;
+            let ss: u64 = m.succ_start as u64;
+            let sl: u64 = m.succ_len as u64;
+            let spans_ok: bool8 = wave_ok && bs <= blocks.length && bl <= blocks.length - bs && os <= ops.length && ol <= ops.length - os && ss <= succs.length
+                && sl <= succs.length - ss;
+            match !spans_ok {
+                true -> GsModuleCheckResult {
+                        error_code: GS_ERR_ANALYSIS_INCOMPLETE,
+                        machine_id: m.machine_id,
+                        site_id: 0u32
+                    },
+                false -> {
+                    let res: GsCheckResult = validate_gs_regime_dynamic(
+                        m.entry_idx as u64,
+                        m.enters_with_user_gs,
+                        @blocks[bs..bs + bl],
+                        @ops[os..os + ol],
+                        @succs[ss..ss + sl],
+                        scratch
+                    );
+                    match res.error_code != GS_OK {
+                        true -> GsModuleCheckResult {
+                                error_code: res.error_code,
+                                machine_id: m.machine_id,
+                                site_id: res.site_id
+                            },
+                        false -> validate_gs_module_loop(wave_spans, machines, blocks, ops, succs, index + 1u64, scratch)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine validate_gs_regime_module(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    tables: @|sym_tables|::WaveCheckTables,
+    machines: @[GsMachineSpanRow],
+    blocks: @[GsBlock],
+    ops: @[GsOp],
+    succs: @[u32],
+    scratch: @mutable GsDynamicScratch
+) -> GsModuleCheckResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let _cat_len: u64 = catalog.machine_spans.length;
+    validate_gs_module_loop(|dynamic_buffer|::as_slice::<|sym_tables|::MachineWaveSpan>(@tables.machine_spans), machines, blocks, ops, succs, 0u64, scratch)
 }

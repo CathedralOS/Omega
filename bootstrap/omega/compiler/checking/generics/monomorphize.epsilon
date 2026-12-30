@@ -1404,7 +1404,7 @@ machine OmegaScalarCompiler::intern_mono_machine(
     machine allocate(tmpl: OmegaMonoMachineTemplate) {
         let entry: i32 = self.mono_state_next;
         let first_p: i32 = self.mono_param_next;
-        transition (self.mono_machine_count < 8192) &&
+        transition (self.mono_machine_count < 16384) &&
             (entry + tmpl.state_count <= 98304) &&
             (first_p + tmpl.param_count <= 393216) {
             true -> eval_return(tmpl, entry, first_p)

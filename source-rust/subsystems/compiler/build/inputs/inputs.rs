@@ -48,7 +48,7 @@ pub use build_providers::acceptance::{AcceptedSemanticBinding, AcceptedSemanticB
 #[doc(hidden)]
 pub use package::bundled_record;
 pub use package::{
-    IndependentComponentDescription, PackageBuildEntries, PackageBuildHandoff,
+    IndependentComponentDescription, NestedCaptureMemo, PackageBuildEntries, PackageBuildHandoff,
     PackageCompilationInputError, PackageCompilationInputs, PackageCompilationSourceInputs,
     PackageCompilationTargetInputs, PackageDependencyAcquisition, PackageDependencyBinding,
     PackageDependencyClosure, PackageSourceBinding,
@@ -119,9 +119,7 @@ pub fn capture_selected_anonymous_compilation_source(
 }
 pub use package::NativeBindingProducer;
 
-/// Release process-level Build source-input and nested-capture memoization tables
-/// once Build opening finishes and compilation crosses into Psi.
+/// Release retained source inputs once Build opening finishes and compilation crosses into Psi.
 pub fn clear_build_input_caches() {
     source::source_snapshot::clear_retained_source_input_cache();
-    package::clear_compatible_nested_cache();
 }

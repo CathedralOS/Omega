@@ -83,6 +83,135 @@ machine expect_refused(
     |cverdict|::verdict_release(move verdict);
 }
 
+public machine test_signed_exclusion_and_qualification_on_normal_calls()
+    satisfies SelfhostProofParityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    |lpir|::set_domain_bounds(@mutable program, 4u32, |lpir|::DomainBounds { carrier: |types|::TYPE_I64, complete: true,.. });
+    require_ok(|lpir|::append_domain_test(@mutable program, 4u32, |lpir|::DomainTest { value: -1i128,.. }));
+    let saved: u32 = |lpir|::append_local(@mutable program, 6u32, |types|::TYPE_I64, false, false);
+    let outer: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, outer);
+    let obtained: u32 = |lpir|::append_inst(@mutable program, outer, |lpir|::OP_CALL, |types|::TYPE_I64, 2u32, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, outer, |lpir|::OP_STORE_LOCAL, |types|::TYPE_I64, saved, obtained, 0u64);
+    let copied: u32 = |lpir|::append_inst(@mutable program, outer, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_I64, saved, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, outer, |lpir|::TERM_RETURN, copied, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(@mutable program, |fixture|::row(1, |types|::TYPE_I64, |fixture|::frame(0, 0, 1), |fixture|::block_range(0, outer, 1)));
+    let issue: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, issue);
+    let queried: u32 = |lpir|::append_inst(@mutable program, issue, |lpir|::OP_CALL, |types|::TYPE_I64, 3u32, 0u32, 0u64);
+    let cast: u32 = |lpir|::append_inst(@mutable program, issue, |lpir|::OP_CAST, |types|::TYPE_I64, queried, 4u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, issue, |lpir|::TERM_RETURN, cast, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(@mutable program, |fixture|::row(2, |types|::TYPE_I64, |fixture|::frame(1, 0, 0), |fixture|::block_range(1, issue, 1)));
+    let query: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, query);
+    let zero: u32 = |lpir|::append_inst(@mutable program, query, |lpir|::OP_CONST_INT, |types|::TYPE_I64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, query, |lpir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(@mutable program, |fixture|::row(3, |types|::TYPE_I64, |fixture|::frame(1, 0, 0), |fixture|::block_range(2, query, 1)));
+    require_ok(|types|::set_binding_domain(@mutable program.types, 0u64, 4u32));
+    require_ok(|types|::set_binding_domain(@mutable program.types, 1u64, 4u32));
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(|lpir|::append_result_exclusion(@mutable program, 2u64, |types|::TYPE_I64, -1i128));
+    expect_admitted(@program);
+    require_ok(|types|::set_binding_domain(@mutable program.types, 0u64, 5u32));
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    require_ok(|types|::set_binding_domain(@mutable program.types, 0u64, 4u32));
+    |lpir|::set_block_terminator(@mutable program, issue, |lpir|::TERM_RETURN, queried, 0u32, 0u32, 0u32);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    |lpir|::set_block_terminator(@mutable program, issue, |lpir|::TERM_RETURN, cast, 0u32, 0u32, 0u32);
+    require_ok(|lpir|::append_result_exclusion(@mutable program, 2u64, |types|::TYPE_I64, 0i128));
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+    |lpir|::lowered_program_release(move program);
+}
+
+public machine test_signed_boundary_exclusion_twins()
+    satisfies SelfhostProofParityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    |fixture_types|::seed(@mutable program.types);
+    _ = |types|::set_pool_arg_at(@mutable program.types.pool, 0, |types|::TYPE_I64);
+    program.types.pool.args_count = 1u32;
+    let signature: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_MACHINE, 0u32, 1u32, |types|::TYPE_U64);
+    _ = |types|::set_sym_type_at(@mutable program.types, 1, signature);
+    _ = |types|::set_boundary_owner(@mutable program.types, 1, 1u32);
+    |fixture_types|::boundary(@mutable program.types, 2u32, signature);
+    |lpir|::init_lowered_program(@mutable program);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, block);
+    let handle: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_INT, |types|::TYPE_I64, 0u32, 0u32, 18446744073709551614u64);
+    _ = |lpir|::set_args_at(@mutable program, 0, handle);
+    program.arg_count = 1u32;
+    let called: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_BOUNDARY_CALL, |types|::TYPE_U64, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, called, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(@mutable program, |fixture|::row(1, |types|::TYPE_U64, |fixture|::frame(0, 0, 0), |fixture|::block_range(0, block, 1)));
+    mutable requirement: |lpir|::BoundaryRequirementPrecondition = |lpir|::BoundaryRequirementPrecondition {
+        member: 2u32,
+        kind: |lpir|::BOUNDARY_REQ_SCALAR_EXCLUSION,
+        carrier: |types|::TYPE_I64,
+        endpoint: 0i128,
+        ..
+    };
+    _ = |lpir|::set_boundary_requires_at(@mutable program, 0, requirement);
+    program.boundary_requires_count = 1u64;
+    expect_admitted(@program);
+    requirement.endpoint = -2i128;
+    _ = |lpir|::set_boundary_requires_at(@mutable program, 0, requirement);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    |lpir|::lowered_program_release(move program);
+}
+
+public machine test_result_exclusion_needs_every_nested_arm()
+    satisfies SelfhostProofParityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    |lpir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+    let input: u32 = |lpir|::append_local(@mutable program, 2, |types|::TYPE_I64, true, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let check_handle: u32 = |lpir|::append_block(@mutable program);
+    let success: u32 = |lpir|::append_block(@mutable program);
+    let failed: u32 = |lpir|::append_block(@mutable program);
+    let inner: u32 = |lpir|::append_block(@mutable program);
+    let absent: u32 = |lpir|::append_block(@mutable program);
+    let outer: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, entry);
+    let raw: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, |types|::TYPE_I64, input, 0, 0);
+    let zero: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_INT, |types|::TYPE_I64, 0, 0, 0);
+    let available: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_NE, |types|::TYPE_BOOL, raw, zero, 0);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, available, 0, check_handle, absent);
+    |lpir|::begin_block_insts(@mutable program, check_handle);
+    let invalid: u32 = |lpir|::append_inst(@mutable program, check_handle, |lpir|::OP_CONST_INT, |types|::TYPE_I64, 0, 0, 18446744073709551615u64);
+    let valid: u32 = |lpir|::append_inst(@mutable program, check_handle, |lpir|::OP_NE, |types|::TYPE_BOOL, raw, invalid, 0);
+    |lpir|::set_block_terminator(@mutable program, check_handle, |lpir|::TERM_BRANCH, valid, 0, success, failed);
+    |lpir|::begin_block_insts(@mutable program, success);
+    let loaded: u32 = |lpir|::append_inst(@mutable program, success, |lpir|::OP_LOAD_LOCAL, |types|::TYPE_I64, input, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, success, |lpir|::TERM_JUMP, loaded, 0, inner, 0);
+    |lpir|::begin_block_insts(@mutable program, failed);
+    |lpir|::set_block_terminator(@mutable program, failed, |lpir|::TERM_JUMP, zero, 0, inner, 0);
+    |lpir|::begin_block_insts(@mutable program, inner);
+    let joined: u32 = |lpir|::append_inst(@mutable program, inner, |lpir|::OP_BLOCK_PARAM, |types|::TYPE_I64, 0, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, inner, |lpir|::TERM_JUMP, joined, 0, outer, 0);
+    |lpir|::begin_block_insts(@mutable program, absent);
+    |lpir|::set_block_terminator(@mutable program, absent, |lpir|::TERM_JUMP, zero, 0, outer, 0);
+    |lpir|::begin_block_insts(@mutable program, outer);
+    let outcome: u32 = |lpir|::append_inst(@mutable program, outer, |lpir|::OP_BLOCK_PARAM, |types|::TYPE_I64, 0, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, outer, |lpir|::TERM_RETURN, outcome, 0, 0, 0);
+    _ = |lpir|::append_machine(@mutable program, |fixture|::row(1, |types|::TYPE_I64, |fixture|::frame(0, 1, 1), |fixture|::block_range(0, entry, 7)));
+    require_ok(|lpir|::append_result_exclusion(@mutable program, 0u64, |types|::TYPE_I64, -1i128));
+    expect_admitted(@program);
+    |lpir|::set_block_terminator(@mutable program, failed, |lpir|::TERM_JUMP, invalid, 0, inner, 0);
+    expect_refused(@program, |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+    |lpir|::lowered_program_release(move program);
+}
+
 // =========================================================================
 // 1. Predecessor branch-narrowed OP_BLOCK_PARAM clamp + mutable soundness.
 //    mode 0 (positive): `stream_len <= 1e9 ? stream_len : 1e9` jumping with

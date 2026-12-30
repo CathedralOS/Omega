@@ -27,6 +27,8 @@ use {prepared_typed_trees_to_lowered_program}/lower/boundary_calls.omg;
 use {prepared_typed_trees_to_lowered_program}/lower/data_cleanup_policies.omg;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use {prepared_typed_trees_to_lowered_program}/lower/membership_policy_checks.omg;
+use {prepared_typed_trees_to_lowered_program}/lower/symbolic_contracts/catalog.omg as symbolic_catalog_lower;
+use {prepared_typed_trees_to_lowered_program}/lower/wave_obligations/builder.omg as wave_obligations_builder;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use source-syntax/scalar_syntax.omg as syntax;
 use {psi_tokens}/compact.omg as tokens;
@@ -256,6 +258,16 @@ machine emit(
                                                 |parameter_bounds|::Target::Record { symbol: symbol, subject: subject },
                                                 program
                                             );
+                                            _ = |symbolic_catalog_lower|::lower_data_symbolic_invariants(
+                                                @roots.tables,
+                                                @roots.clauses,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                definition,
+                                                symbol,
+                                                @mutable program.symbolic_catalog
+                                            );
                                         },
                                         false -> {}
                                     };
@@ -372,6 +384,16 @@ machine emit(
                                             };
                                         }
                                     };
+                                    _ = |symbolic_catalog_lower|::lower_domain_symbolic_predicate(
+                                        @roots.tables,
+                                        @roots.clauses,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        declaration,
+                                        symbol,
+                                        @mutable program.symbolic_catalog
+                                    );
                                 },
                                 false -> {}
                             };
@@ -429,6 +451,18 @@ machine emit(
                                                 declaration,
                                                 member,
                                                 program
+                                            );
+                                            _ = |symbolic_catalog_lower|::lower_boundary_symbolic_contract(
+                                                @roots.tables,
+                                                @roots.parameters,
+                                                @roots.clauses,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                declaration,
+                                                member,
+                                                |lowered_types|::boundary_crash_at(@program.types, member_id - 1u64),
+                                                @mutable program.symbolic_catalog
                                             );
                                         },
                                         false -> {}
@@ -522,6 +556,20 @@ machine emit(
                                     );
                                     let requirement_symbol: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
                                     |lowered_program|::record_machine_requirement(program, before, requirement_symbol);
+                                    |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                                        @roots.tables,
+                                        @roots.parameters,
+                                        @roots.clauses,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        declaration,
+                                        symbol,
+                                        before,
+                                        program.machine_count,
+                                        requirement_symbol,
+                                        @mutable program.symbolic_catalog
+                                    );
                                     let symbol_slot: u64 = (symbol as u64) -| 1u64;
                                     match symbol > 0u32 && symbol_slot < typed.result_lifetime_deps.length {
                                         true -> {
@@ -799,6 +847,18 @@ machine emit(
                                     signature_item,
                                     member,
                                     program
+                                );
+                                _ = |symbolic_catalog_lower|::lower_boundary_symbolic_contract(
+                                    @roots.tables,
+                                    @roots.parameters,
+                                    @roots.clauses,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    signature_item,
+                                    member,
+                                    |typed_syntax_side_table|::boundary_crashes_get(typed, member_id - 1u64),
+                                    @mutable program.symbolic_catalog
                                 );
                             },
                             false -> {}
@@ -1168,6 +1228,7 @@ machine emit(
                     member == |resolved_syntax_side_table|::SYMBOL_NONE ->
                         |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     _ -> {
+                        let before: u32 = program.machine_count;
                         program.location.owner = |lowered_program|::BodyOwner::Signature;
                         program.location.declaration = slot;
                         |stage05|::lower_machine_with_core(
@@ -1186,6 +1247,20 @@ machine emit(
                             member,
                             values,
                             program
+                        );
+                        |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                            @roots.tables,
+                            @roots.parameters,
+                            @roots.clauses,
+                            resolved,
+                            typed,
+                            prepared,
+                            declaration,
+                            member,
+                            before,
+                            program.machine_count,
+                            member,
+                            @mutable program.symbolic_catalog
                         );
                     }
                 };
@@ -1276,6 +1351,20 @@ machine emit(
                                                     |resolved_syntax_side_table|::KIND_STATE
                                                 );
                                                 |lowered_program|::record_machine_requirement(program, before, requirement_symbol);
+                                                |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                                                    @roots.tables,
+                                                    @roots.parameters,
+                                                    @roots.clauses,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    member_decl,
+                                                    member_symbol,
+                                                    before,
+                                                    program.machine_count,
+                                                    requirement_symbol,
+                                                    @mutable program.symbolic_catalog
+                                                );
                                                 match requirement_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && program.trait_crash_template_count > 0u64
                                                         && before < program.machine_count {
                                                     true ->
@@ -1883,7 +1972,9 @@ machine finish_wave(
         true -> {
             |lowered_program|::index_local_stores_for(program, first, end);
             match program.local_stores_indexed && program.wave_cursor == program.wave_end {
-                true -> {},
+                true -> {
+                    _ = |wave_obligations_builder|::build_wave_tables(program, first, end);
+                },
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             };
         }

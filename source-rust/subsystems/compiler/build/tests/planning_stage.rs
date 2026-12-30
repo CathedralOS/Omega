@@ -558,8 +558,7 @@ fn authored_build_returns_its_application_and_target_bindings() {
     assert_eq!(entry.target.as_ref(), "linux_x86_64");
     // The declaration roster covers all targets. The package provider uses the default
     // calling convention and only the selected syscall contributes a foreign ABI.
-    let package =
-        build_consent::source_acquisition::bundled_store::format_hex_digest(&subject.digest());
+    let package = build_consent::source_acquisition::format_hex_digest(&subject.digest());
     assert_eq!(module.interfaces.calling_signatures.len(), 2);
     let mut machine_names = Vec::new();
     for boundary in &module.interfaces.boundary_machines {

@@ -58,7 +58,7 @@ public machine test_every_selected_satisfier_needs_a_supported_contract()
     entries[0].direct = true;
     entries[1].symbol = 2;
     entries[1].requirement = 12;
-    let psi: |policy|::Route = |policy|::Route::Psi;
+    let psi: |engine_plan|::Invocation = |engine_plan|::interpret(|targets|::PROFILE_LINUX_X64);
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
     check(roster.count == 1 && roster.group_count == 2);
     entries[1].requirement = 11;
@@ -84,7 +84,7 @@ public machine test_psi_keeps_selected_entries_even_when_one_engine_is_disabled(
     entries[0].direct = true;
     entries[0].requirement = 9;
     entries[1].requirement = 11;
-    let psi: |policy|::Route = |policy|::Route::Psi;
+    let psi: |engine_plan|::Invocation = |engine_plan|::interpret(|targets|::PROFILE_LINUX_X64);
     check(|engines|::configure(@mutable groups[1].engines, 1, 0, 2));
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
     entries[1].symbol = 2;
@@ -114,8 +114,8 @@ public machine test_comparison_schedules_permitted_engines_and_psi_cannot_satisf
     entries[0].requirement = 11;
     entries[0].symbol = 2;
     entries[0].direct = true;
-    let psi: |policy|::Route = |policy|::Route::Psi;
-    let compare: |policy|::Route = |policy|::Route::Build { host: 2, compare: true };
+    let psi: |engine_plan|::Invocation = |engine_plan|::interpret(|targets|::PROFILE_LINUX_X64);
+    let compare: |engine_plan|::Invocation = |engine_plan|::build(2, true);
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 1));
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
     check(roster.groups[1].engines.psi && roster.groups[1].engines.native_required);
@@ -138,20 +138,20 @@ public machine test_build_schedules_each_permitted_host_engine()
 {
     mutable group: |returned|::Registration;
     let host: u8 = |targets|::PROFILE_LINUX_X64;
-    let both: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
+    let both: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(host, false));
     check(both.psi && both.native && !both.native_required && !both.native_disabled);
     // Linux x86-64 has product code 1 and target profile 2.
     check(|engines|::configure(@mutable group.engines, 1, 0, 2));
-    let native_only: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
+    let native_only: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(host, false));
     check(!native_only.psi && native_only.native);
     check(|engines|::configure(@mutable group.engines, 1, 1, 2));
-    let neither: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
+    let neither: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(host, false));
     check(!neither.psi && !neither.native && neither.native_disabled);
     check(|engines|::configure(@mutable group.engines, 1, 0, 1));
-    let psi_only: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
+    let psi_only: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(host, false));
     check(psi_only.psi && !psi_only.native && psi_only.native_disabled && !psi_only.native_required);
     let wasm: u8 = |targets|::PROFILE_WASM32_WASI;
-    let module: |engine_plan|::Plan = |engine_plan|::for_build(@group, wasm, host, false);
+    let module: |engine_plan|::Plan = |engine_plan|::for_group(@group, wasm, |engine_plan|::build(host, false));
     check(module.psi && module.native && !module.native_disabled);
 }
 
@@ -169,9 +169,9 @@ public machine test_cross_target_keeps_psi_and_records_missing_required_native()
     entries[0].requirement = 11;
     let host: u8 = |targets|::PROFILE_LINUX_ARM64;
     let target: u8 = |targets|::PROFILE_LINUX_X64;
-    let route: |policy|::Route = |policy|::Route::Build { host: host, compare: false };
+    let route: |engine_plan|::Invocation = |engine_plan|::build(host, false);
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 1));
-    let plan: |engine_plan|::Plan = |engine_plan|::for_build(@groups[1], target, host, false);
+    let plan: |engine_plan|::Plan = |engine_plan|::for_group(@groups[1], target, |engine_plan|::build(host, false));
     check(plan.psi && !plan.native && plan.native_required && !plan.native_disabled);
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
     entries[0].symbol = 2;
@@ -188,7 +188,7 @@ public machine test_cross_target_keeps_psi_and_records_missing_required_native()
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 0));
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
     check(!roster.groups[1].engines.native_required);
-    let compare: |policy|::Route = |policy|::Route::Build { host: host, compare: true };
+    let compare: |engine_plan|::Invocation = |engine_plan|::build(host, true);
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, compare) in |policy|::Result::Ready);
     check(roster.count == 1 && roster.groups[1].engines.psi && !roster.groups[1].engines.native && !roster.groups[1].engines.native_required);
     check(|engines|::configure(@mutable groups[1].engines, 1, 0, 2));
@@ -214,9 +214,9 @@ public machine test_later_unsupported_inputs_stop_both_runners_before_execution(
     entries[1].symbol = 2;
     entries[1].direct = true;
     entries[1].requirement = 11;
-    let psi: |policy|::Route = |policy|::Route::Psi;
-    let compare: |policy|::Route = |policy|::Route::Build { host: 2, compare: true };
-    let available: |policy|::Route = |policy|::Route::Build { host: 2, compare: false };
+    let psi: |engine_plan|::Invocation = |engine_plan|::interpret(|targets|::PROFILE_LINUX_X64);
+    let compare: |engine_plan|::Invocation = |engine_plan|::build(2, true);
+    let available: |engine_plan|::Invocation = |engine_plan|::build(2, false);
     rows[1].adapter_symbol_id = 99;
     check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, available), |policy|::Reason::Adapter));
     check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::Adapter));
@@ -275,16 +275,53 @@ public machine test_plan_describes_the_scheduled_engines()
     mutable group: |returned|::Registration;
     let host: u8 = |targets|::PROFILE_LINUX_X64;
     let other: u8 = |targets|::PROFILE_LINUX_ARM64;
-    let both: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
+    let both: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(host, false));
     check(same(|engine_plan|::psi_status(both), "scheduled (if available)"));
     check(same(|engine_plan|::native_status(both, false), "scheduled (if available)"));
-    let cross: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, other, true);
+    let cross: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(other, true));
     check(same(|engine_plan|::psi_status(cross), "scheduled (required)"));
     check(same(|engine_plan|::native_status(cross, true), "unavailable (required, its target does not execute on this host)"));
     check(|engines|::configure(@mutable group.engines, 1, 0, 1));
     check(|engines|::configure(@mutable group.engines, 1, 1, 2));
-    let selected: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
+    let selected: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::build(host, false));
     check(same(|engine_plan|::native_status(selected, false), "explicitly disabled"));
-    let psi: |engine_plan|::Plan = |engine_plan|::for_psi(@group, host);
+    let psi: |engine_plan|::Plan = |engine_plan|::for_group(@group, host, |engine_plan|::interpret(host));
     check(same(|engine_plan|::psi_status(psi), "scheduled (required)"));
+}
+
+public machine test_private_windows_groups_require_the_exact_host_for_psi()
+    satisfies EnginePolicyTests::run
+    crashes? Trap
+{
+    windows_schedule(|targets|::PROFILE_WINDOWS_X64, |targets|::PROFILE_WINDOWS_ARM64);
+    windows_schedule(|targets|::PROFILE_WINDOWS_ARM64, |targets|::PROFILE_WINDOWS_X64)
+}
+
+machine windows_schedule(
+    target: u8,
+    other: u8
+)
+    crashes? Trap
+{
+    mutable roster: |roster|::Plan;
+    mutable groups: [|returned|::Registration; 1];
+    groups[0].private_filesystem = true;
+    mutable rows: [|declarations|::AdmittedTestGroupRow; 1];
+    rows[0].requirement_symbol_id = 11;
+    let selected: [bool8; 1] = [true];
+    let entries: [|tests|::Entry; 1] = [|tests|::Entry { requirement: 11, symbol: 2, direct: true }];
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, |engine_plan|::build(target, true)) in |policy|::Result::Ready);
+    let local: |engine_plan|::Plan = roster.groups[0].engines;
+    check(roster.count == 1 && local.psi && local.psi_required && !local.native && local.native_missing_adapter && !local.native_disabled);
+    check(same(|engine_plan|::native_status(local, true), "unavailable (required, the target has no private filesystem adapter)"));
+    let psi: |engine_plan|::Plan = |engine_plan|::for_group(@groups[0], target, |engine_plan|::interpret(target));
+    check(psi.psi && !psi.native && !psi.psi_missing_adapter);
+    let cross: |engine_plan|::Plan = |engine_plan|::for_group(@groups[0], target, |engine_plan|::interpret(other));
+    check(!cross.psi && cross.psi_missing_adapter);
+    check(same(|engine_plan|::psi_status(cross), "unavailable (if available, the target has no private filesystem adapter)"));
+    let foreign: |engine_plan|::Plan = |engine_plan|::for_group(@groups[0], target, |engine_plan|::build(|targets|::PROFILE_LINUX_X64, false));
+    check(!foreign.psi && foreign.psi_missing_adapter && !foreign.native && !foreign.native_missing_adapter);
+    groups[0].private_filesystem = false;
+    let ordinary: |engine_plan|::Plan = |engine_plan|::for_group(@groups[0], target, |engine_plan|::build(target, true));
+    check(ordinary.psi && ordinary.native && !ordinary.psi_missing_adapter && !ordinary.native_missing_adapter)
 }

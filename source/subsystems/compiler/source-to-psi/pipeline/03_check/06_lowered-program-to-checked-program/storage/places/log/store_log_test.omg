@@ -1,0 +1,603 @@
+// Positive and fail-closed negative twin tests for `store_log.omg` wired to
+// W1-1 `LoweredProgram`, `SymbolicCatalog`, `WaveCheckTables`, `PlaceTable`,
+// and `SymbolicPropArena`.
+
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/lowered_types.omg as lp_ty;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as st;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use interning_and_index.omg as idx;
+use store_log.omg as sl;
+use transfers_and_packages.omg as xfer;
+
+public trait StoreLogSymbolicTests {
+    machine run()
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+    reaches none
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_inst(
+    op: u8,
+    arg_a: u32,
+    arg_b: u32,
+    imm_u64: u64,
+    selection: u32,
+    type_id: u32
+) -> |lp_ir|::LoweredInst
+    reaches none
+{
+    |lp_ir|::LoweredInst {
+        imm_u64: imm_u64,
+        selection: selection,
+        arg_a: arg_a,
+        arg_b: arg_b,
+        type_id: type_id,
+        op: op,
+        implicit_discard: false
+    }
+}
+
+machine make_ctx(
+    block_slot: u32,
+    position: u32,
+    operation_id: u32,
+    has_structural_result: bool8,
+    result_place: u64
+) -> |sl|::StoredByContext
+    reaches none
+{
+    |sl|::StoredByContext {
+        block_id: block_slot +| 1u32,
+        block_slot: block_slot,
+        position: position,
+        operation_id: operation_id,
+        has_structural_result: has_structural_result,
+        result_place: result_place,
+        is_structural_move: false,
+        move_source: |sl|::empty_place_path(),
+        target_place: |sl|::empty_place_path(),
+        permits_borrow_upgrade: false,
+        permits_raw_memory_write: false,
+        result_formal_place: 0u64,
+        is_shared_view_array: false,
+        is_mutable_view_array: false,
+        is_atomic_rmw_non_integer: false
+    }
+}
+
+// 1. PlaceTable authentication: valid W1-1 PlaceTable passes; tampered parent/root fails closed.
+public machine test_places_table_are_interned_positive_and_negative()
+    satisfies StoreLogSymbolicTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lp_bind|::place_table_create() {
+        |lp_bind|::PlaceTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_bind|::PlaceTableCreateOutcome::Ok { table as initial_places } -> {
+            mutable places: |lp_bind|::PlaceTable = move initial_places;
+            let root_id: u32 = |lp_bind|::place_table_intern_root(@mutable places, 1u32);
+            let child_a: u32 = |lp_bind|::place_table_intern_projection(
+                @mutable places,
+                root_id,
+                |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 5u64 }
+            );
+            let child_b: u32 = |lp_bind|::place_table_intern_projection(
+                @mutable places,
+                root_id,
+                |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 2u64 }
+            );
+            let valid_status: u64 = |sl|::places_table_are_interned(@places);
+
+            // Tamper child_a's parent pointer to a wrong parent -> must fail closed!
+            let nodes_mut: @mutable [|lp_bind|::PlaceNode] = |dynamic_buffer|::as_mut_slice::<|lp_bind|::PlaceNode>(@mutable places.nodes);
+            let tampered_ok: bool8 = match child_a > 0u32 && ((child_a - 1u32) as u64) < nodes_mut.length {
+                false -> false,
+                true -> {
+                    nodes_mut[(child_a - 1u32) as u64].parent_exact_id = 99u64;
+                    true
+                }
+            };
+            let bad_parent_status: u64 = |sl|::places_table_are_interned(@places);
+            |lp_bind|::place_table_release(move places);
+            assert_true(root_id == 1u32 && child_a == 2u32 && child_b == 3u32 && valid_status == |idx|::INTERN_OK && tampered_ok && bad_parent_status == |idx|::INTERN_BAD_CHILD_PARENT);
+        }
+    };
+}
+
+// 2. Overlay constructor check: agreeing overlapping bits pass; conflicting bits or non-literal fail closed.
+public machine test_check_overlay_constructor_agreement_and_conflict()
+    satisfies StoreLogSymbolicTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial_prog } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial_prog;
+            // Inst 1: 0x00FF (low byte 0xFF), Inst 2: 0xFF (matches low byte), Inst 3: 0xAA (conflicts!).
+            let p1: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                @mutable program.insts,
+                empty_inst(|lp_ir|::OP_CONST_UINT, 0u32, 0u32, 255u64, 0u32, |lp_ty|::TYPE_U16)
+            );
+            let p2: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                @mutable program.insts,
+                empty_inst(|lp_ir|::OP_CONST_UINT, 0u32, 0u32, 255u64, 0u32, |lp_ty|::TYPE_U8)
+            );
+            let p3: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                @mutable program.insts,
+                empty_inst(|lp_ir|::OP_CONST_UINT, 0u32, 0u32, 170u64, 0u32, |lp_ty|::TYPE_U8)
+            );
+            let v1: u32 = |st|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 0u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_OPERATION,
+                        primary_id: 1u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            let v2: u32 = |st|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 0u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_OPERATION,
+                        primary_id: 2u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            let v3: u32 = |st|::wave_tables_push_value(
+                @mutable program.wave_tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 0u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_OPERATION,
+                        primary_id: 3u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            );
+            let members: [|sl|::OverlayMemberSpec; 2] = [
+                |sl|::OverlayMemberSpec {
+                    field_id: 1u64,
+                    bit_offset: 0u64,
+                    bit_width: 16u64,
+                    is_signed: false,
+                    requires_nonempty: false,
+                    has_scalar_validity_guard: false
+                },
+                |sl|::OverlayMemberSpec {
+                    field_id: 2u64,
+                    bit_offset: 0u64,
+                    bit_width: 8u64,
+                    is_signed: false,
+                    requires_nonempty: false,
+                    has_scalar_validity_guard: false
+                }
+            ];
+            let agreeing_fields: [|sl|::FieldInitializerSpec; 2] = [
+                |sl|::FieldInitializerSpec {
+                    field_id: 1u64,
+                    is_uninitialized: false,
+                    is_pending_scalar: false,
+                    is_structural: false,
+                    value_id: v1,
+                    source_place: |sl|::empty_place_path()
+                },
+                |sl|::FieldInitializerSpec {
+                    field_id: 2u64,
+                    is_uninitialized: false,
+                    is_pending_scalar: false,
+                    is_structural: false,
+                    value_id: v2,
+                    source_place: |sl|::empty_place_path()
+                }
+            ];
+            let conflicting_fields: [|sl|::FieldInitializerSpec; 2] = [
+                agreeing_fields[0u64],
+                |sl|::FieldInitializerSpec {
+                    field_id: 2u64,
+                    is_uninitialized: false,
+                    is_pending_scalar: false,
+                    is_structural: false,
+                    value_id: v3,
+                    source_place: |sl|::empty_place_path()
+                }
+            ];
+            let ok_status: |sl|::StoreStatus = |sl|::check_overlay_constructor(@program, @program.wave_tables, 10u32, @members[..], @agreeing_fields[..]);
+            let conflict_status: |sl|::StoreStatus = |sl|::check_overlay_constructor(
+                @program,
+                @program.wave_tables,
+                10u32,
+                @members[..],
+                @conflicting_fields[..]
+            );
+            |lp_ir|::lowered_program_release(move program);
+            assert_true(p1 && p2 && p3 && v1 == 1u32 && v2 == 2u32 && v3 == 3u32 && ok_status.ok && !conflict_status.ok && conflict_status.refusal_kind == |sl|::STORE_REFUSAL_VIOLATION);
+        }
+    };
+}
+
+// 3. `stored_by_into` + `call_identity_transfers_into` + `record_retained_mutable_loan_writes` + CSR index.
+public machine test_stored_by_call_identity_transfers_and_retained_loans()
+    satisfies StoreLogSymbolicTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial_prog } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial_prog;
+            // Seed a 1-block machine with 3 instructions: OP_CALL, OP_STORE_LOCAL, OP_CALL.
+            let m_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredMachine>(
+                @mutable program.machines,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 1u32,
+                    spec_id: 1u32,
+                    param_start: 0u32,
+                    param_count: 0u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    assembly_verbatim: false
+                }
+            );
+            let b_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                |lp_ir|::LoweredBlock {
+                    selector_id: 0u32,
+                    first_edge: 0u64,
+                    edge_count: 0u32,
+                    opaque_call: false,
+                    exit_origin: |lp_ir|::ExitOrigin { source_id: 0u32, start: 0u32, end: 0u32, statement: 0u32 },
+                    inst_start: 0u32,
+                    inst_count: 3u32,
+                    terminator_kind: |lp_ir|::TERM_RETURN,
+                    term_val_a: 0u32,
+                    term_val_b: 0u32,
+                    term_target_true: 0u32,
+                    term_target_false: 0u32
+                }
+            );
+            let i1_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                @mutable program.insts,
+                empty_inst(|lp_ir|::OP_CALL, 0u32, 0u32, 0u64, 0u32, |lp_ty|::TYPE_UNIT)
+            );
+            let i2_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                @mutable program.insts,
+                empty_inst(|lp_ir|::OP_STORE_LOCAL, 5u32, 11u32, 0u64, 0u32, |lp_ty|::TYPE_U64)
+            );
+            let i3_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                @mutable program.insts,
+                empty_inst(|lp_ir|::OP_CALL, 0u32, 0u32, 0u64, 0u32, |lp_ty|::TYPE_UNIT)
+            );
+            let i_ok: bool8 = i1_ok && i2_ok && i3_ok;
+
+            // Intern `Identity(result_formal=100, arg_formal=200)` in `SymbolicCatalog.contract_props`.
+            let dummy_u32: [u32; 1] = [0u32];
+            let res_op: u32 = |sa|::symbolic_arena_intern_identity_operand(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IDENTITY_OP_PLACE,
+                100u64,
+                @dummy_u32[0u64..0u64]
+            );
+            let arg_op: u32 = |sa|::symbolic_arena_intern_identity_operand(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IDENTITY_OP_PLACE,
+                200u64,
+                @dummy_u32[0u64..0u64]
+            );
+            let id_prop: u32 = |sa|::symbolic_arena_intern_identity(@mutable program.symbolic_catalog.contract_props, 1u64, res_op, arg_op);
+            let ensures_ids: [u32; 1] = [id_prop];
+
+            let inner_ok: bool8 = match |sl|::store_log_create() {
+                |sl|::StoreLogCreateOutcome::Failed -> false,
+                |sl|::StoreLogCreateOutcome::Ok { store_log as initial_log } -> {
+                    mutable store_log: |sl|::StoreLog = move initial_log;
+                    let dummy_overlay: [|sl|::OverlayMemberSpec; 1] = [|sl|::OverlayMemberSpec { field_id: 0u64, bit_offset: 0u64, bit_width: 0u64, is_signed: false, requires_nonempty: false, has_scalar_validity_guard: false }];
+                    let dummy_fields: [|sl|::FieldInitializerSpec; 1] = [|sl|::FieldInitializerSpec { field_id: 0u64, is_uninitialized: false, is_pending_scalar: false, is_structural: false, value_id: 0u32, source_place: |sl|::empty_place_path() }];
+                    let dummy_refs: [|sl|::PlacePathSpan; 1] = [|sl|::empty_place_path()];
+
+                    // 1) OP_CALL emitting result Established + IdentityTransfer from shared arg root=7 + mutable write to root=9.
+                    mutable call_ctx: |sl|::StoredByContext = make_ctx(0u32, 1u32, 1u32, true, 50u64);
+                    call_ctx.result_formal_place = 100u64;
+                    let call_args: [|sl|::CallStructuralArgSpec; 2] = [
+                        |sl|::CallStructuralArgSpec {
+                            formal_place: 200u64,
+                            actual_access: |xfer|::ACCESS_SHARED,
+                            actual_path: |sl|::direct_place_path(7u64),
+                            preserves_extent_descriptor: false,
+                            carried_ref_start: 0u32,
+                            carried_ref_len: 0u32
+                        },
+                        |sl|::CallStructuralArgSpec {
+                            formal_place: 201u64,
+                            actual_access: |xfer|::ACCESS_MUTABLE,
+                            actual_path: |sl|::direct_place_path(9u64),
+                            preserves_extent_descriptor: false,
+                            carried_ref_start: 0u32,
+                            carried_ref_len: 0u32
+                        }
+                    ];
+                    let s1: |sl|::StoreStatus = |sl|::stored_by_into(
+                        @program,
+                        @program.symbolic_catalog,
+                        @program.wave_tables,
+                        empty_inst(|lp_ir|::OP_CALL, 0u32, 0u32, 0u64, 0u32, |lp_ty|::TYPE_UNIT),
+                        call_ctx,
+                        @dummy_overlay[0u64..0u64],
+                        @dummy_fields[0u64..0u64],
+                        @call_args[..],
+                        @dummy_refs[0u64..0u64],
+                        @ensures_ids[..],
+                        @mutable store_log
+                    );
+
+                    // 2) Unknown opcode 250 must fail closed as STORE_REFUSAL_FOREIGN!
+                    let bad_op_status: |sl|::StoreStatus = |sl|::stored_by_into(
+                        @program,
+                        @program.symbolic_catalog,
+                        @program.wave_tables,
+                        empty_inst(250u8, 0u32, 0u32, 0u64, 0u32, |lp_ty|::TYPE_UNIT),
+                        make_ctx(0u32, 2u32, 2u32, false, 0u64),
+                        @dummy_overlay[0u64..0u64],
+                        @dummy_fields[0u64..0u64],
+                        @call_args[0u64..0u64],
+                        @dummy_refs[0u64..0u64],
+                        @ensures_ids[0u64..0u64],
+                        @mutable store_log
+                    );
+
+                    // 3) Unauthorized uninitialized field in OP_STRUCT_INIT must fail closed as STORE_REFUSAL_UNESTABLISHED!
+                    let uninit_fields: [|sl|::FieldInitializerSpec; 1] = [|sl|::FieldInitializerSpec { field_id: 1u64, is_uninitialized: true, is_pending_scalar: false, is_structural: false, value_id: 0u32, source_place: |sl|::empty_place_path() }];
+                    let uninit_status: |sl|::StoreStatus = |sl|::stored_by_into(
+                        @program,
+                        @program.symbolic_catalog,
+                        @program.wave_tables,
+                        empty_inst(|lp_ir|::OP_STRUCT_INIT, 0u32, 0u32, 0u64, 0u32, |lp_ty|::TYPE_UNIT),
+                        make_ctx(0u32, 2u32, 2u32, true, 60u64),
+                        @dummy_overlay[0u64..0u64],
+                        @uninit_fields[..],
+                        @call_args[0u64..0u64],
+                        @dummy_refs[0u64..0u64],
+                        @ensures_ids[0u64..0u64],
+                        @mutable store_log
+                    );
+
+                    // 4) Record retained mutable loan ending at pos 2 (inst index 2 = OP_CALL -> emits MayChange(RetainedMutableLoan) at pos 3).
+                    let live_pts: [|sl|::LoanLivePoint; 2] = [
+                        |sl|::LoanLivePoint {
+                            block_slot: 0u32,
+                            position: 0u32,
+                            is_terminator_exit_to_dead: false
+                        },
+                        |sl|::LoanLivePoint {
+                            block_slot: 0u32,
+                            position: 2u32,
+                            is_terminator_exit_to_dead: false
+                        }
+                    ];
+                    let loans: [|sl|::RetainedLoanSite; 1] = [|sl|::RetainedLoanSite { reg_block_slot: 0u32, reg_position: 0u32, reg_operation_id: 1u32, is_mutable_or_upgraded: true, transparent_reference: false, preserves_extent_descriptor: false, destination: |sl|::direct_place_path(9u64), backing: |sl|::direct_backing(|sl|::direct_place_path(9u64), false), live_start: 0u32, live_len: 2u32 }];
+                    let idx_ok: bool8 = |sl|::store_log_index_reaching_writes(@mutable store_log, 1u64);
+                    let loan_status: |sl|::StoreStatus = |sl|::record_retained_mutable_loan_writes(
+                        @program,
+                        0u64,
+                        @loans[..],
+                        @live_pts[..],
+                        @mutable store_log
+                    );
+
+                    let rows_slice: @[|sl|::LoggedStore] = |dynamic_buffer|::as_slice::<|sl|::LoggedStore>(@store_log.rows);
+                    let row_checks: bool8 = rows_slice.length == 4u64 && rows_slice[0u64].stored_kind == |sl|::STORED_KIND_ESTABLISHED && rows_slice[0u64].destination.root_place == 50u64
+                        && rows_slice[1u64].stored_kind == |sl|::STORED_KIND_IDENTITY_TRANSFER && rows_slice[1u64].source_path.root_place == 7u64
+                        && rows_slice[2u64].stored_kind == |sl|::STORED_KIND_ESTABLISHED && rows_slice[2u64].destination.root_place == 9u64 && rows_slice[3u64].stored_kind == |sl|::STORED_KIND_MAY_CHANGE
+                        && rows_slice[3u64].mutation_source == |sl|::MUTATION_RETAINED_MUTABLE_LOAN && rows_slice[3u64].position == 3u32;
+
+                    // Verify CSR lookup & written_roots bitset & last_root_write for root 9.
+                    let range_up_to_2: |sl|::IndexSliceRange = |sl|::store_log_reaching_writes_slice(
+                        @store_log,
+                        0u64,
+                        2u64,
+                        |sl|::direct_backing(|sl|::direct_place_path(9u64), false)
+                    );
+                    let range_up_to_3: |sl|::IndexSliceRange = |sl|::store_log_reaching_writes_slice(
+                        @store_log,
+                        0u64,
+                        3u64,
+                        |sl|::direct_backing(|sl|::direct_place_path(9u64), false)
+                    );
+                    let last_write_9: |sl|::LastRootWriteLookup = |sl|::store_log_last_root_write(@store_log, 0u32, 9u64);
+                    let roots_ok: bool8 = |sl|::store_log_written_roots_contains(@store_log, 9u64) && |sl|::store_log_written_roots_contains(@store_log, 50u64)
+                        && !|sl|::store_log_written_roots_contains(@store_log, 7u64) && range_up_to_2.use_single_root && range_up_to_2.end >= range_up_to_2.start
+                        && range_up_to_2.end - range_up_to_2.start == 1u64 && range_up_to_3.use_single_root && range_up_to_3.end >= range_up_to_3.start
+                        && range_up_to_3.end - range_up_to_3.start == 2u64 && last_write_9.found && last_write_9.position == 3u32;
+
+                    |sl|::store_log_release(move store_log);
+                    s1.ok && !bad_op_status.ok && bad_op_status.refusal_kind == |sl|::STORE_REFUSAL_FOREIGN && !uninit_status.ok && uninit_status.refusal_kind == |sl|::STORE_REFUSAL_UNESTABLISHED
+                        && idx_ok && loan_status.ok && row_checks && roots_ok
+                }
+            };
+            |lp_ir|::lowered_program_release(move program);
+            assert_true(m_ok && b_ok && i_ok && inner_ok);
+        }
+    };
+}
+
+// 4. `stores_from_lowered_machine` + negative twin: Referent path & MutableBorrow rejected from IdentityTransfer.
+public machine test_stores_from_lowered_machine_and_identity_transfer_refusals()
+    satisfies StoreLogSymbolicTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial_prog } -> {
+            mutable program: |lp_ir|::LoweredProgram = move initial_prog;
+            let m_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredMachine>(
+                @mutable program.machines,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 1u32,
+                    spec_id: 1u32,
+                    param_start: 0u32,
+                    param_count: 0u32,
+                    return_type: |lp_ty|::TYPE_UNIT,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    assembly_verbatim: false
+                }
+            );
+            let b_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredBlock>(
+                @mutable program.blocks,
+                |lp_ir|::LoweredBlock {
+                    selector_id: 0u32,
+                    first_edge: 0u64,
+                    edge_count: 0u32,
+                    opaque_call: false,
+                    exit_origin: |lp_ir|::ExitOrigin { source_id: 0u32, start: 0u32, end: 0u32, statement: 0u32 },
+                    inst_start: 0u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lp_ir|::TERM_RETURN,
+                    term_val_a: 0u32,
+                    term_val_b: 0u32,
+                    term_target_true: 0u32,
+                    term_target_false: 0u32
+                }
+            );
+            let i1_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                @mutable program.insts,
+                empty_inst(|lp_ir|::OP_STORE_LOCAL, 3u32, 42u32, 0u64, 0u32, |lp_ty|::TYPE_U64)
+            );
+            let i2_ok: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredInst>(
+                @mutable program.insts,
+                empty_inst(|lp_ir|::OP_FIELD_WRITE, 3u32, 99u32, 2u64, 0u32, |lp_ty|::TYPE_U64)
+            );
+            let i_ok: bool8 = i1_ok && i2_ok;
+            let dummy_u32: [u32; 1] = [0u32];
+            let res_op: u32 = |sa|::symbolic_arena_intern_identity_operand(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IDENTITY_OP_PLACE,
+                100u64,
+                @dummy_u32[0u64..0u64]
+            );
+            let arg_op: u32 = |sa|::symbolic_arena_intern_identity_operand(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IDENTITY_OP_PLACE,
+                200u64,
+                @dummy_u32[0u64..0u64]
+            );
+            let id_prop: u32 = |sa|::symbolic_arena_intern_identity(@mutable program.symbolic_catalog.contract_props, 1u64, res_op, arg_op);
+            let ensures_ids: [u32; 1] = [id_prop];
+
+            let inner_ok: bool8 = match |sl|::store_log_create() {
+                |sl|::StoreLogCreateOutcome::Failed -> false,
+                |sl|::StoreLogCreateOutcome::Ok { store_log as initial_log } -> {
+                    mutable store_log: |sl|::StoreLog = move initial_log;
+                    let derive_ok: |sl|::StoreStatus = |sl|::stores_from_lowered_machine(@program, 0u64, @mutable store_log);
+                    let base_count: u64 = store_log.rows.length;
+
+                    // Negative twin 1: Referent segment in source path must NOT emit IdentityTransfer.
+                    let ref_path: |sl|::PlacePathSpan = |sl|::store_log_push_path_beneath_one(
+                        @mutable store_log,
+                        |sl|::direct_place_path(7u64),
+                        |sl|::LoggedSegment { kind: |sl|::LOG_SEG_REFERENT, value: 0u64, extra: 0u64 }
+                    );
+                    let bad_args: [|sl|::CallStructuralArgSpec; 2] = [
+                        |sl|::CallStructuralArgSpec {
+                            formal_place: 200u64,
+                            actual_access: |xfer|::ACCESS_SHARED,
+                            actual_path: ref_path,
+                            preserves_extent_descriptor: false,
+                            carried_ref_start: 0u32,
+                            carried_ref_len: 0u32
+                        },
+                        |sl|::CallStructuralArgSpec {
+                            formal_place: 200u64,
+                            actual_access: |xfer|::ACCESS_MUTABLE,
+                            actual_path: |sl|::direct_place_path(8u64),
+                            preserves_extent_descriptor: false,
+                            carried_ref_start: 0u32,
+                            carried_ref_len: 0u32
+                        }
+                    ];
+                    let t1: |sl|::StoreStatus = |sl|::call_identity_transfers_into(
+                        @program.symbolic_catalog,
+                        @ensures_ids[..],
+                        100u64,
+                        50u64,
+                        @bad_args[0u64..1u64],
+                        1u32,
+                        0u32,
+                        3u32,
+                        3u32,
+                        @mutable store_log
+                    );
+                    let t2: |sl|::StoreStatus = |sl|::call_identity_transfers_into(
+                        @program.symbolic_catalog,
+                        @ensures_ids[..],
+                        100u64,
+                        50u64,
+                        @bad_args[1u64..2u64],
+                        1u32,
+                        0u32,
+                        3u32,
+                        3u32,
+                        @mutable store_log
+                    );
+                    let no_spurious_transfers: bool8 = store_log.rows.length == base_count;
+                    // Out-of-bounds machine index fails closed!
+                    let bad_machine: |sl|::StoreStatus = |sl|::stores_from_lowered_machine(@program, 99u64, @mutable store_log);
+
+                    |sl|::store_log_release(move store_log);
+                    derive_ok.ok && base_count == 2u64 && t1.ok && t2.ok && no_spurious_transfers && !bad_machine.ok && bad_machine.refusal_kind == |sl|::STORE_REFUSAL_FOREIGN
+                }
+            };
+            |lp_ir|::lowered_program_release(move program);
+            assert_true(m_ok && b_ok && i_ok && inner_ok);
+        }
+    };
+}

@@ -1,5 +1,4 @@
 use receiver.omg;
-use custody.omg;
 
 public data Trap {}
 
@@ -402,95 +401,10 @@ public machine test_build_receiver_rejects_duplicate_or_mismatched_source_record
     assert_eq_u64(wrong_declaration.status, |receiver|::RECEIVER_ERR_WRONG_BUILD_DECLARATION);
 }
 
-public machine test_portable_publication_custody_and_consent()
-    satisfies Stage07BuildTests::run
-    crashes? Trap
-{
-    let base: |custody|::ProducedProgramMeta = |custody|::ProducedProgramMeta {
-        has_portable_artifact: true,
-        artifact_view_id: 300u64,
-        has_source_selections: true,
-        selections_owner_view_id: 300u64,
-        selections_question_count: 7u64,
-        has_evidence_seals: true,
-        provenance_count: 3u64,
-        calling_location_count: 5u64,
-        exported_data_count: 0u64,
-        source_record_count: 2u64
-    };
-    let updated: |custody|::ProducedProgramMeta = |custody|::with_exported_data(base, 4u64);
-    let sealed: |custody|::PortablePublicationResult = |custody|::into_portable_publication(updated);
-    assert_eq_u64(sealed.status, |custody|::CUSTODY_OK);
-    assert_true(sealed.sealed_owners_present);
-    assert_eq_u64(sealed.sealed_question_count, 7u64);
-    assert_eq_u64(sealed.sealed_exported_data_count, 4u64);
-    assert_eq_u64(sealed.sealed_provenance_count, 3u64);
-    assert_eq_u64(sealed.sealed_calling_location_count, 5u64);
-    assert_true(sealed.sealed_evidence);
-
-    // Foreign selections belonging to a different view must refuse.
-    let foreign_sel: |custody|::ProducedProgramMeta = |custody|::ProducedProgramMeta {
-        has_portable_artifact: true,
-        artifact_view_id: 300u64,
-        has_source_selections: true,
-        selections_owner_view_id: 999u64,
-        selections_question_count: 7u64,
-        has_evidence_seals: false,
-        provenance_count: 1u64,
-        calling_location_count: 0u64,
-        exported_data_count: 0u64,
-        source_record_count: 0u64
-    };
-    assert_eq_u64(|custody|::into_portable_publication(foreign_sel).status, |custody|::CUSTODY_ERR_FOREIGN_SELECTIONS);
-
-    // Missing portable artifact refuses.
-    let no_artifact: |custody|::ProducedProgramMeta = |custody|::ProducedProgramMeta {
-        has_portable_artifact: false,
-        artifact_view_id: 0u64,
-        has_source_selections: false,
-        selections_owner_view_id: 0u64,
-        selections_question_count: 0u64,
-        has_evidence_seals: false,
-        provenance_count: 0u64,
-        calling_location_count: 0u64,
-        exported_data_count: 0u64,
-        source_record_count: 0u64
-    };
-    assert_eq_u64(|custody|::into_portable_publication(no_artifact).status, |custody|::CUSTODY_ERR_NOT_PORTABLE);
-
-    // Anonymous Build source requires explicit invocation consent.
-    let no_consent: |custody|::TerminalProductionCustody = |custody|::TerminalProductionCustody { has_invocation_consent: false };
-    let with_consent: |custody|::TerminalProductionCustody = |custody|::TerminalProductionCustody { has_invocation_consent: true };
-    assert_eq_u64(|custody|::check_invocation_source_consent(true, no_consent), |custody|::CUSTODY_ERR_MISSING_INVOCATION_CONSENT);
-    assert_eq_u64(|custody|::check_invocation_source_consent(true, with_consent), |custody|::CUSTODY_OK);
-    assert_eq_u64(|custody|::check_invocation_source_consent(false, no_consent), |custody|::CUSTODY_OK);
-}
-
 public machine test_wired_all_build_custody_entrypoints()
     satisfies Stage07BuildTests::run
     crashes? Trap
 {
-    // custody.omg through facade
-    let c_ok: |custody|::TerminalProductionCustody = |custody|::TerminalProductionCustody { has_invocation_consent: true };
-    let c_no: |custody|::TerminalProductionCustody = |custody|::TerminalProductionCustody { has_invocation_consent: false };
-    assert_eq_u64(|custody|::check_invocation_source_consent(true, c_ok), |custody|::CUSTODY_OK);
-    assert_eq_u64(|custody|::check_invocation_source_consent(true, c_no), |custody|::CUSTODY_ERR_MISSING_INVOCATION_CONSENT);
-    let metadata: |custody|::ProducedProgramMeta = |custody|::ProducedProgramMeta {
-        has_portable_artifact: false,
-        artifact_view_id: 1u64,
-        has_source_selections: false,
-        selections_owner_view_id: 1u64,
-        selections_question_count: 0u64,
-        has_evidence_seals: false,
-        provenance_count: 0u64,
-        calling_location_count: 0u64,
-        exported_data_count: 0u64,
-        source_record_count: 0u64
-    };
-    let second_produced_program_metadata: |custody|::ProducedProgramMeta = |custody|::with_exported_data(metadata, 3u64);
-    assert_eq_u64(second_produced_program_metadata.exported_data_count, 3u64);
-    assert_eq_u64(|custody|::into_portable_publication(second_produced_program_metadata).status, |custody|::CUSTODY_ERR_NOT_PORTABLE);
-
     // receiver.omg through facade
     let empty_receiver: |receiver|::CheckedBuildReceiver = |receiver|::empty_checked_receiver();
     assert_eq_u64(empty_receiver.machine_id, 0u64);

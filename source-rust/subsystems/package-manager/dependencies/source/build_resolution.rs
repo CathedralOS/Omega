@@ -9,7 +9,9 @@ use crate::resolution::graph::reconcile::{
     PendingSourceResolution, SourceClosureStep, begin_source_closure,
 };
 use crate::resolution::graph::{PackageRootSourceRequest, ResolvedPackageSourceClosure};
-use package_compilation::{CapturedLocalSource, PackageCompilationInputs, PackageSourceBinding};
+use package_compilation::{
+    CapturedLocalSource, NestedCaptureMemo, PackageCompilationInputs, PackageSourceBinding,
+};
 use semantic_vocabulary::PackageKeyIdentity;
 use std::sync::Arc;
 
@@ -336,6 +338,15 @@ impl ResolvedBuildSources {
         root: PackageKeyIdentity,
         result: &mut project_build::build_execution::BuildSourceResult<'_>,
     ) -> Result<PackageCompilationInputs, String> {
+        self.join_source_result_with_memo(root, result, &mut NestedCaptureMemo::default())
+    }
+
+    pub(crate) fn join_source_result_with_memo(
+        &self,
+        root: PackageKeyIdentity,
+        result: &mut project_build::build_execution::BuildSourceResult<'_>,
+        nested: &mut NestedCaptureMemo,
+    ) -> Result<PackageCompilationInputs, String> {
         let custody = if self.closure.graph().root().identity() == root {
             self.closure
                 .custody(self.closure.graph().root())
@@ -370,7 +381,7 @@ impl ResolvedBuildSources {
                 },
             )
             .collect::<Vec<_>>();
-        let inputs = self.compilation_inputs_for_key(custody.key())?;
+        let inputs = self.compilation_inputs_for_key(custody.key(), nested)?;
         result.join_dependency_sources(&inputs, &selections)?;
         Ok(inputs)
     }
@@ -378,6 +389,14 @@ impl ResolvedBuildSources {
     pub fn compilation_inputs(
         &self,
         root: PackageKeyIdentity,
+    ) -> Result<PackageCompilationInputs, String> {
+        self.compilation_inputs_with_memo(root, &mut NestedCaptureMemo::default())
+    }
+
+    pub(crate) fn compilation_inputs_with_memo(
+        &self,
+        root: PackageKeyIdentity,
+        nested: &mut NestedCaptureMemo,
     ) -> Result<PackageCompilationInputs, String> {
         let custody = if self.closure.graph().root().identity() == root {
             self.closure
@@ -390,7 +409,7 @@ impl ResolvedBuildSources {
                 .find(|custody| custody.key().identity() == root)
                 .ok_or("requested package does not belong to the resolved Build source graph")?
         };
-        self.compilation_inputs_for_key(custody.key())
+        self.compilation_inputs_for_key(custody.key(), nested)
     }
 
     /// Exact, zero-allocation fast check that `self` induces the identical
@@ -440,9 +459,10 @@ impl ResolvedBuildSources {
     fn compilation_inputs_for_key(
         &self,
         root: &crate::declarations::PackageKey,
+        nested: &mut NestedCaptureMemo,
     ) -> Result<PackageCompilationInputs, String> {
         crate::resolution::PackageCompilationScope::new(&self.closure, root)
-            .compilation_inputs_reusing(&mut None)
+            .compilation_inputs_reusing(&mut None, nested)
             .map_err(|errors| format!("cannot join executed source graph: {errors:?}"))
     }
 }

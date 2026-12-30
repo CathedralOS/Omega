@@ -1,0 +1,1693 @@
+// Stage 06 storage lifecycle touch enumeration, restoration-window coalescing
+// and preservation (weakening casts + pure-contract calls), consumption checks,
+// operation/terminator storage effects, sum-case payload judgment, and dispatch
+// roster validation wired to `WaveCheckTables` and `DynamicBuffer`.
+//
+// 1:1 Omega port of:
+// - `source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/consumptions.rs`
+// - `source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/effects.rs`
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use cleanup.omg;
+use effects.omg;
+
+public const CONS_OK: u8 = 0u8;
+public const CONS_UNESTABLISHED: u8 = 1u8;
+public const CONS_UNPROVED_CASE: u8 = 2u8;
+public const CONS_FOREIGN_IDENTITY: u8 = 3u8;
+public const CONS_VIOLATION: u8 = 4u8;
+public const CONS_OUT_OF_MEMORY: u8 = 5u8;
+
+// Extended Touching kinds matching `consumptions.rs::Touching`.
+public const TOUCHING_WHOLE: u8 = 0u8;
+public const TOUCHING_LEAF: u8 = 1u8;
+public const TOUCHING_MEMBERSHIP: u8 = 2u8;
+public const TOUCHING_DISPATCH: u8 = 3u8;
+public const TOUCHING_EMPTY: u8 = 4u8;
+public const TOUCHING_RETIREMENT: u8 = 5u8;
+
+// Construct kinds for touch/use sites.
+public const SITE_OPERATION: u8 = 0u8;
+public const SITE_EDGE: u8 = 1u8;
+public const SITE_BLOCK: u8 = 2u8;
+
+// Terminator kinds matching `consumptions.rs` + `effects.rs`.
+public const TERM_JUMP: u8 = 0u8;
+public const TERM_CONDITIONAL: u8 = 1u8;
+public const TERM_STRUCTURAL_CASE: u8 = 2u8;
+public const TERM_ELIMINATE_EMPTY: u8 = 3u8;
+public const TERM_RETURN: u8 = 4u8;
+public const TERM_RETURN_UNIT: u8 = 5u8;
+public const TERM_RETURN_STRUCTURAL: u8 = 6u8;
+public const TERM_INVOKE_NO_NORMAL: u8 = 7u8;
+public const TERM_EXTERNAL_COMPLETION: u8 = 8u8;
+public const TERM_PRIVILEGE_EXIT: u8 = 9u8;
+public const TERM_CRASH: u8 = 10u8;
+
+// WindowOrigin matching `storage/places/mod.rs::WindowOrigin`.
+public const WIN_ORIGIN_MUTATION: u8 = 0u8;
+public const WIN_ORIGIN_MUTABLE_LITERAL: u8 = 1u8;
+public const WIN_ORIGIN_DEFERRED_RECAST: u8 = 2u8;
+public const WIN_ORIGIN_RAW_STORAGE: u8 = 3u8;
+public const WIN_ORIGIN_INIT_OPERAND: u8 = 4u8;
+
+// Reached window states matching `reaching::Reached`.
+public const WIN_REACHED_CLOSED: u8 = 0u8;
+public const WIN_REACHED_OPEN: u8 = 1u8;
+public const WIN_REACHED_POSSIBLY_OPEN: u8 = 2u8;
+public const WIN_REACHED_UNKNOWN: u8 = 3u8;
+
+// StructuralTypeShape tags for `call_preserves_open_window` opaque-carrier walk.
+public const SHAPE_SCALAR_OR_BYTES: u8 = 0u8;
+public const SHAPE_OPAQUE_OR_ATOMIC_OR_GENERIC: u8 = 1u8;
+public const SHAPE_WRAPPER_REF_OR_ARRAY_OR_VIEW: u8 = 2u8;
+public const SHAPE_RECORD_OR_SUM: u8 = 3u8;
+
+// CaseAnswer tags for `judged` / `judge_irrefutable_case`.
+public const CASE_ANSWER_NONE: u8 = 0u8;
+public const CASE_ANSWER_HOLDS_TRUE: u8 = 1u8;
+public const CASE_ANSWER_HOLDS_FALSE: u8 = 2u8;
+public const CASE_ANSWER_NAMED: u8 = 3u8;
+
+// ---------------------------------------------------------------------------
+// Data records (`[copy]`)
+// ---------------------------------------------------------------------------
+
+public data TouchRecord [copy] {
+    has_cleanup: bool8;
+    cleanup_edge: u64;
+    cleanup_ordinal: u32;
+    site_kind: u8;
+    site_id: u64;
+    block_id: u64;
+    up_to: u64;
+    used_start: u64;
+    used_count: u64;
+    named_start: u64;
+    named_count: u64;
+    relied_start: u64;
+    relied_count: u64;
+    how: u8;
+    judged: bool8;
+    releases: bool8;
+}
+
+public data BlockTouchSource [copy] {
+    block_id: u64;
+    op_start: u64;
+    op_count: u64;
+    cleanup_start: u64;
+    cleanup_count: u64;
+    transfer_start: u64;
+    transfer_count: u64;
+    terminator_kind: u8;
+    terminator_edge: u64;
+    terminator_used_start: u64;
+    terminator_used_count: u64;
+    terminator_relied_start: u64;
+    terminator_relied_count: u64;
+    jump_cleans_home_start: u64;
+    jump_cleans_home_count: u64;
+}
+
+public data OpTouchSource [copy] {
+    operation_id: u64;
+    position_in_block: u64;
+    used_start: u64;
+    used_count: u64;
+    named_start: u64;
+    named_count: u64;
+    named_has_case_segment: bool8;
+    is_read_leaf: bool8;
+    has_read_premises: bool8;
+    is_case_membership: bool8;
+    relied_start: u64;
+    relied_count: u64;
+}
+
+public data CleanupActionSource [copy] {
+    edge_id: u64;
+    ordinal: u32;
+    is_invoke_owned: bool8;
+    used_start: u64;
+    used_count: u64;
+}
+
+public data TransferEdgeSource [copy] {
+    edge_id: u64;
+    used_start: u64;
+    used_count: u64;
+}
+
+public data TouchesOutcome [copy] {
+    status: u8;
+    touch_count: u64;
+}
+
+public data WindowRecord [copy] {
+    obligation: u64;
+    opened_by: u64;
+    owner_key: u64;
+    backing: |cleanup|::BackingPlace;
+    origin_kind: u8;
+    init_operand_store_op: u64;
+    has_named_domain: bool8;
+    broken_domain_id: u64;
+}
+
+public data WeakeningCastInput [copy] {
+    is_establish_ref_op: bool8;
+    is_release_ref_op: bool8;
+    is_jump_edge: bool8;
+    produced_ref_is_exclusive: bool8;
+    later_op_uses_produced: bool8;
+    passed_on_jump_edge: bool8;
+    edge_erases_broken_domain: bool8;
+    release_path_empty: bool8;
+    release_formal_is_exclusive: bool8;
+    release_formal_requires_domain: bool8;
+    used_strictly_contains_window: bool8;
+    jump_all_overlapping_erase_domain: bool8;
+}
+
+public data CallContractPreservationInput [copy] {
+    has_suspension_crossing: bool8;
+    is_declared_machine_call: bool8;
+    has_contract: bool8;
+    service_ceiling_empty: bool8;
+    synchronous_entries_empty: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
+    entry_claims_empty: bool8;
+    content_entry_claims_empty: bool8;
+    has_closed_reach_application: bool8;
+    arity_matches: bool8;
+    formal_start: u64;
+    formal_count: u64;
+}
+
+public data CallFormalSpec [copy] {
+    structural_type_id: u64;
+    access: u64;
+    requires_broken_domain: bool8;
+    used_backing: |cleanup|::BackingPlace;
+}
+
+public data StructuralTypeNode [copy] {
+    shape_tag: u8;
+    child_start: u64;
+    child_count: u64;
+}
+
+public data DispatchEdgeSpec [copy] {
+    case_id: u64;
+    arm_param_count: u64;
+    payload_start: u64;
+    payload_count: u64;
+}
+
+public data DispatchPayloadBinding [copy] {
+    field_id: u64;
+    declared_scalar_type: u64;
+    arm_param_scalar_type: u64;
+    field_is_scalar_of_case: bool8;
+}
+
+public data DispatchRosterOutcome [copy] {
+    status: u8;
+    missing_case_index: u64;
+}
+
+public data StorageUseJudgmentInput [copy] {
+    site_kind: u8;
+    site_id: u64;
+    how: u8;
+    judged: bool8;
+    consumes_omission_hole: bool8;
+    is_mutable_omission_store: bool8;
+    empty_source_is_write_only: bool8;
+    empty_proved_empty: bool8;
+    dispatch_roster_status: u8;
+    all_used_leaves_initialized: bool8;
+    case_answer_kind: u8;
+    case_answer_value_id: u64;
+    sum_root_is_local_without_referent: bool8;
+}
+
+public data StorageUseVerdict [copy] {
+    site_kind: u8;
+    site_id: u64;
+    status: u8;
+    has_case_goal: bool8;
+    case_goal_value_id: u64;
+}
+
+public data TerminatorEffectRow [copy] {
+    place_id: u64;
+    is_read: bool8;
+    is_change: bool8;
+}
+
+// ---------------------------------------------------------------------------
+// Section 1: `touches_dynamic` (1:1 port of `consumptions.rs::Storage::touches`
+//            wired to `WaveCheckTables.invocations` + `auxiliary.omission_scope_exits`)
+// ---------------------------------------------------------------------------
+
+machine build_op_has_invocation_step(
+    invocations: @[|lp_edges|::InvocationRow],
+    cursor: u64,
+    op_has_invocation: @mutable [bool8]
+)
+    requires cursor <= invocations.length
+    terminates by invocations.length - cursor
+    reaches none
+{
+    match cursor < invocations.length {
+        false -> {},
+        true -> {
+            let row: |lp_edges|::InvocationRow = invocations[cursor];
+            // Site operation invocations sit at `PT_AFTER_OPERATION` or direct `site_operation` > 0.
+            let op_id: u64 = row.site_operation as u64;
+            match op_id > 0u64 && op_id - 1u64 < op_has_invocation.length {
+                true -> {
+                    op_has_invocation[op_id - 1u64] = true;
+                },
+                false -> {}
+            };
+            build_op_has_invocation_step(invocations, cursor + 1u64, op_has_invocation)
+        }
+    };
+}
+
+machine touch_key_lt(
+    left_row: TouchRecord,
+    right_row: TouchRecord
+) -> bool8
+    reaches none
+{
+    left_row.block_id < right_row.block_id || (left_row.block_id == right_row.block_id && left_row.up_to < right_row.up_to)
+}
+
+machine touches_is_sorted(
+    rows: @[TouchRecord],
+    cursor: u64
+) -> bool8
+    requires cursor >= 1u64 && cursor <= rows.length
+    terminates by rows.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor < rows.length {
+        false -> true,
+        true ->
+            match touch_key_lt(rows[cursor], rows[cursor - 1u64]) {
+                true -> false,
+                false -> touches_is_sorted(rows, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine touches_insertion_shift(
+    rows: @mutable [TouchRecord],
+    position: u64,
+    item: TouchRecord
+)
+    requires position < rows.length
+    terminates by position
+    reaches none
+{
+    match position == 0u64 {
+        true -> {
+            rows[0u64] = item;
+        },
+        false -> {
+            let previous: TouchRecord = rows[position - 1u64];
+            match touch_key_lt(item, previous) {
+                false -> {
+                    rows[position] = item;
+                },
+                true -> {
+                    rows[position] = previous;
+                    touches_insertion_shift(rows, position - 1u64, item)
+                }
+            }
+        }
+    };
+}
+
+machine sort_touches_stable_step(
+    rows: @mutable [TouchRecord],
+    cursor: u64
+)
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+    reaches none
+{
+    match cursor < rows.length {
+        false -> {},
+        true -> {
+            let item: TouchRecord = rows[cursor];
+            touches_insertion_shift(rows, cursor, item);
+            sort_touches_stable_step(rows, cursor + 1u64)
+        }
+    };
+}
+
+// 1:1 port of `consumptions.rs::Storage::touches` wired directly to `WaveCheckTables`.
+public machine touches_dynamic(
+    wave_tables: @|sym_tables|::WaveCheckTables,
+    operation_count: u64,
+    blocks: @[BlockTouchSource],
+    ops: @[OpTouchSource],
+    cleanups: @[CleanupActionSource],
+    transfers: @[TransferEdgeSource],
+    jump_cleaned_homes: @[u64],
+    include_relied: bool8,
+    touches_out: @mutable |dynamic_buffer|::DynamicBuffer<TouchRecord>
+) -> TouchesOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let oom: TouchesOutcome = TouchesOutcome { status: CONS_OUT_OF_MEMORY, touch_count: 0u64 };
+    let alloc_inv: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(operation_count);
+    let outcome: TouchesOutcome = match alloc_inv {
+        |dynamic_buffer|::CreateOutcome::Failed -> oom,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as inv_init } -> {
+            mutable op_has_invocation: |dynamic_buffer|::DynamicBuffer<bool8> = move inv_init;
+            let inv_slice: @[|lp_edges|::InvocationRow] = |dynamic_buffer|::as_slice::<|lp_edges|::InvocationRow>(@wave_tables.invocations.rows);
+            build_op_has_invocation_step(inv_slice, 0u64, |dynamic_buffer|::as_mut_slice::<bool8>(@mutable op_has_invocation));
+            let has_mutable_omissions: bool8 = |dynamic_buffer|::len::<u32>(@wave_tables.auxiliary.mutable_omission_constructions) > 0u64;
+            let block_status: u8 = emit_blocks_step(
+                blocks,
+                0u64,
+                ops,
+                cleanups,
+                transfers,
+                |dynamic_buffer|::as_slice::<bool8>(@op_has_invocation),
+                has_mutable_omissions,
+                include_relied,
+                touches_out
+            );
+            |dynamic_buffer|::release::<bool8>(move op_has_invocation);
+            match block_status == CONS_OK {
+                false -> TouchesOutcome {
+                        status: block_status,
+                        touch_count: |dynamic_buffer|::len::<TouchRecord>(touches_out)
+                    },
+                true -> {
+                    let runtime_touches: u64 = |dynamic_buffer|::len::<TouchRecord>(touches_out);
+                    let scope_exits: @[|sym_tables|::BlockPlaceRow] = |dynamic_buffer|::as_slice::<|sym_tables|::BlockPlaceRow>(@wave_tables.auxiliary.omission_scope_exits);
+                    let exit_status: u8 = emit_scope_exits_step(scope_exits, 0u64, blocks, jump_cleaned_homes, touches_out);
+                    match exit_status == CONS_OK {
+                        false -> TouchesOutcome {
+                                status: exit_status,
+                                touch_count: |dynamic_buffer|::len::<TouchRecord>(touches_out)
+                            },
+                        true -> {
+                            let final_len: u64 = |dynamic_buffer|::len::<TouchRecord>(touches_out);
+                            match final_len != runtime_touches && final_len > 1u64 {
+                                true -> {
+                                    let slice_mut: @mutable [TouchRecord] = |dynamic_buffer|::as_mut_slice::<TouchRecord>(touches_out);
+                                    match touches_is_sorted(@slice_mut[..], 1u64) {
+                                        true -> {},
+                                        false -> sort_touches_stable_step(slice_mut, 1u64)
+                                    };
+                                },
+                                false -> {}
+                            };
+                            TouchesOutcome { status: CONS_OK, touch_count: final_len }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine emit_ops_step(
+        block_id: u64,
+        ops_pool: @[OpTouchSource],
+        op_start: u64,
+        op_count: u64,
+        offset: u64,
+        op_has_inv: @[bool8],
+        include_rel: bool8,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<TouchRecord>
+    ) -> u8
+        requires op_start <= ops_pool.length && op_count <= ops_pool.length - op_start && offset <= op_count
+        terminates by op_count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: u8 = match offset < op_count {
+            false -> CONS_OK,
+            true -> {
+                let row: OpTouchSource = ops_pool[op_start + offset];
+                let decision: |effects|::OperationTouchDecision = |effects|::classify_operation_touch(
+                    |effects|::OperationTouchInput {
+                        operation_id: match row.operation_id > 0u64 {
+                            true -> row.operation_id - 1u64,
+                            false -> |cleanup|::ABSENT_U64
+                        },
+                        used_count: row.used_count,
+                        named_has_case_segment: row.named_has_case_segment,
+                        is_read_leaf: row.is_read_leaf,
+                        has_read_premises: row.has_read_premises,
+                        is_case_membership: row.is_case_membership
+                    },
+                    op_has_inv
+                );
+                match decision.emit_touch {
+                    false -> emit_ops_step(block_id, ops_pool, op_start, op_count, offset + 1u64, op_has_inv, include_rel, out_buf),
+                    true -> {
+                        let how_tag: u8 = match {
+                            decision.how == |effects|::TOUCH_LEAF -> TOUCHING_LEAF,
+                            decision.how == |effects|::TOUCH_MEMBERSHIP -> TOUCHING_MEMBERSHIP,
+                            _ -> TOUCHING_WHOLE
+                        };
+                        let rel_count: u64 = match include_rel && decision.relies_on_leaf {
+                            true -> row.relied_count,
+                            false -> 0u64
+                        };
+                        match |dynamic_buffer|::push_in_place::<TouchRecord>(
+                                out_buf,
+                                TouchRecord {
+                                    has_cleanup: false,
+                                    cleanup_edge: 0u64,
+                                    cleanup_ordinal: 0u32,
+                                    site_kind: SITE_OPERATION,
+                                    site_id: row.operation_id,
+                                    block_id: block_id,
+                                    up_to: row.position_in_block,
+                                    used_start: row.used_start,
+                                    used_count: row.used_count,
+                                    named_start: row.named_start,
+                                    named_count: row.named_count,
+                                    relied_start: row.relied_start,
+                                    relied_count: rel_count,
+                                    how: how_tag,
+                                    judged: decision.judged,
+                                    releases: decision.releases
+                                }
+                            ) {
+                            false -> CONS_OUT_OF_MEMORY,
+                            true -> emit_ops_step(block_id, ops_pool, op_start, op_count, offset + 1u64, op_has_inv, include_rel, out_buf)
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine emit_cleanups_step(
+        block_id: u64,
+        op_count_in_block: u64,
+        cleanup_pool: @[CleanupActionSource],
+        cl_start: u64,
+        cl_count: u64,
+        offset: u64,
+        has_omissions: bool8,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<TouchRecord>
+    ) -> u8
+        requires cl_start <= cleanup_pool.length && cl_count <= cleanup_pool.length - cl_start && offset <= cl_count
+        terminates by cl_count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: u8 = match offset < cl_count {
+            false -> CONS_OK,
+            true -> {
+                let row: CleanupActionSource = cleanup_pool[cl_start + offset];
+                let decision: |effects|::OperationTouchDecision = |effects|::classify_cleanup_action_touch(|effects|::CleanupActionTouchInput {
+                    is_invoke_owned: row.is_invoke_owned,
+                    has_mutable_omission_constructions: has_omissions
+                });
+                match decision.emit_touch {
+                    false -> emit_cleanups_step(block_id, op_count_in_block, cleanup_pool, cl_start, cl_count, offset + 1u64, has_omissions, out_buf),
+                    true ->
+                        match |dynamic_buffer|::push_in_place::<TouchRecord>(
+                                out_buf,
+                                TouchRecord {
+                                    has_cleanup: true,
+                                    cleanup_edge: row.edge_id,
+                                    cleanup_ordinal: row.ordinal,
+                                    site_kind: SITE_EDGE,
+                                    site_id: row.edge_id,
+                                    block_id: block_id,
+                                    up_to: op_count_in_block,
+                                    used_start: row.used_start,
+                                    used_count: row.used_count,
+                                    named_start: row.used_start,
+                                    named_count: row.used_count,
+                                    relied_start: 0u64,
+                                    relied_count: 0u64,
+                                    how: match row.is_invoke_owned {
+                                        true -> TOUCHING_WHOLE,
+                                        false -> TOUCHING_RETIREMENT
+                                    },
+                                    judged: decision.judged,
+                                    releases: decision.releases
+                                }
+                            ) {
+                            false -> CONS_OUT_OF_MEMORY,
+                            true -> emit_cleanups_step(block_id, op_count_in_block, cleanup_pool, cl_start, cl_count, offset + 1u64, has_omissions, out_buf)
+                        }
+                }
+            }
+        };
+        res
+    }
+
+    machine emit_transfers_step(
+        block_id: u64,
+        transfer_pool: @[TransferEdgeSource],
+        tr_start: u64,
+        tr_count: u64,
+        offset: u64,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<TouchRecord>
+    ) -> u8
+        requires tr_start <= transfer_pool.length && tr_count <= transfer_pool.length - tr_start && offset <= tr_count
+        terminates by tr_count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: u8 = match offset < tr_count {
+            false -> CONS_OK,
+            true -> {
+                let row: TransferEdgeSource = transfer_pool[tr_start + offset];
+                match row.used_count == 0u64 {
+                    true -> emit_transfers_step(block_id, transfer_pool, tr_start, tr_count, offset + 1u64, out_buf),
+                    false ->
+                        match |dynamic_buffer|::push_in_place::<TouchRecord>(
+                                out_buf,
+                                TouchRecord {
+                                    has_cleanup: false,
+                                    cleanup_edge: 0u64,
+                                    cleanup_ordinal: 0u32,
+                                    site_kind: SITE_EDGE,
+                                    site_id: row.edge_id,
+                                    block_id: block_id,
+                                    up_to: |cleanup|::ABSENT_U64,
+                                    used_start: row.used_start,
+                                    used_count: row.used_count,
+                                    named_start: row.used_start,
+                                    named_count: row.used_count,
+                                    relied_start: 0u64,
+                                    relied_count: 0u64,
+                                    how: TOUCHING_WHOLE,
+                                    judged: true,
+                                    releases: false
+                                }
+                            ) {
+                            false -> CONS_OUT_OF_MEMORY,
+                            true -> emit_transfers_step(block_id, transfer_pool, tr_start, tr_count, offset + 1u64, out_buf)
+                        }
+                }
+            }
+        };
+        res
+    }
+
+    machine emit_terminator_touch(
+        blk: BlockTouchSource,
+        include_rel: bool8,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<TouchRecord>
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let term: u8 = blk.terminator_kind;
+        let outcome: u8 = match {
+            term == TERM_JUMP || term == TERM_CONDITIONAL || term == TERM_CRASH -> CONS_OK,
+            term == TERM_ELIMINATE_EMPTY ->
+                match |dynamic_buffer|::push_in_place::<TouchRecord>(
+                        out_buf,
+                        TouchRecord {
+                            has_cleanup: false,
+                            cleanup_edge: 0u64,
+                            cleanup_ordinal: 0u32,
+                            site_kind: SITE_EDGE,
+                            site_id: blk.terminator_edge,
+                            block_id: blk.block_id,
+                            up_to: |cleanup|::ABSENT_U64,
+                            used_start: blk.terminator_used_start,
+                            used_count: blk.terminator_used_count,
+                            named_start: blk.terminator_used_start,
+                            named_count: blk.terminator_used_count,
+                            relied_start: 0u64,
+                            relied_count: 0u64,
+                            how: TOUCHING_EMPTY,
+                            judged: true,
+                            releases: false
+                        }
+                    ) {
+                    true -> CONS_OK,
+                    false -> CONS_OUT_OF_MEMORY
+                },
+            term == TERM_STRUCTURAL_CASE ->
+                match |dynamic_buffer|::push_in_place::<TouchRecord>(
+                        out_buf,
+                        TouchRecord {
+                            has_cleanup: false,
+                            cleanup_edge: 0u64,
+                            cleanup_ordinal: 0u32,
+                            site_kind: SITE_BLOCK,
+                            site_id: blk.block_id,
+                            block_id: blk.block_id,
+                            up_to: |cleanup|::ABSENT_U64,
+                            used_start: blk.terminator_used_start,
+                            used_count: blk.terminator_used_count,
+                            named_start: blk.terminator_used_start,
+                            named_count: 1u64,
+                            relied_start: blk.terminator_relied_start,
+                            relied_count: match include_rel {
+                                true -> blk.terminator_relied_count,
+                                false -> 0u64
+                            },
+                            how: TOUCHING_DISPATCH,
+                            judged: true,
+                            releases: false
+                        }
+                    ) {
+                    true -> CONS_OK,
+                    false -> CONS_OUT_OF_MEMORY
+                },
+            term == TERM_RETURN || term == TERM_RETURN_UNIT || term == TERM_RETURN_STRUCTURAL || term == TERM_INVOKE_NO_NORMAL || term == TERM_EXTERNAL_COMPLETION || term == TERM_PRIVILEGE_EXIT -> {
+                let releases: bool8 = term != TERM_EXTERNAL_COMPLETION;
+                let judged: bool8 = blk.terminator_used_count > 0u64;
+                match !judged && !releases {
+                    true -> CONS_OK,
+                    false ->
+                        match |dynamic_buffer|::push_in_place::<TouchRecord>(
+                                out_buf,
+                                TouchRecord {
+                                    has_cleanup: false,
+                                    cleanup_edge: 0u64,
+                                    cleanup_ordinal: 0u32,
+                                    site_kind: SITE_EDGE,
+                                    site_id: blk.terminator_edge,
+                                    block_id: blk.block_id,
+                                    up_to: |cleanup|::ABSENT_U64,
+                                    used_start: blk.terminator_used_start,
+                                    used_count: blk.terminator_used_count,
+                                    named_start: blk.terminator_used_start,
+                                    named_count: blk.terminator_used_count,
+                                    relied_start: 0u64,
+                                    relied_count: 0u64,
+                                    how: TOUCHING_WHOLE,
+                                    judged: judged,
+                                    releases: releases
+                                }
+                            ) {
+                            true -> CONS_OK,
+                            false -> CONS_OUT_OF_MEMORY
+                        }
+                }
+            },
+            _ -> CONS_FOREIGN_IDENTITY
+        };
+        outcome
+    }
+
+    machine emit_blocks_step(
+        block_pool: @[BlockTouchSource],
+        cursor: u64,
+        ops_pool: @[OpTouchSource],
+        cleanup_pool: @[CleanupActionSource],
+        transfer_pool: @[TransferEdgeSource],
+        op_has_inv: @[bool8],
+        has_omissions: bool8,
+        include_rel: bool8,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<TouchRecord>
+    ) -> u8
+        requires cursor <= block_pool.length
+        terminates by block_pool.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: u8 = match cursor < block_pool.length {
+            false -> CONS_OK,
+            true -> {
+                let blk: BlockTouchSource = block_pool[cursor];
+                let bounds_ok: bool8 = blk.op_start <= ops_pool.length && blk.op_count <= ops_pool.length - blk.op_start && blk.cleanup_start <= cleanup_pool.length
+                    && blk.cleanup_count <= cleanup_pool.length - blk.cleanup_start && blk.transfer_start <= transfer_pool.length && blk.transfer_count <= transfer_pool.length - blk.transfer_start;
+                match bounds_ok {
+                    false -> CONS_FOREIGN_IDENTITY,
+                    true -> {
+                        let s1: u8 = emit_ops_step(blk.block_id, ops_pool, blk.op_start, blk.op_count, 0u64, op_has_inv, include_rel, out_buf);
+                        match s1 == CONS_OK {
+                            false -> s1,
+                            true -> {
+                                let s2: u8 = emit_cleanups_step(
+                                    blk.block_id,
+                                    blk.op_count,
+                                    cleanup_pool,
+                                    blk.cleanup_start,
+                                    blk.cleanup_count,
+                                    0u64,
+                                    has_omissions,
+                                    out_buf
+                                );
+                                match s2 == CONS_OK {
+                                    false -> s2,
+                                    true -> {
+                                        let s3: u8 = emit_transfers_step(blk.block_id, transfer_pool, blk.transfer_start, blk.transfer_count, 0u64, out_buf);
+                                        match s3 == CONS_OK {
+                                            false -> s3,
+                                            true -> {
+                                                let s4: u8 = emit_terminator_touch(blk, include_rel, out_buf);
+                                                match s4 == CONS_OK {
+                                                    false -> s4,
+                                                    true ->
+                                                        emit_blocks_step(
+                                                            block_pool,
+                                                            cursor + 1u64,
+                                                            ops_pool,
+                                                            cleanup_pool,
+                                                            transfer_pool,
+                                                            op_has_inv,
+                                                            has_omissions,
+                                                            include_rel,
+                                                            out_buf
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine find_block_by_id(
+        block_pool: @[BlockTouchSource],
+        target_block_id: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= block_pool.length
+        terminates by block_pool.length - cursor
+        reaches none
+    {
+        let found: u64 = match cursor < block_pool.length {
+            false -> |cleanup|::ABSENT_U64,
+            true ->
+                match block_pool[cursor].block_id == target_block_id {
+                    true -> cursor,
+                    false -> find_block_by_id(block_pool, target_block_id, cursor + 1u64)
+                }
+        };
+        found
+    }
+
+    machine contains_home_step(
+        homes: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        target_home: u64
+    ) -> bool8
+        requires start <= homes.length && count <= homes.length - start && offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let found: bool8 = match offset < count {
+            false -> false,
+            true ->
+                match homes[start + offset] == target_home {
+                    true -> true,
+                    false -> contains_home_step(homes, start, count, offset + 1u64, target_home)
+                }
+        };
+        found
+    }
+
+    machine emit_scope_exits_step(
+        exits: @[|sym_tables|::BlockPlaceRow],
+        cursor: u64,
+        block_pool: @[BlockTouchSource],
+        cleaned_homes: @[u64],
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<TouchRecord>
+    ) -> u8
+        requires cursor <= exits.length
+        terminates by exits.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let res: u8 = match cursor < exits.length {
+            false -> CONS_OK,
+            true -> {
+                let row: |sym_tables|::BlockPlaceRow = exits[cursor];
+                let block_idx: u64 = find_block_by_id(block_pool, row.block_id as u64, 0u64);
+                match block_idx < block_pool.length {
+                    false -> CONS_FOREIGN_IDENTITY,
+                    true -> {
+                        let blk: BlockTouchSource = block_pool[block_idx];
+                        match blk.terminator_kind == TERM_JUMP {
+                            false -> CONS_FOREIGN_IDENTITY,
+                            true -> {
+                                let already_cleaned: bool8 = blk.jump_cleans_home_start <= cleaned_homes.length && blk.jump_cleans_home_count <= cleaned_homes.length - blk.jump_cleans_home_start
+                                    && contains_home_step(cleaned_homes, blk.jump_cleans_home_start, blk.jump_cleans_home_count, 0u64, row.place_id as u64);
+                                match already_cleaned {
+                                    true -> emit_scope_exits_step(exits, cursor + 1u64, block_pool, cleaned_homes, out_buf),
+                                    false ->
+                                        match |dynamic_buffer|::push_in_place::<TouchRecord>(
+                                                out_buf,
+                                                TouchRecord {
+                                                    has_cleanup: false,
+                                                    cleanup_edge: 0u64,
+                                                    cleanup_ordinal: 0u32,
+                                                    site_kind: SITE_EDGE,
+                                                    site_id: blk.terminator_edge,
+                                                    block_id: blk.block_id,
+                                                    up_to: |cleanup|::ABSENT_U64,
+                                                    used_start: row.place_id as u64,
+                                                    used_count: 1u64,
+                                                    named_start: row.place_id as u64,
+                                                    named_count: 1u64,
+                                                    relied_start: 0u64,
+                                                    relied_count: 0u64,
+                                                    how: TOUCHING_RETIREMENT,
+                                                    judged: false,
+                                                    releases: false
+                                                }
+                                            ) {
+                                            false -> CONS_OUT_OF_MEMORY,
+                                            true -> emit_scope_exits_step(exits, cursor + 1u64, block_pool, cleaned_homes, out_buf)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 2: Restoration-window preservation & consumption (`consumptions.rs`)
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `consumptions.rs::Storage::open_at`.
+public machine window_is_open_at_reached(
+    reached_state: u8
+) -> bool8
+    reaches none
+{
+    reached_state == WIN_REACHED_OPEN || reached_state == WIN_REACHED_POSSIBLY_OPEN
+}
+
+// 1:1 port of `consumptions.rs::Storage::weakening_cast_preserves_open_window`.
+public machine weakening_cast_preserves_open_window(
+    touch: TouchRecord,
+    window: WindowRecord,
+    input: WeakeningCastInput
+) -> bool8
+    reaches none
+{
+    let eligible: bool8 = window.origin_kind == WIN_ORIGIN_MUTATION && !touch.releases && !touch.has_cleanup && touch.relied_count == 0u64 && window.has_named_domain;
+    transition {
+        !eligible -> false,
+        touch.site_kind == SITE_OPERATION && input.is_establish_ref_op ->
+            input.produced_ref_is_exclusive && !input.used_strictly_contains_window && !input.later_op_uses_produced && input.passed_on_jump_edge
+                && input.edge_erases_broken_domain,
+        touch.site_kind == SITE_OPERATION && input.is_release_ref_op ->
+            input.release_path_empty && !input.used_strictly_contains_window && input.release_formal_is_exclusive && !input.release_formal_requires_domain,
+        touch.site_kind == SITE_EDGE && input.is_jump_edge -> input.jump_all_overlapping_erase_domain,
+        _ -> false
+    }
+}
+
+// 1:1 port of `consumptions.rs::Storage::call_preserves_open_window` with
+// growable `DynamicBuffer` transitive opaque/atomic/generic carrier walk.
+public machine call_preserves_open_window_dynamic(
+    touch: TouchRecord,
+    window: WindowRecord,
+    call: CallContractPreservationInput,
+    formals: @[CallFormalSpec],
+    type_nodes: @[StructuralTypeNode],
+    type_children: @[u64],
+    segments: @[|cleanup|::PathSeg]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let contract_clean: bool8 = window.origin_kind != WIN_ORIGIN_RAW_STORAGE && window.origin_kind != WIN_ORIGIN_DEFERRED_RECAST && touch.releases
+        && !touch.has_cleanup && touch.site_kind == SITE_OPERATION && !call.has_suspension_crossing && call.is_declared_machine_call && call.has_contract
+        && call.service_ceiling_empty && call.synchronous_entries_empty && !call.may_suspend && !call.may_block && call.entry_claims_empty && call.content_entry_claims_empty
+        && !call.has_closed_reach_application && call.arity_matches && touch.relied_count == 0u64 && call.formal_start <= formals.length && call.formal_count <= formals.length - call.formal_start;
+    let outcome: bool8 = match contract_clean {
+        false -> false,
+        true ->
+            match !types_contain_opaque_carrier(formals, call.formal_start, call.formal_count, type_nodes, type_children) {
+                false -> false,
+                true -> check_overlapping_formals_step(window, formals, call.formal_start, call.formal_count, 0u64, segments)
+            }
+    };
+    outcome
+
+    machine types_contain_opaque_carrier(
+        formal_rows: @[CallFormalSpec],
+        f_start: u64,
+        f_count: u64,
+        nodes: @[StructuralTypeNode],
+        children: @[u64]
+    ) -> bool8
+        requires f_start <= formal_rows.length && f_count <= formal_rows.length - f_start
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let alloc_vis: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(nodes.length);
+        let has_opaque: bool8 = match alloc_vis {
+            |dynamic_buffer|::CreateOutcome::Failed -> true,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_init } -> {
+                mutable visited: |dynamic_buffer|::DynamicBuffer<bool8> = move vis_init;
+                let alloc_stack: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate::<u64>(f_count);
+                let walked: bool8 = match alloc_stack {
+                    |dynamic_buffer|::CreateOutcome::Failed -> true,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
+                        mutable stack: |dynamic_buffer|::DynamicBuffer<u64> = move stack_init;
+                        let seeded: bool8 = seed_formal_types(formal_rows, f_start, f_count, 0u64, @mutable stack);
+                        let step_budget: u64 = (nodes.length *| 2u64) +| children.length +| f_count +| 4u64;
+                        let found_bad: bool8 = match seeded {
+                            false -> true,
+                            true -> walk_type_graph(nodes, children, |dynamic_buffer|::as_mut_slice::<bool8>(@mutable visited), @mutable stack, step_budget)
+                        };
+                        |dynamic_buffer|::release::<u64>(move stack);
+                        found_bad
+                    }
+                };
+                |dynamic_buffer|::release::<bool8>(move visited);
+                walked
+            }
+        };
+        has_opaque
+    }
+
+    machine seed_formal_types(
+        formal_rows: @[CallFormalSpec],
+        f_start: u64,
+        f_count: u64,
+        offset: u64,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        requires f_start <= formal_rows.length && f_count <= formal_rows.length - f_start && offset <= f_count
+        terminates by f_count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match offset < f_count {
+            false -> true,
+            true ->
+                match |dynamic_buffer|::push_in_place::<u64>(stack, formal_rows[f_start + offset].structural_type_id) {
+                    false -> false,
+                    true -> seed_formal_types(formal_rows, f_start, f_count, offset + 1u64, stack)
+                }
+        };
+        ok
+    }
+
+    machine push_child_types_step(
+        children: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        requires start <= children.length && count <= children.length - start && offset <= count
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match offset < count {
+            false -> true,
+            true ->
+                match |dynamic_buffer|::push_in_place::<u64>(stack, children[start + offset]) {
+                    false -> false,
+                    true -> push_child_types_step(children, start, count, offset + 1u64, stack)
+                }
+        };
+        ok
+    }
+
+    machine read_stack_top(
+        stack: @|dynamic_buffer|::DynamicBuffer<u64>,
+        idx: u64
+    ) -> u64
+        reaches none
+    {
+        let slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(stack);
+        transition idx < slice.length {
+            true -> slice[idx],
+            false -> |cleanup|::ABSENT_U64
+        }
+    }
+
+    machine walk_type_graph(
+        nodes: @[StructuralTypeNode],
+        children: @[u64],
+        visited: @mutable [bool8],
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        remaining_steps: u64
+    ) -> bool8
+        requires nodes.length <= visited.length
+        terminates by remaining_steps
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let stack_len: u64 = |dynamic_buffer|::len::<u64>(stack);
+        let found_opaque: bool8 = match {
+            stack_len == 0u64 -> false,
+            remaining_steps == 0u64 -> true,
+            _ -> {
+                let top_idx: u64 = stack_len - 1u64;
+                let ty_id: u64 = read_stack_top(stack, top_idx);
+                let _popped: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u64>(stack, top_idx);
+                match ty_id < nodes.length {
+                    false -> true,
+                    true ->
+                        match visited[ty_id] {
+                            true -> walk_type_graph(nodes, children, visited, stack, remaining_steps - 1u64),
+                            false -> {
+                                visited[ty_id] = true;
+                                let node: StructuralTypeNode = nodes[ty_id];
+                                match node.shape_tag == SHAPE_SCALAR_OR_BYTES {
+                                    true -> walk_type_graph(nodes, children, visited, stack, remaining_steps - 1u64),
+                                    false ->
+                                        match node.shape_tag == SHAPE_WRAPPER_REF_OR_ARRAY_OR_VIEW || node.shape_tag == SHAPE_RECORD_OR_SUM {
+                                            false -> true,
+                                            true ->
+                                                match node.child_start <= children.length && node.child_count <= children.length - node.child_start {
+                                                    false -> true,
+                                                    true ->
+                                                        match push_child_types_step(children, node.child_start, node.child_count, 0u64, stack) {
+                                                            false -> true,
+                                                            true -> walk_type_graph(nodes, children, visited, stack, remaining_steps - 1u64)
+                                                        }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        found_opaque
+    }
+
+    machine check_overlapping_formals_step(
+        win: WindowRecord,
+        formal_rows: @[CallFormalSpec],
+        f_start: u64,
+        f_count: u64,
+        offset: u64,
+        seg_pool: @[|cleanup|::PathSeg]
+    ) -> bool8
+        requires f_start <= formal_rows.length && f_count <= formal_rows.length - f_start && offset <= f_count
+        terminates by f_count - offset
+        reaches none
+    {
+        let ok: bool8 = match offset < f_count {
+            false -> true,
+            true -> {
+                let formal: CallFormalSpec = formal_rows[f_start + offset];
+                match |cleanup|::backings_overlap(formal.used_backing, win.backing, seg_pool) {
+                    false -> check_overlapping_formals_step(win, formal_rows, f_start, f_count, offset + 1u64, seg_pool),
+                    true -> {
+                        let exclusive: bool8 = formal.access == |effects|::ACCESS_MUTABLE_BORROW || formal.access == |effects|::ACCESS_WRITE_ONLY_BORROW;
+                        let strictly_contains: bool8 = |cleanup|::backing_definitely_contains(formal.used_backing, win.backing, seg_pool) && !|cleanup|::backing_definitely_contains(
+                            win.backing,
+                            formal.used_backing,
+                            seg_pool
+                        );
+                        match win.origin_kind == WIN_ORIGIN_MUTATION && win.has_named_domain && exclusive && !strictly_contains && !formal.requires_broken_domain {
+                            false -> false,
+                            true -> check_overlapping_formals_step(win, formal_rows, f_start, f_count, offset + 1u64, seg_pool)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+}
+
+// 1:1 port of `consumptions.rs::Storage::consumes`.
+public machine consumes_window(
+    touch: TouchRecord,
+    window: WindowRecord,
+    used_backings: @[|cleanup|::BackingPlace],
+    relied_backings: @[|cleanup|::BackingPlace],
+    segments: @[|cleanup|::PathSeg],
+    weakening_preserves: bool8,
+    call_preserves: bool8,
+    window_open_at_touch: bool8,
+    raw_storage_any_leaf_open: bool8
+) -> bool8
+    reaches none
+{
+    let deferred_recast_leaf_exempt: bool8 = window.origin_kind == WIN_ORIGIN_DEFERRED_RECAST && touch.how == TOUCHING_LEAF && relied_backings.length == 0u64
+        && used_backings.length == 1u64 && |cleanup|::backing_definitely_contains(window.backing, used_backings[0u64], segments) && !|cleanup|::backing_definitely_contains(
+        used_backings[0u64],
+        window.backing,
+        segments
+    );
+    let init_operand_match: bool8 = window.origin_kind == WIN_ORIGIN_INIT_OPERAND && touch.site_kind == SITE_OPERATION && touch.site_id == window.init_operand_store_op;
+    let outcome: bool8 = match {
+        touch.how == TOUCHING_RETIREMENT && window.origin_kind != WIN_ORIGIN_MUTABLE_LITERAL -> false,
+        deferred_recast_leaf_exempt -> false,
+        weakening_preserves || call_preserves -> false,
+        init_operand_match -> false,
+        _ -> {
+            let released: bool8 = touch.releases && (window.origin_kind == WIN_ORIGIN_MUTATION || window.origin_kind == WIN_ORIGIN_MUTABLE_LITERAL);
+            let aimed: bool8 = released || any_used_aimed_step(used_backings, 0u64, touch.how, window, segments) || any_relied_overlaps_step(
+                relied_backings,
+                0u64,
+                window.backing,
+                segments
+            );
+            match !aimed || !window_open_at_touch {
+                true -> false,
+                false ->
+                    match window.origin_kind == WIN_ORIGIN_RAW_STORAGE {
+                        true -> raw_storage_any_leaf_open,
+                        false -> true
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine any_used_aimed_step(
+        used_slice: @[|cleanup|::BackingPlace],
+        cursor: u64,
+        how: u8,
+        win: WindowRecord,
+        seg_pool: @[|cleanup|::PathSeg]
+    ) -> bool8
+        requires cursor <= used_slice.length
+        terminates by used_slice.length - cursor
+        reaches none
+    {
+        let hit: bool8 = match cursor < used_slice.length {
+            false -> false,
+            true -> {
+                let used: |cleanup|::BackingPlace = used_slice[cursor];
+                let overlaps: bool8 = |cleanup|::backings_overlap(used, win.backing, seg_pool);
+                let strictly_inside: bool8 = |cleanup|::backing_definitely_contains(win.backing, used, seg_pool) && !|cleanup|::backing_definitely_contains(
+                    used,
+                    win.backing,
+                    seg_pool
+                );
+                let matches_here: bool8 = overlaps && (win.origin_kind != WIN_ORIGIN_MUTATION || (how == TOUCHING_WHOLE && !strictly_inside));
+                match matches_here {
+                    true -> true,
+                    false -> any_used_aimed_step(used_slice, cursor + 1u64, how, win, seg_pool)
+                }
+            }
+        };
+        hit
+    }
+
+    machine any_relied_overlaps_step(
+        relied_slice: @[|cleanup|::BackingPlace],
+        cursor: u64,
+        watched: |cleanup|::BackingPlace,
+        seg_pool: @[|cleanup|::PathSeg]
+    ) -> bool8
+        requires cursor <= relied_slice.length
+        terminates by relied_slice.length - cursor
+        reaches none
+    {
+        let hit: bool8 = match cursor < relied_slice.length {
+            false -> false,
+            true ->
+                match |cleanup|::backings_overlap(relied_slice[cursor], watched, seg_pool) {
+                    true -> true,
+                    false -> any_relied_overlaps_step(relied_slice, cursor + 1u64, watched, seg_pool)
+                }
+        };
+        hit
+    }
+}
+
+// 1:1 port of `consumptions.rs::Storage::independent_windows`:
+// Retains independent windows into `kept_indices_out`, coalescing any `Mutation`
+// window whose backing equals an earlier retained `Mutation` or `DeferredRecast`
+// window with the same owner when `write_within_window_matrix` reports open on
+// every arrival before and after the write.
+public machine independent_windows_dynamic(
+    windows: @[WindowRecord],
+    segments: @[|cleanup|::PathSeg],
+    within_open_pairs: @[bool8],
+    kept_indices_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> u8
+    requires windows.length <= 65535u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match windows.length < 2u64 {
+        true -> push_all_indices_step(0u64, windows.length, kept_indices_out),
+        false -> {
+            let alloc_ret: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(windows.length);
+            match alloc_ret {
+                |dynamic_buffer|::CreateOutcome::Failed -> CONS_OUT_OF_MEMORY,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as ret_init } -> {
+                    mutable retained_mutations: |dynamic_buffer|::DynamicBuffer<bool8> = move ret_init;
+                    let status: u8 = filter_windows_step(
+                        windows,
+                        0u64,
+                        segments,
+                        within_open_pairs,
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable retained_mutations),
+                        kept_indices_out
+                    );
+                    |dynamic_buffer|::release::<bool8>(move retained_mutations);
+                    status
+                }
+            }
+        }
+    };
+    outcome
+
+    machine push_all_indices_step(
+        cursor: u64,
+        total: u64,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> u8
+        requires cursor <= total
+        terminates by total - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let status: u8 = match cursor < total {
+            false -> CONS_OK,
+            true ->
+                match |dynamic_buffer|::push_in_place::<u64>(out_buf, cursor) {
+                    false -> CONS_OUT_OF_MEMORY,
+                    true -> push_all_indices_step(cursor + 1u64, total, out_buf)
+                }
+        };
+        status
+    }
+
+    machine pair_within_open(
+        win_count: u64,
+        peer_idx: u64,
+        write_idx: u64,
+        matrix: @[bool8]
+    ) -> bool8
+        requires win_count <= 65535u64 && peer_idx < win_count && write_idx < win_count
+        reaches none
+    {
+        let flat_idx: u64 = (peer_idx * win_count) + write_idx;
+        transition flat_idx < matrix.length {
+            true -> matrix[flat_idx],
+            false -> false
+        }
+    }
+
+    machine same_exact_owner_and_backing(
+        left_win: WindowRecord,
+        right_win: WindowRecord,
+        seg_pool: @[|cleanup|::PathSeg]
+    ) -> bool8
+        reaches none
+    {
+        left_win.owner_key == right_win.owner_key && |cleanup|::backing_definitely_contains(left_win.backing, right_win.backing, seg_pool) && |cleanup|::backing_definitely_contains(
+            right_win.backing,
+            left_win.backing,
+            seg_pool
+        )
+    }
+
+    machine covered_by_recast_step(
+        win_slice: @[WindowRecord],
+        write_idx: u64,
+        peer_cursor: u64,
+        seg_pool: @[|cleanup|::PathSeg],
+        matrix: @[bool8]
+    ) -> bool8
+        requires win_slice.length <= 65535u64 && write_idx < win_slice.length && peer_cursor <= win_slice.length
+        terminates by win_slice.length - peer_cursor
+        reaches none
+    {
+        let hit: bool8 = match peer_cursor < win_slice.length {
+            false -> false,
+            true -> {
+                let peer: WindowRecord = win_slice[peer_cursor];
+                let covered: bool8 = peer.origin_kind == WIN_ORIGIN_DEFERRED_RECAST && same_exact_owner_and_backing(peer, win_slice[write_idx], seg_pool)
+                    && pair_within_open(win_slice.length, peer_cursor, write_idx, matrix);
+                match covered {
+                    true -> true,
+                    false -> covered_by_recast_step(win_slice, write_idx, peer_cursor + 1u64, seg_pool, matrix)
+                }
+            }
+        };
+        hit
+    }
+
+    machine covered_by_earlier_mutation_step(
+        win_slice: @[WindowRecord],
+        write_idx: u64,
+        peer_cursor: u64,
+        seg_pool: @[|cleanup|::PathSeg],
+        matrix: @[bool8],
+        retained: @[bool8]
+    ) -> bool8
+        requires win_slice.length <= 65535u64 && write_idx < win_slice.length && peer_cursor <= write_idx && win_slice.length <= retained.length
+        terminates by write_idx - peer_cursor
+        reaches none
+    {
+        let hit: bool8 = match peer_cursor < write_idx {
+            false -> false,
+            true -> {
+                let peer: WindowRecord = win_slice[peer_cursor];
+                let covered: bool8 = retained[peer_cursor] && same_exact_owner_and_backing(peer, win_slice[write_idx], seg_pool) && pair_within_open(
+                    win_slice.length,
+                    peer_cursor,
+                    write_idx,
+                    matrix
+                );
+                match covered {
+                    true -> true,
+                    false -> covered_by_earlier_mutation_step(win_slice, write_idx, peer_cursor + 1u64, seg_pool, matrix, retained)
+                }
+            }
+        };
+        hit
+    }
+
+    machine filter_windows_step(
+        win_slice: @[WindowRecord],
+        cursor: u64,
+        seg_pool: @[|cleanup|::PathSeg],
+        matrix: @[bool8],
+        retained: @mutable [bool8],
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> u8
+        requires win_slice.length <= 65535u64 && cursor <= win_slice.length && win_slice.length <= retained.length
+        terminates by win_slice.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let status: u8 = match cursor < win_slice.length {
+            false -> CONS_OK,
+            true -> {
+                let current: WindowRecord = win_slice[cursor];
+                let coalesced: bool8 = current.origin_kind == WIN_ORIGIN_MUTATION && (covered_by_recast_step(win_slice, cursor, 0u64, seg_pool, matrix)
+                    || covered_by_earlier_mutation_step(win_slice, cursor, 0u64, seg_pool, matrix, @retained[..]));
+                match coalesced {
+                    true -> filter_windows_step(win_slice, cursor + 1u64, seg_pool, matrix, retained, out_buf),
+                    false -> {
+                        match current.origin_kind == WIN_ORIGIN_MUTATION {
+                            true -> {
+                                retained[cursor] = true;
+                            },
+                            false -> {}
+                        };
+                        match |dynamic_buffer|::push_in_place::<u64>(out_buf, cursor) {
+                            false -> CONS_OUT_OF_MEMORY,
+                            true -> filter_windows_step(win_slice, cursor + 1u64, seg_pool, matrix, retained, out_buf)
+                        }
+                    }
+                }
+            }
+        };
+        status
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: `validate_dispatch_roster_dynamic`, `judge_storage_use`,
+//            `judge_irrefutable_case`, and `classify_terminator_transfer_effect`
+//            (1:1 port of `effects.rs::roster`, `judged`, `terminator_effects`)
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `effects.rs::Storage::roster` using a growable `DynamicBuffer<bool8>`
+// (zero 64-case cap!): checks every declared case occurs once with valid unique
+// scalar payload bindings matching the arm's block parameters.
+public machine validate_dispatch_roster_dynamic(
+    subject_is_sum: bool8,
+    declared_case_ids: @[u64],
+    edges: @[DispatchEdgeSpec],
+    payload_bindings: @[DispatchPayloadBinding]
+) -> DispatchRosterOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let foreign: DispatchRosterOutcome = DispatchRosterOutcome { status: CONS_FOREIGN_IDENTITY, missing_case_index: 0u64 };
+    let outcome: DispatchRosterOutcome = match subject_is_sum {
+        false -> foreign,
+        true -> {
+            let alloc_seen: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(declared_case_ids.length);
+            match alloc_seen {
+                |dynamic_buffer|::CreateOutcome::Failed -> DispatchRosterOutcome { status: CONS_OUT_OF_MEMORY, missing_case_index: 0u64 },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as seen_init } -> {
+                    mutable seen_cases: |dynamic_buffer|::DynamicBuffer<bool8> = move seen_init;
+                    let edge_status: u8 = check_edges_step(
+                        declared_case_ids,
+                        edges,
+                        0u64,
+                        payload_bindings,
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable seen_cases)
+                    );
+                    let final_out: DispatchRosterOutcome = match edge_status == CONS_OK {
+                        false -> DispatchRosterOutcome { status: edge_status, missing_case_index: 0u64 },
+                        true -> {
+                            let missing: u64 = find_first_unset(|dynamic_buffer|::as_slice::<bool8>(@seen_cases), 0u64);
+                            match missing < declared_case_ids.length {
+                                true -> DispatchRosterOutcome { status: CONS_UNESTABLISHED, missing_case_index: missing },
+                                false -> DispatchRosterOutcome { status: CONS_OK, missing_case_index: 0u64 }
+                            }
+                        }
+                    };
+                    |dynamic_buffer|::release::<bool8>(move seen_cases);
+                    final_out
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_case_index(
+        case_ids: @[u64],
+        target_case: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= case_ids.length
+        terminates by case_ids.length - cursor
+        reaches none
+    {
+        let idx: u64 = match cursor < case_ids.length {
+            false -> |cleanup|::ABSENT_U64,
+            true ->
+                match case_ids[cursor] == target_case {
+                    true -> cursor,
+                    false -> find_case_index(case_ids, target_case, cursor + 1u64)
+                }
+        };
+        idx
+    }
+
+    machine payload_field_duplicated_before(
+        bindings: @[DispatchPayloadBinding],
+        start: u64,
+        current_offset: u64,
+        scan_offset: u64,
+        field_id: u64
+    ) -> bool8
+        requires start <= bindings.length && current_offset <= bindings.length - start && scan_offset <= current_offset
+        terminates by current_offset - scan_offset
+        reaches none
+    {
+        let dup: bool8 = match scan_offset < current_offset {
+            false -> false,
+            true ->
+                match bindings[start + scan_offset].field_id == field_id {
+                    true -> true,
+                    false -> payload_field_duplicated_before(bindings, start, current_offset, scan_offset + 1u64, field_id)
+                }
+        };
+        dup
+    }
+
+    machine check_payload_bindings_step(
+        bindings: @[DispatchPayloadBinding],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires start <= bindings.length && count <= bindings.length - start && offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let ok: bool8 = match offset < count {
+            false -> true,
+            true -> {
+                let row: DispatchPayloadBinding = bindings[start + offset];
+                let valid_here: bool8 = row.field_is_scalar_of_case && row.declared_scalar_type == row.arm_param_scalar_type && !payload_field_duplicated_before(
+                    bindings,
+                    start,
+                    offset,
+                    0u64,
+                    row.field_id
+                );
+                match valid_here {
+                    false -> false,
+                    true -> check_payload_bindings_step(bindings, start, count, offset + 1u64)
+                }
+            }
+        };
+        ok
+    }
+
+    machine check_edges_step(
+        case_ids: @[u64],
+        edge_rows: @[DispatchEdgeSpec],
+        cursor: u64,
+        bindings: @[DispatchPayloadBinding],
+        seen: @mutable [bool8]
+    ) -> u8
+        requires cursor <= edge_rows.length && case_ids.length <= seen.length
+        terminates by edge_rows.length - cursor
+        reaches none
+    {
+        let status: u8 = match cursor < edge_rows.length {
+            false -> CONS_OK,
+            true -> {
+                let edge: DispatchEdgeSpec = edge_rows[cursor];
+                let pos: u64 = find_case_index(case_ids, edge.case_id, 0u64);
+                match pos < case_ids.length {
+                    false -> CONS_FOREIGN_IDENTITY,
+                    true ->
+                        match seen[pos] {
+                            true -> CONS_FOREIGN_IDENTITY,
+                            false -> {
+                                seen[pos] = true;
+                                let payload_ok: bool8 = edge.arm_param_count == edge.payload_count && edge.payload_start <= bindings.length && edge.payload_count <= bindings.length - edge.payload_start
+                                    && check_payload_bindings_step(bindings, edge.payload_start, edge.payload_count, 0u64);
+                                match payload_ok {
+                                    false -> CONS_FOREIGN_IDENTITY,
+                                    true -> check_edges_step(case_ids, edge_rows, cursor + 1u64, bindings, seen)
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        status
+    }
+
+    machine find_first_unset(
+        flags: @[bool8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= flags.length
+        terminates by flags.length - cursor
+        reaches none
+    {
+        let idx: u64 = match cursor < flags.length {
+            false -> flags.length,
+            true ->
+                match flags[cursor] {
+                    false -> cursor,
+                    true -> find_first_unset(flags, cursor + 1u64)
+                }
+        };
+        idx
+    }
+}
+
+// 1:1 port of `consumptions.rs::Storage::uses` + `effects.rs::Storage::judged` per-touch verdict.
+public machine judge_storage_use(
+    input: StorageUseJudgmentInput
+) -> StorageUseVerdict
+    reaches none
+{
+    let outcome: StorageUseVerdict = match {
+        input.consumes_omission_hole ->
+            StorageUseVerdict {
+                site_kind: input.site_kind,
+                site_id: input.site_id,
+                status: CONS_UNESTABLISHED,
+                has_case_goal: false,
+                case_goal_value_id: 0u64
+            },
+        !input.judged ->
+            StorageUseVerdict {
+                site_kind: input.site_kind,
+                site_id: input.site_id,
+                status: CONS_OK,
+                has_case_goal: false,
+                case_goal_value_id: 0u64
+            },
+        input.how == TOUCHING_EMPTY && (input.empty_source_is_write_only || !input.empty_proved_empty) ->
+            StorageUseVerdict {
+                site_kind: input.site_kind,
+                site_id: input.site_id,
+                status: CONS_UNESTABLISHED,
+                has_case_goal: false,
+                case_goal_value_id: 0u64
+            },
+        input.how == TOUCHING_DISPATCH && input.dispatch_roster_status != CONS_OK ->
+            StorageUseVerdict {
+                site_kind: input.site_kind,
+                site_id: input.site_id,
+                status: input.dispatch_roster_status,
+                has_case_goal: false,
+                case_goal_value_id: 0u64
+            },
+        !input.is_mutable_omission_store && !input.all_used_leaves_initialized ->
+            StorageUseVerdict {
+                site_kind: input.site_kind,
+                site_id: input.site_id,
+                status: CONS_UNESTABLISHED,
+                has_case_goal: false,
+                case_goal_value_id: 0u64
+            },
+        input.case_answer_kind == CASE_ANSWER_HOLDS_TRUE ->
+            StorageUseVerdict {
+                site_kind: input.site_kind,
+                site_id: input.site_id,
+                status: CONS_OK,
+                has_case_goal: false,
+                case_goal_value_id: 0u64
+            },
+        input.case_answer_kind == CASE_ANSWER_NAMED ->
+            StorageUseVerdict {
+                site_kind: input.site_kind,
+                site_id: input.site_id,
+                status: CONS_OK,
+                has_case_goal: true,
+                case_goal_value_id: input.case_answer_value_id
+            },
+        input.case_answer_kind == CASE_ANSWER_HOLDS_FALSE && input.sum_root_is_local_without_referent ->
+            StorageUseVerdict {
+                site_kind: input.site_kind,
+                site_id: input.site_id,
+                status: CONS_UNESTABLISHED,
+                has_case_goal: false,
+                case_goal_value_id: 0u64
+            },
+        _ ->
+            StorageUseVerdict {
+                site_kind: input.site_kind,
+                site_id: input.site_id,
+                status: CONS_UNPROVED_CASE,
+                has_case_goal: false,
+                case_goal_value_id: 0u64
+            }
+    };
+    outcome
+}
+
+// 1:1 port of `effects.rs::Storage::terminator_effects` per-argument access classification.
+public machine classify_terminator_transfer_effect(
+    place_id: u64,
+    argument_access: u64
+) -> TerminatorEffectRow
+    reaches none
+{
+    transition {
+        argument_access == |effects|::ACCESS_OWNED -> TerminatorEffectRow { place_id: place_id, is_read: false, is_change: true },
+        argument_access == |effects|::ACCESS_SHARED_BORROW -> TerminatorEffectRow { place_id: place_id, is_read: true, is_change: false },
+        argument_access == |effects|::ACCESS_MUTABLE_BORROW || argument_access == |effects|::ACCESS_WRITE_ONLY_BORROW ->
+            TerminatorEffectRow { place_id: place_id, is_read: true, is_change: true },
+        _ -> TerminatorEffectRow { place_id: place_id, is_read: true, is_change: true }
+    }
+}

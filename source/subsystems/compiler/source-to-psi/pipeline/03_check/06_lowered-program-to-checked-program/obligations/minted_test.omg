@@ -1,0 +1,1068 @@
+// Positive and fail-closed negative twin tests for `obligations/minted.omg`:
+// - Complete machine with OP_DIV, OP_CALL, OP_INDEX_READ, TERM_BRANCH,
+//   TERM_RETURN, TERM_CRASH, PublishedGuarantee, NormalGuarantee, ArrivalInvariant
+// - Tampered/missing OP_DIV safety obligation, wrong created_at point,
+//   missing return NormalGuarantee, phantom unclaimed obligation
+// - Missing/duplicate/phantom InvocationRow and CollectionContractRow
+// - Mismatched TERM_BRANCH destination edge
+// - Assembly FX-state contract, RecordIndexCompatibility validation,
+//   unknown opcode (48 / 99), unknown terminator (TERM_NONE), and undeclared ValueRow.
+
+use {lowered_program_names}/control_flow/edges.omg as lp_edges;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use minted.omg;
+
+public trait MintedTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool8
+)
+    ensures cond
+    reaches none
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_exit_origin(
+) -> |lp_ir|::ExitOrigin
+    reaches none
+{
+    |lp_ir|::ExitOrigin { source_id: 0u32, start: 0u32, end: 0u32, statement: 0u32 }
+}
+
+machine make_inst(
+    op: u8,
+    arg_a: u32,
+    arg_b: u32,
+    imm_u64: u64
+) -> |lp_ir|::LoweredInst
+    reaches none
+{
+    |lp_ir|::LoweredInst {
+        imm_u64: imm_u64,
+        selection: 0u32,
+        arg_a: arg_a,
+        arg_b: arg_b,
+        type_id: 1u32,
+        op: op,
+        implicit_discard: false
+    }
+}
+
+machine make_block(
+    inst_start: u32,
+    inst_count: u32,
+    terminator_kind: u8,
+    term_val_a: u32,
+    target_true: u32,
+    target_false: u32
+) -> |lp_ir|::LoweredBlock
+    reaches none
+{
+    |lp_ir|::LoweredBlock {
+        selector_id: 0u32,
+        first_edge: 0u64,
+        edge_count: 0u32,
+        opaque_call: false,
+        exit_origin: empty_exit_origin(),
+        inst_start: inst_start,
+        inst_count: inst_count,
+        terminator_kind: terminator_kind,
+        term_val_a: term_val_a,
+        term_val_b: 0u32,
+        term_target_true: target_true,
+        term_target_false: target_false
+    }
+}
+
+machine make_machine(
+    sym_id: u32,
+    param_count: u32,
+    entry_block: u32,
+    block_count: u32
+) -> |lp_ir|::LoweredMachine
+    reaches none
+{
+    |lp_ir|::LoweredMachine {
+        sym_id: sym_id,
+        spec_id: sym_id,
+        param_start: 0u32,
+        param_count: param_count,
+        return_type: 1u32,
+        entry_block: entry_block,
+        block_start: 0u32,
+        block_count: block_count,
+        local_start: 0u32,
+        local_count: param_count,
+        assembly_verbatim: false
+    }
+}
+
+machine expect_refused_status(
+    outcome: |minted|::MintedOutcome,
+    expected_status: u8
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match move outcome {
+        |minted|::MintedOutcome::Ok { verdict as _, normal_guarantees as ng } -> {
+            |minted|::normal_guarantees_release(move ng);
+            crash Trap;
+        },
+        |minted|::MintedOutcome::Refused { verdict as v } -> {
+            require_ok(!v.ok);
+            require_ok(v.status == expected_status);
+        }
+    };
+}
+
+public machine test_minted_complete_machine_and_tampered_safety_twins()
+    satisfies MintedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+            // 3 blocks:
+            // Block 1 (entry): inst 1 = OP_DIV (exact), inst 2 = OP_CALL -> TERM_BRANCH(2, 3)
+            // Block 2 (header with invariant): inst 3 = OP_INDEX_READ -> TERM_RETURN
+            // Block 3: no insts -> TERM_CRASH(CRASH_TRAP)
+            let insts: [|lp_ir|::LoweredInst; 3] = [
+                make_inst(|lp_ir|::OP_DIV, 1u32, 2u32, 0u64),
+                make_inst(|lp_ir|::OP_CALL, 10u32, 0u32, 0u64),
+                make_inst(|lp_ir|::OP_INDEX_READ, 1u32, 2u32, 0u64)
+            ];
+            let blocks: [|lp_ir|::LoweredBlock; 3] = [
+                make_block(0u32, 2u32, |lp_ir|::TERM_BRANCH, 0u32, 2u32, 3u32),
+                make_block(2u32, 1u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32),
+                make_block(3u32, 0u32, |lp_ir|::TERM_CRASH, |lp_ir|::CRASH_TRAP, 0u32, 0u32)
+            ];
+            let m: |lp_ir|::LoweredMachine = make_machine(42u32, 2u32, 1u32, 3u32);
+
+            // Seed one root place for collection contract.
+            let root_place: u32 = |lp_bind|::place_table_intern_root(@mutable tables.places, 1u32);
+            require_ok(root_place != 0u32);
+
+            // Declare 1 parameter value + 1 op result value.
+            require_ok(|sym_tables|::wave_tables_push_value(
+                @mutable tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 1u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                        primary_id: 0u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            ) != 0u32);
+            require_ok(|sym_tables|::wave_tables_push_value(
+                @mutable tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 1u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_OPERATION,
+                        primary_id: 1u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            ) != 0u32);
+
+            // Edges: 1 = (1 -> 2), 2 = (1 -> 3), 3 = (2 -> RETURN).
+            let empty_disps: [|lp_edges|::Disposition; 0] = [];
+            let e_b1_b2: u32 = |lp_edges|::edge_table_push(
+                @mutable tables.edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_BLOCK, block_id: 2u64 },
+                @empty_disps[..],
+                1u32
+            );
+            let e_b1_b3: u32 = |lp_edges|::edge_table_push(
+                @mutable tables.edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_BLOCK, block_id: 3u64 },
+                @empty_disps[..],
+                1u32
+            );
+            let e_b2_ret: u32 = |lp_edges|::edge_table_push(
+                @mutable tables.edges,
+                2u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_RETURN, block_id: 0u64 },
+                @empty_disps[..],
+                2u32
+            );
+            require_ok(e_b1_b2 == 1u32 && e_b1_b3 == 2u32 && e_b2_ret == 3u32);
+
+            // Obligations:
+            // 1. PublishedGuarantee(clause 0) @ BlockEntry(1)
+            let pub_obl: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_PUBLISHED_GUARANTEE,
+                    primary_id: 0u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            // 2. NormalGuarantee(exit=3, clause=0, pub=1) @ Edge(3)
+            let ng_obl: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_NORMAL_GUARANTEE,
+                    primary_id: 3u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: pub_obl as u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_EDGE,
+                        primary_id: 3u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            // 3. OperationSafety(op 1 = OP_DIV) @ BlockEntry(1)
+            let div_safety: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            // 4. CallRequirement(inv 1, clause 0) @ AfterOperation(1)
+            let call_req: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_CALL_REQUIREMENT,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_AFTER_OPERATION,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            // 5. CollectionRequirement(contract 1, clause 0) @ BlockEntry(2)
+            let coll_req: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_COLLECTION_REQUIREMENT,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 2u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            // 6. ArrivalInvariant(edge 1 -> block 2) @ Edge(1)
+            let arr_obl: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_ARRIVAL_INVARIANT,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_EDGE,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            // 7. CrashCoverage(block 3, CRASH_TRAP) @ BlockEntry(3)
+            let crash_obl: u32 = |lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_CRASH_COVERAGE,
+                    primary_id: 3u64,
+                    secondary_id: |lp_ir|::CRASH_TRAP as u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 3u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            );
+            require_ok(pub_obl == 1u32 && ng_obl == 2u32 && div_safety == 3u32 && call_req == 4u32 && coll_req == 5u32 && arr_obl == 6u32 && crash_obl == 7u32);
+
+            // Invocation 1 at (block 1, op 2 = OP_CALL) requiring `call_req`.
+            let empty_actuals: [|lp_edges|::Actual; 0] = [];
+            let call_reqs: [u32; 1] = [call_req];
+            require_ok(|lp_edges|::invocation_table_push(
+                @mutable tables.invocations,
+                1u32,
+                2u32,
+                |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 10u64 },
+                @empty_actuals[..],
+                @call_reqs[..],
+                0u32,
+                0u32,
+                false,
+                false
+            ) == 1u32);
+
+            // Collection contract 1 at (block 2, op 3 = OP_INDEX_READ) requiring `coll_req`.
+            let empty_u32: [u32; 0] = [];
+            let coll_reqs: [u32; 1] = [coll_req];
+            require_ok(|sym_tables|::wave_tables_push_collection_contract(
+                @mutable tables,
+                2u32,
+                3u32,
+                0u8,
+                false,
+                0u32,
+                |lp_obl|::ProgramPoint {
+                    kind: |lp_obl|::PT_BLOCK_ENTRY,
+                    primary_id: 2u64,
+                    action_ordinal: 0u32
+                },
+                root_place,
+                false,
+                0u32,
+                false,
+                0u32,
+                false,
+                0u32,
+                @empty_u32[..],
+                @empty_u32[..],
+                @empty_u32[..],
+                @coll_reqs[..]
+            ) == 1u32);
+
+            let contract_span: |sym_tables|::MachineContractSpan = |sym_tables|::MachineContractSpan {
+                machine_id: 42u32,
+                requires_start: 0u32,
+                requires_len: 0u32,
+                ensures_start: 0u32,
+                ensures_len: 1u32,
+                membership_start: 0u32,
+                membership_len: 0u32,
+                rank_start: 0u32,
+                rank_len: 0u32,
+                has_body_law_contract: false
+            };
+            let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 42u32,
+                value_start: 0u32,
+                value_len: 2u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 1u32,
+                obligation_start: 0u32,
+                obligation_len: 7u32,
+                edge_start: 0u32,
+                edge_len: 3u32,
+                invocation_start: 0u32,
+                invocation_len: 1u32,
+                collection_start: 0u32,
+                collection_len: 1u32,
+                aux_flags: 0u32
+            };
+            let inv_blocks: [u32; 1] = [2u32];
+            let no_comps: [u32; 0] = [];
+            let no_rank_edges: [|minted|::RankedCycleEdgeRow; 0] = [];
+
+            // POSITIVE TWIN: complete machine passes with exact counts + NormalGuarantees index.
+            match |minted|::verify_minted_machine(
+                    42u32,
+                    m,
+                    @blocks[..],
+                    @insts[..],
+                    contract_span,
+                    wave_span,
+                    @tables,
+                    @inv_blocks[..],
+                    @no_comps[..],
+                    @no_rank_edges[..]
+                ) {
+                |minted|::MintedOutcome::Refused { verdict as _ } -> {
+                    |sym_tables|::wave_check_tables_release(move tables);
+                    crash Trap;
+                },
+                |minted|::MintedOutcome::Ok { verdict as v, normal_guarantees as ng } -> {
+                    require_ok(v.ok && v.status == |minted|::MINTED_OK);
+                    require_ok(v.claimed_obligations == 7u32);
+                    require_ok(v.claimed_invocations == 1u32);
+                    require_ok(v.claimed_collections == 1u32);
+                    require_ok(v.claimed_edges == 3u32);
+                    require_ok(v.claimed_values == 2u32);
+                    let ng_hit: |minted|::NormalGuaranteeLookup = |minted|::normal_guarantees_get(@ng, 3u64, 0u64, 1u64);
+                    require_ok(ng_hit.found && ng_hit.obligation_id == 2u32);
+                    |minted|::normal_guarantees_release(move ng);
+                }
+            };
+
+            // NEGATIVE TWIN 1: tamper OP_DIV safety `created_at` point -> `MINTED_ERR_POINT_MISMATCH`.
+            let obl_mut: @mutable [|lp_obl|::ObligationRow] = |dynamic_buffer|::as_mut_slice::<|lp_obl|::ObligationRow>(@mutable tables.obligations.rows);
+            require_ok(obl_mut.length > 2u64);
+            let orig_div_row: |lp_obl|::ObligationRow = obl_mut[2u64];
+            obl_mut[2u64] = |lp_obl|::ObligationRow {
+                kind: orig_div_row.kind,
+                primary_id: orig_div_row.primary_id,
+                secondary_id: orig_div_row.secondary_id,
+                aux_tag: orig_div_row.aux_tag,
+                aux_id: orig_div_row.aux_id,
+                created_at: |lp_obl|::ProgramPoint {
+                    kind: |lp_obl|::PT_AFTER_OPERATION,
+                    primary_id: 1u64,
+                    action_ordinal: 0u32
+                }
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    42u32,
+                    m,
+                    @blocks[..],
+                    @insts[..],
+                    contract_span,
+                    wave_span,
+                    @tables,
+                    @inv_blocks[..],
+                    @no_comps[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_POINT_MISMATCH
+            );
+
+            // NEGATIVE TWIN 2: omit OP_DIV safety (point primary_id at op 99) -> `MINTED_ERR_MISSING_OBLIGATION`.
+            let obl_mut2: @mutable [|lp_obl|::ObligationRow] = |dynamic_buffer|::as_mut_slice::<|lp_obl|::ObligationRow>(@mutable tables.obligations.rows);
+            require_ok(obl_mut2.length > 2u64);
+            obl_mut2[2u64] = |lp_obl|::ObligationRow {
+                kind: orig_div_row.kind,
+                primary_id: 99u64,
+                secondary_id: 0u64,
+                aux_tag: 0u8,
+                aux_id: 0u64,
+                created_at: orig_div_row.created_at
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    42u32,
+                    m,
+                    @blocks[..],
+                    @insts[..],
+                    contract_span,
+                    wave_span,
+                    @tables,
+                    @inv_blocks[..],
+                    @no_comps[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_MISSING_OBLIGATION
+            );
+            let obl_restore: @mutable [|lp_obl|::ObligationRow] = |dynamic_buffer|::as_mut_slice::<|lp_obl|::ObligationRow>(@mutable tables.obligations.rows);
+            require_ok(obl_restore.length > 2u64);
+            obl_restore[2u64] = orig_div_row;
+
+            // NEGATIVE TWIN 3: inject a phantom unclaimed `OBL_OPERATION_SAFETY` row -> `MINTED_ERR_UNCLAIMED_OBLIGATION`.
+            require_ok(|lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_OPERATION_SAFETY,
+                    primary_id: 777u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            ) == 8u32);
+            let wave_phantom_obl: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 42u32,
+                value_start: 0u32,
+                value_len: 2u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 1u32,
+                obligation_start: 0u32,
+                obligation_len: 8u32,
+                edge_start: 0u32,
+                edge_len: 3u32,
+                invocation_start: 0u32,
+                invocation_len: 1u32,
+                collection_start: 0u32,
+                collection_len: 1u32,
+                aux_flags: 0u32
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    42u32,
+                    m,
+                    @blocks[..],
+                    @insts[..],
+                    contract_span,
+                    wave_phantom_obl,
+                    @tables,
+                    @inv_blocks[..],
+                    @no_comps[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_UNCLAIMED_OBLIGATION
+            );
+
+            |sym_tables|::wave_check_tables_release(move tables);
+        }
+    };
+}
+
+public machine test_minted_invocations_collections_and_edges_tamper_twins()
+    satisfies MintedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+            // Minimal 1-block machine: OP_CONST_UINT -> TERM_RETURN.
+            let insts: [|lp_ir|::LoweredInst; 1] = [make_inst(|lp_ir|::OP_CONST_UINT, 0u32, 0u32, 7u64)];
+            let blocks: [|lp_ir|::LoweredBlock; 1] = [make_block(0u32, 1u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)];
+            let m: |lp_ir|::LoweredMachine = make_machine(10u32, 0u32, 1u32, 1u32);
+            let empty_disps: [|lp_edges|::Disposition; 0] = [];
+            require_ok(|lp_edges|::edge_table_push(
+                @mutable tables.edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_RETURN, block_id: 0u64 },
+                @empty_disps[..],
+                1u32
+            ) == 1u32);
+            let empty_contract: |sym_tables|::MachineContractSpan = |sym_tables|::MachineContractSpan {
+                machine_id: 10u32,
+                requires_start: 0u32,
+                requires_len: 0u32,
+                ensures_start: 0u32,
+                ensures_len: 0u32,
+                membership_start: 0u32,
+                membership_len: 0u32,
+                rank_start: 0u32,
+                rank_len: 0u32,
+                has_body_law_contract: false
+            };
+            let no_u32: [u32; 0] = [];
+            let no_rank_edges: [|minted|::RankedCycleEdgeRow; 0] = [];
+
+            // NEGATIVE TWIN 1: phantom unclaimed InvocationRow -> `MINTED_ERR_UNCLAIMED_INVOCATION`.
+            let empty_actuals: [|lp_edges|::Actual; 0] = [];
+            require_ok(|lp_edges|::invocation_table_push(
+                @mutable tables.invocations,
+                1u32,
+                1u32,
+                |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 99u64 },
+                @empty_actuals[..],
+                @no_u32[..],
+                0u32,
+                0u32,
+                false,
+                false
+            ) == 1u32);
+            let wave_phantom_inv: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 10u32,
+                value_start: 0u32,
+                value_len: 0u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 0u32,
+                obligation_start: 0u32,
+                obligation_len: 0u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: 1u32,
+                collection_start: 0u32,
+                collection_len: 0u32,
+                aux_flags: 0u32
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    10u32,
+                    m,
+                    @blocks[..],
+                    @insts[..],
+                    empty_contract,
+                    wave_phantom_inv,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_UNCLAIMED_INVOCATION
+            );
+
+            // NEGATIVE TWIN 2: duplicate InvocationRow at same `(1, 1)` site -> `MINTED_ERR_DUPLICATE_INVOCATION`.
+            require_ok(|lp_edges|::invocation_table_push(
+                @mutable tables.invocations,
+                1u32,
+                1u32,
+                |lp_edges|::Callee { kind: |lp_edges|::CALLEE_DECLARED, id: 99u64 },
+                @empty_actuals[..],
+                @no_u32[..],
+                0u32,
+                0u32,
+                false,
+                false
+            ) == 2u32);
+            let wave_dup_inv: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 10u32,
+                value_start: 0u32,
+                value_len: 0u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 0u32,
+                obligation_start: 0u32,
+                obligation_len: 0u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: 2u32,
+                collection_start: 0u32,
+                collection_len: 0u32,
+                aux_flags: 0u32
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    10u32,
+                    m,
+                    @blocks[..],
+                    @insts[..],
+                    empty_contract,
+                    wave_dup_inv,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_DUPLICATE_INVOCATION
+            );
+
+            // NEGATIVE TWIN 3: phantom unclaimed CollectionContractRow -> `MINTED_ERR_UNCLAIMED_COLLECTION`.
+            let root_place: u32 = |lp_bind|::place_table_intern_root(@mutable tables.places, 1u32);
+            require_ok(root_place != 0u32);
+            require_ok(|sym_tables|::wave_tables_push_collection_contract(
+                @mutable tables,
+                1u32,
+                1u32,
+                0u8,
+                false,
+                0u32,
+                |lp_obl|::ProgramPoint {
+                    kind: |lp_obl|::PT_BLOCK_ENTRY,
+                    primary_id: 1u64,
+                    action_ordinal: 0u32
+                },
+                root_place,
+                false,
+                0u32,
+                false,
+                0u32,
+                false,
+                0u32,
+                @no_u32[..],
+                @no_u32[..],
+                @no_u32[..],
+                @no_u32[..]
+            ) == 1u32);
+            let wave_phantom_coll: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 10u32,
+                value_start: 0u32,
+                value_len: 0u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 1u32,
+                obligation_start: 0u32,
+                obligation_len: 0u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: 0u32,
+                collection_start: 0u32,
+                collection_len: 1u32,
+                aux_flags: 0u32
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    10u32,
+                    m,
+                    @blocks[..],
+                    @insts[..],
+                    empty_contract,
+                    wave_phantom_coll,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_UNCLAIMED_COLLECTION
+            );
+
+            // NEGATIVE TWIN 4: missing edge for TERM_JUMP -> `MINTED_ERR_MISSING_EDGE`.
+            let bad_jump_blocks: [|lp_ir|::LoweredBlock; 1] = [make_block(0u32, 1u32, |lp_ir|::TERM_JUMP, 0u32, 2u32, 0u32)];
+            let wave_clean: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 10u32,
+                value_start: 0u32,
+                value_len: 0u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 0u32,
+                obligation_start: 0u32,
+                obligation_len: 0u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: 0u32,
+                collection_start: 0u32,
+                collection_len: 0u32,
+                aux_flags: 0u32
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    10u32,
+                    m,
+                    @bad_jump_blocks[..],
+                    @insts[..],
+                    empty_contract,
+                    wave_clean,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_MISSING_EDGE
+            );
+
+            |sym_tables|::wave_check_tables_release(move tables);
+        }
+    };
+}
+
+public machine test_minted_asm_unknown_op_and_undeclared_value_twins()
+    satisfies MintedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |sym_tables|::WaveCheckTables = move tables_init;
+            let fx_meta: u32 = |lp_ir|::pack_descriptor_op_meta(|minted|::DESCRIPTOR_WIRE_TAG_FX_STATE, 0u8, 0u16);
+            let fx_insts: [|lp_ir|::LoweredInst; 1] = [make_inst(|lp_ir|::OP_DESCRIPTOR_OP, fx_meta, 0u32, 0u64)];
+            let blocks: [|lp_ir|::LoweredBlock; 1] = [make_block(0u32, 1u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)];
+            let m: |lp_ir|::LoweredMachine = make_machine(20u32, 0u32, 1u32, 1u32);
+            let empty_disps: [|lp_edges|::Disposition; 0] = [];
+            require_ok(|lp_edges|::edge_table_push(
+                @mutable tables.edges,
+                1u32,
+                |lp_edges|::Destination { kind: |lp_edges|::DEST_RETURN, block_id: 0u64 },
+                @empty_disps[..],
+                1u32
+            ) == 1u32);
+            let empty_contract: |sym_tables|::MachineContractSpan = |sym_tables|::MachineContractSpan {
+                machine_id: 20u32,
+                requires_start: 0u32,
+                requires_len: 0u32,
+                ensures_start: 0u32,
+                ensures_len: 0u32,
+                membership_start: 0u32,
+                membership_len: 0u32,
+                rank_start: 0u32,
+                rank_len: 0u32,
+                has_body_law_contract: false
+            };
+            let no_u32: [u32; 0] = [];
+            let no_rank_edges: [|minted|::RankedCycleEdgeRow; 0] = [];
+
+            // NEGATIVE TWIN 1: FX-state descriptor op without `ASM_FX_STATE_BUFFER_ALIGNMENT` -> `MINTED_ERR_MISSING_OBLIGATION`.
+            let wave_no_obl: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 20u32,
+                value_start: 0u32,
+                value_len: 0u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 0u32,
+                obligation_start: 0u32,
+                obligation_len: 0u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: 0u32,
+                collection_start: 0u32,
+                collection_len: 0u32,
+                aux_flags: 0u32
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    20u32,
+                    m,
+                    @blocks[..],
+                    @fx_insts[..],
+                    empty_contract,
+                    wave_no_obl,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_MISSING_OBLIGATION
+            );
+
+            // POSITIVE TWIN: add matching `ASM_FX_STATE_BUFFER_ALIGNMENT` -> passes cleanly!
+            require_ok(|lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_ASSEMBLY_INSTRUCTION_CONTRACT,
+                    primary_id: 1u64,
+                    secondary_id: 0u64,
+                    aux_tag: |lp_obl|::ASM_FX_STATE_BUFFER_ALIGNMENT,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            ) == 1u32);
+            let wave_one_obl: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 20u32,
+                value_start: 0u32,
+                value_len: 0u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 0u32,
+                obligation_start: 0u32,
+                obligation_len: 1u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: 0u32,
+                collection_start: 0u32,
+                collection_len: 0u32,
+                aux_flags: 0u32
+            };
+            match |minted|::verify_minted_machine(
+                    20u32,
+                    m,
+                    @blocks[..],
+                    @fx_insts[..],
+                    empty_contract,
+                    wave_one_obl,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ) {
+                |minted|::MintedOutcome::Refused { verdict as _ } -> {
+                    |sym_tables|::wave_check_tables_release(move tables);
+                    crash Trap;
+                },
+                |minted|::MintedOutcome::Ok { verdict as v, normal_guarantees as ng } -> {
+                    require_ok(v.ok && v.claimed_obligations == 1u32);
+                    |minted|::normal_guarantees_release(move ng);
+                }
+            };
+
+            // NEGATIVE TWIN 2: unknown unassigned opcode 48 -> `MINTED_ERR_UNKNOWN_OPCODE`.
+            let bad_op_insts: [|lp_ir|::LoweredInst; 1] = [make_inst(48u8, 0u32, 0u32, 0u64)];
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    20u32,
+                    m,
+                    @blocks[..],
+                    @bad_op_insts[..],
+                    empty_contract,
+                    wave_no_obl,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_UNKNOWN_OPCODE
+            );
+
+            // NEGATIVE TWIN 3: unknown terminator `TERM_NONE` -> `MINTED_ERR_UNKNOWN_TERMINATOR`.
+            let ok_insts: [|lp_ir|::LoweredInst; 1] = [make_inst(|lp_ir|::OP_CPU_PAUSE, 0u32, 0u32, 0u64)];
+            let bad_term_blocks: [|lp_ir|::LoweredBlock; 1] = [make_block(0u32, 1u32, |lp_ir|::TERM_NONE, 0u32, 0u32, 0u32)];
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    20u32,
+                    m,
+                    @bad_term_blocks[..],
+                    @ok_insts[..],
+                    empty_contract,
+                    wave_no_obl,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_UNKNOWN_TERMINATOR
+            );
+
+            // NEGATIVE TWIN 3B: RecordIndexCompatibility referencing non-equality prop (`Truth`) -> `MINTED_ERR_INVALID_RECORD_INDEX_EQ`.
+            let truth_prop: u32 = |sa|::symbolic_arena_intern_truth(@mutable tables.body_props);
+            require_ok(|dynamic_buffer|::push_in_place::<u32>(@mutable tables.auxiliary.record_index_equalities, truth_prop));
+            require_ok(|lp_obl|::obligation_table_push(
+                @mutable tables.obligations,
+                |lp_obl|::ObligationRow {
+                    kind: |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY,
+                    primary_id: 0u64,
+                    secondary_id: 0u64,
+                    aux_tag: 0u8,
+                    aux_id: 0u64,
+                    created_at: |lp_obl|::ProgramPoint {
+                        kind: |lp_obl|::PT_BLOCK_ENTRY,
+                        primary_id: 1u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            ) == 2u32);
+            let wave_bad_rec_eq: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 20u32,
+                value_start: 0u32,
+                value_len: 0u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 0u32,
+                obligation_start: 1u32,
+                obligation_len: 1u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: 0u32,
+                collection_start: 0u32,
+                collection_len: 0u32,
+                aux_flags: 0u32
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    20u32,
+                    m,
+                    @blocks[..],
+                    @ok_insts[..],
+                    empty_contract,
+                    wave_bad_rec_eq,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_INVALID_RECORD_INDEX_EQ
+            );
+
+            // NEGATIVE TWIN 4: undeclared parameter value (param_count == 0, origin claims param 3) -> `MINTED_ERR_UNDECLARED_VALUE`.
+            require_ok(|sym_tables|::wave_tables_push_value(
+                @mutable tables,
+                |lp_val|::ValueRow {
+                    scalar_type: 1u8,
+                    origin: |lp_val|::ValueOrigin {
+                        kind: |lp_val|::ORIGIN_MACHINE_PARAMETER,
+                        primary_id: 3u64,
+                        secondary_id: 0u64,
+                        after_op: 0u64
+                    },
+                    is_rigid: false,
+                    rigid_param: 0u32
+                }
+            ) == 1u32);
+            let wave_bad_val: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan {
+                machine_id: 20u32,
+                value_start: 0u32,
+                value_len: 1u32,
+                knowledge_start: 0u32,
+                knowledge_len: 0u32,
+                place_start: 0u32,
+                place_len: 0u32,
+                obligation_start: 0u32,
+                obligation_len: 0u32,
+                edge_start: 0u32,
+                edge_len: 1u32,
+                invocation_start: 0u32,
+                invocation_len: 0u32,
+                collection_start: 0u32,
+                collection_len: 0u32,
+                aux_flags: 0u32
+            };
+            expect_refused_status(
+                |minted|::verify_minted_machine(
+                    20u32,
+                    m,
+                    @blocks[..],
+                    @ok_insts[..],
+                    empty_contract,
+                    wave_bad_val,
+                    @tables,
+                    @no_u32[..],
+                    @no_u32[..],
+                    @no_rank_edges[..]
+                ),
+                |minted|::MINTED_ERR_UNDECLARED_VALUE
+            );
+
+            |sym_tables|::wave_check_tables_release(move tables);
+        }
+    };
+}

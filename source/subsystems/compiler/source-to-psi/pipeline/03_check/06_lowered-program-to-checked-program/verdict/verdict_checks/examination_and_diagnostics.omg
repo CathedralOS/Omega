@@ -4808,7 +4808,9 @@ public const COMP_REFUSAL_BINDING: u8 = 2u8;
 public const COMP_VERDICT_ACCEPTED: u8 = 0u8;
 public const COMP_VERDICT_REJECTED: u8 = 1u8;
 public const COMP_VERDICT_INCOMPLETE: u8 = 2u8;
-public const COMP_VERDICT_FALLBACK: u8 = 3u8;
+public const COMP_VERDICT_UNSUPPORTED: u8 = 3u8;
+// Legacy alias retained until Wave 3A removes legacy callers.
+public const COMP_VERDICT_FALLBACK: u8 = COMP_VERDICT_UNSUPPORTED;
 public const COMP_VERDICT_LAWS: u8 = 4u8;
 public const COMP_VERDICT_UNPROVED_LAWS: u8 = 5u8;
 public const COMP_VERDICT_REFUSAL: u8 = 6u8;

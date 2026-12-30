@@ -147,9 +147,8 @@ impl SourceHost<'_, '_> {
             }
             let is_eligible_bundled =
                 super::bundled_store::is_eligible_bundled_child(&child, &empty_backing);
-            if is_eligible_bundled && super::bundled_store::has_retained_records() {
-                // Skip speculative Build compilation when the in-process bundled
-                // store already holds this exact package's settled record.
+            if is_eligible_bundled && self.session.bundled.has_builds() {
+                // Skip speculative work when this session already settled the exact Build.
                 let already_stored = self.toolchain_identity().ok().is_some_and(
                     |(toolchain_identity, toolchain_root)| {
                         super::bundled_store::compute_bundled_store_key(
@@ -163,7 +162,7 @@ impl SourceHost<'_, '_> {
                             &toolchain_root,
                             &empty_backing,
                         )
-                        .is_some_and(|key| super::bundled_store::load_record(key).is_some())
+                        .is_some_and(|key| self.session.bundled.build(&key).is_some())
                     },
                 );
                 if already_stored {

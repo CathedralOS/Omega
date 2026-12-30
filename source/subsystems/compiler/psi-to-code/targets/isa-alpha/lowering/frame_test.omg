@@ -1369,7 +1369,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
         stack_bytes: 8u8,
         source: |bound|::PHYS_REG_NONE,
         destination: 24u8,
-        spill_slot: 0u16,
+        spill_slot: 0u32,
         ..
     };
     fixture.parameter_moves[1] = |bound|::ParameterMove {
@@ -1378,7 +1378,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
         stack_bytes: 8u8,
         source: |bound|::PHYS_REG_NONE,
         destination: |bound|::PHYS_REG_NONE,
-        spill_slot: 1u16,
+        spill_slot: 1u32,
         ..
     };
 
@@ -1395,7 +1395,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
     fixture.instructions[6] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 22u8, 7u64);
     fixture.instructions[7] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 23u8, 8u64);
     fixture.instructions[8] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 24u8, 90u64);
-    fixture.instructions[9] = |support|::instruction_immediate_spill(|machine_forms|::OP_MOV_IMM64, |bound|::PHYS_REG_NONE, 1u16, 100u64);
+    fixture.instructions[9] = |support|::instruction_immediate_spill(|machine_forms|::OP_MOV_IMM64, |bound|::PHYS_REG_NONE, 1u32, 100u64);
     fixture.instructions[10] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: 16u8,
@@ -1411,7 +1411,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
-        source_right_spill_slot: 1u16,
+        source_right_spill_slot: 1u32,
         ..
     };
 
@@ -1432,7 +1432,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
     fixture.arguments[9] = |bound|::CallArgument {
         target: |bound|::ScalarInput { register: |bound|::PHYS_REG_NONE, offset: 8u16, bytes: 8u8 },
         preg: |bound|::PHYS_REG_NONE,
-        spill_slot: 1u16
+        spill_slot: 1u32
     };
 
     // Callee body: R16 = R16 + R23; R16 = R16 + R24; R16 = R16 + spill1.
@@ -1443,7 +1443,7 @@ public machine test_stack_arguments_execute_and_reject_invalid_outgoing_area()
         destination_preg: 16u8,
         source_left_preg: 16u8,
         source_right_preg: |bound|::PHYS_REG_NONE,
-        source_right_spill_slot: 1u16,
+        source_right_spill_slot: 1u32,
         ..
     };
 
@@ -5961,13 +5961,13 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
 
     // main instructions:
     // 0: spill[1] = 100
-    fixture.instructions[0u64] = |support|::instruction_immediate_spill(|machine_forms|::OP_MOV_IMM64, |bound|::PHYS_REG_NONE, 1u16, 100u64);
+    fixture.instructions[0u64] = |support|::instruction_immediate_spill(|machine_forms|::OP_MOV_IMM64, |bound|::PHYS_REG_NONE, 1u32, 100u64);
     // 1: (R24, R25) = call fn 2 (direct 2-word aggregate)
     fixture.instructions[1u64] = |bound|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_CALL_DIRECT,
         call_target_id: 2u64,
         destination_preg: 24u8,
-        high_result: |bound|::ResultHome { present: true, preg: 25u8, spill_slot: 0u16 },
+        high_result: |bound|::ResultHome { present: true, preg: 25u8, spill_slot: 0u32 },
         ..
     };
     // 2: R16 = frame_address(offset = 8)
@@ -6002,7 +6002,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
         opcode: |machine_forms|::OP_COPY_I64,
         destination_preg: 21u8,
         source_left_preg: |bound|::PHYS_REG_NONE,
-        source_left_spill_slot: 1u16,
+        source_left_spill_slot: 1u32,
         ..
     };
     fixture.instructions[13u64] = |support|::instruction_binary(|machine_forms|::OP_ADD_RR, 18u8, 18u8, 21u8);
@@ -6023,7 +6023,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     fixture.terminators[1u64] = |bound|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 16u8,
-        high_result: |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u16 },
+        high_result: |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u32 },
         ..
     };
 
@@ -6058,7 +6058,7 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.instructions[4u64].result_storage_bytes = 24u16;
     // 5. Direct call with both high_result and result_storage_bytes
-    fixture.instructions[4u64].high_result = |bound|::ResultHome { present: true, preg: 22u8, spill_slot: 0u16 };
+    fixture.instructions[4u64].high_result = |bound|::ResultHome { present: true, preg: 22u8, spill_slot: 0u32 };
     |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.instructions[4u64].high_result = |bound|::ResultHome { .. };
     // 6. High result aliasing low destination
@@ -6072,14 +6072,14 @@ public machine test_alpha_aggregates_frame_sret_and_two_word_returns()
     fixture.terminators[2u64].condition_preg = 16u8;
     |support|::assert_encode_and_run_full_tape(@fixture, @mutable code[..], @empty_stdin[..], 253u64);
     // 7b. Negative: Return value with high_result in indirect-result function fails closed
-    fixture.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u16 };
+    fixture.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 17u8, spill_slot: 0u32 };
     |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
     fixture.terminators[2u64].high_result = |bound|::ResultHome { .. };
     fixture.instructions[17u64].opcode = |machine_forms|::OP_RESULT_POINTER;
     fixture.instructions[17u64].source_left_preg = 0u8;
     fixture.terminators[2u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
     // 8. Return unit with high_result set
-    fixture.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 16u8, spill_slot: 0u16 };
+    fixture.terminators[2u64].high_result = |bound|::ResultHome { present: true, preg: 16u8, spill_slot: 0u32 };
     |support|::assert_encode_unsupported("", @fixture, @mutable code[..]);
 }
 
@@ -6390,7 +6390,7 @@ public machine test_alpha_package_builds_and_linking()
     library_fixture.terminators[0u64] = |bound|::BoundTerminatorEntry {
         terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 18u8,
-        high_result: |bound|::ResultHome { present: true, preg: 19u8, spill_slot: 0u16 },
+        high_result: |bound|::ResultHome { present: true, preg: 19u8, spill_slot: 0u32 },
         ..
     };
     // fn 11: R17 = sret ptr; [R17+0] = R16 + 1; [R17+8] = R16 + 2; return unit
@@ -6483,7 +6483,7 @@ public machine test_alpha_package_builds_and_linking()
         call_arg_start: 0u16,
         call_arg_count: 2u16,
         destination_preg: 24u8,
-        high_result: |bound|::ResultHome { present: true, preg: 25u8, spill_slot: 0u16 },
+        high_result: |bound|::ResultHome { present: true, preg: 25u8, spill_slot: 0u32 },
         ..
     };
     application_fixture.arguments[2u64] = |bound|::CallArgument {
@@ -6626,9 +6626,9 @@ public machine test_alpha_relocatable_forward_call_patching()
     first_package.blocks[3u64] = |support|::block_span(4u64, 5u64, 3u64);
 
     first_package.instructions[0u64] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 16u8, 5u64);
-    first_package.arguments[0u64] = |bound|::CallArgument { preg: 16u8, spill_slot: 0u16, .. };
+    first_package.arguments[0u64] = |bound|::CallArgument { preg: 16u8, spill_slot: 0u32, .. };
     first_package.instructions[1u64] = |support|::instruction_call(|machine_forms|::OP_CALL_DIRECT, 17u8, 20u64, 0u16, 1u16);
-    first_package.arguments[1u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u16, .. };
+    first_package.arguments[1u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u32, .. };
     first_package.instructions[2u64] = |support|::instruction_call(
         |machine_forms|::OP_CALL_EXTERNAL,
         |bound|::PHYS_REG_NONE,
@@ -6643,7 +6643,7 @@ public machine test_alpha_relocatable_forward_call_patching()
     first_package.instructions[4u64] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 18u8, 0u64);
     first_package.terminators[2u64] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 18u8);
     first_package.instructions[5u64] = |support|::instruction_unary_immediate(|machine_forms|::OP_SUB_RI, 17u8, 24u8, 1u64);
-    first_package.arguments[2u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u16, .. };
+    first_package.arguments[2u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u32, .. };
     first_package.instructions[6u64] = |support|::instruction_call(|machine_forms|::OP_CALL_DIRECT, 18u8, 20u64, 2u16, 1u16);
     first_package.instructions[7u64] = |support|::instruction_binary(|machine_forms|::OP_ADD_RR, 19u8, 24u8, 18u8);
     first_package.terminators[3u64] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 19u8);
@@ -6671,7 +6671,7 @@ public machine test_alpha_relocatable_forward_call_patching()
     second_package.instructions[1u64] = |support|::instruction_immediate(|machine_forms|::OP_MOV_IMM64, 18u8, 0u64);
     second_package.terminators[1u64] = |support|::terminator_value(|machine_forms|::TERM_RETURN_VALUE, 18u8);
     second_package.instructions[2u64] = |support|::instruction_unary_immediate(|machine_forms|::OP_SUB_RI, 17u8, 24u8, 1u64);
-    second_package.arguments[0u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u16, .. };
+    second_package.arguments[0u64] = |bound|::CallArgument { preg: 17u8, spill_slot: 0u32, .. };
     second_package.instructions[3u64] = |support|::instruction_call(|machine_forms|::OP_CALL_DIRECT, 18u8, 10u64, 0u16, 1u16);
     second_package.instructions[4u64] = |support|::instruction_unary_immediate(|machine_forms|::OP_MUL_RI, 19u8, 24u8, 2u64);
     second_package.instructions[5u64] = |support|::instruction_binary(|machine_forms|::OP_ADD_RR, 20u8, 19u8, 18u8);
@@ -9217,7 +9217,7 @@ public machine test_alpha_large_spill_slot_frame_above_32kib()
     |support|::require_true(|frame|::enter(@mutable target, @mutable code[..], @fixture.program, @fixture.functions[..], @fixture.parameter_moves[..], 0u64));
     // Verify bottom slot (spill 1 -> FRAME_STACK_ORIGIN + 0) reads cleanly and top
     // local offset (81912 -> FRAME_STACK_ORIGIN + 81912) computes the exact address.
-    |support|::require_true(|frame|::read_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 1u16, 16u8));
+    |support|::require_true(|frame|::read_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 1u32, 16u8));
     |support|::require_true(|frame|::frame_address(@mutable target, @mutable code[..], @function_entry, 81912u64, 17u8));
     |support|::emit_assert_register_equal(@mutable target, @mutable code[..], 17u8, |tape|::FRAME_STACK_ORIGIN +| 81912u64);
     |frame|::leave(@mutable target, @mutable code[..], @function_entry);
@@ -9377,16 +9377,16 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
             ..
         };
         fixture.blocks[0] = |support|::block_span(1u64, 0u64, 4u64);
-        fixture.instructions[0] = |support|::instruction_immediate_spill(|machine_forms|::OP_MOV_IMM64, |bound|::PHYS_REG_NONE, 1u16, f64_1_5);
+        fixture.instructions[0] = |support|::instruction_immediate_spill(|machine_forms|::OP_MOV_IMM64, |bound|::PHYS_REG_NONE, 1u32, f64_1_5);
         fixture.instructions[1] = |bound|::BoundInstructionEntry {
             opcode: |machine_forms|::OP_SCALAR_FLOAT,
             auxiliary_kind: |machine_forms|::FLOAT_OP_ADD_F64,
             destination_preg: |bound|::PHYS_REG_NONE,
-            destination_spill_slot: 2u16,
+            destination_spill_slot: 2u32,
             source_left_preg: |bound|::PHYS_REG_NONE,
-            source_left_spill_slot: 1u16,
+            source_left_spill_slot: 1u32,
             source_right_preg: |bound|::PHYS_REG_NONE,
-            source_right_spill_slot: 1u16,
+            source_right_spill_slot: 1u32,
             source_third_preg: |bound|::PHYS_REG_NONE,
             ..
         };
@@ -9396,7 +9396,7 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
             auxiliary_kind: |machine_forms|::FLOAT_OP_CMP_NE_F64,
             destination_preg: 16u8,
             source_left_preg: |bound|::PHYS_REG_NONE,
-            source_left_spill_slot: 2u16,
+            source_left_spill_slot: 2u32,
             source_right_preg: 17u8,
             source_third_preg: |bound|::PHYS_REG_NONE,
             ..
@@ -9433,7 +9433,7 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
             destination_preg: 18u8,
             source_left_preg: 16u8,
             source_right_preg: |bound|::PHYS_REG_NONE,
-            source_right_spill_slot: 1u16,
+            source_right_spill_slot: 1u32,
             ..
         };
         let trunc_with_right_operand_register: |bound|::BoundInstructionEntry = |support|::instruction_auxiliary(
@@ -10031,7 +10031,7 @@ public machine test_alpha_cpu_pause_ror32_and_unsupported_opcodes()
         @mutable code_buffer[..]
     );
     check_instruction_rejected(
-        pause_with(|bound|::PHYS_REG_NONE, 1u16, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE),
+        pause_with(|bound|::PHYS_REG_NONE, 1u32, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE),
         @mutable fixture,
         @mutable code_buffer[..]
     );
@@ -10041,7 +10041,7 @@ public machine test_alpha_cpu_pause_ror32_and_unsupported_opcodes()
         @mutable code_buffer[..]
     );
     check_instruction_rejected(
-        pause_with(|bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, 1u16, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE),
+        pause_with(|bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, 1u32, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE),
         @mutable fixture,
         @mutable code_buffer[..]
     );
@@ -10051,7 +10051,7 @@ public machine test_alpha_cpu_pause_ror32_and_unsupported_opcodes()
         @mutable code_buffer[..]
     );
     check_instruction_rejected(
-        pause_with(|bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, 1u16),
+        pause_with(|bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, |bound|::SPILL_SLOT_NONE, |bound|::PHYS_REG_NONE, 1u32),
         @mutable fixture,
         @mutable code_buffer[..]
     );
@@ -10071,11 +10071,11 @@ public machine test_alpha_cpu_pause_ror32_and_unsupported_opcodes()
 
     machine pause_with(
         destination_register: u8,
-        destination_spill: u16,
+        destination_spill: u32,
         left_register: u8,
-        left_spill: u16,
+        left_spill: u32,
         right_register: u8,
-        right_spill: u16
+        right_spill: u32
     ) -> |bound|::BoundInstructionEntry {
         |bound|::BoundInstructionEntry {
             opcode: |machine_forms|::OP_CPU_PAUSE,
@@ -10538,18 +10538,18 @@ public machine test_bound_core_resident_zero_and_copy_bytes()
     |tape|::immediate(@mutable target, @mutable code[..], 16u8, copy_src +% 1u64);
     |tape|::immediate(@mutable target, @mutable code[..], 17u8, copy_dst);
     |tape|::immediate(@mutable target, @mutable code[..], 20u8, 4u64);
-    |support|::require_true(|frame|::write_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 1u16, 16u8));
-    |support|::require_true(|frame|::write_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 2u16, 17u8));
-    |support|::require_true(|frame|::write_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 3u16, 20u8));
+    |support|::require_true(|frame|::write_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 1u32, 16u8));
+    |support|::require_true(|frame|::write_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 2u32, 17u8));
+    |support|::require_true(|frame|::write_home(@mutable target, @mutable code[..], @function_entry, |bound|::PHYS_REG_NONE, 3u32, 20u8));
     let spilled_copy_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
         opcode: |bound|::BOUND_OP_CORE_RESIDENT_COPY_BYTES,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: |bound|::PHYS_REG_NONE,
-        source_left_spill_slot: 1u16,
+        source_left_spill_slot: 1u32,
         source_right_preg: |bound|::PHYS_REG_NONE,
-        source_right_spill_slot: 2u16,
+        source_right_spill_slot: 2u32,
         source_third_preg: |bound|::PHYS_REG_NONE,
-        source_third_spill_slot: 3u16,
+        source_third_spill_slot: 3u32,
         ..
     };
     |support|::require_true(|support|::emit_without_traps(@mutable target, @mutable code[..], @function_entry, @spilled_copy_op));
@@ -10560,9 +10560,9 @@ public machine test_bound_core_resident_zero_and_copy_bytes()
         opcode: |bound|::BOUND_OP_CORE_RESIDENT_ZERO_BYTES,
         destination_preg: |bound|::PHYS_REG_NONE,
         source_left_preg: |bound|::PHYS_REG_NONE,
-        source_left_spill_slot: 2u16,
+        source_left_spill_slot: 2u32,
         source_right_preg: |bound|::PHYS_REG_NONE,
-        source_right_spill_slot: 3u16,
+        source_right_spill_slot: 3u32,
         source_third_preg: |bound|::PHYS_REG_NONE,
         ..
     };

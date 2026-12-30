@@ -1,0 +1,248 @@
+// Positive + fail-closed negative twins for 128-bit `known_bits.omg` +
+// `symbolic_adapter.omg` wired to `SymbolicPropArena`.
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {system}/virtual_memory/virtual_memory.omg;
+use known_bits.omg;
+use ranges.omg;
+use symbolic_adapter.omg as adapter;
+
+public trait SymbolicCounterexampleTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    ensures ok
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_known_bits_128_high_bit_conflict_and_contradiction_twins()
+    satisfies SymbolicCounterexampleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_in;
+            let u128_int_ty: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 128u16 });
+            let u128_sc_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: 1u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 128u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let x_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u128_sc_ty);
+            // Bit 90 mask = (lo: 0, hi: 1 << 26)
+            let mask_limbs: [u64; 2] = [0u64, 1u64 << 26u64];
+            let zero_limbs: [u64; 2] = [0u64, 0u64];
+            let mask_lit: u32 = |sa|::symbolic_arena_intern_scalar_wide_int(@mutable arena, u128_int_ty, false, @mask_limbs[..]);
+            let zero_lit: u32 = |sa|::symbolic_arena_intern_scalar_wide_int(@mutable arena, u128_int_ty, false, @zero_limbs[..]);
+            let x_and_mask: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_BITWISE_AND, x_val, mask_lit, u128_int_ty);
+
+            mutable val_ids: [u32; 8];
+            mutable vals: [|known_bits|::KnownBits128; 8];
+            mutable worklist: [|adapter|::BitLowerFrame; 16];
+            mutable nodes: [|known_bits|::BitTermNode128; 16];
+            // Lower (x & (1 << 90)), 0, and (1 << 90):
+            let r_and: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                x_and_mask,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                0u64,
+                @mutable nodes[..],
+                0u64
+            );
+            require_true(r_and.ok);
+            let r_zero: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                zero_lit,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r_and.next_value_count,
+                @mutable nodes[..],
+                r_and.next_node_count
+            );
+            require_true(r_zero.ok);
+            let r_mask: |adapter|::BitTermExtractResult = |adapter|::symbolic_lower_bit_term_128(
+                @arena,
+                mask_lit,
+                @mutable worklist[..],
+                @mutable val_ids[..],
+                @mutable vals[..],
+                r_zero.next_value_count,
+                @mutable nodes[..],
+                r_zero.next_node_count
+            );
+            require_true(r_mask.ok);
+
+            // Positive twin: premise `(x & (1<<90)) == 0`, goal `(x & (1<<90)) == (1<<90)` conflicts at bit 90!
+            let prem: [|known_bits|::BitEquality; 1] = [|known_bits|::BitEquality { left_node: r_and.root_node, right_node: r_zero.root_node }];
+            let empty_arms: [|known_bits|::ArmEqualitySpan; 0] = [];
+            let empty_arm_eqs: [|known_bits|::BitEquality; 0] = [];
+            mutable node_bits: [|known_bits|::KnownBits128; 16];
+            mutable arm_vals: [|known_bits|::KnownBits128; 8];
+            mutable rep_vals: [|known_bits|::KnownBits128; 8];
+            mutable rep_nodes: [|known_bits|::KnownBits128; 16];
+            let goal_bad: |known_bits|::BitEquality = |known_bits|::BitEquality { left_node: r_and.root_node, right_node: r_mask.root_node };
+            let conflict: |known_bits|::BitConflict = |known_bits|::known_bit_conflict_128(
+                r_mask.next_node_count,
+                r_mask.next_value_count,
+                1u64,
+                @prem[..],
+                0u64,
+                @empty_arms[..],
+                @empty_arm_eqs[..],
+                goal_bad,
+                @nodes[..],
+                @mutable vals[..],
+                @mutable node_bits[..],
+                @mutable arm_vals[..],
+                @mutable rep_vals[..],
+                @mutable rep_nodes[..]
+            );
+            require_true(conflict.found && conflict.bit_index == 90u32 && conflict.has_required && conflict.required_bit);
+
+            // Negative twin: contradictory premises `(x & mask) == 0 && (x & mask) == mask` MUST decline refutation!
+            vals[0u64] = |known_bits|::kb128_unknown(128u32);
+            let bad_prems: [|known_bits|::BitEquality; 2] = [
+                |known_bits|::BitEquality { left_node: r_and.root_node, right_node: r_zero.root_node },
+                |known_bits|::BitEquality { left_node: r_and.root_node, right_node: r_mask.root_node }
+            ];
+            let declined: |known_bits|::BitConflict = |known_bits|::known_bit_conflict_128(
+                r_mask.next_node_count,
+                r_mask.next_value_count,
+                2u64,
+                @bad_prems[..],
+                0u64,
+                @empty_arms[..],
+                @empty_arm_eqs[..],
+                goal_bad,
+                @nodes[..],
+                @mutable vals[..],
+                @mutable node_bits[..],
+                @mutable arm_vals[..],
+                @mutable rep_vals[..],
+                @mutable rep_nodes[..]
+            );
+            require_true(!declined.found);
+
+            // Boolean input equality positive & negative twin via SymbolicPropArena:
+            let bool_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: 0u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let b_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 7u32, bool_ty);
+            let b_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, true);
+            let eq_b: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, b_true, b_val);
+            let inputs: [u32; 1] = [7u32];
+            let beq_pos: |known_bits|::BooleanInputEqResult = |adapter|::symbolic_boolean_input_equality(@arena, eq_b, @inputs[..], 1u64);
+            require_true(beq_pos.matched && beq_pos.value_id == 7u32 && beq_pos.bool_value);
+            let other_inputs: [u32; 1] = [99u32];
+            let beq_neg: |known_bits|::BooleanInputEqResult = |adapter|::symbolic_boolean_input_equality(@arena, eq_b, @other_inputs[..], 1u64);
+            require_true(!beq_neg.matched);
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+public machine test_symbolic_range_seeds_twins()
+    satisfies SymbolicCounterexampleTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_in;
+            let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(@mutable arena, |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 64u16 });
+            let u64_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: 1u8,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let x_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_sc);
+            let lit_5: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 5u64, false);
+            let lit_10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 10u64, false);
+            let p_ge: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, lit_5, x_val);
+            let p_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, x_val, lit_10);
+            let props: [u32; 2] = [p_ge, p_le];
+            mutable var_ids: [u32; 4];
+            mutable cons: [|ranges|::RangeConstraint; 4];
+            let ext: |adapter|::RangeExtractResult = |adapter|::symbolic_extract_range_constraints(
+                @arena,
+                @props[..],
+                2u64,
+                @mutable var_ids[..],
+                @mutable cons[..]
+            );
+            require_true(ext.ok && ext.var_count == 1u64 && ext.constraint_count == 2u64);
+
+            let widths: [u32; 1] = [64u32];
+            let is_defined: [bool8; 1] = [false];
+            mutable intervals: [|ranges|::UnsignedInterval; 1];
+            mutable seeds: [|ranges|::IntegerSeed; 1];
+            let count: u64 = |ranges|::compute_integer_seeds(
+                1u64,
+                ext.constraint_count,
+                @widths[..],
+                @is_defined[..],
+                @cons[..],
+                @mutable intervals[..],
+                @mutable seeds[..]
+            );
+            require_true(count == 1u64 && seeds[0u64].has_lower && seeds[0u64].lower == 5u64 && seeds[0u64].has_upper && seeds[0u64].upper == 10u64);
+
+            // Negative twin: invalid prop handle fails closed.
+            let bad_props: [u32; 1] = [77777u32];
+            let bad_ext: |adapter|::RangeExtractResult = |adapter|::symbolic_extract_range_constraints(
+                @arena,
+                @bad_props[..],
+                1u64,
+                @mutable var_ids[..],
+                @mutable cons[..]
+            );
+            require_true(!bad_ext.ok);
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}

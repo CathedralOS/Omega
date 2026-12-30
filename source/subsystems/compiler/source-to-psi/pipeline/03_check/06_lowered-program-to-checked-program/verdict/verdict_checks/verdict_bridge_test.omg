@@ -1,0 +1,314 @@
+// Positive and fail-closed negative twins for `verdict_bridge.omg`:
+// verifies Bucket A/B/C invariants across 2 consecutive streaming waves,
+// OrderModel attachment, unsafe-atom validation, and all 21 obligation mappings.
+
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {system}/virtual_memory/virtual_memory.omg;
+use verdict.omg;
+use verdict_bridge.omg as bridge;
+
+public trait VerdictBridgeTests {
+    machine run()
+        crashes? Trap
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine accepted_summary(
+) -> |verdict|::VerdictSummary {
+    |verdict|::VerdictSummary {
+        outcome: |verdict|::VERDICT_ACCEPTED,
+        primary_reason: 0u8,
+        primary_machine: 0u64,
+        formations_count: 0u64,
+        violations_count: 0u64,
+        unproved_count: 0u64,
+        unestablished_count: 0u64,
+        conflicts_count: 0u64,
+        exceeded_count: 0u64
+    }
+}
+
+// 1. Positive twin: 2 consecutive waves preserve Bucket B (calls, progress_calls,
+//    unsafe atoms), reset Bucket C (all 13 per-slot hints), keep admitted=false
+//    until finish_waves, and seal admitted=true once all machines pass cleanly.
+public machine test_two_wave_bucket_abc_lifecycle()
+    satisfies VerdictBridgeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> assert_true(false),
+        |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+            mutable checked: |cverdict|::CheckedProgramVerdict = move created;
+            |cverdict|::init_checked_verdict(@mutable checked);
+            assert_true(!|cverdict|::is_admitted(@checked));
+
+            // Prepare cross-wave Bucket B machine unsafe atoms for 4 total machines.
+            assert_true(|bridge|::bridge_prepare_machine_unsafe_atoms(@mutable checked, 4u64));
+
+            // --- Wave 0: machines 0..2, global instruction base 0, 5 instructions ---
+            assert_true(|bridge|::bridge_begin_wave(@mutable checked, 0u64, 5u64));
+            assert_true(!|cverdict|::is_admitted(@checked));
+            assert_true(checked.wave_instruction_base == 0u64);
+
+            // Project ALL 13 Bucket C hints into Wave 0 slots 0 and 1.
+            let wave0_hints: [|bridge|::WaveSlotHintRow; 2] = [
+                |bridge|::WaveSlotHintRow {
+                    slot: 0u64,
+                    has_range: true,
+                    range: |cverdict|::unsigned_interval(4u64, 64u64),
+                    exact_arithmetic_proved: true,
+                    has_bounded_sum: true,
+                    bounded_sum: |cverdict|::BoundedSum { left: 1u32, right: 2u32 },
+                    has_operand_order: true,
+                    operand_order: |cverdict|::ValueOrder { lower: 2u32, upper: 1u32 },
+                    has_guarded_index: true,
+                    guarded_index: |cverdict|::GuardedIndex { collection: 3u32, index: 4u32 },
+                    has_index_min_length: true,
+                    index_min_length: 16u64,
+                    has_window_origin: true,
+                    window_origin: |cverdict|::WindowOrigin { collection: 3u32, start: 2u32 },
+                    has_window_end: true,
+                    window_end: 10u32,
+                    moved_into_argument: 7u32,
+                    moved_into_local: 8u32,
+                    payload_case: 2u32,
+                    literal_domain: 11u32
+                },
+                |bridge|::WaveSlotHintRow {
+                    slot: 1u64,
+                    has_range: true,
+                    range: |cverdict|::Interval { known: true, minimum: -12i128, maximum: 99i128 },
+                    exact_arithmetic_proved: false,
+                    ..
+                }
+            ];
+            assert_true(|bridge|::bridge_project_wave_hints(@mutable checked, @wave0_hints[..], 2u64));
+
+            // Verify all 13 Bucket C getters read exact Wave 0 values.
+            assert_true(|cverdict|::range_known_at(@checked, 0u64));
+            let range0: |cverdict|::Interval = |cverdict|::value_range_at(@checked, 0u64);
+            assert_true(range0.known && range0.minimum == 4i128 && range0.maximum == 64i128);
+            assert_true(|cverdict|::exact_arithmetic_proved_at(@checked, 0u64));
+            let sum0: |cverdict|::BoundedSum = |cverdict|::bounded_sum_at(@checked, 0u64);
+            assert_true(sum0.left == 1u32 && sum0.right == 2u32);
+            let ord0: |cverdict|::ValueOrder = |cverdict|::operand_order_at(@checked, 0u64);
+            assert_true(ord0.lower == 2u32 && ord0.upper == 1u32);
+            let idx0: |cverdict|::GuardedIndex = |cverdict|::guarded_index_at(@checked, 0u64);
+            assert_true(idx0.collection == 3u32 && idx0.index == 4u32);
+            assert_true(|cverdict|::index_minimum_length_at(@checked, 0u64) == 16u64);
+            let win0: |cverdict|::WindowOrigin = |cverdict|::window_origin_at(@checked, 0u64);
+            assert_true(win0.collection == 3u32 && win0.start == 2u32);
+            assert_true(|cverdict|::window_end_at(@checked, 0u64) == 10u32);
+            assert_true(|cverdict|::moved_into_argument_at(@checked, 0u64) == 7u32);
+            assert_true(|cverdict|::moved_into_local_at(@checked, 0u64) == 8u32);
+            assert_true(|cverdict|::payload_case_at(@checked, 0u64) == 2u32);
+            assert_true(|cverdict|::literal_domain_at(@checked, 0u64) == 11u32);
+
+            // Bucket B in Wave 0: progress call at global slot 0 + 3 = 3, unsafe atoms for machines 0..2.
+            assert_true(|bridge|::bridge_record_progress_call(@mutable checked, 3u64, 1u32, 2u32, 1u32));
+            assert_true(|bridge|::bridge_write_machine_unsafe_atoms(
+                @mutable checked,
+                0u64,
+                |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+                |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE
+            ));
+            assert_true(|bridge|::bridge_write_machine_unsafe_atoms(@mutable checked, 1u64, 0u8, 0u8));
+            assert_true(|bridge|::bridge_commit_wave_machines(@mutable checked, 2u32, 4u32, 5u32, 3u32, 0u64));
+            assert_true(!|cverdict|::is_admitted(@checked));
+
+            // --- Wave 1: machines 2..4, global instruction base 5, 4 instructions ---
+            assert_true(|bridge|::bridge_begin_wave(@mutable checked, 5u64, 4u64));
+            assert_true(!|cverdict|::is_admitted(@checked));
+            assert_true(checked.wave_instruction_base == 5u64);
+
+            // Bucket C from Wave 0 MUST be reset!
+            assert_true(!|cverdict|::range_known_at(@checked, 0u64));
+            assert_true(!|cverdict|::exact_arithmetic_proved_at(@checked, 0u64));
+            assert_true(|cverdict|::index_minimum_length_at(@checked, 0u64) == 0u64);
+            assert_true(|cverdict|::moved_into_argument_at(@checked, 0u64) == 0u32);
+            assert_true(|cverdict|::payload_case_at(@checked, 0u64) == 0u32);
+            assert_true(|cverdict|::literal_domain_at(@checked, 0u64) == 0u32);
+
+            // Bucket B from Wave 0 MUST survive across advance_value_wave!
+            let progress0: |cverdict|::ProgressCall = |cverdict|::progress_at_global_slot(@checked, 3u64);
+            assert_true(progress0.caller == 1u32 && progress0.callee == 2u32 && progress0.component == 1u32);
+
+            // Record Wave 1 progress call at local slot 2 -> global slot 5 + 2 = 7.
+            assert_true(|bridge|::bridge_record_progress_call(@mutable checked, 2u64, 3u32, 4u32, 2u32));
+            assert_true(|bridge|::bridge_write_machine_unsafe_atoms(@mutable checked, 2u64, 0u8, |cverdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION));
+            assert_true(|bridge|::bridge_write_machine_unsafe_atoms(@mutable checked, 3u64, 0u8, 0u8));
+
+            let calls: [|cverdict|::CheckedCall; 2] = [
+                |cverdict|::CheckedCall { caller_slot: 0u32, callee_slot: 1u32 },
+                |cverdict|::CheckedCall { caller_slot: 2u32, callee_slot: 3u32 }
+            ];
+            assert_true(|bridge|::bridge_write_checked_calls(@mutable checked, @calls[..], 2u64));
+            assert_true(|bridge|::bridge_commit_wave_machines(@mutable checked, 4u32, 3u32, 4u32, 5u32, 0u64));
+            assert_true(!|cverdict|::is_admitted(@checked));
+
+            // Finish waves: seals admission!
+            assert_true(|bridge|::bridge_finish_waves(@mutable checked, 4u32, accepted_summary()));
+            assert_true(|cverdict|::is_admitted(@checked));
+            assert_true(checked.checked_machine_count == 4u32);
+            assert_true(checked.unproved_obligations == 0u64);
+
+            // Both Wave 0 and Wave 1 Bucket B entries survive after finish_waves.
+            let progress1: |cverdict|::ProgressCall = |cverdict|::progress_at_global_slot(@checked, 7u64);
+            assert_true(progress1.caller == 3u32 && progress1.callee == 4u32 && progress1.component == 2u32);
+            assert_true(|cverdict|::machine_direct_unsafe_atoms_at(@checked, 0u64) == |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ);
+            assert_true(|cverdict|::machine_unsafe_atoms_at(@checked, 0u64) == (|cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ | |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE));
+            assert_true(|cverdict|::machine_unsafe_atoms_at(@checked, 2u64) == |cverdict|::UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION);
+            assert_true(checked.calls.count == 2u64);
+            let call_slice: @[|cverdict|::CheckedCall] = |cverdict|::checked_calls_slice(@checked);
+            assert_true(call_slice.length >= 2u64 && call_slice[1u64].caller_slot == 2u32 && call_slice[1u64].callee_slot == 3u32);
+
+            |cverdict|::verdict_release(move checked);
+        }
+    };
+}
+
+// 2a. Negative twin: unproved obligation prevents admission and records a refusal.
+public machine test_verdict_bridge_refuses_unproved_obligation()
+    satisfies VerdictBridgeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> assert_true(false),
+        |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+            mutable checked: |cverdict|::CheckedProgramVerdict = move created;
+            |cverdict|::init_checked_verdict(@mutable checked);
+            assert_true(|bridge|::bridge_begin_wave(@mutable checked, 0u64, 2u64));
+            assert_true(!|bridge|::bridge_commit_wave_machines(@mutable checked, 1u32, 1u32, 2u32, 0u32, 1u64));
+            assert_true(!|bridge|::bridge_finish_waves(@mutable checked, 1u32, accepted_summary()));
+            assert_true(!|cverdict|::is_admitted(@checked));
+            assert_true(checked.refusal.kind == |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC);
+            |cverdict|::verdict_release(move checked);
+        }
+    };
+}
+
+// 2b. Negative twin: VERDICT_UNSUPPORTED refuses admission even when wave counts match.
+public machine test_verdict_bridge_refuses_unsupported_summary()
+    satisfies VerdictBridgeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> assert_true(false),
+        |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+            mutable checked: |cverdict|::CheckedProgramVerdict = move created;
+            |cverdict|::init_checked_verdict(@mutable checked);
+            assert_true(|bridge|::bridge_begin_wave(@mutable checked, 0u64, 1u64));
+            assert_true(|bridge|::bridge_commit_wave_machines(@mutable checked, 1u32, 1u32, 1u32, 1u32, 0u64));
+            let unsupported: |verdict|::VerdictSummary = |verdict|::VerdictSummary {
+                outcome: |verdict|::VERDICT_UNSUPPORTED,
+                primary_reason: |verdict|::REASON_UNSUPPORTED,
+                primary_machine: 1u64,
+                ..
+            };
+            assert_true(!|bridge|::bridge_finish_waves(@mutable checked, 1u32, unsupported));
+            assert_true(!|cverdict|::is_admitted(@checked));
+            assert_true(checked.refusal.kind != |cverdict|::CHECK_REFUSAL_NONE);
+            |cverdict|::verdict_release(move checked);
+        }
+    };
+}
+
+// 2c. Negative twin: invalid unsafe-atom mask (direct not subset of transitive) fails closed.
+public machine test_verdict_bridge_refuses_invalid_unsafe_atoms()
+    satisfies VerdictBridgeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> assert_true(false),
+        |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+            mutable checked: |cverdict|::CheckedProgramVerdict = move created;
+            |cverdict|::init_checked_verdict(@mutable checked);
+            assert_true(|bridge|::bridge_prepare_machine_unsafe_atoms(@mutable checked, 2u64));
+            assert_true(!|bridge|::bridge_write_machine_unsafe_atoms(
+                @mutable checked,
+                0u64,
+                |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE,
+                |cverdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
+            ));
+            assert_true(checked.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_POLICY);
+            |cverdict|::verdict_release(move checked);
+        }
+    };
+}
+
+// 2d. Negative twin: inverted interval fails closed; OrderModel attaches cleanly and replaces prior model.
+public machine test_verdict_bridge_inverted_interval_and_order_model()
+    satisfies VerdictBridgeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |cverdict|::verdict_create() {
+        |cverdict|::VerdictCreateOutcome::Failed -> assert_true(false),
+        |cverdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
+            mutable checked: |cverdict|::CheckedProgramVerdict = move created;
+            |cverdict|::init_checked_verdict(@mutable checked);
+            assert_true(|bridge|::bridge_begin_wave(@mutable checked, 0u64, 2u64));
+            let bad_hint: |bridge|::WaveSlotHintRow = |bridge|::WaveSlotHintRow {
+                slot: 0u64,
+                has_range: true,
+                range: |cverdict|::Interval { known: true, minimum: 10i128, maximum: 5i128 },
+                ..
+            };
+            assert_true(!|bridge|::bridge_apply_wave_slot_hint(@mutable checked, @bad_hint));
+            assert_true(!|cverdict|::is_ok(@checked));
+
+            // Attach OrderModel + verify replacement releases prior cleanly.
+            let model_rows: [|cverdict|::OrderBinding; 2] = [
+                |cverdict|::OrderBinding {
+                    subject: |cverdict|::OrderSubject::Parameter { symbol: 7u32 },
+                    value: 42i128
+                },
+                |cverdict|::OrderBinding { subject: |cverdict|::OrderSubject::Result, value: 41i128 }
+            ];
+            assert_true(|bridge|::bridge_attach_order_model(@mutable checked, @model_rows[..], 2u64));
+            assert_true(checked.order_model in |cverdict|::OrderModel::Present);
+            assert_true(|bridge|::bridge_attach_order_model(@mutable checked, @model_rows[..], 0u64));
+            assert_true(checked.order_model in |cverdict|::OrderModel::Absent);
+            |cverdict|::verdict_release(move checked);
+        }
+    };
+}
+
+// 2e. Exhaustive obligation-to-refusal mapper covers all 21 tags + fails closed on unknown.
+public machine test_verdict_bridge_obligation_refusal_map()
+    satisfies VerdictBridgeTests::run
+    crashes? Trap
+    reaches |virtual_memory|::OsPageMemory
+{
+    assert_true(|bridge|::obligation_kind_to_check_refusal(|lp_obl|::OBL_LOAN, 0u8) == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    assert_true(|bridge|::obligation_kind_to_check_refusal(|lp_obl|::OBL_CALL_REQUIREMENT, 0u8) == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+    assert_true(|bridge|::obligation_kind_to_check_refusal(|lp_obl|::OBL_NORMAL_GUARANTEE, 0u8) == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+    assert_true(|bridge|::obligation_kind_to_check_refusal(|lp_obl|::OBL_CRASH_COVERAGE, 0u8) == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    assert_true(|bridge|::obligation_kind_to_check_refusal(|lp_obl|::OBL_RANK_COMPARISON, 0u8) == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+    assert_true(|bridge|::obligation_kind_to_check_refusal(|lp_obl|::OBL_OPERATION_SAFETY, |bridge|::SAFETY_SUBKIND_DIV_BY_ZERO) == |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO);
+    assert_true(|bridge|::obligation_kind_to_check_refusal(|lp_obl|::OBL_OPERATION_SAFETY, |bridge|::SAFETY_SUBKIND_INDEX_BOUNDS) == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    assert_true(|bridge|::obligation_kind_to_check_refusal(99u8, 0u8) == |cverdict|::CHECK_REFUSAL_CAPACITY);
+    assert_true(|bridge|::obligation_kind_to_check_refusal(|lp_obl|::OBL_OPERATION_SAFETY, 99u8) == |cverdict|::CHECK_REFUSAL_CAPACITY);
+    assert_true(|bridge|::lowered_obligation_kind_to_verdict_kind(|lp_obl|::OBL_NORMAL_GUARANTEE) == |verdict|::OBL_NORMAL_GUARANTEE);
+    assert_true(|bridge|::lowered_obligation_kind_to_verdict_kind(|lp_obl|::OBL_PUBLISHED_GUARANTEE) == |verdict|::OBL_PUBLISHED_GUARANTEE);
+    assert_true(|bridge|::lowered_obligation_kind_to_verdict_kind(|lp_obl|::OBL_LOAN) == |verdict|::OBL_OTHER);
+}

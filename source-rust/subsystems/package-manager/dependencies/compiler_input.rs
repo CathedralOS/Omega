@@ -51,6 +51,7 @@ impl<'closure> PackageCompilationScope<'closure> {
     pub(crate) fn compilation_inputs_reusing(
         &self,
         root_binding: &mut Option<PackageSourceBinding>,
+        nested_captures: &mut package_compilation::NestedCaptureMemo,
     ) -> Result<PackageCompilationInputs, Vec<PackageCompilationInputError>> {
         let closure = self.closure;
         let root = self.root;
@@ -173,8 +174,14 @@ impl<'closure> PackageCompilationScope<'closure> {
                 package: dependency.target().identity(),
             });
         }
-        PackageCompilationInputs::new(root.identity(), root_role, packages, dependencies)?
-            .with_dependency_acquisitions(acquisitions)
+        PackageCompilationInputs::new_with_nested_captures(
+            root.identity(),
+            root_role,
+            packages,
+            dependencies,
+            nested_captures,
+        )?
+        .with_dependency_acquisitions(acquisitions)
     }
 }
 

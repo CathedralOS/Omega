@@ -890,3 +890,106 @@ public machine collect_impossible_arms(
     };
     outcome
 }
+
+// ============================================================================
+// DominatorTrail refutation query hook (`P1-8A` `#1084`):
+// Exposes exact deduplicated query points so Wave 2B/3A plugs `DominatorTrailState`
+// directly into impossible-branch analysis without porting Rust's 6K-line
+// private SAT/interval solver.
+// ============================================================================
+
+public data TrailRefutationQuery [copy] {
+    point: ProgramPoint;
+    query_slot: u64;
+}
+
+public data TrailRefutationReply [copy] {
+    point: ProgramPoint;
+    refuted_on_trail: bool8;
+    trail_is_complete: bool8;
+    refuted_on_fallback: bool8;
+    premises_off: u64;
+    premises_len: u64;
+}
+
+// Prepares sorted deduplicated query points for a `DominatorTrail` refutation
+// callback without running any private solver.
+public machine prepare_trail_refutation_queries(
+    blocks: @[BlockTail],
+    branches: @[BranchRow],
+    points_scratch: @mutable [PointRefutation],
+    out_queries: @mutable [TrailRefutationQuery]
+) -> u64 {
+    let count: u64 = prepare_query_points(blocks, branches, points_scratch);
+    let bounded_count: u64 = match count <= points_scratch.length {
+        true -> count,
+        false -> points_scratch.length
+    };
+    emit_queries(points_scratch, bounded_count, out_queries, 0u64)
+
+    machine emit_queries(
+        points: @[PointRefutation],
+        count: u64,
+        out_queries: @mutable [TrailRefutationQuery],
+        cursor: u64
+    ) -> u64
+        requires count <= points.length && cursor <= count
+        terminates by count - cursor
+    {
+        let written: u64 = match cursor == count || cursor >= out_queries.length {
+            true -> cursor,
+            false -> {
+                out_queries[cursor] = TrailRefutationQuery { point: points[cursor].point, query_slot: cursor };
+                emit_queries(points, count, out_queries, cursor + 1u64)
+            }
+        };
+        written
+    }
+}
+
+// Converts `DominatorTrail` refutation replies into canonical `OracleOutcome` rows
+// and runs first-contradiction-only impossible-arm collection.
+public machine collect_impossible_arms_from_trail(
+    blocks: @[BlockTail],
+    branches: @[BranchRow],
+    points_scratch: @mutable [PointRefutation],
+    trail_replies: @[TrailRefutationReply],
+    oracle_scratch: @mutable [OracleOutcome],
+    rows_pool: @[u64],
+    justifications: @[KnowledgeJustification],
+    out_arms: @mutable [ImpossibleArm],
+    out_premises: @mutable [u64]
+) -> ArmCollectSummary {
+    let reply_count: u64 = match trail_replies.length <= oracle_scratch.length {
+        true -> trail_replies.length,
+        false -> oracle_scratch.length
+    };
+    copy_replies(trail_replies, oracle_scratch, reply_count, 0u64);
+    collect_impossible_arms(blocks, branches, points_scratch, @oracle_scratch[..reply_count], rows_pool, justifications, out_arms, out_premises)
+
+    machine copy_replies(
+        replies: @[TrailRefutationReply],
+        oracles: @mutable [OracleOutcome],
+        count: u64,
+        cursor: u64
+    )
+        requires count <= replies.length && count <= oracles.length && cursor <= count
+        terminates by count - cursor
+    {
+        match cursor < count {
+            false -> {},
+            true -> {
+                let r: TrailRefutationReply = replies[cursor];
+                oracles[cursor] = OracleOutcome {
+                    point: r.point,
+                    narrow_refuted: r.refuted_on_trail,
+                    narrow_is_full: r.trail_is_complete,
+                    full_refuted: r.refuted_on_fallback,
+                    rows_off: r.premises_off,
+                    rows_len: r.premises_len
+                };
+                copy_replies(replies, oracles, count, cursor + 1u64)
+            }
+        };
+    }
+}

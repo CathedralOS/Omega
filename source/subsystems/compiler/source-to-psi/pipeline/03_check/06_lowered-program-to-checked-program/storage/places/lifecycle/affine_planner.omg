@@ -1,0 +1,1073 @@
+// Stage 06 whole-module affine ownership and reference-end planning.
+//
+// 1:1 Omega port of:
+// - `source-rust/.../06_lowered-program-to-checked-program/src/verdict/affine.rs`
+//   (`reference_end_refusal_reason`, `compute_reference_ends_needs_mask`,
+//    `compute_reference_ends`, `type_needs_claims`, `compute_claim_needs_walk`,
+//    `plan_affine_machines`, `affine_plan`)
+//
+// Uses growable `DynamicBuffer`s, strict tail-call `transition`, zero fixed
+// stack arrays, and fail-closed classification on all IR defects and limits.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use cleanup.omg;
+use effects.omg;
+
+// Reference-end error kinds matching `terminal_semantics::reference_ends::ErrorKind`.
+public const REF_END_ERR_NONE: u8 = 0u8;
+public const REF_END_ERR_CYCLIC_ANCESTRY: u8 = 1u8;
+public const REF_END_ERR_NON_FINITE_INVENTORY: u8 = 2u8;
+public const REF_END_ERR_INEXACT_REFERENCE_BACKING: u8 = 3u8;
+public const REF_END_ERR_INVALID_IDENTITY: u8 = 4u8;
+
+// Affine refusal reasons (`verdict/affine.rs::AffineRefusal`).
+public const AFFINE_STATUS_OK: u8 = 0u8;
+public const AFFINE_STATUS_UNSUPPORTED: u8 = 1u8;
+public const AFFINE_STATUS_FOREIGN_IDENTITY: u8 = 2u8;
+public const AFFINE_STATUS_DECIDED_REFUSAL: u8 = 3u8;
+public const AFFINE_STATUS_OUT_OF_MEMORY: u8 = 4u8;
+
+// StructuralTypeShape tags for `compute_reference_ends_needs_mask` & `type_needs_claims`.
+public const AFFINE_SHAPE_PLAIN_VALUE: u8 = 0u8;
+public const AFFINE_SHAPE_BYTE_SEQUENCE: u8 = 1u8;
+public const AFFINE_SHAPE_ELEMENT_VIEW: u8 = 2u8;
+public const AFFINE_SHAPE_REFERENCE: u8 = 3u8;
+public const AFFINE_SHAPE_FIXED_ARRAY: u8 = 4u8;
+public const AFFINE_SHAPE_RECORD_OR_SUM: u8 = 5u8;
+public const AFFINE_SHAPE_TYPE_PARAMETER: u8 = 6u8;
+
+// Optional access tags on `ElementView`.
+public const OPT_ACCESS_NONE: u8 = 0u8;
+public const OPT_ACCESS_OWNED: u8 = 1u8;
+public const OPT_ACCESS_SHARED: u8 = 2u8;
+public const OPT_ACCESS_MUTABLE: u8 = 3u8;
+public const OPT_ACCESS_WRITE_ONLY: u8 = 4u8;
+
+// ---------------------------------------------------------------------------
+// Data records (`[copy]`)
+// ---------------------------------------------------------------------------
+
+public data AffineTypeDecl [copy] {
+    type_id: u64;
+    shape_tag: u8;
+    owns_linear_claim: bool8;
+    has_borrowed_storage: bool8;
+    view_or_ref_access: u8;
+    direct_child_type_id: u64;
+    field_start: u64;
+    field_count: u64;
+}
+
+public data AffineTypeFieldEdge [copy] {
+    child_type_id: u64;
+    is_erased: bool8;
+    is_structural: bool8;
+}
+
+public data AffineParamSpec [copy] {
+    structural_type_id: u64;
+    access: u64;
+}
+
+public data AffineMachineScanSpec [copy] {
+    machine_id: u64;
+    param_start: u64;
+    param_count: u64;
+    has_structural_result: bool8;
+    result_structural_type: u64;
+    has_entry_claims: bool8;
+    has_block_entry_claims: bool8;
+    has_content_entry_claims: bool8;
+    has_loan_completions: bool8;
+    has_reshuffles_or_compositions: bool8;
+    has_borrowed_block_param: bool8;
+    has_invoke_no_normal: bool8;
+    has_borrowed_op_result: bool8;
+    has_borrow_at_or_addr_or_upgrade: bool8;
+    has_borrowed_callable_arg: bool8;
+    has_boundary_borrowed_arg: bool8;
+    direct_borrowed_callee_start: u64;
+    direct_borrowed_callee_count: u64;
+    has_claim_bearing_place_or_op: bool8;
+    has_invoke_owned_cleanup: bool8;
+    has_duplicate_result_op_or_return_edge: bool8;
+    direct_claim_callee_start: u64;
+    direct_claim_callee_count: u64;
+}
+
+public data AffineMachinePlanInput [copy] {
+    machine_id: u64;
+    prelude_reused: bool8;
+    pass_one_reused: bool8;
+    has_candidates_entry: bool8;
+    candidate_count: u64;
+    dead_stored_ref_missing_disposition: bool8;
+    walk_error_status: u8;
+    unavailable_count: u64;
+    borrowed_header_end_count: u64;
+    claims_walk_error_status: u8;
+}
+
+public data VerifiedMachineAffineRow [copy] {
+    machine_id: u64;
+    status: u8;
+    has_claims: bool8;
+    unavailable_count: u64;
+    borrowed_header_end_count: u64;
+    used_prelude_reuse: bool8;
+}
+
+public data AffinePlanSummary [copy] {
+    status: u8;
+    first_failing_machine_id: u64;
+    planned_count: u64;
+    unsupported_count: u64;
+    total_unavailable_count: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Section 1: `reference_end_refusal_reason` (1:1 `verdict/affine.rs:78-84`)
+// ---------------------------------------------------------------------------
+
+// Classifies reference-end errors: bounded slot-inventory / cyclic-ancestry /
+// inexact-backing limits remain `Unsupported`, while invalid identity or unknown
+// tags fail closed as `ForeignIdentity`.
+public machine reference_end_refusal_reason(
+    error_kind: u8
+) -> u8
+    reaches none
+{
+    transition error_kind {
+        1u8 -> AFFINE_STATUS_UNSUPPORTED,
+        2u8 -> AFFINE_STATUS_UNSUPPORTED,
+        3u8 -> AFFINE_STATUS_UNSUPPORTED,
+        4u8 -> AFFINE_STATUS_FOREIGN_IDENTITY,
+        _ -> AFFINE_STATUS_FOREIGN_IDENTITY
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 2: `compute_reference_ends_needs_mask_dynamic`
+// (1:1 `verdict/affine.rs::compute_reference_ends_needs_mask`)
+// ---------------------------------------------------------------------------
+
+machine machines_are_dense_step(
+    machines: @[AffineMachineScanSpec],
+    cursor: u64
+) -> bool8
+    requires cursor <= machines.length
+    terminates by machines.length - cursor
+    reaches none
+{
+    let dense: bool8 = match cursor < machines.length {
+        false -> true,
+        true ->
+            match machines[cursor].machine_id == cursor +| 1u64 {
+                false -> false,
+                true -> machines_are_dense_step(machines, cursor + 1u64)
+            }
+    };
+    dense
+}
+
+machine types_are_dense_step(
+    types: @[AffineTypeDecl],
+    cursor: u64
+) -> bool8
+    requires cursor <= types.length
+    terminates by types.length - cursor
+    reaches none
+{
+    let dense: bool8 = match cursor < types.length {
+        false -> true,
+        true ->
+            match types[cursor].type_id == cursor +| 1u64 {
+                false -> false,
+                true -> types_are_dense_step(types, cursor + 1u64)
+            }
+    };
+    dense
+}
+
+machine lookup_type_has_borrowed_storage(
+    types: @[AffineTypeDecl],
+    type_id: u64
+) -> bool8
+    reaches none
+{
+    transition type_id > 0u64 && type_id - 1u64 < types.length {
+        true -> types[type_id - 1u64].has_borrowed_storage,
+        false -> true
+    }
+}
+
+machine param_may_store_refs(
+    param: AffineParamSpec,
+    types: @[AffineTypeDecl]
+) -> bool8
+    reaches none
+{
+    let mutable_root: bool8 = param.access == |effects|::ACCESS_MUTABLE_BORROW || param.access == |effects|::ACCESS_WRITE_ONLY_BORROW;
+    let outcome: bool8 = match param.structural_type_id > 0u64 && param.structural_type_id - 1u64 < types.length {
+        false -> true,
+        true -> {
+            let decl: AffineTypeDecl = types[param.structural_type_id - 1u64];
+            let acc: u8 = decl.view_or_ref_access;
+            match decl.shape_tag == AFFINE_SHAPE_BYTE_SEQUENCE {
+                true -> false,
+                false ->
+                    match decl.shape_tag == AFFINE_SHAPE_ELEMENT_VIEW {
+                        true ->
+                            match acc == OPT_ACCESS_MUTABLE || acc == OPT_ACCESS_WRITE_ONLY {
+                                true -> lookup_type_has_borrowed_storage(types, decl.direct_child_type_id),
+                                false ->
+                                    match acc == OPT_ACCESS_NONE {
+                                        true -> mutable_root && lookup_type_has_borrowed_storage(types, decl.direct_child_type_id),
+                                        false ->
+                                            match acc == OPT_ACCESS_OWNED || acc == OPT_ACCESS_SHARED {
+                                                true -> false,
+                                                false -> true
+                                            }
+                                    }
+                            },
+                        false ->
+                            match decl.shape_tag == AFFINE_SHAPE_REFERENCE {
+                                true ->
+                                    match acc == OPT_ACCESS_MUTABLE || acc == OPT_ACCESS_WRITE_ONLY {
+                                        true -> lookup_type_has_borrowed_storage(types, decl.direct_child_type_id),
+                                        false ->
+                                            match acc == OPT_ACCESS_OWNED || acc == OPT_ACCESS_SHARED {
+                                                true -> false,
+                                                false -> true
+                                            }
+                                    },
+                                false ->
+                                    match decl.shape_tag <= AFFINE_SHAPE_TYPE_PARAMETER {
+                                        true -> mutable_root && decl.has_borrowed_storage,
+                                        false -> true
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 port of `verdict/affine.rs::compute_reference_ends_needs_mask`.
+public machine compute_reference_ends_needs_mask_dynamic(
+    types: @[AffineTypeDecl],
+    machines: @[AffineMachineScanSpec],
+    params: @[AffineParamSpec],
+    direct_borrowed_callees: @[u64],
+    needs_out: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = machines.length;
+    let dense: bool8 = machines_are_dense_step(machines, 0u64) && types_are_dense_step(types, 0u64);
+    let outcome: u8 = match !dense {
+        true ->
+            match |dynamic_buffer|::resize_fill_in_place::<bool8>(needs_out, count, true) {
+                true -> AFFINE_STATUS_OK,
+                false -> AFFINE_STATUS_OUT_OF_MEMORY
+            },
+        false ->
+            match |dynamic_buffer|::resize_zeroed_in_place::<bool8>(needs_out, count) {
+                false -> AFFINE_STATUS_OUT_OF_MEMORY,
+                true -> {
+                    let alloc_callees: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(count);
+                    match alloc_callees {
+                        |dynamic_buffer|::CreateOutcome::Failed -> AFFINE_STATUS_OUT_OF_MEMORY,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as callee_init } -> {
+                            mutable callee_may_store: |dynamic_buffer|::DynamicBuffer<bool8> = move callee_init;
+                            fill_callee_may_store_step(machines, 0u64, params, types, |dynamic_buffer|::as_mut_slice::<bool8>(@mutable callee_may_store));
+                            fill_machine_needs_step(
+                                machines,
+                                0u64,
+                                params,
+                                types,
+                                direct_borrowed_callees,
+                                |dynamic_buffer|::as_slice::<bool8>(@callee_may_store),
+                                |dynamic_buffer|::as_mut_slice::<bool8>(needs_out)
+                            );
+                            |dynamic_buffer|::release::<bool8>(move callee_may_store);
+                            AFFINE_STATUS_OK
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine any_param_may_store_step(
+        param_pool: @[AffineParamSpec],
+        start: u64,
+        count: u64,
+        offset: u64,
+        type_pool: @[AffineTypeDecl]
+    ) -> bool8
+        requires start <= param_pool.length && count <= param_pool.length - start && offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let hit: bool8 = match offset < count {
+            false -> false,
+            true ->
+                match param_may_store_refs(param_pool[start + offset], type_pool) {
+                    true -> true,
+                    false -> any_param_may_store_step(param_pool, start, count, offset + 1u64, type_pool)
+                }
+        };
+        hit
+    }
+
+    machine any_param_has_borrowed_storage_step(
+        param_pool: @[AffineParamSpec],
+        start: u64,
+        count: u64,
+        offset: u64,
+        type_pool: @[AffineTypeDecl]
+    ) -> bool8
+        requires start <= param_pool.length && count <= param_pool.length - start && offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let hit: bool8 = match offset < count {
+            false -> false,
+            true ->
+                match lookup_type_has_borrowed_storage(type_pool, param_pool[start + offset].structural_type_id) {
+                    true -> true,
+                    false -> any_param_has_borrowed_storage_step(param_pool, start, count, offset + 1u64, type_pool)
+                }
+        };
+        hit
+    }
+
+    machine fill_callee_may_store_step(
+        machine_pool: @[AffineMachineScanSpec],
+        cursor: u64,
+        param_pool: @[AffineParamSpec],
+        type_pool: @[AffineTypeDecl],
+        out_flags: @mutable [bool8]
+    )
+        requires cursor <= machine_pool.length && machine_pool.length <= out_flags.length
+        terminates by machine_pool.length - cursor
+        reaches none
+    {
+        match cursor < machine_pool.length {
+            false -> {},
+            true -> {
+                let spec: AffineMachineScanSpec = machine_pool[cursor];
+                let may_store: bool8 = match spec.param_start <= param_pool.length && spec.param_count <= param_pool.length - spec.param_start {
+                    false -> true,
+                    true -> any_param_may_store_step(param_pool, spec.param_start, spec.param_count, 0u64, type_pool)
+                };
+                out_flags[cursor] = may_store;
+                fill_callee_may_store_step(machine_pool, cursor + 1u64, param_pool, type_pool, out_flags)
+            }
+        };
+    }
+
+    machine any_callee_may_retain_step(
+        callee_pool: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        callee_flags: @[bool8]
+    ) -> bool8
+        requires start <= callee_pool.length && count <= callee_pool.length - start && offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let hit: bool8 = match offset < count {
+            false -> false,
+            true -> {
+                let callee_id: u64 = callee_pool[start + offset];
+                let retains: bool8 = match callee_id > 0u64 && callee_id - 1u64 < callee_flags.length {
+                    false -> true,
+                    true -> callee_flags[callee_id - 1u64]
+                };
+                match retains {
+                    true -> true,
+                    false -> any_callee_may_retain_step(callee_pool, start, count, offset + 1u64, callee_flags)
+                }
+            }
+        };
+        hit
+    }
+
+    machine fill_machine_needs_step(
+        machine_pool: @[AffineMachineScanSpec],
+        cursor: u64,
+        param_pool: @[AffineParamSpec],
+        type_pool: @[AffineTypeDecl],
+        callee_pool: @[u64],
+        callee_flags: @[bool8],
+        out_needs: @mutable [bool8]
+    )
+        requires cursor <= machine_pool.length && machine_pool.length <= out_needs.length
+        terminates by machine_pool.length - cursor
+        reaches none
+    {
+        match cursor < machine_pool.length {
+            false -> {},
+            true -> {
+                let spec: AffineMachineScanSpec = machine_pool[cursor];
+                let param_needs: bool8 = match spec.param_start <= param_pool.length && spec.param_count <= param_pool.length - spec.param_start {
+                    false -> true,
+                    true -> any_param_has_borrowed_storage_step(param_pool, spec.param_start, spec.param_count, 0u64, type_pool)
+                };
+                let direct_needs: bool8 = spec.has_borrowed_block_param || spec.has_invoke_no_normal || spec.has_borrowed_op_result || spec.has_borrow_at_or_addr_or_upgrade
+                    || spec.has_borrowed_callable_arg || spec.has_boundary_borrowed_arg;
+                let callee_needs: bool8 = match spec.direct_borrowed_callee_start <= callee_pool.length && spec.direct_borrowed_callee_count <= callee_pool.length - spec.direct_borrowed_callee_start {
+                    false -> true,
+                    true -> any_callee_may_retain_step(callee_pool, spec.direct_borrowed_callee_start, spec.direct_borrowed_callee_count, 0u64, callee_flags)
+                };
+                out_needs[cursor] = param_needs || direct_needs || callee_needs;
+                fill_machine_needs_step(machine_pool, cursor + 1u64, param_pool, type_pool, callee_pool, callee_flags, out_needs)
+            }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 3: `type_needs_claims_dynamic` & `compute_claim_needs_walk_dynamic`
+// (1:1 `verdict/affine.rs::type_needs_claims` + `compute_claim_needs_walk`)
+// ---------------------------------------------------------------------------
+
+data ReverseTypeEdge [copy] {
+    child_slot: u64;
+    parent_slot: u64;
+}
+
+// 1:1 port of `verdict/affine.rs::type_needs_claims` via growable `DynamicBuffer`
+// reverse-edge propagation (zero recursion, zero fixed caps!).
+public machine type_needs_claims_dynamic(
+    types: @[AffineTypeDecl],
+    field_edges: @[AffineTypeFieldEdge],
+    needs_out: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = types.length;
+    let dense: bool8 = types_are_dense_step(types, 0u64);
+    let outcome: u8 = match !dense {
+        true ->
+            match |dynamic_buffer|::resize_fill_in_place::<bool8>(needs_out, count, true) {
+                true -> AFFINE_STATUS_OK,
+                false -> AFFINE_STATUS_OUT_OF_MEMORY
+            },
+        false ->
+            match |dynamic_buffer|::resize_zeroed_in_place::<bool8>(needs_out, count) {
+                false -> AFFINE_STATUS_OUT_OF_MEMORY,
+                true ->
+                    match count == 0u64 {
+                        true -> AFFINE_STATUS_OK,
+                        false -> propagate_type_claims(types, field_edges, needs_out)
+                    }
+            }
+    };
+    outcome
+
+    machine propagate_type_claims(
+        type_pool: @[AffineTypeDecl],
+        fields: @[AffineTypeFieldEdge],
+        needs_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+    ) -> u8
+        requires type_pool.length > 0u64 && type_pool.length <= needs_buf.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let alloc_edges: |dynamic_buffer|::CreateOutcome<ReverseTypeEdge> = |dynamic_buffer|::allocate::<ReverseTypeEdge>(0u64);
+        let res: u8 = match alloc_edges {
+            |dynamic_buffer|::CreateOutcome::Failed -> AFFINE_STATUS_OUT_OF_MEMORY,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as edges_init } -> {
+                mutable rev_edges: |dynamic_buffer|::DynamicBuffer<ReverseTypeEdge> = move edges_init;
+                let alloc_stack: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate::<u64>(0u64);
+                let out1: u8 = match alloc_stack {
+                    |dynamic_buffer|::CreateOutcome::Failed -> AFFINE_STATUS_OUT_OF_MEMORY,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_init } -> {
+                        mutable worklist: |dynamic_buffer|::DynamicBuffer<u64> = move stack_init;
+                        let init_ok: bool8 = seed_types_and_edges_step(
+                            type_pool,
+                            0u64,
+                            fields,
+                            |dynamic_buffer|::as_mut_slice::<bool8>(needs_buf),
+                            @mutable rev_edges,
+                            @mutable worklist
+                        );
+                        let out2: u8 = match init_ok {
+                            false -> AFFINE_STATUS_OUT_OF_MEMORY,
+                            true -> {
+                                let edge_slice: @[ReverseTypeEdge] = |dynamic_buffer|::as_slice::<ReverseTypeEdge>(@rev_edges);
+                                let budget: u64 = (type_pool.length *| 2u64) +| edge_slice.length +| 4u64;
+                                propagate_dependents_step(edge_slice, |dynamic_buffer|::as_mut_slice::<bool8>(needs_buf), @mutable worklist, budget)
+                            }
+                        };
+                        |dynamic_buffer|::release::<u64>(move worklist);
+                        out2
+                    }
+                };
+                |dynamic_buffer|::release::<ReverseTypeEdge>(move rev_edges);
+                out1
+            }
+        };
+        res
+    }
+
+    machine push_field_rev_edges_step(
+        parent_slot: u64,
+        type_count: u64,
+        fields: @[AffineTypeFieldEdge],
+        start: u64,
+        count: u64,
+        offset: u64,
+        rev_edges: @mutable |dynamic_buffer|::DynamicBuffer<ReverseTypeEdge>
+    ) -> u8
+        requires start <= fields.length && count <= fields.length - start && offset <= count
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        // Returns 0 = ok, 1 = missing child, 2 = oom
+        let code: u8 = match offset < count {
+            false -> 0u8,
+            true -> {
+                let row: AffineTypeFieldEdge = fields[start + offset];
+                match !row.is_erased && row.is_structural {
+                    false -> push_field_rev_edges_step(parent_slot, type_count, fields, start, count, offset + 1u64, rev_edges),
+                    true ->
+                        match row.child_type_id > 0u64 && row.child_type_id - 1u64 < type_count {
+                            false -> 1u8,
+                            true ->
+                                match |dynamic_buffer|::push_in_place::<ReverseTypeEdge>(
+                                        rev_edges,
+                                        ReverseTypeEdge {
+                                            child_slot: row.child_type_id - 1u64,
+                                            parent_slot: parent_slot
+                                        }
+                                    ) {
+                                    false -> 2u8,
+                                    true -> push_field_rev_edges_step(parent_slot, type_count, fields, start, count, offset + 1u64, rev_edges)
+                                }
+                        }
+                }
+            }
+        };
+        code
+    }
+
+    machine seed_types_and_edges_step(
+        type_pool: @[AffineTypeDecl],
+        cursor: u64,
+        fields: @[AffineTypeFieldEdge],
+        needs_slice: @mutable [bool8],
+        rev_edges: @mutable |dynamic_buffer|::DynamicBuffer<ReverseTypeEdge>,
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        requires cursor <= type_pool.length && type_pool.length <= needs_slice.length
+        terminates by type_pool.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match cursor < type_pool.length {
+            false -> true,
+            true -> {
+                let decl: AffineTypeDecl = type_pool[cursor];
+                let directly_needs: bool8 = decl.owns_linear_claim || decl.shape_tag == AFFINE_SHAPE_TYPE_PARAMETER;
+                match directly_needs {
+                    true -> {
+                        needs_slice[cursor] = true;
+                        match |dynamic_buffer|::push_in_place::<u64>(worklist, cursor) {
+                            false -> false,
+                            true -> seed_types_and_edges_step(type_pool, cursor + 1u64, fields, needs_slice, rev_edges, worklist)
+                        }
+                    },
+                    false -> {
+                        let edge_mark: u64 = |dynamic_buffer|::len::<ReverseTypeEdge>(rev_edges);
+                        let field_code: u8 = match decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                            false -> 1u8,
+                            true -> push_field_rev_edges_step(cursor, type_pool.length, fields, decl.field_start, decl.field_count, 0u64, rev_edges)
+                        };
+                        match field_code == 2u8 {
+                            true -> false,
+                            false -> {
+                                let has_direct_child: bool8 = decl.shape_tag == AFFINE_SHAPE_FIXED_ARRAY || decl.shape_tag == AFFINE_SHAPE_ELEMENT_VIEW
+                                    || decl.shape_tag == AFFINE_SHAPE_REFERENCE;
+                                let direct_code: u8 = match field_code == 1u8 {
+                                    true -> 1u8,
+                                    false ->
+                                        match has_direct_child {
+                                            false -> 0u8,
+                                            true ->
+                                                match decl.direct_child_type_id > 0u64 && decl.direct_child_type_id - 1u64 < type_pool.length {
+                                                    false -> 1u8,
+                                                    true ->
+                                                        match |dynamic_buffer|::push_in_place::<ReverseTypeEdge>(
+                                                                rev_edges,
+                                                                ReverseTypeEdge {
+                                                                    child_slot: decl.direct_child_type_id - 1u64,
+                                                                    parent_slot: cursor
+                                                                }
+                                                            ) {
+                                                            true -> 0u8,
+                                                            false -> 2u8
+                                                        }
+                                                }
+                                        }
+                                };
+                                match direct_code == 2u8 {
+                                    true -> false,
+                                    false ->
+                                        match direct_code == 1u8 {
+                                            true -> {
+                                                let _trim: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<ReverseTypeEdge>(rev_edges, edge_mark);
+                                                needs_slice[cursor] = true;
+                                                match |dynamic_buffer|::push_in_place::<u64>(worklist, cursor) {
+                                                    false -> false,
+                                                    true -> seed_types_and_edges_step(type_pool, cursor + 1u64, fields, needs_slice, rev_edges, worklist)
+                                                }
+                                            },
+                                            false -> seed_types_and_edges_step(type_pool, cursor + 1u64, fields, needs_slice, rev_edges, worklist)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine read_work_u64(
+        buf: @|dynamic_buffer|::DynamicBuffer<u64>,
+        idx: u64
+    ) -> u64
+        reaches none
+    {
+        let slice: @[u64] = |dynamic_buffer|::as_slice::<u64>(buf);
+        transition idx < slice.length {
+            true -> slice[idx],
+            false -> |cleanup|::ABSENT_U64
+        }
+    }
+
+    machine scan_rev_edges_for_child(
+        edges: @[ReverseTypeEdge],
+        cursor: u64,
+        child_slot: u64,
+        needs_slice: @mutable [bool8],
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        requires cursor <= edges.length
+        terminates by edges.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match cursor < edges.length {
+            false -> true,
+            true -> {
+                let row: ReverseTypeEdge = edges[cursor];
+                match row.child_slot == child_slot && row.parent_slot < needs_slice.length && !needs_slice[row.parent_slot] {
+                    false -> scan_rev_edges_for_child(edges, cursor + 1u64, child_slot, needs_slice, worklist),
+                    true -> {
+                        needs_slice[row.parent_slot] = true;
+                        match |dynamic_buffer|::push_in_place::<u64>(worklist, row.parent_slot) {
+                            false -> false,
+                            true -> scan_rev_edges_for_child(edges, cursor + 1u64, child_slot, needs_slice, worklist)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine propagate_dependents_step(
+        edges: @[ReverseTypeEdge],
+        needs_slice: @mutable [bool8],
+        worklist: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        remaining_steps: u64
+    ) -> u8
+        terminates by remaining_steps
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let work_len: u64 = |dynamic_buffer|::len::<u64>(worklist);
+        let status: u8 = match {
+            work_len == 0u64 -> AFFINE_STATUS_OK,
+            remaining_steps == 0u64 -> AFFINE_STATUS_UNSUPPORTED,
+            _ -> {
+                let top_idx: u64 = work_len - 1u64;
+                let child_slot: u64 = read_work_u64(worklist, top_idx);
+                let _popped: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u64>(worklist, top_idx);
+                match scan_rev_edges_for_child(edges, 0u64, child_slot, needs_slice, worklist) {
+                    false -> AFFINE_STATUS_OUT_OF_MEMORY,
+                    true -> propagate_dependents_step(edges, needs_slice, worklist, remaining_steps - 1u64)
+                }
+            }
+        };
+        status
+    }
+}
+
+// 1:1 port of `verdict/affine.rs::compute_claim_needs_walk`.
+public machine compute_claim_needs_walk_dynamic(
+    types: @[AffineTypeDecl],
+    field_edges: @[AffineTypeFieldEdge],
+    machines: @[AffineMachineScanSpec],
+    params: @[AffineParamSpec],
+    direct_claim_callees: @[u64],
+    needs_walk_out: @mutable |dynamic_buffer|::DynamicBuffer<bool8>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = machines.length;
+    let dense: bool8 = machines_are_dense_step(machines, 0u64) && types_are_dense_step(types, 0u64);
+    let outcome: u8 = match !dense {
+        true ->
+            match |dynamic_buffer|::resize_fill_in_place::<bool8>(needs_walk_out, count, true) {
+                true -> AFFINE_STATUS_OK,
+                false -> AFFINE_STATUS_OUT_OF_MEMORY
+            },
+        false -> {
+            let alloc_type_flags: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate::<bool8>(types.length);
+            match alloc_type_flags {
+                |dynamic_buffer|::CreateOutcome::Failed -> AFFINE_STATUS_OUT_OF_MEMORY,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as tf_init } -> {
+                    mutable type_flags: |dynamic_buffer|::DynamicBuffer<bool8> = move tf_init;
+                    let tf_status: u8 = type_needs_claims_dynamic(types, field_edges, @mutable type_flags);
+                    let res: u8 = match tf_status == AFFINE_STATUS_OK {
+                        false -> tf_status,
+                        true ->
+                            match |dynamic_buffer|::resize_zeroed_in_place::<bool8>(needs_walk_out, count) {
+                                false -> AFFINE_STATUS_OUT_OF_MEMORY,
+                                true -> {
+                                    let alloc_callees: |dynamic_buffer|::CreateOutcome<bool8> = |dynamic_buffer|::allocate_zeroed::<bool8>(count);
+                                    match alloc_callees {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> AFFINE_STATUS_OUT_OF_MEMORY,
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ch_init } -> {
+                                            mutable callee_has_claims: |dynamic_buffer|::DynamicBuffer<bool8> = move ch_init;
+                                            let tf_slice: @[bool8] = |dynamic_buffer|::as_slice::<bool8>(@type_flags);
+                                            fill_callee_has_claims_step(
+                                                machines,
+                                                0u64,
+                                                tf_slice,
+                                                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable callee_has_claims)
+                                            );
+                                            fill_claim_walk_step(
+                                                machines,
+                                                0u64,
+                                                params,
+                                                tf_slice,
+                                                direct_claim_callees,
+                                                |dynamic_buffer|::as_slice::<bool8>(@callee_has_claims),
+                                                |dynamic_buffer|::as_mut_slice::<bool8>(needs_walk_out)
+                                            );
+                                            |dynamic_buffer|::release::<bool8>(move callee_has_claims);
+                                            AFFINE_STATUS_OK
+                                        }
+                                    }
+                                }
+                            }
+                    };
+                    |dynamic_buffer|::release::<bool8>(move type_flags);
+                    res
+                }
+            }
+        }
+    };
+    outcome
+
+    machine type_flag_at(
+        flags: @[bool8],
+        ty_id: u64
+    ) -> bool8
+        reaches none
+    {
+        transition ty_id > 0u64 && ty_id - 1u64 < flags.length {
+            true -> flags[ty_id - 1u64],
+            false -> true
+        }
+    }
+
+    machine fill_callee_has_claims_step(
+        machine_pool: @[AffineMachineScanSpec],
+        cursor: u64,
+        tf_slice: @[bool8],
+        out_flags: @mutable [bool8]
+    )
+        requires cursor <= machine_pool.length && machine_pool.length <= out_flags.length
+        terminates by machine_pool.length - cursor
+        reaches none
+    {
+        match cursor < machine_pool.length {
+            false -> {},
+            true -> {
+                let spec: AffineMachineScanSpec = machine_pool[cursor];
+                out_flags[cursor] = spec.has_entry_claims || (spec.has_structural_result && type_flag_at(tf_slice, spec.result_structural_type));
+                fill_callee_has_claims_step(machine_pool, cursor + 1u64, tf_slice, out_flags)
+            }
+        };
+    }
+
+    machine any_param_needs_claims_step(
+        param_pool: @[AffineParamSpec],
+        start: u64,
+        count: u64,
+        offset: u64,
+        tf_slice: @[bool8]
+    ) -> bool8
+        requires start <= param_pool.length && count <= param_pool.length - start && offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let hit: bool8 = match offset < count {
+            false -> false,
+            true ->
+                match type_flag_at(tf_slice, param_pool[start + offset].structural_type_id) {
+                    true -> true,
+                    false -> any_param_needs_claims_step(param_pool, start, count, offset + 1u64, tf_slice)
+                }
+        };
+        hit
+    }
+
+    machine any_callee_has_claims_step(
+        callee_pool: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        callee_flags: @[bool8]
+    ) -> bool8
+        requires start <= callee_pool.length && count <= callee_pool.length - start && offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let hit: bool8 = match offset < count {
+            false -> false,
+            true -> {
+                let callee_id: u64 = callee_pool[start + offset];
+                let has_cl: bool8 = match callee_id > 0u64 && callee_id - 1u64 < callee_flags.length {
+                    false -> true,
+                    true -> callee_flags[callee_id - 1u64]
+                };
+                match has_cl {
+                    true -> true,
+                    false -> any_callee_has_claims_step(callee_pool, start, count, offset + 1u64, callee_flags)
+                }
+            }
+        };
+        hit
+    }
+
+    machine fill_claim_walk_step(
+        machine_pool: @[AffineMachineScanSpec],
+        cursor: u64,
+        param_pool: @[AffineParamSpec],
+        tf_slice: @[bool8],
+        callee_pool: @[u64],
+        callee_flags: @[bool8],
+        out_needs: @mutable [bool8]
+    )
+        requires cursor <= machine_pool.length && machine_pool.length <= out_needs.length
+        terminates by machine_pool.length - cursor
+        reaches none
+    {
+        match cursor < machine_pool.length {
+            false -> {},
+            true -> {
+                let spec: AffineMachineScanSpec = machine_pool[cursor];
+                let param_hit: bool8 = match spec.param_start <= param_pool.length && spec.param_count <= param_pool.length - spec.param_start {
+                    false -> true,
+                    true -> any_param_needs_claims_step(param_pool, spec.param_start, spec.param_count, 0u64, tf_slice)
+                };
+                let result_hit: bool8 = spec.has_structural_result && type_flag_at(tf_slice, spec.result_structural_type);
+                let direct_hit: bool8 = spec.has_entry_claims || spec.has_block_entry_claims || spec.has_content_entry_claims || spec.has_loan_completions
+                    || spec.has_reshuffles_or_compositions || spec.has_claim_bearing_place_or_op || spec.has_invoke_owned_cleanup || spec.has_duplicate_result_op_or_return_edge;
+                let callee_hit: bool8 = match spec.direct_claim_callee_start <= callee_pool.length && spec.direct_claim_callee_count <= callee_pool.length - spec.direct_claim_callee_start {
+                    false -> true,
+                    true -> any_callee_has_claims_step(callee_pool, spec.direct_claim_callee_start, spec.direct_claim_callee_count, 0u64, callee_flags)
+                };
+                out_needs[cursor] = param_hit || result_hit || direct_hit || callee_hit;
+                fill_claim_walk_step(machine_pool, cursor + 1u64, param_pool, tf_slice, callee_pool, callee_flags, out_needs)
+            }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section 4: `affine_plan_single_machine` & `plan_affine_machines_dynamic`
+// (1:1 `verdict/affine.rs::affine_plan` + `plan_affine_machines`)
+// ---------------------------------------------------------------------------
+
+// 1:1 port of `verdict/affine.rs::affine_plan`:
+// - Short-circuits prelude-reused machines as accepted.
+// - Fails closed (`AFFINE_STATUS_FOREIGN_IDENTITY`) when a machine requiring
+//   reference-end candidates has no candidate entry, or when a dead stored
+//   reference lacks an explicit last-use disposition.
+// - Dispatches `verify_with_claims` vs `verify` based on `needs_claims`.
+public machine affine_plan_single_machine(
+    input: AffineMachinePlanInput,
+    needs_ref_ends: bool8,
+    needs_claims: bool8
+) -> VerifiedMachineAffineRow
+    reaches none
+{
+    let outcome: VerifiedMachineAffineRow = match {
+        input.prelude_reused ->
+            VerifiedMachineAffineRow {
+                machine_id: input.machine_id,
+                status: AFFINE_STATUS_OK,
+                has_claims: true,
+                unavailable_count: 0u64,
+                borrowed_header_end_count: input.borrowed_header_end_count,
+                used_prelude_reuse: true
+            },
+        needs_ref_ends && !input.has_candidates_entry ->
+            VerifiedMachineAffineRow {
+                machine_id: input.machine_id,
+                status: AFFINE_STATUS_FOREIGN_IDENTITY,
+                has_claims: false,
+                unavailable_count: 0u64,
+                borrowed_header_end_count: 0u64,
+                used_prelude_reuse: false
+            },
+        needs_ref_ends && input.candidate_count > 0u64 && input.dead_stored_ref_missing_disposition ->
+            VerifiedMachineAffineRow {
+                machine_id: input.machine_id,
+                status: AFFINE_STATUS_FOREIGN_IDENTITY,
+                has_claims: false,
+                unavailable_count: 0u64,
+                borrowed_header_end_count: 0u64,
+                used_prelude_reuse: false
+            },
+        input.walk_error_status != AFFINE_STATUS_OK ->
+            VerifiedMachineAffineRow {
+                machine_id: input.machine_id,
+                status: input.walk_error_status,
+                has_claims: false,
+                unavailable_count: 0u64,
+                borrowed_header_end_count: 0u64,
+                used_prelude_reuse: false
+            },
+        needs_claims && input.claims_walk_error_status != AFFINE_STATUS_OK ->
+            VerifiedMachineAffineRow {
+                machine_id: input.machine_id,
+                status: input.claims_walk_error_status,
+                has_claims: true,
+                unavailable_count: 0u64,
+                borrowed_header_end_count: 0u64,
+                used_prelude_reuse: false
+            },
+        _ ->
+            VerifiedMachineAffineRow {
+                machine_id: input.machine_id,
+                status: AFFINE_STATUS_OK,
+                has_claims: needs_claims,
+                unavailable_count: input.unavailable_count,
+                borrowed_header_end_count: match input.unavailable_count == 0u64 {
+                    true -> input.borrowed_header_end_count,
+                    false -> 0u64
+                },
+                used_prelude_reuse: false
+            }
+    };
+    outcome
+}
+
+// 1:1 port of `verdict/affine.rs::plan_affine_machines` & `check_affine` machine-order scan:
+// Stops immediately on the first deciding refusal (`ForeignIdentity` / `DecidedRefusal`),
+// while continuing across `Unsupported` machines and reporting the first unsupported
+// machine if no deciding refusal occurs later.
+public machine plan_affine_machines_dynamic(
+    inputs: @[AffineMachinePlanInput],
+    ref_ends_needs: @[bool8],
+    claim_needs_walk: @[bool8],
+    planned_out: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedMachineAffineRow>
+) -> AffinePlanSummary
+    reaches |virtual_memory|::OsPageMemory
+{
+    plan_loop(inputs, 0u64, ref_ends_needs, claim_needs_walk, false, 0u64, 0u64, 0u64, planned_out)
+
+    machine plan_loop(
+        rows: @[AffineMachinePlanInput],
+        cursor: u64,
+        ref_needs: @[bool8],
+        claim_needs: @[bool8],
+        saw_unsupported: bool8,
+        first_unsupported_id: u64,
+        unsupported_count: u64,
+        total_unavailable: u64,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<VerifiedMachineAffineRow>
+    ) -> AffinePlanSummary
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let summary: AffinePlanSummary = match cursor < rows.length {
+            false ->
+                AffinePlanSummary {
+                    status: match saw_unsupported {
+                        true -> AFFINE_STATUS_UNSUPPORTED,
+                        false -> AFFINE_STATUS_OK
+                    },
+                    first_failing_machine_id: first_unsupported_id,
+                    planned_count: |dynamic_buffer|::len::<VerifiedMachineAffineRow>(out_buf),
+                    unsupported_count: unsupported_count,
+                    total_unavailable_count: total_unavailable
+                },
+            true -> {
+                let row: AffineMachinePlanInput = rows[cursor];
+                let needs_ref: bool8 = match cursor < ref_needs.length {
+                    true -> ref_needs[cursor],
+                    false -> true
+                };
+                let needs_cl: bool8 = match cursor < claim_needs.length {
+                    true -> claim_needs[cursor],
+                    false -> true
+                };
+                let planned: VerifiedMachineAffineRow = affine_plan_single_machine(row, needs_ref, needs_cl);
+                match |dynamic_buffer|::push_in_place::<VerifiedMachineAffineRow>(out_buf, planned) {
+                    false ->
+                        AffinePlanSummary {
+                            status: AFFINE_STATUS_OUT_OF_MEMORY,
+                            first_failing_machine_id: row.machine_id,
+                            planned_count: |dynamic_buffer|::len::<VerifiedMachineAffineRow>(out_buf),
+                            unsupported_count: unsupported_count,
+                            total_unavailable_count: total_unavailable
+                        },
+                    true ->
+                        match {
+                            planned.status == AFFINE_STATUS_OK ->
+                                plan_loop(
+                                    rows,
+                                    cursor + 1u64,
+                                    ref_needs,
+                                    claim_needs,
+                                    saw_unsupported,
+                                    first_unsupported_id,
+                                    unsupported_count,
+                                    total_unavailable +| planned.unavailable_count,
+                                    out_buf
+                                ),
+                            planned.status == AFFINE_STATUS_UNSUPPORTED -> {
+                                let next_first: u64 = match saw_unsupported {
+                                    true -> first_unsupported_id,
+                                    false -> row.machine_id
+                                };
+                                plan_loop(rows, cursor + 1u64, ref_needs, claim_needs, true, next_first, unsupported_count +| 1u64, total_unavailable, out_buf)
+                            },
+                            _ ->
+                                AffinePlanSummary {
+                                    status: planned.status,
+                                    first_failing_machine_id: row.machine_id,
+                                    planned_count: |dynamic_buffer|::len::<VerifiedMachineAffineRow>(out_buf),
+                                    unsupported_count: unsupported_count,
+                                    total_unavailable_count: total_unavailable
+                                }
+                        }
+                }
+            }
+        };
+        summary
+    }
+}

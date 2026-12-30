@@ -625,3 +625,180 @@ machine check_inductive_machines_loop(
     };
     outcome
 }
+
+// ============================================================================
+// Theorem application knowledge fill (`fill`), supply derivation (`derive_supply`),
+// and citation derivation (`derive_citation`) (Rust `proofs/theorems.rs:238,721,749`).
+// ============================================================================
+
+public data TheoremFillEntry [copy] {
+    application_id: u64;
+    clause_index: u64;
+    proposition_id: u32;
+    available_from_block: u32;
+    application_proved: bool8;
+}
+
+public data TheoremFillResult [copy] {
+    status: u8;
+    filled_count: u64;
+}
+
+public data DeriveSupplyInput [copy] {
+    formal_index: u64;
+    required_carrier_id: u64;
+    supplied_carrier_id: u64;
+    supplier_is_valid: bool8;
+    actual_digest: u64;
+}
+
+public data DeriveSupplyResult [copy] {
+    status: u8;
+    supply_count: u64;
+    combined_digest: u64;
+}
+
+public data DeriveCitationResult [copy] {
+    status: u8;
+    cited_proposition_id: u32;
+    dominates_site: bool8;
+}
+
+machine fill_theorem_knowledge_loop(
+    entries: @[TheoremFillEntry],
+    index: u64,
+    count: u64,
+    out_prop_ids: @mutable [u32]
+) -> TheoremFillResult
+    requires index <= count
+    requires count <= entries.length
+    requires count <= out_prop_ids.length
+    terminates by count - index
+{
+    let outcome: TheoremFillResult = match index < count {
+        false -> TheoremFillResult { status: THM_CHECK_OK, filled_count: count },
+        true -> {
+            let e: TheoremFillEntry = entries[index];
+            match !e.application_proved || e.proposition_id == 0u32 {
+                true -> TheoremFillResult { status: THM_CHECK_UNPROVED_DERIVATION, filled_count: index },
+                false -> {
+                    out_prop_ids[index] = e.proposition_id;
+                    fill_theorem_knowledge_loop(entries, index + 1u64, count, out_prop_ids)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `theorems.rs::fill`: populates proved theorem-application guarantees
+// into caller knowledge buffers, failing closed on any unproved application or zero prop.
+public machine fill_theorem_application_knowledge(
+    entries: @[TheoremFillEntry],
+    entry_count: u64,
+    out_prop_ids: @mutable [u32]
+) -> TheoremFillResult
+    requires entry_count <= entries.length
+{
+    let outcome: TheoremFillResult = match entry_count > out_prop_ids.length {
+        true -> TheoremFillResult { status: THM_CHECK_CAPACITY_EXHAUSTED, filled_count: 0u64 },
+        false -> fill_theorem_knowledge_loop(entries, 0u64, entry_count, out_prop_ids)
+    };
+    outcome
+}
+
+machine derive_supply_loop(
+    supplies: @[DeriveSupplyInput],
+    index: u64,
+    count: u64,
+    acc_digest: u64
+) -> DeriveSupplyResult
+    requires index <= count
+    requires count <= supplies.length
+    terminates by count - index
+{
+    let outcome: DeriveSupplyResult = match index < count {
+        false -> DeriveSupplyResult {
+                status: THM_CHECK_OK,
+                supply_count: count,
+                combined_digest: acc_digest
+            },
+        true -> {
+            let s: DeriveSupplyInput = supplies[index];
+            match {
+                !s.supplier_is_valid -> DeriveSupplyResult {
+                        status: THM_CHECK_UNPROVED_DERIVATION,
+                        supply_count: index,
+                        combined_digest: acc_digest
+                    },
+                s.required_carrier_id != s.supplied_carrier_id ->
+                    DeriveSupplyResult {
+                        status: THM_CHECK_SCALAR_CARRIER_MISMATCH,
+                        supply_count: index,
+                        combined_digest: acc_digest
+                    },
+                _ -> {
+                    let next_d: u64 = (acc_digest *| 1099511628211u64) ^ s.actual_digest;
+                    derive_supply_loop(supplies, index + 1u64, count, next_d)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors Rust `theorems.rs::derive_supply`: checks every theorem supply matches
+// its required carrier and produces a deterministic supply digest.
+public machine plan_derive_supply(
+    supplies: @[DeriveSupplyInput],
+    supply_count: u64
+) -> DeriveSupplyResult
+    requires supply_count <= supplies.length
+{
+    derive_supply_loop(supplies, 0u64, supply_count, 14695981039346656037u64)
+}
+
+// Mirrors Rust `theorems.rs::derive_citation`: verifies the cited theorem application
+// is unique, valid for `clause_index`, proved, and dominates the call site.
+public machine plan_derive_citation(
+    apps: @[TheoremAppRow],
+    machine_id: u64,
+    site_op_id: u64,
+    clause_index: u64,
+    source_dom: DomInterval,
+    site_dom: DomInterval,
+    proposition_id: u32,
+    derivation_proved: bool8
+) -> DeriveCitationResult {
+    let lk: TheoremLookupResult = lookup_unique_theorem_application(apps, machine_id, site_op_id);
+    let dom_ok: bool8 = dom_dominates(source_dom, site_dom);
+    let outcome: DeriveCitationResult = match {
+        lk.status != THM_CHECK_OK -> DeriveCitationResult {
+                status: lk.status,
+                cited_proposition_id: 0u32,
+                dominates_site: dom_ok
+            },
+        clause_index >= lk.ensures_count -> DeriveCitationResult {
+                status: THM_CHECK_INVALID_CLAUSE_INDEX,
+                cited_proposition_id: 0u32,
+                dominates_site: dom_ok
+            },
+        !dom_ok -> DeriveCitationResult {
+                status: THM_CHECK_CITATION_ORDER_INVALID,
+                cited_proposition_id: 0u32,
+                dominates_site: false
+            },
+        !derivation_proved || proposition_id == 0u32 ->
+            DeriveCitationResult {
+                status: THM_CHECK_UNPROVED_DERIVATION,
+                cited_proposition_id: 0u32,
+                dominates_site: true
+            },
+        _ -> DeriveCitationResult {
+                status: THM_CHECK_OK,
+                cited_proposition_id: proposition_id,
+                dominates_site: true
+            }
+    };
+    outcome
+}

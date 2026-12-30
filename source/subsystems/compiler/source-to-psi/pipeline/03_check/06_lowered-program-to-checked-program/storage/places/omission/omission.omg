@@ -1,7 +1,13 @@
-// Stage 06 omitted-value initialization transfers, debt chains, and hole consumption.
+// Stage 06 omitted-value initialization transfers, debt chains, domain-window
+// expansion, and hole consumption.
 //
 // 1:1 port of `source-rust/.../06_lowered-program-to-checked-program/src/storage/places/omission.rs`,
-// storing transfer destinations and initialization debts in flat CSR segment arrays.
+// storing transfer destinations, initialization debts, and opened domain
+// windows in flat CSR segment arrays and growable `DynamicBuffer`s.
+
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const STATUS_OK: u8 = 0u8;
 public const STATUS_FOREIGN_IDENTITY: u8 = 1u8;
@@ -1182,4 +1188,417 @@ public machine consumes_hole(
     requires hole_count <= holes.length
 {
     consumes_hole_step(holes, hole_count, debt_segs, touch, used, used_segs, 0u64)
+}
+
+// ---------------------------------------------------------------------------
+// Wave 2A: `open_domain_window` & `WaveCheckTables.auxiliary` dynamic ingestion
+// (1:1 port of `omission.rs::Storage::open_domain_window` + `omission_transfers`)
+// ---------------------------------------------------------------------------
+
+public const WINDOW_ORIGIN_MUTATION: u8 = 0u8;
+public const WINDOW_ORIGIN_MUTABLE_LITERAL: u8 = 1u8;
+public const WINDOW_ORIGIN_DEFERRED_RECAST: u8 = 2u8;
+public const WINDOW_ORIGIN_RAW_STORAGE: u8 = 3u8;
+public const WINDOW_ORIGIN_INITIALIZATION_OPERAND: u8 = 4u8;
+
+public data DomainWindowRecord [copy] {
+    obligation: u64;
+    opened_by: u64;
+    owner_root: u64;
+    owner_seg_start: u64;
+    owner_seg_end: u64;
+    requirement_id: u64;
+    origin_kind: u8;
+    transfer_consumer: u64;
+}
+
+public data OpenDomainWindowOutcome [copy] {
+    status: u8;
+    opened_count: u64;
+}
+
+machine append_seg_slice_dynamic(
+    source_segs: @[Seg],
+    source_start: u64,
+    source_end: u64,
+    target_segs: @mutable |dynamic_buffer|::DynamicBuffer<Seg>
+) -> bool8
+    requires source_start <= source_end && source_end <= source_segs.length
+    terminates by source_end - source_start
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match source_start < source_end {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<Seg>(target_segs, source_segs[source_start]) {
+                false -> false,
+                true -> append_seg_slice_dynamic(source_segs, source_start + 1u64, source_end, target_segs)
+            }
+    };
+    outcome
+}
+
+machine append_seg_subrange_from_dynamic(
+    source_start: u64,
+    source_end: u64,
+    target_segs: @mutable |dynamic_buffer|::DynamicBuffer<Seg>
+) -> bool8
+    requires source_start <= source_end
+    terminates by source_end - source_start
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match source_start < source_end {
+        false -> true,
+        true -> {
+            let current_len: u64 = |dynamic_buffer|::len::<Seg>(target_segs);
+            match source_start < current_len {
+                false -> false,
+                true -> {
+                    let copied_seg: Seg = read_seg_at(target_segs, source_start);
+                    match |dynamic_buffer|::push_in_place::<Seg>(target_segs, copied_seg) {
+                        false -> false,
+                        true -> append_seg_subrange_from_dynamic(source_start + 1u64, source_end, target_segs)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine read_seg_at(
+        buffer: @|dynamic_buffer|::DynamicBuffer<Seg>,
+        slot_index: u64
+    ) -> Seg
+        reaches none
+    {
+        let slice: @[Seg] = |dynamic_buffer|::as_slice::<Seg>(buffer);
+        transition slot_index < slice.length {
+            true -> slice[slot_index],
+            false -> seg_field(0u64)
+        }
+    }
+}
+
+machine open_domain_window_step(
+    transfers: @[TransferRow],
+    transfer_count: u64,
+    transfer_segs: @[Seg],
+    obligation: u64,
+    requirement_id: u64,
+    terminal_origin: u8,
+    current_opened_by: u64,
+    current_root: u64,
+    current_seg_start: u64,
+    current_seg_end: u64,
+    remaining_steps: u64,
+    opened_so_far: u64,
+    windows_out: @mutable |dynamic_buffer|::DynamicBuffer<DomainWindowRecord>,
+    window_segs_out: @mutable |dynamic_buffer|::DynamicBuffer<Seg>
+) -> OpenDomainWindowOutcome
+    requires transfer_count <= transfers.length
+    requires current_seg_start <= current_seg_end
+    terminates by remaining_steps
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: OpenDomainWindowOutcome = match remaining_steps == 0u64 {
+        true -> OpenDomainWindowOutcome { status: STATUS_FOREIGN_IDENTITY, opened_count: opened_so_far },
+        false -> {
+            let lookup: TransferLookup = transfer_from(transfers, transfer_count, current_opened_by);
+            let has_transfer: bool8 = lookup.found && lookup.index < transfer_count;
+            let row_origin: u8 = match has_transfer {
+                true -> WINDOW_ORIGIN_INITIALIZATION_OPERAND,
+                false -> terminal_origin
+            };
+            let consumer_id: u64 = match has_transfer {
+                true -> transfers[lookup.index].consumer,
+                false -> 0u64
+            };
+            let pushed: bool8 = |dynamic_buffer|::push_in_place::<DomainWindowRecord>(
+                windows_out,
+                DomainWindowRecord {
+                    obligation: obligation,
+                    opened_by: current_opened_by,
+                    owner_root: current_root,
+                    owner_seg_start: current_seg_start,
+                    owner_seg_end: current_seg_end,
+                    requirement_id: requirement_id,
+                    origin_kind: row_origin,
+                    transfer_consumer: consumer_id
+                }
+            );
+            match pushed {
+                false -> OpenDomainWindowOutcome { status: STATUS_BUFFER_TOO_SMALL, opened_count: opened_so_far },
+                true ->
+                    match has_transfer {
+                        false -> OpenDomainWindowOutcome { status: STATUS_OK, opened_count: opened_so_far +| 1u64 },
+                        true -> {
+                            let transfer_row: TransferRow = transfers[lookup.index];
+                            match transfer_row.seg_start <= transfer_row.seg_end && transfer_row.seg_end <= transfer_segs.length {
+                                false -> OpenDomainWindowOutcome {
+                                        status: STATUS_FOREIGN_IDENTITY,
+                                        opened_count: opened_so_far +| 1u64
+                                    },
+                                true -> {
+                                    let next_seg_start: u64 = |dynamic_buffer|::len::<Seg>(window_segs_out);
+                                    let prefix_ok: bool8 = append_seg_slice_dynamic(
+                                        transfer_segs,
+                                        transfer_row.seg_start,
+                                        transfer_row.seg_end,
+                                        window_segs_out
+                                    );
+                                    match prefix_ok {
+                                        false -> OpenDomainWindowOutcome {
+                                                status: STATUS_BUFFER_TOO_SMALL,
+                                                opened_count: opened_so_far +| 1u64
+                                            },
+                                        true -> {
+                                            let suffix_ok: bool8 = append_seg_subrange_from_dynamic(current_seg_start, current_seg_end, window_segs_out);
+                                            match suffix_ok {
+                                                false -> OpenDomainWindowOutcome {
+                                                        status: STATUS_BUFFER_TOO_SMALL,
+                                                        opened_count: opened_so_far +| 1u64
+                                                    },
+                                                true -> {
+                                                    let next_seg_end: u64 = |dynamic_buffer|::len::<Seg>(window_segs_out);
+                                                    match next_seg_start <= next_seg_end {
+                                                        false ->
+                                                            OpenDomainWindowOutcome {
+                                                                status: STATUS_FOREIGN_IDENTITY,
+                                                                opened_count: opened_so_far +| 1u64
+                                                            },
+                                                        true ->
+                                                            open_domain_window_step(
+                                                                transfers,
+                                                                transfer_count,
+                                                                transfer_segs,
+                                                                obligation,
+                                                                requirement_id,
+                                                                terminal_origin,
+                                                                transfer_row.consumer,
+                                                                transfer_row.dest_root,
+                                                                next_seg_start,
+                                                                next_seg_end,
+                                                                remaining_steps - 1u64,
+                                                                opened_so_far +| 1u64,
+                                                                windows_out,
+                                                                window_segs_out
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// 1:1 port of `omission.rs::Storage::open_domain_window`:
+// Walks the transfer chain from `opened_by` using growable `DynamicBuffer`s,
+// emitting a `DomainWindowRecord` with `WINDOW_ORIGIN_INITIALIZATION_OPERAND`
+// at every transferred step and `terminal_origin` at the final destination.
+// Fails closed on cyclic transfer chains or out-of-bounds segment spans.
+public machine open_domain_window(
+    transfers: @[TransferRow],
+    transfer_count: u64,
+    transfer_segs: @[Seg],
+    obligation: u64,
+    opened_by: u64,
+    owner_root: u64,
+    owner_segs: @[Seg],
+    requirement_id: u64,
+    terminal_origin: u8,
+    windows_out: @mutable |dynamic_buffer|::DynamicBuffer<DomainWindowRecord>,
+    window_segs_out: @mutable |dynamic_buffer|::DynamicBuffer<Seg>
+) -> OpenDomainWindowOutcome
+    requires transfer_count <= transfers.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let initial_seg_start: u64 = |dynamic_buffer|::len::<Seg>(window_segs_out);
+    let copied: bool8 = append_seg_slice_dynamic(owner_segs, 0u64, owner_segs.length, window_segs_out);
+    let initial_seg_end: u64 = |dynamic_buffer|::len::<Seg>(window_segs_out);
+    let step_budget: u64 = match transfer_count < 18446744073709551615u64 {
+        true -> transfer_count + 1u64,
+        false -> transfer_count
+    };
+    transition copied && initial_seg_start <= initial_seg_end {
+        false -> OpenDomainWindowOutcome { status: STATUS_BUFFER_TOO_SMALL, opened_count: 0u64 },
+        true ->
+            open_domain_window_step(
+                transfers,
+                transfer_count,
+                transfer_segs,
+                obligation,
+                requirement_id,
+                terminal_origin,
+                opened_by,
+                owner_root,
+                initial_seg_start,
+                initial_seg_end,
+                step_budget,
+                0u64,
+                windows_out,
+                window_segs_out
+            )
+    }
+}
+
+machine convert_wave_sites_step(
+    raw_sites: @[u32],
+    cursor: u64,
+    sites_out: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    requires cursor <= raw_sites.length
+    terminates by raw_sites.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < raw_sites.length {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<u64>(sites_out, raw_sites[cursor] as u64) {
+                false -> false,
+                true -> convert_wave_sites_step(raw_sites, cursor + 1u64, sites_out)
+            }
+    };
+    outcome
+}
+
+machine convert_wave_stores_step(
+    raw_stores: @[|sym_tables|::OperationPairRow],
+    cursor: u64,
+    stores_out: @mutable |dynamic_buffer|::DynamicBuffer<OmissionStoreLink>
+) -> bool8
+    requires cursor <= raw_stores.length
+    terminates by raw_stores.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < raw_stores.length {
+        false -> true,
+        true -> {
+            let row: |sym_tables|::OperationPairRow = raw_stores[cursor];
+            match |dynamic_buffer|::push_in_place::<OmissionStoreLink>(
+                    stores_out,
+                    OmissionStoreLink {
+                        constructor: row.literal_operation_id as u64,
+                        store: row.store_operation_id as u64
+                    }
+                ) {
+                false -> false,
+                true -> convert_wave_stores_step(raw_stores, cursor + 1u64, stores_out)
+            }
+        }
+    };
+    outcome
+}
+
+machine convert_wave_inits_step(
+    raw_inits: @[|sym_tables|::OmittedFieldInitRow],
+    cursor: u64,
+    inits_out: @mutable |dynamic_buffer|::DynamicBuffer<OmittedFieldInit>
+) -> bool8
+    requires cursor <= raw_inits.length
+    terminates by raw_inits.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match cursor < raw_inits.length {
+        false -> true,
+        true -> {
+            let row: |sym_tables|::OmittedFieldInitRow = raw_inits[cursor];
+            match |dynamic_buffer|::push_in_place::<OmittedFieldInit>(
+                    inits_out,
+                    OmittedFieldInit {
+                        child: row.init_operation_id as u64,
+                        parent: row.literal_operation_id as u64,
+                        field_id: row.field_id as u64
+                    }
+                ) {
+                false -> false,
+                true -> convert_wave_inits_step(raw_inits, cursor + 1u64, inits_out)
+            }
+        }
+    };
+    outcome
+}
+
+// Consumes `WaveCheckTables.auxiliary` (`mutable_omission_constructions`,
+// `mutable_omission_stores`, `omitted_field_initializations`) directly into
+// growable `DynamicBuffer`s without fixed transfer or segment caps.
+public machine verify_omission_transfers_from_wave_tables(
+    wave_tables: @|sym_tables|::WaveCheckTables,
+    ops: @[OpInfo],
+    op_dest_segs: @[Seg],
+    field_entries: @[FieldInitEntry],
+    transfers_out: @mutable |dynamic_buffer|::DynamicBuffer<TransferRow>,
+    out_segs: @mutable |dynamic_buffer|::DynamicBuffer<Seg>
+) -> OmissionBuildResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let raw_sites: @[u32] = |dynamic_buffer|::as_slice::<u32>(@wave_tables.auxiliary.mutable_omission_constructions);
+    let raw_stores: @[|sym_tables|::OperationPairRow] = |dynamic_buffer|::as_slice::<|sym_tables|::OperationPairRow>(@wave_tables.auxiliary.mutable_omission_stores);
+    let raw_inits: @[|sym_tables|::OmittedFieldInitRow] = |dynamic_buffer|::as_slice::<|sym_tables|::OmittedFieldInitRow>(@wave_tables.auxiliary.omitted_field_initializations);
+    let expected_transfers: u64 = raw_stores.length +| raw_inits.length;
+    let expected_segs: u64 = op_dest_segs.length +| (raw_inits.length *| 2u64) +| 1u64;
+    let empty_fail: OmissionBuildResult = OmissionBuildResult {
+        status: STATUS_BUFFER_TOO_SMALL,
+        transfer_count: 0u64,
+        seg_count: 0u64
+    };
+    let sites_ready: |dynamic_buffer|::CreateOutcome<u64> = |dynamic_buffer|::allocate::<u64>(raw_sites.length);
+    let outcome: OmissionBuildResult = match sites_ready {
+        |dynamic_buffer|::CreateOutcome::Failed -> empty_fail,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as sites_buf_init } -> {
+            mutable sites_buf: |dynamic_buffer|::DynamicBuffer<u64> = move sites_buf_init;
+            let stores_ready: |dynamic_buffer|::CreateOutcome<OmissionStoreLink> = |dynamic_buffer|::allocate::<OmissionStoreLink>(raw_stores.length);
+            let inner_outcome: OmissionBuildResult = match stores_ready {
+                |dynamic_buffer|::CreateOutcome::Failed -> empty_fail,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as stores_buf_init } -> {
+                    mutable stores_buf: |dynamic_buffer|::DynamicBuffer<OmissionStoreLink> = move stores_buf_init;
+                    let inits_ready: |dynamic_buffer|::CreateOutcome<OmittedFieldInit> = |dynamic_buffer|::allocate::<OmittedFieldInit>(raw_inits.length);
+                    let run_outcome: OmissionBuildResult = match inits_ready {
+                        |dynamic_buffer|::CreateOutcome::Failed -> empty_fail,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as inits_buf_init } -> {
+                            mutable inits_buf: |dynamic_buffer|::DynamicBuffer<OmittedFieldInit> = move inits_buf_init;
+                            let converted_ok: bool8 = convert_wave_sites_step(raw_sites, 0u64, @mutable sites_buf) && convert_wave_stores_step(
+                                raw_stores,
+                                0u64,
+                                @mutable stores_buf
+                            ) && convert_wave_inits_step(raw_inits, 0u64, @mutable inits_buf);
+                            let sized_ok: bool8 = converted_ok && |dynamic_buffer|::resize_zeroed_in_place::<TransferRow>(transfers_out, expected_transfers)
+                                && |dynamic_buffer|::resize_zeroed_in_place::<Seg>(out_segs, expected_segs);
+                            let built: OmissionBuildResult = match sized_ok {
+                                false -> empty_fail,
+                                true -> {
+                                    let res: OmissionBuildResult = verify_omission_transfers(
+                                        ops,
+                                        op_dest_segs,
+                                        field_entries,
+                                        |dynamic_buffer|::as_slice::<u64>(@sites_buf),
+                                        |dynamic_buffer|::as_slice::<OmissionStoreLink>(@stores_buf),
+                                        |dynamic_buffer|::as_slice::<OmittedFieldInit>(@inits_buf),
+                                        |dynamic_buffer|::as_mut_slice::<TransferRow>(transfers_out),
+                                        |dynamic_buffer|::as_mut_slice::<Seg>(out_segs)
+                                    );
+                                    let _t_trim: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<TransferRow>(transfers_out, res.transfer_count);
+                                    let _s_trim: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<Seg>(out_segs, res.seg_count);
+                                    res
+                                }
+                            };
+                            |dynamic_buffer|::release::<OmittedFieldInit>(move inits_buf);
+                            built
+                        }
+                    };
+                    |dynamic_buffer|::release::<OmissionStoreLink>(move stores_buf);
+                    run_outcome
+                }
+            };
+            |dynamic_buffer|::release::<u64>(move sites_buf);
+            inner_outcome
+        }
+    };
+    outcome
 }

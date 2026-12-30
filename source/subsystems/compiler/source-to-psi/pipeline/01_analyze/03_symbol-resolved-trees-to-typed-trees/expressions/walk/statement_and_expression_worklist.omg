@@ -1493,6 +1493,10 @@ machine drain_expr_worklist_loop(
                                         false -> |typed_syntax_side_table|::TypeEvidence::None
                                     };
                                     let actual_type: u32 = |destinations|::destination_type(tables, resolved, work.handle, work.expected_type, typed);
+                                    match work.index != 0u32 && !|typed_syntax_side_table|::is_never_type(typed, actual_type) {
+                                        true -> check_result_domain(tables, resolved, local_ctx.machine_symbol, work.expected_type, work.handle, stack, typed),
+                                        false -> {}
+                                    };
                                     match |typed_syntax_side_table|::is_never_type(typed, actual_type) || |compatibility|::types_compatible_with_layout_landing(
                                             resolved,
                                             @typed.pool,
@@ -1595,6 +1599,83 @@ machine drain_expr_worklist_loop(
                     },
                     false -> {}
                 };
+            }
+        };
+    }
+}
+
+// Revisit only result leaves after typing. Nested matches and block tails
+// reuse the same worklist, without changing the destination of local work.
+machine check_result_domain(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    carrier: u32,
+    expression: |relocation|::PageHandle,
+    stack: @mutable |work|::ExprWorkStack,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, carrier);
+    let scalar: bool8 = kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_BOOL || kind == |typed_syntax_side_table|::TY_KIND_FLOAT;
+    let index: u64 = expression.arena_index as u64;
+    match scalar && owner != 0u32 && index > 0u64 && index <= tables.expressions.nodes.length {
+        false -> {},
+        true -> {
+            let wanted: u32 = |type_declarations|::scalar_dispatch(typed, owner, carrier);
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1u64) {
+                |exprs|::ExpressionNode::Block { value } ->
+                    |work|::push_expr_work(stack, |work|::WORK_CHECK_RETURN, value.tail, carrier, value.tail.arena_index, typed),
+                |exprs|::ExpressionNode::Match { value } ->
+                    queue_arms(@tables.expressions, value.arms.start.arena_index as u64, value.arms.count, carrier, stack, typed),
+                _ -> {
+                    let supplied: |domains|::SuppliedDomainResult = |domains|::resolve_supplied_domain(@tables.expressions, resolved, expression, typed);
+                    // A field's qualification depends on restoration at the read.
+                    // Stage 06 checks that evidence on the returned value.
+                    match supplied.known && supplied.domain != wanted {
+                        false -> {},
+                        true -> {
+                            |typed_syntax_side_table|::record_refusal(
+                                typed,
+                                |typed_syntax_side_table|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                                |queries|::expr_span_start(tables, expression),
+                                |queries|::expr_span_end(tables, expression),
+                                carrier,
+                                |queries|::get_expr_type(typed, expression)
+                            );
+                            typed.refusal.evidence = |typed_syntax_side_table|::TypeEvidence::BindingDomain {
+                                expected: wanted,
+                                supplied: supplied.domain,
+                                assigned: false
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    machine queue_arms(
+        expressions: @|exprs|::ExpressionTable,
+        first: u64,
+        remaining: u32,
+        carrier: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        match remaining > 0u32 && |typed_syntax_side_table|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let index: u64 = first +| ((remaining - 1u32) as u64);
+                match first > 0u64 && index > 0u64 && index <= expressions.arms.length {
+                    true -> {
+                        let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(expressions, index - 1u64);
+                        |work|::push_expr_work(stack, |work|::WORK_CHECK_RETURN, arm.value, carrier, arm.value.arena_index, typed);
+                        queue_arms(expressions, first, remaining - 1u32, carrier, stack, typed)
+                    },
+                    false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                }
             }
         };
     }

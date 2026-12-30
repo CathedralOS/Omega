@@ -2,7 +2,12 @@
 //
 // 1:1 Omega port of `06_lowered-program-to-checked-program/src/calls/nominal_calls.rs`:
 // authenticates open nominal call correspondence across normal and tail call sites
-// before call contracts are consumed.
+// before call contracts are consumed, with W1-1 `SymbolicCatalog` and `WaveCheckTables`
+// integration for `RecordIndexCompatibility` and machine-span verification.
+
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 public const NOMINAL_OK: u8 = 0u8;
 public const NOMINAL_ERR_UNORDERED_MACHINES: u8 = 1u8;
@@ -1181,6 +1186,209 @@ public machine validate_nominal_calls(
                             }
                     }
             }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// W1-1 `SymbolicCatalog` + `WaveCheckTables` attachment for nominal calls.
+// ---------------------------------------------------------------------------
+
+machine catalog_has_nominal_machine_loop(
+    spans: @[|sym_tables|::MachineContractSpan],
+    machine_id: u32,
+    index: u64
+) -> bool8
+    requires index <= spans.length
+    terminates by spans.length - index
+    reaches none
+{
+    let outcome: bool8 = match index < spans.length {
+        false -> false,
+        true ->
+            match spans[index].machine_id == machine_id {
+                true -> true,
+                false -> catalog_has_nominal_machine_loop(spans, machine_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine verify_nominal_types_in_catalog_loop(
+    spans: @[|sym_tables|::MachineContractSpan],
+    nominal_types: @[NominalTypePair],
+    type_count: u64,
+    index: u64
+) -> u32
+    requires type_count <= nominal_types.length
+    requires index <= type_count
+    terminates by type_count - index
+    reaches none
+{
+    let outcome: u32 = match index < type_count {
+        false -> 0u32,
+        true -> {
+            let owner: u32 = nominal_types[index].owner_machine;
+            match catalog_has_nominal_machine_loop(spans, owner, 0u64) {
+                false -> owner,
+                true -> verify_nominal_types_in_catalog_loop(spans, nominal_types, type_count, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_wave_span_loop(
+    spans: @[|sym_tables|::MachineWaveSpan],
+    machine_id: u32,
+    index: u64
+) -> u64
+    requires index <= spans.length
+    terminates by spans.length - index
+    reaches none
+{
+    let outcome: u64 = match index < spans.length {
+        false -> spans.length,
+        true ->
+            match spans[index].machine_id == machine_id {
+                true -> index,
+                false -> find_wave_span_loop(spans, machine_id, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine wave_span_has_record_index_compat_loop(
+    obligations: @[|lp_obl|::ObligationRow],
+    start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires start <= obligations.length
+    requires count <= obligations.length - start
+    requires offset <= count
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> false,
+        true ->
+            match obligations[start + offset].kind == |lp_obl|::OBL_RECORD_INDEX_COMPATIBILITY {
+                true -> true,
+                false -> wave_span_has_record_index_compat_loop(obligations, start, count, offset + 1u64)
+            }
+    };
+    outcome
+}
+
+machine caller_has_wave_record_index_compat(
+    tables: @|sym_tables|::WaveCheckTables,
+    caller_id: u32
+) -> bool8
+    reaches none
+{
+    let spans: @[|sym_tables|::MachineWaveSpan] = |dynamic_buffer|::as_slice::<|sym_tables|::MachineWaveSpan>(@tables.machine_spans);
+    let found: u64 = find_wave_span_loop(spans, caller_id, 0u64);
+    let outcome: bool8 = match found < spans.length {
+        false -> false,
+        true -> {
+            let span: |sym_tables|::MachineWaveSpan = spans[found];
+            let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@tables.obligations.rows);
+            let start: u64 = span.obligation_start as u64;
+            let count: u64 = span.obligation_len as u64;
+            match start <= obls.length && count <= obls.length - start {
+                false -> false,
+                true -> wave_span_has_record_index_compat_loop(obls, start, count, 0u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_same_family_compat_in_wave_loop(
+    tables: @|sym_tables|::WaveCheckTables,
+    nominal_calls: @[NominalCallRow],
+    call_count: u64,
+    index: u64
+) -> u64
+    requires call_count <= nominal_calls.length
+    requires index <= call_count
+    terminates by call_count - index
+    reaches none
+{
+    let outcome: u64 = match index < call_count {
+        false -> call_count,
+        true -> {
+            let row: NominalCallRow = nominal_calls[index];
+            match row.same_family_transport {
+                false -> verify_same_family_compat_in_wave_loop(tables, nominal_calls, call_count, index + 1u64),
+                true ->
+                    match caller_has_wave_record_index_compat(tables, row.caller) {
+                        false -> index,
+                        true -> verify_same_family_compat_in_wave_loop(tables, nominal_calls, call_count, index + 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Authenticates nominal calls against both the canonical roster rules AND the
+// W1-1 `SymbolicCatalog` machine spans + `WaveCheckTables.obligations`
+// (`OBL_RECORD_INDEX_COMPATIBILITY` required whenever `same_family_transport` is set).
+public machine validate_nominal_calls_symbolic(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    tables: @|sym_tables|::WaveCheckTables,
+    machine_count: u64,
+    type_count: u64,
+    call_count: u64,
+    machines: @[MachineRosterRow],
+    formals: @[StructuralFormalRow],
+    sites: @[EmittedCallSiteRow],
+    actual_args: @[ActualStructuralArgRow],
+    nominal_types: @[NominalTypePair],
+    nominal_calls: @[NominalCallRow],
+    const_args: @[ConstArgBindingRow]
+) -> NominalValidationResult
+    requires machine_count <= machines.length
+    requires type_count <= nominal_types.length
+    requires call_count <= nominal_calls.length
+    reaches none
+{
+    let cat_spans: @[|sym_tables|::MachineContractSpan] = |dynamic_buffer|::as_slice::<|sym_tables|::MachineContractSpan>(@catalog.machine_spans);
+    let missing_owner: u32 = verify_nominal_types_in_catalog_loop(cat_spans, nominal_types, type_count, 0u64);
+    let outcome: NominalValidationResult = match missing_owner != 0u32 {
+        true -> NominalValidationResult {
+                status: NOMINAL_ERR_NO_CONST_DEPENDENT_SLOT,
+                fault_machine: missing_owner,
+                fault_site_id: 0u32,
+                observed_count: 0u64
+            },
+        false -> {
+            let missing_compat: u64 = verify_same_family_compat_in_wave_loop(tables, nominal_calls, call_count, 0u64);
+            match missing_compat < call_count {
+                true ->
+                    NominalValidationResult {
+                        status: NOMINAL_ERR_CHANGED_TYPE_OR_ACTUALS,
+                        fault_machine: nominal_calls[missing_compat].caller,
+                        fault_site_id: nominal_calls[missing_compat].site_id,
+                        observed_count: 0u64
+                    },
+                false ->
+                    validate_nominal_calls(
+                        machine_count,
+                        type_count,
+                        call_count,
+                        machines,
+                        formals,
+                        sites,
+                        actual_args,
+                        nominal_types,
+                        nominal_calls,
+                        const_args
+                    )
+            }
+        }
     };
     outcome
 }

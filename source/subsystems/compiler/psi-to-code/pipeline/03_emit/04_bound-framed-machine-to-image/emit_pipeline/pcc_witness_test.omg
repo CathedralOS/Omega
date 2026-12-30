@@ -494,7 +494,7 @@ public machine test_pcc_callee_saved_vec_mask_and_vec_spill_home_twins()
                 opcode: |machine_forms|::OP_PACKED_INTEGER_BINARY,
                 register_class: |machine_forms|::REG_CLASS_VEC128,
                 destination_preg: |bound_ir|::PHYS_REG_NONE,
-                destination_spill_slot: 2u16,
+                destination_spill_slot: 2u32,
                 psi_owner_machine: 1u32,
                 psi_operation: 22u32,
                 psi_obligation: 0u32,
@@ -649,14 +649,14 @@ public machine test_pcc_callee_saved_vec_mask_and_vec_spill_home_twins()
         }
     };
 
-    // 4. Negative twin: out-of-range VEC128 spill slot (`40000` -> byte offset > FRAME_HOME_BYTES_U16_LIMIT) fails closed.
+    // 4. Negative twin: out-of-range VEC128 spill slot (`40000 exceeds the witness byte offset field) fails closed.
     mutable overflow_cap: |pcc_witness|::PccWitnessCapture = init_test_capture(|target_profile_mod|::PROFILE_LINUX_X64, |bound_ir|::BOUND_ARCH_X86_64);
     let nop_text: [u8; 1] = [0x90u8];
     let bad_vec_inst: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
         opcode: |machine_forms|::OP_PACKED_INTEGER_BINARY,
         register_class: |machine_forms|::REG_CLASS_VEC128,
         destination_preg: 0u8,
-        destination_spill_slot: 40000u16,
+        destination_spill_slot: 40000u32,
         psi_owner_machine: 1u32,
         psi_operation: 23u32,
         psi_obligation: 0u32,

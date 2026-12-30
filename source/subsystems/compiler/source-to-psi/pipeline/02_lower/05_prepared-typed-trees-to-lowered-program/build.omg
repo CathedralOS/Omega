@@ -5,6 +5,8 @@ use lower/lower_syntax_test.omg as lower_tests;
 use lower/authored_assembly_lower_test.omg as asm_lower_tests;
 use read/proofs/parameter_bounds/postcondition_terms_test.omg as postcondition_tests;
 use read/coverage/relational_order_test.omg as relational_order_tests;
+use lower/symbolic_contracts/symbolic_contracts_test.omg as symbolic_contracts_tests;
+use lower/wave_obligations/wave_obligations_test.omg as wave_obligations_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -62,4 +64,6 @@ machine build(
     _ = builder.tests.group::<|lower_tests|::FloatAndDeferredConstLowerTests::run>();
     _ = builder.tests.group::<|asm_lower_tests|::AuthoredAssemblyLoweringTests::run>();
     _ = builder.tests.group::<|relational_order_tests|::RelationalOrderTests::run>();
+    _ = builder.tests.group::<|symbolic_contracts_tests|::SymbolicContractsTests::run>();
+    _ = builder.tests.group::<|wave_obligations_tests|::WaveObligationsTests::run>();
 }

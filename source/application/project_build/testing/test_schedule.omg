@@ -7,6 +7,8 @@ use project_build/planning/bound_product.omg as bound;
 use project_build/inputs/build_sources.omg;
 use project_build/diagnostics/source_diagnostics.omg as diagnostics;
 use project_build/testing/test_notes.omg;
+use project_build/inputs/host_target.omg as hosted;
+use {application_test_groups}/planning/engine_plan.omg;
 use {application_test_groups}/planning/entries.omg as test_entries;
 use {application_test_groups}/planning/preflight.omg;
 use {application_test_groups}/planning/roster.omg;
@@ -110,6 +112,10 @@ public machine candidates<'a>(
     crashes? Trap
 {
     mutable indices: [u64; 512];
+    let invocation: |engine_plan|::Invocation = match route {
+        |preflight|::Route::Psi -> |engine_plan|::interpret(|hosted|::HostTarget::profile()),
+        |preflight|::Route::Build { host, compare } -> |engine_plan|::build(host, compare)
+    };
     let entry_types: |typing|::TypedPage = |typing|::page_at(typed_pages, 0);
     let outcome: |test_entries|::DiscoveryOutcome = match !entry_types.valid || product.imports.count != execution.dependencies.groups.count || !file_indices(
             @product.imports,
@@ -121,7 +127,7 @@ public machine candidates<'a>(
             |test_entries|::collect_candidates(
                 selected,
                 target,
-                route,
+                invocation,
                 @execution.dependencies,
                 group_names,
                 inputs_pool,

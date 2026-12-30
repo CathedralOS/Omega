@@ -194,17 +194,10 @@ machine take_run_allow(
                     match |policies|::take_value_admissible(service_value) {
                         false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
                         true ->
-                            match |tokens|::classify_grant_service(|tokens|::GrantScope::RuntimeProduct, service_value) {
-                                |tokens|::GrantService::ProgramLaunch ->
-                                    match state.options.run_allow_program_launch {
-                                        true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateAllow },
-                                        false -> {
-                                            state.options.run_allow_program_launch = true;
-                                            parse_run_loop(arguments, output, scratch, inputs, state)
-                                        }
-                                    },
-                                |tokens|::GrantService::Network -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantService },
-                                |tokens|::GrantService::Unsupported ->
+                            match |tokens|::accept_run_grant(@mutable state.options.run_allow_program_launch, service_value) {
+                                |tokens|::RunGrantStatus::Accepted -> parse_run_loop(arguments, output, scratch, inputs, state),
+                                |tokens|::RunGrantStatus::Duplicate -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateAllow },
+                                |tokens|::RunGrantStatus::Unsupported ->
                                     |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantService }
                             }
                     }

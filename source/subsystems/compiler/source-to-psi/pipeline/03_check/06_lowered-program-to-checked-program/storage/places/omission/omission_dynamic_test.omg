@@ -1,0 +1,289 @@
+// Positive and fail-closed negative twin tests for `open_domain_window`
+// and `verify_omission_transfers_from_wave_tables` wired to `WaveCheckTables`.
+
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use omission.omg;
+
+public trait OmissionDynamicTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    ensures condition
+    reaches none
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_open_domain_window_multi_hop_and_cycle_refusal()
+    satisfies OmissionDynamicTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Chain: op 10 -> op 20 at root 500.[Field(3)] -> op 30 at root 900.[Case(2), Field(7)].
+    let transfer_segs: [|omission|::Seg; 3] = [
+        |omission|::seg_field(3u64),
+        |omission|::seg_case(2u64),
+        |omission|::seg_field(7u64)
+    ];
+    let transfers: [|omission|::TransferRow; 2] = [
+        |omission|::TransferRow {
+            operand: 10u64,
+            consumer: 20u64,
+            dest_root: 500u64,
+            seg_start: 0u64,
+            seg_end: 1u64
+        },
+        |omission|::TransferRow {
+            operand: 20u64,
+            consumer: 30u64,
+            dest_root: 900u64,
+            seg_start: 1u64,
+            seg_end: 3u64
+        }
+    ];
+    let owner_segs: [|omission|::Seg; 1] = [|omission|::seg_field(11u64)];
+
+    match |dynamic_buffer|::allocate::<|omission|::DomainWindowRecord>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as windows_init } -> {
+            mutable windows: |dynamic_buffer|::DynamicBuffer<|omission|::DomainWindowRecord> = move windows_init;
+            match |dynamic_buffer|::allocate::<|omission|::Seg>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|omission|::DomainWindowRecord>(move windows);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as segs_init } -> {
+                    mutable segs: |dynamic_buffer|::DynamicBuffer<|omission|::Seg> = move segs_init;
+                    let outcome: |omission|::OpenDomainWindowOutcome = |omission|::open_domain_window(
+                        @transfers[..],
+                        2u64,
+                        @transfer_segs[..],
+                        77u64,
+                        10u64,
+                        100u64,
+                        @owner_segs[..],
+                        42u64,
+                        |omission|::WINDOW_ORIGIN_MUTABLE_LITERAL,
+                        @mutable windows,
+                        @mutable segs
+                    );
+                    assert_true(outcome.status == |omission|::STATUS_OK);
+                    assert_true(outcome.opened_count == 3u64);
+                    let w_slice: @[|omission|::DomainWindowRecord] = |dynamic_buffer|::as_slice::<|omission|::DomainWindowRecord>(@windows);
+                    let s_slice: @[|omission|::Seg] = |dynamic_buffer|::as_slice::<|omission|::Seg>(@segs);
+                    assert_true(w_slice.length == 3u64);
+                    // Step 0: op 10, root 100.[Field(11)], InitializationOperand(20)
+                    assert_true(w_slice[0u64].opened_by == 10u64 && w_slice[0u64].owner_root == 100u64);
+                    assert_true(w_slice[0u64].origin_kind == |omission|::WINDOW_ORIGIN_INITIALIZATION_OPERAND);
+                    assert_true(w_slice[0u64].transfer_consumer == 20u64);
+                    // Step 1: op 20, root 500.[Field(3), Field(11)], InitializationOperand(30)
+                    assert_true(w_slice[1u64].opened_by == 20u64 && w_slice[1u64].owner_root == 500u64);
+                    assert_true(w_slice[1u64].origin_kind == |omission|::WINDOW_ORIGIN_INITIALIZATION_OPERAND);
+                    assert_true(w_slice[1u64].transfer_consumer == 30u64);
+                    let seg1_start: u64 = w_slice[1u64].owner_seg_start;
+                    let seg1_end: u64 = w_slice[1u64].owner_seg_end;
+                    assert_true(seg1_start <= seg1_end && seg1_end <= s_slice.length);
+                    assert_true(seg1_end - seg1_start == 2u64);
+                    assert_true(seg1_start < s_slice.length && seg1_start <= 1000u64 && seg1_start + 1u64 < s_slice.length);
+                    assert_true(|omission|::seg_eq(s_slice[seg1_start], |omission|::seg_field(3u64)));
+                    assert_true(|omission|::seg_eq(s_slice[seg1_start + 1u64], |omission|::seg_field(11u64)));
+                    // Step 2: op 30, root 900.[Case(2), Field(7), Field(3), Field(11)], MutableLiteral
+                    assert_true(w_slice[2u64].opened_by == 30u64 && w_slice[2u64].owner_root == 900u64);
+                    assert_true(w_slice[2u64].origin_kind == |omission|::WINDOW_ORIGIN_MUTABLE_LITERAL);
+                    let seg2_start: u64 = w_slice[2u64].owner_seg_start;
+                    let seg2_end: u64 = w_slice[2u64].owner_seg_end;
+                    assert_true(seg2_start <= seg2_end && seg2_end <= s_slice.length);
+                    assert_true(seg2_end - seg2_start == 4u64);
+                    assert_true(seg2_start < s_slice.length && seg2_start <= 1000u64 && seg2_start + 3u64 < s_slice.length);
+                    assert_true(|omission|::seg_eq(s_slice[seg2_start], |omission|::seg_case(2u64)));
+                    assert_true(|omission|::seg_eq(s_slice[seg2_start + 3u64], |omission|::seg_field(11u64)));
+
+                    // Negative twin: cyclic transfer (10 -> 20 -> 10) must fail closed with STATUS_FOREIGN_IDENTITY.
+                    let cyclic_transfers: [|omission|::TransferRow; 2] = [
+                        |omission|::TransferRow {
+                            operand: 10u64,
+                            consumer: 20u64,
+                            dest_root: 500u64,
+                            seg_start: 0u64,
+                            seg_end: 1u64
+                        },
+                        |omission|::TransferRow {
+                            operand: 20u64,
+                            consumer: 10u64,
+                            dest_root: 100u64,
+                            seg_start: 0u64,
+                            seg_end: 1u64
+                        }
+                    ];
+                    let cyclic_outcome: |omission|::OpenDomainWindowOutcome = |omission|::open_domain_window(
+                        @cyclic_transfers[..],
+                        2u64,
+                        @transfer_segs[..],
+                        78u64,
+                        10u64,
+                        100u64,
+                        @owner_segs[..],
+                        42u64,
+                        |omission|::WINDOW_ORIGIN_MUTABLE_LITERAL,
+                        @mutable windows,
+                        @mutable segs
+                    );
+                    assert_true(cyclic_outcome.status == |omission|::STATUS_FOREIGN_IDENTITY);
+
+                    |dynamic_buffer|::release::<|omission|::Seg>(move segs);
+                    |dynamic_buffer|::release::<|omission|::DomainWindowRecord>(move windows);
+                }
+            };
+        }
+    };
+}
+
+public machine test_verify_omission_transfers_from_wave_tables_positive_and_negative()
+    satisfies OmissionDynamicTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable wave_tables: |sym_tables|::WaveCheckTables = move tables_init;
+            // Populate auxiliary tables: site op 1, store (1 -> 2), omitted field init (child 0, parent 1, field 9).
+            assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable wave_tables.auxiliary.mutable_omission_constructions, 1u32));
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::OperationPairRow>(
+                @mutable wave_tables.auxiliary.mutable_omission_stores,
+                |sym_tables|::OperationPairRow { literal_operation_id: 1u32, store_operation_id: 2u32 }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|sym_tables|::OmittedFieldInitRow>(
+                @mutable wave_tables.auxiliary.omitted_field_initializations,
+                |sym_tables|::OmittedFieldInitRow {
+                    literal_operation_id: 1u32,
+                    init_operation_id: 0u32,
+                    field_id: 9u32
+                }
+            ));
+
+            let op_dest_segs: [|omission|::Seg; 1] = [|omission|::seg_field(5u64)];
+            let field_entries: [|omission|::FieldInitEntry; 1] = [|omission|::FieldInitEntry { field_id: 9u64, source_place: 10u64, is_structural: true, is_owned: true, path_empty: true }];
+            let ops: [|omission|::OpInfo; 3] = [
+                |omission|::OpInfo {
+                    kind: |omission|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+                    block_id: 0u64,
+                    pos_in_block: 0u64,
+                    has_result_place: true,
+                    result_place: 10u64,
+                    has_case: false,
+                    result_case: 0u64,
+                    field_start: 0u64,
+                    field_end: 0u64,
+                    store_dest_root: 0u64,
+                    store_dest_seg_start: 0u64,
+                    store_dest_seg_end: 0u64,
+                    store_val_place: 0u64,
+                    store_val_owned: false,
+                    store_val_path_empty: false
+                },
+                |omission|::OpInfo {
+                    kind: |omission|::OP_ESTABLISH_RECORD,
+                    block_id: 0u64,
+                    pos_in_block: 1u64,
+                    has_result_place: true,
+                    result_place: 20u64,
+                    has_case: false,
+                    result_case: 0u64,
+                    field_start: 0u64,
+                    field_end: 1u64,
+                    store_dest_root: 0u64,
+                    store_dest_seg_start: 0u64,
+                    store_dest_seg_end: 0u64,
+                    store_val_place: 0u64,
+                    store_val_owned: false,
+                    store_val_path_empty: false
+                },
+                |omission|::OpInfo {
+                    kind: |omission|::OP_STORE_STRUCTURAL_FIELD,
+                    block_id: 0u64,
+                    pos_in_block: 2u64,
+                    has_result_place: false,
+                    result_place: 0u64,
+                    has_case: false,
+                    result_case: 0u64,
+                    field_start: 0u64,
+                    field_end: 0u64,
+                    store_dest_root: 99u64,
+                    store_dest_seg_start: 0u64,
+                    store_dest_seg_end: 1u64,
+                    store_val_place: 20u64,
+                    store_val_owned: true,
+                    store_val_path_empty: true
+                }
+            ];
+
+            match |dynamic_buffer|::allocate::<|omission|::TransferRow>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |sym_tables|::wave_check_tables_release(move wave_tables);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as t_init } -> {
+                    mutable transfers_out: |dynamic_buffer|::DynamicBuffer<|omission|::TransferRow> = move t_init;
+                    match |dynamic_buffer|::allocate::<|omission|::Seg>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|omission|::TransferRow>(move transfers_out);
+                            |sym_tables|::wave_check_tables_release(move wave_tables);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as s_init } -> {
+                            mutable out_segs: |dynamic_buffer|::DynamicBuffer<|omission|::Seg> = move s_init;
+                            let built: |omission|::OmissionBuildResult = |omission|::verify_omission_transfers_from_wave_tables(
+                                @wave_tables,
+                                @ops[..],
+                                @op_dest_segs[..],
+                                @field_entries[..],
+                                @mutable transfers_out,
+                                @mutable out_segs
+                            );
+                            assert_true(built.status == |omission|::STATUS_OK);
+                            assert_true(built.transfer_count == 2u64);
+                            let t_slice: @[|omission|::TransferRow] = |dynamic_buffer|::as_slice::<|omission|::TransferRow>(@transfers_out);
+                            assert_true(t_slice.length >= 2u64);
+                            assert_true(t_slice[0u64].operand == 0u64 && t_slice[0u64].consumer == 1u64);
+                            assert_true(t_slice[1u64].operand == 1u64 && t_slice[1u64].consumer == 2u64);
+
+                            // Negative twin: out-of-order mutable_omission_constructions fails closed.
+                            assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable wave_tables.auxiliary.mutable_omission_constructions, 0u32));
+                            let bad: |omission|::OmissionBuildResult = |omission|::verify_omission_transfers_from_wave_tables(
+                                @wave_tables,
+                                @ops[..],
+                                @op_dest_segs[..],
+                                @field_entries[..],
+                                @mutable transfers_out,
+                                @mutable out_segs
+                            );
+                            assert_true(bad.status == |omission|::STATUS_FOREIGN_IDENTITY);
+
+                            |dynamic_buffer|::release::<|omission|::Seg>(move out_segs);
+                            |dynamic_buffer|::release::<|omission|::TransferRow>(move transfers_out);
+                            |sym_tables|::wave_check_tables_release(move wave_tables);
+                        }
+                    };
+                }
+            };
+        }
+    };
+}

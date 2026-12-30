@@ -15,7 +15,7 @@ use project_build/native/native_test.omg;
 use {application_source_to_native}/application_image.omg as executable;
 use {application_test_groups}/reporting/comparison_diagnostic.omg as diagnostic;
 use {application_test_groups}/planning/engine_plan.omg;
-use {application_test_groups}/planning/private_fs_host.omg;
+use {application_test_groups}/planning/psi_capture.omg;
 use {application_test_groups}/reporting/engine_results.omg as results;
 use {application_test_groups}/planning/entries.omg as test_entries;
 use {application_test_groups}/admission/native_admission.omg;
@@ -265,13 +265,14 @@ machine run_roster<'a>(
 
 machine run_psi_capture(
     artifact: @[u8],
-    fingerprint: [u8; 32],
-    entry_machine_id: u64,
+    published: |frontend|::ApplicationPublication,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
     target: u8,
+    host: u8,
     private_filesystem: bool8,
-    target_name: @[u8],
+    groups_streams: @|group_streams|::Expectations,
+    registration: u64,
     work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace,
     psi_stdout: @mutable [u8],
     psi_stderr: @mutable [u8],
     scratch: @mutable |decode|::Storage
@@ -280,102 +281,54 @@ machine run_psi_capture(
     terminates?
     crashes? Trap
 {
-    let outcome: |results|::Psi = match |storage|::create_interpreter_state() {
-        |storage|::CreateStateOutcome::Failed -> |results|::Psi::Disabled,
-        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
-            mutable interpreter: |storage|::InterpreterState = move live_vm;
-            mutable host_slot: |private_fs_host|::PrivateFsHostSlot = |private_fs_host|::create_slot();
-            match |private_fs_host|::prepare_slot(@mutable host_slot, @mutable interpreter, target, private_filesystem) {
-                false -> {
-                    |storage|::set_private_fs_active(@mutable interpreter, false);
-                    |private_fs_host|::release_slot(move host_slot);
-                    |storage|::release_interpreter_state(move interpreter);
-                    |results|::Psi::Disabled
-                },
-                true -> {
-                    match |storage|::create_catalog_buffers() {
-                        |storage|::CatalogBuffersOutcome::Failed -> {
-                            |storage|::set_private_fs_active(@mutable interpreter, false);
-                            |private_fs_host|::release_slot(move host_slot);
-                            |storage|::release_interpreter_state(move interpreter);
-                            |results|::Psi::Disabled
-                        },
-                        |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
-                            mutable catalog_buffers: |storage|::CatalogBuffers = move owned_cat;
-                            let ran: |results|::Psi = run_psi_with_tables(
-                                artifact,
-                                fingerprint,
-                                entry_machine_id,
-                                target_name,
-                                work_budget,
-                                execution,
-                                @mutable catalog_buffers,
-                                @mutable interpreter,
-                                psi_stdout,
-                                psi_stderr,
-                                scratch
-                            );
-                            |storage|::release_catalog_buffers(move catalog_buffers);
-                            |storage|::set_private_fs_active(@mutable interpreter, false);
-                            |private_fs_host|::release_slot(move host_slot);
-                            |storage|::release_interpreter_state(move interpreter);
-                            ran
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine run_psi_with_tables(
-    artifact: @[u8],
-    fingerprint: [u8; 32],
-    entry_machine_id: u64,
-    target_name: @[u8],
-    work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace,
-    catalog_buffers: @mutable |storage|::CatalogBuffers,
-    interpreter: @mutable |storage|::InterpreterState,
-    psi_stdout: @mutable [u8],
-    psi_stderr: @mutable [u8],
-    scratch: @mutable |decode|::Storage
-) -> |results|::Psi
-    reaches |virtual_memory|::OsPageMemory
-    terminates?
-    crashes? Trap
-{
-    let ran: |results|::Psi = match |decode|::ensure_tables(scratch) {
-        false -> |results|::Psi::Disabled,
+    let unavailable: |engine|::CapturedExecution = |engine|::CapturedExecution { event: |engine|::RunEvent::Unavailable, .. };
+    let capture: |engine|::CapturedExecution = match |decode|::ensure_tables(scratch) {
+        false -> unavailable,
         true -> {
             _ = |vm_pages|::advise_no_huge_pages::<|catalog|::ModuleCatalogTables>(@scratch.tables);
-            _ = |activation|::advise_catalog_buffers_no_huge_pages(catalog_buffers);
-            let catalog_tables: @mutable [|catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|catalog|::ModuleCatalogTables>(@mutable scratch.tables);
-            match catalog_tables.length == 0u64 {
-                true -> |results|::Psi::Disabled,
-                false -> {
-                    interpreter.cpu_observations = |storage|::CpuFeatureObservations::Absent;
-                    let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
-                        artifact,
-                        fingerprint,
-                        entry_machine_id,
-                        target_name,
-                        work_budget,
-                        |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable scratch.identities),
-                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.declarations),
-                        @mutable catalog_tables[0],
-                        catalog_buffers,
-                        interpreter,
-                        psi_stdout,
-                        psi_stderr
-                    );
-                    |results|::Psi::Ran { capture: capture }
-                }
+            let tables: @mutable [|catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|catalog|::ModuleCatalogTables>(@mutable scratch.tables);
+            match tables.length == 0u64 {
+                true -> unavailable,
+                false ->
+                    match |storage|::create_interpreter_state() {
+                        |storage|::CreateStateOutcome::Failed -> unavailable,
+                        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+                            mutable interpreter: |storage|::InterpreterState = move live_vm;
+                            let captured: |engine|::CapturedExecution = match |storage|::create_catalog_buffers() {
+                                |storage|::CatalogBuffersOutcome::Failed -> unavailable,
+                                |storage|::CatalogBuffersOutcome::Ok { buffers as owned } -> {
+                                    mutable catalog_buffers: |storage|::CatalogBuffers = move owned;
+                                    _ = |activation|::advise_catalog_buffers_no_huge_pages(@mutable catalog_buffers);
+                                    let result: |engine|::CapturedExecution = |psi_capture|::run(
+                                        artifact,
+                                        published,
+                                        publication,
+                                        target,
+                                        host,
+                                        private_filesystem,
+                                        groups_streams,
+                                        registration,
+                                        work_budget,
+                                        |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable scratch.identities),
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable scratch.declarations),
+                                        @mutable tables[0],
+                                        @mutable catalog_buffers,
+                                        @mutable interpreter,
+                                        psi_stdout,
+                                        psi_stderr
+                                    );
+                                    |storage|::release_catalog_buffers(move catalog_buffers);
+                                    result
+                                }
+                            };
+                            |storage|::release_interpreter_state(move interpreter);
+                            captured
+                        }
+                    }
             }
         }
     };
-    ran
+    |results|::Psi::Ran { capture: capture }
 }
 
 data NativeRun [copy] {
@@ -387,7 +340,6 @@ machine inspect_native_admission(
     artifact: @[u8],
     published: |frontend|::ApplicationPublication,
     publication: @|frontend|::ApplicationPublicationWorkspace,
-    execution: @mutable |activation|::InterpreterWorkspace,
     scratch: @mutable |decode|::Storage
 ) -> |native_admission|::Result
     reaches |virtual_memory|::OsPageMemory
@@ -511,24 +463,28 @@ machine run_single_entry<'a>(
         @mutable emission.publication,
         artifact_buffer
     );
-    let outcome: |outcomes|::Verdict = match !published.ok || published.written == 0 || published.written > artifact_buffer.length || published.entry_machine_id == 0
-            || !|decode|::prepare(scratch, @artifact_buffer[..published.written]) {
+    let outcome: |outcomes|::Verdict = match registration >= execution.dependencies.groups.count || registration >= execution.dependencies.groups.rows.length
+            || !published.ok || published.written == 0 || published.written > artifact_buffer.length || published.entry_machine_id == 0 || !|decode|::prepare(
+            scratch,
+            @artifact_buffer[..published.written]
+        ) {
         true -> |outcomes|::Verdict::Failed { reason: |diagnostic|::Failure::PsiFailed },
         false -> {
             let host: u8 = |hosted|::HostTarget::profile();
-            let use_private_filesystem: bool8 = registration < execution.dependencies.groups.rows.length && execution.dependencies.groups.rows[registration].private_filesystem;
+            let use_private_filesystem: bool8 = execution.dependencies.groups.rows[registration].private_filesystem;
             let psi: |results|::Psi = match plan.psi {
                 false -> |results|::Psi::Disabled,
                 true ->
                     run_psi_capture(
                         @artifact_buffer[..published.written],
-                        published.fingerprint,
-                        published.entry_machine_id,
+                        published,
+                        @emission.publication,
                         target,
+                        host,
                         use_private_filesystem,
-                        |targets|::profile_target_name(target),
+                        groups_streams,
+                        registration,
                         work_budget,
-                        execution,
                         psi_stdout,
                         psi_stderr,
                         scratch
@@ -545,7 +501,6 @@ machine run_single_entry<'a>(
                         @artifact_buffer[..published.written],
                         published,
                         @emission.publication,
-                        execution,
                         scratch
                     );
                     match admission {

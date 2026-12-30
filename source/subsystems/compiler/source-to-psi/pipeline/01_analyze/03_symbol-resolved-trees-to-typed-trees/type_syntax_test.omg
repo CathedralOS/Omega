@@ -157,14 +157,11 @@ use {stage03_patterns}/data_patterns.omg;
 use {stage03_patterns}/equality_and_propositions.omg;
 use {stage03_selections}/equality_preparation.omg;
 use {stage03_selections}/operator_calls.omg;
-use {stage03_type_reference_lowering}/alias_and_operand_unification.omg as alias_unification;
-use {stage03_typing_queries}/projection_spine_and_fields.omg as projection_fields;
 use {stage03_typing_queries}/result_types.omg;
 use expressions/calls/builtin_operators.omg as builtin_ops;
 use expressions/calls/build_selections.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
 use expressions/walk/work_stack.omg as work;
-use {stage03_undeclared_type_names}/undeclared_type_names.omg;
 
 public trait TypeSyntaxTests {
     machine build_prelude()
@@ -2429,16 +2426,6 @@ public machine test_undeclared_type_names_and_type_ref_lowering_twins()
     require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_UNDECLARED_TYPE);
     require_ok(typed.refusal.span_start == 0 && typed.refusal.span_end == 0);
 
-    require_ok(!|undeclared_type_names|::should_record_undeclared_type_refusal(0, 6, "Packet", false));
-    require_ok(|undeclared_type_names|::should_record_undeclared_type_refusal(10, 21, "MissingType", true));
-
-    let valid_rows: [|alias_unification|::AliasArgumentCheckRow; 1] = [|alias_unification|::AliasArgumentCheckRow { parameter_kind: |alias_unification|::PARAMETER_KIND_TYPE,.. }];
-    mutable inferred: [|alias_unification|::InferredParameterSlot; 1] = [|alias_unification|::InferredParameterSlot { parameter_symbol: 7u32,.. }];
-    require_ok(|alias_unification|::validate_type_alias_application_arguments(1, 0, 0, @valid_rows[..]) == |alias_unification|::ALIAS_CHECK_VALID);
-    require_ok(|alias_unification|::validate_type_alias_application_arguments(2, 0, 0, @valid_rows[..]) == |alias_unification|::ALIAS_CHECK_ARITY_MISMATCH);
-    require_ok(|alias_unification|::bind_inferred_type_argument(@mutable inferred[..], 7, |typed_table|::TYPE_U64, |typed_table|::TYPE_U64 as u64) == |alias_unification|::BIND_RESULT_BOUND);
-    require_ok(|alias_unification|::bind_inferred_type_argument(@mutable inferred[..], 7, |typed_table|::TYPE_BOOL, |typed_table|::TYPE_BOOL as u64) == |alias_unification|::BIND_RESULT_CONFLICTING_TYPE);
-    require_ok(inferred[0].bound_type_handle == |typed_table|::TYPE_U64);
     |typed_table|::typed_syntax_side_table_release(move typed);
 
     |trees|::syntax_tree_tables_release(move tables);
@@ -2588,38 +2575,9 @@ public machine test_local_borrow_types_and_typing_queries_twins()
     require_ok(typed.metrics.borrow_checks >= 1u32);
     require_ok(|typed_table|::expr_result_routes_get(@typed, 1) == (|result_types|::ROUTE_WRAP_REFERENCE as u8));
 
-    // Positive + negative twins for `typing_queries` projection spine & conformance lookup.
-    let projection_expressions: [|projection_fields|::ProjectionExpressionNode; 2] = [
-        |projection_fields|::ProjectionExpressionNode {
-            node_kind: |projection_fields|::SPINE_NODE_NAME_ROOT,
-            child_expression: |projection_fields|::PROJECTION_ABSENT,
-            ..
-        },
-        |projection_fields|::ProjectionExpressionNode {
-            node_kind: |projection_fields|::SPINE_NODE_MEMBER,
-            child_expression: 0u32,
-            root_type_node: |projection_fields|::PROJECTION_ABSENT,
-            member_name_hash: 777u64
-        }
-    ];
-    let proj_types: [|projection_fields|::ProjectionTypeNode; 2] = [
-        |projection_fields|::ProjectionTypeNode {
-            node_kind: |projection_fields|::PROJECTION_TYPE_RECORD,
-            inner_type_node: |projection_fields|::PROJECTION_ABSENT,
-            field_start: 0u32,
-            field_count: 1u32
-        },
-        |projection_fields|::ProjectionTypeNode {
-            node_kind: |projection_fields|::PROJECTION_TYPE_LEAF,
-            inner_type_node: |projection_fields|::PROJECTION_ABSENT,
-            ..
-        }
-    ];
-    let proj_fields: [|projection_fields|::ProjectionFieldRow; 1] = [|projection_fields|::ProjectionFieldRow { field_name_hash: 777u64, field_symbol: 11u32, field_type_node: 1u32 }];
+    // Positive + negative twins for `result_types` conformance lookup.
     let requirement_rows: [|result_types|::TraitRequirementRow; 1] = [|result_types|::TraitRequirementRow { trait_symbol: 20u32, name_hash: 999u64, requirement_symbol: 21u32, return_type: |typed_table|::TYPE_U64 }];
     let empty_edges: [|result_types|::TraitReqParentEdge; 0] = [];
-    mutable spine: [u32; 2];
-    require_ok(|projection_fields|::resolve_projection_spine_type(@projection_expressions[..], @proj_types[..], @proj_fields[..], 1, @mutable spine[..]) == 1);
     mutable visited: [u32; 1];
     let selected: |result_types|::UniqueRequirementResult = |result_types|::select_unique_conformance_requirement(
         @requirement_rows[..],
