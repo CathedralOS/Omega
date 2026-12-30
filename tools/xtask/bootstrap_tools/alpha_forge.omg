@@ -27,14 +27,14 @@ data FixupKind [copy] {
 
 data LabelEntry [copy] {
     name_start: u64;
-    name_length: u64;
+    name_end: u64;
     file_offset: u64;
 }
 
 data FixupEntry [copy] {
     kind: FixupKind;
     name_start: u64;
-    name_length: u64;
+    name_end: u64;
     file_offset: u64;
 }
 
@@ -432,10 +432,10 @@ machine find_label_offset(
             false -> LabelLookupOutcome::NotFound,
             true -> {
                 let entry: LabelEntry = entries[remaining - 1u64];
-                match entry.name_length <= source.length && entry.name_start <= source.length - entry.name_length {
+                match entry.name_start <= entry.name_end && entry.name_end <= source.length {
                     false -> LabelLookupOutcome::NotFound,
                     true -> {
-                        let candidate_name: @[u8] = @source[entry.name_start..(entry.name_start + entry.name_length)];
+                        let candidate_name: @[u8] = @source[entry.name_start..entry.name_end];
                         match |byte_buffer|::bytes_equal(candidate_name, name) {
                             true -> LabelLookupOutcome::Found { file_offset: entry.file_offset },
                             false -> LabelLookupOutcome::NotFound
@@ -592,7 +592,7 @@ machine forge_listing(
                             labels_buffer,
                             LabelEntry {
                                 name_start: token_span.start,
-                                name_length: token.length - 1u64,
+                                name_end: token_span.end - 1u64,
                                 file_offset: |byte_buffer|::buffer_length(target_image)
                             }
                         );
@@ -769,7 +769,7 @@ machine forge_listing(
                     FixupEntry {
                         kind: fixup_kind,
                         name_start: operand_span.start,
-                        name_length: operand_span.end - operand_span.start,
+                        name_end: operand_span.end,
                         file_offset: |byte_buffer|::buffer_length(target_image)
                     }
                 );
@@ -893,10 +893,10 @@ machine forge_listing(
             false -> true,
             true -> {
                 let fixup_entry: FixupEntry = fixups_slice[fixup_index];
-                match fixup_entry.name_length <= source_listing.length && fixup_entry.name_start <= source_listing.length - fixup_entry.name_length {
+                match fixup_entry.name_start <= fixup_entry.name_end && fixup_entry.name_end <= source_listing.length {
                     false -> fail_diagnostic("alpha forge: invalid fixup label span", should_emit),
                     true -> {
-                        let target_label: @[u8] = @source_listing[fixup_entry.name_start..(fixup_entry.name_start + fixup_entry.name_length)];
+                        let target_label: @[u8] = @source_listing[fixup_entry.name_start..fixup_entry.name_end];
                         match find_label_offset(labels_slice, source_listing, target_label) {
                             LabelLookupOutcome::NotFound -> fail_diagnostic("alpha forge: undefined label", should_emit),
                             LabelLookupOutcome::Found { file_offset as target_offset } ->
