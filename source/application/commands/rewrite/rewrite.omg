@@ -22,6 +22,7 @@ use project_build/inputs/source_path.omg;
 use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
 use {compiler_facade}/rewrite.omg as analysis;
+use {cli_rewrite_analysis}/multi_file.omg;
 use {cli_rewrite_analysis}/product_source.omg;
 use {source_admission}/custody.omg;
 use {cli_command_policies}/policy.omg as command_policies;
@@ -159,6 +160,169 @@ machine report_analysis_failure(
     |command_policies|::REWRITE_FAILURE_EXIT
 }
 
+machine fill_finding_rows(
+    source_id: u64,
+    edits: @[|rw_plan|::PlannedEditRow],
+    out_findings: @mutable [|multi_file|::RewriteFindingRow],
+    edit_index: u64
+) -> bool8
+    requires edits.length <= out_findings.length && edit_index <= edits.length
+    terminates by edits.length - edit_index
+{
+    let done: bool8 = match edit_index == edits.length {
+        true -> true,
+        false -> {
+            out_findings[edit_index] = |multi_file|::RewriteFindingRow { source_id: source_id, rule: edits[edit_index].rule };
+            fill_finding_rows(source_id, edits, out_findings, edit_index + 1u64)
+        }
+    };
+    done
+}
+
+machine insert_snapshot_sorted(
+    snapshots: @mutable [|multi_file|::RewriteSnapshotRow],
+    count: u64,
+    row: |multi_file|::RewriteSnapshotRow
+) -> u64
+    requires count < snapshots.length
+    ensures result <= count + 1u64
+{
+    let outcome: u64 = match count == 0u64 {
+        true -> {
+            snapshots[0u64] = row;
+            1u64
+        },
+        false -> insert_loop(snapshots, count, count, row)
+    };
+    outcome
+
+    machine insert_loop(
+        snapshots: @mutable [|multi_file|::RewriteSnapshotRow],
+        count: u64,
+        cursor: u64,
+        row: |multi_file|::RewriteSnapshotRow
+    ) -> u64
+        requires count < snapshots.length && cursor <= count
+        ensures result <= count + 1u64
+        terminates by cursor
+    {
+        let placed: u64 = match cursor == 0u64 {
+            true -> {
+                snapshots[0u64] = row;
+                count + 1u64
+            },
+            false ->
+                match snapshots[cursor - 1u64].source_id == row.source_id {
+                    true -> count,
+                    false ->
+                        match snapshots[cursor - 1u64].source_id > row.source_id {
+                            true -> {
+                                snapshots[cursor] = snapshots[cursor - 1u64];
+                                insert_loop(snapshots, count, cursor - 1u64, row)
+                            },
+                            false -> {
+                                snapshots[cursor] = row;
+                                count + 1u64
+                            }
+                        }
+                }
+        };
+        placed
+    }
+}
+
+machine collect_bound_snapshots(
+    files: @[|custody|::SourceFile],
+    file_count: u64,
+    out_snapshots: @mutable [|multi_file|::RewriteSnapshotRow],
+    index: u64,
+    written: u64
+) -> u64
+    requires file_count <= files.length && file_count <= out_snapshots.length && index <= file_count && written <= index
+    ensures result <= file_count
+    terminates by file_count - index
+{
+    let outcome: u64 = match index == file_count {
+        true -> written,
+        false -> {
+            let file: |custody|::SourceFile = files[index];
+            let next_written: u64 = match file.origin == |custody|::SOURCE_ORIGIN_USER && written < out_snapshots.length {
+                true ->
+                    insert_snapshot_sorted(out_snapshots, written, |multi_file|::RewriteSnapshotRow { source_id: file.source_id.index, snapshot_index: index }),
+                false -> written
+            };
+            collect_bound_snapshots(files, file_count, out_snapshots, index + 1u64, next_written)
+        }
+    };
+    outcome
+}
+
+machine group_edits_for_snapshots(
+    snapshots: @[|multi_file|::RewriteSnapshotRow],
+    source_id: u64,
+    edits: @[|rw_plan|::PlannedEditRow]
+) -> |multi_file|::GroupOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let group_capacity: u64 = match snapshots.length == 0u64 {
+        true -> 1u64,
+        false -> snapshots.length
+    };
+    let outcome: |multi_file|::GroupOutcome = match |dynamic_buffer|::allocate_zeroed::<|multi_file|::RewriteFindingRow>(edits.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |multi_file|::GroupOutcome { status: |multi_file|::GROUP_ERR_CAPACITY, group_count: 0u64 },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as findings_raw } -> {
+            mutable findings_buf: |dynamic_buffer|::DynamicBuffer<|multi_file|::RewriteFindingRow> = move findings_raw;
+            let result: |multi_file|::GroupOutcome = match |dynamic_buffer|::allocate_zeroed::<|multi_file|::RewriteFileGroup>(group_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |multi_file|::GroupOutcome { status: |multi_file|::GROUP_ERR_CAPACITY, group_count: 0u64 },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as groups_raw } -> {
+                    mutable groups_buf: |dynamic_buffer|::DynamicBuffer<|multi_file|::RewriteFileGroup> = move groups_raw;
+                    let findings_mut: @mutable [|multi_file|::RewriteFindingRow] = |dynamic_buffer|::as_mut_slice::<|multi_file|::RewriteFindingRow>(@mutable findings_buf);
+                    let _findings_filled: bool8 = fill_finding_rows(source_id, edits, findings_mut, 0u64);
+                    let findings_view: @[|multi_file|::RewriteFindingRow] = |dynamic_buffer|::as_slice::<|multi_file|::RewriteFindingRow>(@findings_buf);
+                    let groups_mut: @mutable [|multi_file|::RewriteFileGroup] = |dynamic_buffer|::as_mut_slice::<|multi_file|::RewriteFileGroup>(@mutable groups_buf);
+                    let grouped: |multi_file|::GroupOutcome = |multi_file|::group_findings_by_source(snapshots, @findings_view[..edits.length], groups_mut);
+                    |dynamic_buffer|::release::<|multi_file|::RewriteFileGroup>(move groups_buf);
+                    grouped
+                }
+            };
+            |dynamic_buffer|::release::<|multi_file|::RewriteFindingRow>(move findings_buf);
+            result
+        }
+    };
+    outcome
+}
+
+machine group_bound_product_edits(
+    bound_workspace: @|bound|::Workspace,
+    primary: u64,
+    edits: @[|rw_plan|::PlannedEditRow]
+) -> |multi_file|::GroupOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let file_count: u64 = bound_workspace.file_count;
+    let outcome: |multi_file|::GroupOutcome = match primary >= file_count || file_count > bound_workspace.files.files.length {
+        true -> |multi_file|::GroupOutcome {
+                status: |multi_file|::GROUP_ERR_MISSING_SNAPSHOT,
+                group_count: 0u64
+            },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|multi_file|::RewriteSnapshotRow>(file_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |multi_file|::GroupOutcome { status: |multi_file|::GROUP_ERR_CAPACITY, group_count: 0u64 },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as snaps_raw } -> {
+                    mutable snaps_buf: |dynamic_buffer|::DynamicBuffer<|multi_file|::RewriteSnapshotRow> = move snaps_raw;
+                    let snaps_mut: @mutable [|multi_file|::RewriteSnapshotRow] = |dynamic_buffer|::as_mut_slice::<|multi_file|::RewriteSnapshotRow>(@mutable snaps_buf);
+                    let snap_count: u64 = collect_bound_snapshots(@bound_workspace.files.files[..], file_count, snaps_mut, 0u64, 0u64);
+                    let snaps_view: @[|multi_file|::RewriteSnapshotRow] = |dynamic_buffer|::as_slice::<|multi_file|::RewriteSnapshotRow>(@snaps_buf);
+                    let primary_source_id: u64 = bound_workspace.files.files[primary].source_id.index;
+                    let grouped: |multi_file|::GroupOutcome = group_edits_for_snapshots(@snaps_view[..snap_count], primary_source_id, edits);
+                    |dynamic_buffer|::release::<|multi_file|::RewriteSnapshotRow>(move snaps_buf);
+                    grouped
+                }
+            }
+    };
+    outcome
+}
+
 data RewritePlan [copy] {
     case Finished(exit_code: i32);
     case Changed(edit_count: u64, written_length: u64);
@@ -204,8 +368,9 @@ machine plan_rewrite(
                 let edits_slice: @mutable [|rw_plan|::PlannedEditRow] = |dynamic_buffer|::as_mut_slice::<|rw_plan|::PlannedEditRow>(edits_buffer);
                 let outcome: |analysis|::Outcome = |analysis|::plan(source, request.rule_mask, checked, edits_slice, updated);
                 match outcome {
-                    |analysis|::Outcome::Unchanged -> RewritePlan::Finished {
-                            exit_code: |command_policies|::rewrite_outcome_exit(request.check, 0)
+                    |analysis|::Outcome::Unchanged ->
+                        RewritePlan::Finished {
+                            exit_code: |multi_file|::rewrite_exit_code(request.check, false, true, true, 0u64)
                         },
                     |analysis|::Outcome::Changed { edit_count, written_length } ->
                         RewritePlan::Changed { edit_count: edit_count, written_length: written_length },
@@ -241,7 +406,8 @@ machine finish(
     source_bytes: @[u8],
     request: |invocation|::RewriteRequest,
     edits: @[|rw_plan|::PlannedEditRow],
-    replacement: @[u8]
+    replacement: @[u8],
+    planned_file_count: u64
 ) -> i32
     reaches |virtual_memory|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
     blocks?
@@ -253,22 +419,27 @@ machine finish(
         true -> |rw_txn|::TXN_OK,
         false -> blocks? |commit|::commit_file_edit(display_path, root_length, name_start, source_bytes, replacement)
     };
-    let outcome: i32 = match status == |rw_txn|::TXN_OK {
-        false -> report_commit_failure(display_path, status),
+    let commit_ok: bool8 = status == |rw_txn|::TXN_OK;
+    let outcome: i32 = match commit_ok {
+        false -> {
+            _ = report_commit_failure(display_path, status);
+            |multi_file|::rewrite_exit_code(request.check, false, true, false, planned_file_count)
+        },
         true -> {
             print_planned_edits_loop(display_path, edits, 0, edits.length);
-            |command_policies|::rewrite_outcome_exit(request.check, 1)
+            |multi_file|::rewrite_exit_code(request.check, false, true, true, planned_file_count)
         }
     };
     outcome
 }
 
 machine recheck_failed(
+    is_check: bool8
 ) -> i32
     reaches |process|::StandardError
 {
     |stderr|::ErrorConsole::write_line("staged rewrite recheck failed; no files were modified");
-    |command_policies|::rewrite_compiler_failure_exit(1i32)
+    |multi_file|::rewrite_exit_code(is_check, false, false, true, 1u64)
 }
 
 machine rewrite_standalone(
@@ -347,7 +518,7 @@ machine rewrite_standalone_with_edits(
                             @mutable frontend_workspace.parsed,
                             @mutable workspace.roots
                         ) {
-                        true -> recheck_failed(),
+                        true -> recheck_failed(request.check),
                         false -> {
                             let recheck: |project_plan|::SourceCheck = blocks? recheck_product_with_slabs(
                                 replacement,
@@ -360,9 +531,26 @@ machine rewrite_standalone_with_edits(
                             match !|project|::accepted(recheck) {
                                 true -> {
                                     report_check_refusal(recheck, display_path, frontend_workspace, request.verbose);
-                                    recheck_failed()
+                                    recheck_failed(request.check)
                                 },
-                                false -> blocks? finish(display_path, prefix.length, prefix.length, source, request, @edits_view[..edit_count], replacement)
+                                false -> {
+                                    let snapshots: [|multi_file|::RewriteSnapshotRow; 1] = [|multi_file|::RewriteSnapshotRow { source_id: 0u64, snapshot_index: 0u64 }];
+                                    let grouped: |multi_file|::GroupOutcome = group_edits_for_snapshots(@snapshots[..], 0u64, @edits_view[..edit_count]);
+                                    match grouped.status != |multi_file|::GROUP_OK || grouped.group_count == 0u64 {
+                                        true -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                        false ->
+                                            blocks? finish(
+                                                display_path,
+                                                prefix.length,
+                                                prefix.length,
+                                                source,
+                                                request,
+                                                @edits_view[..edit_count],
+                                                replacement,
+                                                grouped.group_count
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
@@ -569,7 +757,10 @@ machine rewrite_loaded(
         false -> blocks? |commit|::check_journal(prefix, updated_bytes)
     };
     let outcome: i32 = match {
-        journal != |rw_txn|::TXN_OK -> report_commit_failure(display_path, journal),
+        journal != |rw_txn|::TXN_OK -> {
+            _ = report_commit_failure(display_path, journal);
+            |multi_file|::rewrite_exit_code(request.check, true, true, true, 0u64)
+        },
         !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable workspace.roots) ->
             |command_policies|::rewrite_compiler_failure_exit(1i32),
         _ -> {
@@ -1255,21 +1446,32 @@ machine rewrite_with_build_buffers(
                                     );
                                     let edits_view: @[|rw_plan|::PlannedEditRow] = |dynamic_buffer|::as_slice::<|rw_plan|::PlannedEditRow>(@edits_buffer);
                                     match {
-                                        !ready || workspace.bound.primary != primary -> recheck_failed(),
+                                        !ready || workspace.bound.primary != primary -> recheck_failed(request.check),
                                         end > path.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
                                         original_length > original_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
                                         written_length > updated_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
                                         edit_count > edits_view.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
-                                        _ ->
-                                            blocks? finish(
-                                                @path[..end],
-                                                prefix.length,
-                                                name_start,
-                                                @original_bytes[..original_length],
-                                                request,
-                                                @edits_view[..edit_count],
-                                                @updated_bytes[..written_length]
-                                            )
+                                        _ -> {
+                                            let grouped: |multi_file|::GroupOutcome = group_bound_product_edits(
+                                                @workspace.bound,
+                                                primary,
+                                                @edits_view[..edit_count]
+                                            );
+                                            match grouped.status != |multi_file|::GROUP_OK || grouped.group_count == 0u64 {
+                                                true -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                                                false ->
+                                                    blocks? finish(
+                                                        @path[..end],
+                                                        prefix.length,
+                                                        name_start,
+                                                        @original_bytes[..original_length],
+                                                        request,
+                                                        @edits_view[..edit_count],
+                                                        @updated_bytes[..written_length],
+                                                        grouped.group_count
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             };

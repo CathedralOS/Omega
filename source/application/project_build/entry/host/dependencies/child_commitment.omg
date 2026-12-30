@@ -17,6 +17,8 @@ use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
 use {wire}/hashes/digest_encoder.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Result [copy] {
     case Refused;
@@ -243,4 +245,274 @@ machine installed(
         };
         outcome
     }
+}
+
+// Count an exact upper bound on total path segments and per-path segment depth
+// across `files` so `capture_dynamic` sizes every scratch slice dynamically
+// with zero fixed-capacity arrays.
+data SegmentBudget [copy] {
+    total_segments: u64;
+    max_path_segments: u64;
+}
+
+machine count_path_segments(
+    bytes: @[u8],
+    index: u64,
+    segments: u64
+) -> u64
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    let outcome: u64 = match index == bytes.length {
+        true -> segments,
+        false -> {
+            let next_segments: u64 = match bytes[index] == 47u8 {
+                true -> segments +| 1u64,
+                false -> segments
+            };
+            count_path_segments(bytes, index + 1u64, next_segments)
+        }
+    };
+    outcome
+}
+
+machine compute_segment_budget(
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    index: u64,
+    budget: SegmentBudget
+) -> SegmentBudget
+    requires index <= files.length
+    terminates by files.length - index
+{
+    let outcome: SegmentBudget = match index == files.length {
+        true -> budget,
+        false -> {
+            let span: |custody|::TextSpan = files[index].path;
+            let end: u64 = span.start +| span.len;
+            let file_segments: u64 = match span.start < end && end <= pool.length {
+                true -> count_path_segments(@pool[span.start..end], 0u64, 2u64),
+                false -> 2u64
+            };
+            let next_max: u64 = match file_segments > budget.max_path_segments {
+                true -> file_segments,
+                false -> budget.max_path_segments
+            };
+            let next_budget: SegmentBudget = SegmentBudget {
+                total_segments: budget.total_segments +| file_segments,
+                max_path_segments: next_max
+            };
+            compute_segment_budget(files, pool, index + 1u64, next_budget)
+        }
+    };
+    outcome
+}
+
+// Unbounded `DynamicBuffer`-backed entry point for live bundled child Build
+// commitment capture (`PackageSourceConsumptionCommitment`). Releases every
+// scratch allocation on every exit and fails closed on any verification or
+// allocation error.
+public machine capture_dynamic(
+    returned: |receiver|::Invocation,
+    pending: u64,
+    text: @[u8],
+    library: [u8; 32],
+    directory: u64,
+    key: [u8; 32],
+    inventory: @[|member|::Entry],
+    payload: @[u8],
+    entry: |source|::BuildSourceSelection,
+    selection: @|selected|::SourceSelection,
+    files: @[|custody|::SourceFile],
+    pool: @[u8]
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: Result = match files.length == 0u64 {
+        true -> Result::Refused,
+        false -> {
+            let budget: SegmentBudget = compute_segment_budget(files, pool, 0u64, SegmentBudget { total_segments: 0u64, max_path_segments: 2u64 });
+            let segment_capacity: u64 = budget.total_segments +| budget.max_path_segments +| 4u64;
+            let path_capacity: u64 = budget.max_path_segments +| 4u64;
+            match |dynamic_buffer|::allocate_zeroed::<|custody|::SourceFile>(files.length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> Result::Refused,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as files_raw } -> {
+                    mutable files_buf: |dynamic_buffer|::DynamicBuffer<|custody|::SourceFile> = move files_raw;
+                    let result: Result = capture_with_files(
+                        returned,
+                        pending,
+                        text,
+                        library,
+                        directory,
+                        key,
+                        inventory,
+                        payload,
+                        entry,
+                        selection,
+                        files,
+                        pool,
+                        @mutable files_buf,
+                        segment_capacity,
+                        path_capacity
+                    );
+                    |dynamic_buffer|::release::<|custody|::SourceFile>(move files_buf);
+                    result
+                }
+            }
+        }
+    };
+    outcome
+
+    machine capture_with_files(
+        returned: |receiver|::Invocation,
+        pending: u64,
+        text: @[u8],
+        library: [u8; 32],
+        directory: u64,
+        key: [u8; 32],
+        inventory: @[|member|::Entry],
+        payload: @[u8],
+        entry: |source|::BuildSourceSelection,
+        selection: @|selected|::SourceSelection,
+        files: @[|custody|::SourceFile],
+        pool: @[u8],
+        files_buf: @mutable |dynamic_buffer|::DynamicBuffer<|custody|::SourceFile>,
+        segment_capacity: u64,
+        path_capacity: u64
+    ) -> Result
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: Result = match |dynamic_buffer|::allocate_zeroed::<|units|::ConsumedSourceUnitRow>(files.length) {
+            |dynamic_buffer|::CreateOutcome::Failed -> Result::Refused,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as records_raw } -> {
+                mutable records_buf: |dynamic_buffer|::DynamicBuffer<|units|::ConsumedSourceUnitRow> = move records_raw;
+                let result: Result = match |dynamic_buffer|::allocate_zeroed::<|units|::SegmentSpan>(segment_capacity) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> Result::Refused,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as segments_raw } -> {
+                        mutable segments_buf: |dynamic_buffer|::DynamicBuffer<|units|::SegmentSpan> = move segments_raw;
+                        let inner: Result = capture_with_segments(
+                            returned,
+                            pending,
+                            text,
+                            library,
+                            directory,
+                            key,
+                            inventory,
+                            payload,
+                            entry,
+                            selection,
+                            files,
+                            pool,
+                            files_buf,
+                            @mutable records_buf,
+                            @mutable segments_buf,
+                            path_capacity
+                        );
+                        |dynamic_buffer|::release::<|units|::SegmentSpan>(move segments_buf);
+                        inner
+                    }
+                };
+                |dynamic_buffer|::release::<|units|::ConsumedSourceUnitRow>(move records_buf);
+                result
+            }
+        };
+        outcome
+    }
+
+    machine capture_with_segments(
+        returned: |receiver|::Invocation,
+        pending: u64,
+        text: @[u8],
+        library: [u8; 32],
+        directory: u64,
+        key: [u8; 32],
+        inventory: @[|member|::Entry],
+        payload: @[u8],
+        entry: |source|::BuildSourceSelection,
+        selection: @|selected|::SourceSelection,
+        files: @[|custody|::SourceFile],
+        pool: @[u8],
+        files_buf: @mutable |dynamic_buffer|::DynamicBuffer<|custody|::SourceFile>,
+        records_buf: @mutable |dynamic_buffer|::DynamicBuffer<|units|::ConsumedSourceUnitRow>,
+        segments_buf: @mutable |dynamic_buffer|::DynamicBuffer<|units|::SegmentSpan>,
+        path_capacity: u64
+    ) -> Result
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: Result = match |dynamic_buffer|::allocate_zeroed::<u64>(path_capacity) {
+            |dynamic_buffer|::CreateOutcome::Failed -> Result::Refused,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as starts_raw } -> {
+                mutable starts_buf: |dynamic_buffer|::DynamicBuffer<u64> = move starts_raw;
+                let result: Result = match |dynamic_buffer|::allocate_zeroed::<u64>(path_capacity) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> Result::Refused,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as lengths_raw } -> {
+                        mutable lengths_buf: |dynamic_buffer|::DynamicBuffer<u64> = move lengths_raw;
+                        mutable scratch: Scratch = Scratch {
+                            files: |dynamic_buffer|::as_mut_slice::<|custody|::SourceFile>(files_buf),
+                            records: |dynamic_buffer|::as_mut_slice::<|units|::ConsumedSourceUnitRow>(records_buf),
+                            segments: |dynamic_buffer|::as_mut_slice::<|units|::SegmentSpan>(segments_buf),
+                            starts: |dynamic_buffer|::as_mut_slice::<u64>(@mutable starts_buf),
+                            lengths: |dynamic_buffer|::as_mut_slice::<u64>(@mutable lengths_buf),
+                            encoder: |digest_encoder|::DomainDigestEncoder { .. }
+                        };
+                        let captured: Result = capture(
+                            returned,
+                            pending,
+                            text,
+                            library,
+                            directory,
+                            key,
+                            inventory,
+                            payload,
+                            entry,
+                            selection,
+                            files,
+                            pool,
+                            @mutable scratch
+                        );
+                        |dynamic_buffer|::release::<u64>(move lengths_buf);
+                        captured
+                    }
+                };
+                |dynamic_buffer|::release::<u64>(move starts_buf);
+                result
+            }
+        };
+        outcome
+    }
+}
+
+// Convenience wrapper constructing `BuildSourceSelection::authored(0, start, end)`
+// for callers that hold the selected Build machine's byte span directly.
+public machine capture_dynamic_for_span(
+    returned: |receiver|::Invocation,
+    pending: u64,
+    text: @[u8],
+    library: [u8; 32],
+    directory: u64,
+    key: [u8; 32],
+    inventory: @[|member|::Entry],
+    payload: @[u8],
+    entry_span_start: u64,
+    entry_span_end: u64,
+    selection: @|selected|::SourceSelection,
+    files: @[|custody|::SourceFile],
+    pool: @[u8]
+) -> Result
+    reaches |virtual_memory|::OsPageMemory
+{
+    capture_dynamic(
+        returned,
+        pending,
+        text,
+        library,
+        directory,
+        key,
+        inventory,
+        payload,
+        |source|::build_source_authored(0u64, entry_span_start, entry_span_end),
+        selection,
+        files,
+        pool
+    )
 }

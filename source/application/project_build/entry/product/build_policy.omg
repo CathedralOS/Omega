@@ -8,6 +8,11 @@ use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_package_review}/policy_and_preparations.omg as review_policy;
 use {compiler_build_model}/policy/behavior_exclusions.omg as exclusions;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data ExclusionEnforcement [copy] {
     status: u8;
@@ -194,4 +199,653 @@ public machine classify_audit_delta(
     requires critical_count <= critical_ids.length
 {
     |review_policy|::classify_critical_service_delta(service_id, critical_ids, critical_count, has_baseline, in_baseline, baseline_widened)
+}
+
+public data LivePolicyOutcome [copy] {
+    case Admitted(audit_count: u64, exclusion_count: u64);
+    case AuditServiceRefused(status: u8, failing_index: u64);
+    case ServiceExclusionRefused(status: u8, exclusion_index: u64, source_site_id: u32);
+    case Capacity;
+}
+
+machine bytes_equal_exact(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length == right.length {
+        false -> false,
+        true -> scan(left, right, 0u64)
+    }
+
+    machine scan(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+    {
+        transition {
+            index == left.length -> true,
+            left[index] != right[index] -> false,
+            _ -> scan(left, right, index + 1u64)
+        }
+    }
+}
+
+// Strip a leading `|alias|::` prefix from an authored Build service operand so
+// `|console|::Console` matches the declared boundary trait `Console`.
+machine strip_alias_qualifier<'a>(
+    authored: @'a [u8]
+) -> @'a [u8] {
+    let outcome: @'a [u8] = match authored.length >= 4u64 && authored[0u64] == 124u8 {
+        false -> authored,
+        true -> {
+            let close: u64 = find_pipe(authored, 1u64);
+            let limit: u64 = authored.length - 3u64;
+            match close <= limit {
+                false -> authored,
+                true -> {
+                    let colon1: u64 = close + 1u64;
+                    let colon2: u64 = close + 2u64;
+                    let start: u64 = close + 3u64;
+                    match authored[close] == 124u8 && authored[colon1] == 58u8 && authored[colon2] == 58u8 {
+                        true -> @authored[start..],
+                        false -> authored
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine find_pipe(
+        bytes: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= bytes.length
+        ensures result <= bytes.length
+        terminates by bytes.length - index
+    {
+        transition {
+            index == bytes.length -> index,
+            bytes[index] == 124u8 -> index,
+            _ -> find_pipe(bytes, index + 1u64)
+        }
+    }
+}
+
+machine ends_with_qualified(
+    full_path: @[u8],
+    suffix: @[u8]
+) -> bool8 {
+    let outcome: bool8 = match suffix.length == 0u64 || full_path.length < 2u64 {
+        true -> false,
+        false -> {
+            let base_len: u64 = full_path.length - 2u64;
+            match base_len < suffix.length {
+                true -> false,
+                false -> {
+                    let rest: u64 = full_path.length - suffix.length;
+                    full_path[rest - 2u64] == 58u8 && full_path[rest - 1u64] == 58u8 && bytes_equal_exact(@full_path[rest..], suffix)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine contains_double_colon(
+    bytes: @[u8],
+    index: u64
+) -> bool8
+    requires index <= bytes.length
+    terminates by bytes.length - index
+{
+    transition {
+        bytes.length < 2u64 -> false,
+        index >= bytes.length - 1u64 -> false,
+        bytes[index] == 58u8 && bytes[index + 1u64] == 58u8 -> true,
+        _ -> contains_double_colon(bytes, index + 1u64)
+    }
+}
+
+machine service_name_matches_authored(
+    authored: @[u8],
+    declaration_spelling: @[u8]
+) -> bool8 {
+    let stripped: @[u8] = strip_alias_qualifier(authored);
+    let outcome: bool8 = match {
+        stripped.length == 0u64 || declaration_spelling.length == 0u64 -> false,
+        bytes_equal_exact(authored, declaration_spelling) -> true,
+        bytes_equal_exact(stripped, declaration_spelling) -> true,
+        ends_with_qualified(declaration_spelling, stripped) -> true,
+        !contains_double_colon(declaration_spelling, 0u64) && ends_with_qualified(stripped, declaration_spelling) -> true,
+        _ -> false
+    };
+    outcome
+}
+
+machine symbol_spelling<'a>(
+    resolved: @'a |symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> @'a [u8] {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    let name: u32 = match symbol == 0u32 || (symbol as u64) >(resolved.symbol_count as u64) || slot >= resolved.symbol_name.length {
+        true -> 0u32,
+        false -> |symbols|::symbol_name_get(resolved, slot)
+    };
+    |symbols|::name_path(@resolved.names, name)
+}
+
+machine resolve_audit_symbol(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    authored: @[u8],
+    slot: u64,
+    symbol_count: u64,
+    is_root_activation: bool8
+) -> |review_policy|::CriticalAuditRegistration
+    requires slot <= symbol_count && symbol_count <= (resolved.symbol_count as u64)
+    terminates by symbol_count - slot
+{
+    let outcome: |review_policy|::CriticalAuditRegistration = match slot == symbol_count {
+        true ->
+            |review_policy|::CriticalAuditRegistration {
+                service_identity_id: 0u64,
+                is_boundary_trait: false,
+                is_resolved: false,
+                is_root_activation: is_root_activation
+            },
+        false -> {
+            let symbol_id: u32 = (slot + 1u64) as u32;
+            let spelling: @[u8] = symbol_spelling(resolved, symbol_id);
+            match service_name_matches_authored(authored, spelling) {
+                true -> {
+                    let kind: u8 = |symbols|::symbol_kind_get(resolved, slot);
+                    let is_boundary: bool8 = kind == |symbols|::KIND_TRAIT && |symbols|::symbol_is_boundary_trait_get(resolved, slot);
+                    |review_policy|::CriticalAuditRegistration {
+                        service_identity_id: symbol_id as u64,
+                        is_boundary_trait: is_boundary,
+                        is_resolved: true,
+                        is_root_activation: is_root_activation
+                    }
+                },
+                false -> resolve_audit_symbol(resolved, authored, slot + 1u64, symbol_count, is_root_activation)
+            }
+        }
+    };
+    outcome
+}
+
+machine build_audit_registrations(
+    pool: @[u8],
+    recorded: @[|paths|::PathSpan],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    is_root_activation: bool8,
+    out_regs: @mutable [|review_policy|::CriticalAuditRegistration],
+    index: u64
+) -> bool8
+    requires recorded.length <= out_regs.length && index <= recorded.length
+    terminates by recorded.length - index
+{
+    let done: bool8 = match index == recorded.length {
+        true -> true,
+        false -> {
+            let span: |paths|::PathSpan = recorded[index];
+            out_regs[index] = match span.len > 0u64 && span.offset <= pool.length {
+                false ->
+                    |review_policy|::CriticalAuditRegistration {
+                        service_identity_id: 0u64,
+                        is_boundary_trait: false,
+                        is_resolved: false,
+                        is_root_activation: is_root_activation
+                    },
+                true ->
+                    match span.len <= pool.length - span.offset {
+                        false ->
+                            |review_policy|::CriticalAuditRegistration {
+                                service_identity_id: 0u64,
+                                is_boundary_trait: false,
+                                is_resolved: false,
+                                is_root_activation: is_root_activation
+                            },
+                        true -> {
+                            let end: u64 = span.offset + span.len;
+                            resolve_audit_symbol(resolved, @pool[span.offset..end], 0u64, resolved.symbol_count as u64, is_root_activation)
+                        }
+                    }
+            };
+            build_audit_registrations(pool, recorded, resolved, is_root_activation, out_regs, index + 1u64)
+        }
+    };
+    done
+}
+
+// Scan lowered Product `service_edges` for any call reaching a boundary trait
+// matching `excluded_name`. Returns the 1-based boundary symbol ID if reached,
+// or `0` if proved absent across all recorded service edges.
+machine find_reached_service_edge(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    lowered: @|ir|::LoweredProgram,
+    excluded_name: @[u8],
+    edge_index: u64
+) -> u32
+    requires edge_index <= lowered.service_edges.length
+    terminates by lowered.service_edges.length - edge_index
+{
+    let outcome: u32 = match edge_index == lowered.service_edges.length {
+        true -> 0u32,
+        false -> {
+            let edges: @[|ir|::ServiceEdge] = |dynamic_buffer|::as_slice::<|ir|::ServiceEdge>(@lowered.service_edges);
+            let app: u64 = edges[edge_index].application as u64;
+            let matched_site: u32 = match app == 0u64 || app > lowered.types.boundary_count || (app - 1u64) >= lowered.types.boundary_applications.length {
+                true -> 0u32,
+                false -> {
+                    let member: u32 = |lowered_types|::boundary_application_at(@lowered.types, app - 1u64).symbol;
+                    let position: u64 = (member as u64) -| 1u64;
+                    let owner_sym: u32 = |lowered_types|::boundary_owner_at(@lowered.types, position);
+                    let service_sym: u32 = match owner_sym != 0u32 {
+                        true -> owner_sym,
+                        false -> member
+                    };
+                    let spelling: @[u8] = symbol_spelling(resolved, service_sym);
+                    match service_name_matches_authored(excluded_name, spelling) {
+                        true -> service_sym,
+                        false -> 0u32
+                    }
+                }
+            };
+            match matched_site != 0u32 {
+                true -> matched_site,
+                false -> find_reached_service_edge(resolved, lowered, excluded_name, edge_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine build_service_evidence(
+    pool: @[u8],
+    recorded: @[|paths|::PathSpan],
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    lowered: @|ir|::LoweredProgram,
+    verdict_admitted: bool8,
+    out_evidence: @mutable [|exclusions|::ExecutableBehaviorEvidence],
+    index: u64
+) -> bool8
+    requires recorded.length <= out_evidence.length && index <= recorded.length
+    terminates by recorded.length - index
+{
+    let done: bool8 = match index == recorded.length {
+        true -> true,
+        false -> {
+            let span: |paths|::PathSpan = recorded[index];
+            let reached_site: u32 = match span.len > 0u64 && span.offset <= pool.length {
+                false -> 0u32,
+                true ->
+                    match span.len <= pool.length - span.offset {
+                        false -> 0u32,
+                        true -> {
+                            let end: u64 = span.offset + span.len;
+                            find_reached_service_edge(resolved, lowered, @pool[span.offset..end], 0u64)
+                        }
+                    }
+            };
+            let state: u8 = match {
+                reached_site != 0u32 -> |exclusions|::BEHAVIOR_EVIDENCE_POSSIBLE,
+                verdict_admitted -> |exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED,
+                _ -> |exclusions|::BEHAVIOR_EVIDENCE_UNPROVED
+            };
+            out_evidence[index] = |exclusions|::ExecutableBehaviorEvidence {
+                kind: |exclusions|::EXCLUSION_SERVICE,
+                tag: 0u8,
+                service_identity_start: span.offset,
+                service_identity_len: span.len,
+                state: state,
+                source_site_id: reached_site
+            };
+            build_service_evidence(pool, recorded, resolved, lowered, verdict_admitted, out_evidence, index + 1u64)
+        }
+    };
+    done
+}
+
+// `AUD3-11` child-package guard: non-root child Builds may never declare
+// `Build::audit_service::<Service>`.
+public machine enforce_child_audit_policy(
+    host: @|tickets|::Activation,
+    buffers: @|tickets|::ActivationBuffers
+) -> LivePolicyOutcome {
+    let empty_ids: [u64; 0] = [];
+    let empty_incoming: [|review_policy|::CriticalAuditRegistration; 0] = [];
+    mutable out_ids: [u64; 0] = [];
+    let merge: |review_policy|::AuditMergeResult = enforce_root_audit_services(
+        false,
+        host,
+        buffers,
+        @empty_ids[..],
+        0u64,
+        @empty_incoming[..],
+        @mutable out_ids[..]
+    );
+    let outcome: LivePolicyOutcome = match merge.status == |review_policy|::AUDIT_MERGE_OK {
+        true -> LivePolicyOutcome::Admitted { audit_count: 0u64, exclusion_count: 0u64 },
+        false -> LivePolicyOutcome::AuditServiceRefused { status: merge.status, failing_index: merge.failing_index }
+    };
+    outcome
+}
+
+// Live `BA1-09` (`Build::exclude_service`) and `AUD3-11` (`Build::audit_service`)
+// policy enforcement against the checked Product's resolved boundary traits and
+// lowered service reach graph using unbounded `DynamicBuffer` scratch.
+public machine enforce_live_product_policies(
+    is_root_activation: bool8,
+    host: @|tickets|::Activation,
+    buffers: @|tickets|::ActivationBuffers,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    lowered: @|ir|::LoweredProgram,
+    verdict_admitted: bool8
+) -> LivePolicyOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let audit_spans: @[|paths|::PathSpan] = |tickets|::service_audit_paths_slice(buffers);
+    let exclusion_spans: @[|paths|::PathSpan] = |tickets|::service_exclusion_paths_slice(buffers);
+    let has_audits: bool8 = host.service_audits != 0u64 || audit_spans.length != 0u64;
+    let has_exclusions: bool8 = host.service_exclusions != 0u64 || exclusion_spans.length != 0u64;
+    let outcome: LivePolicyOutcome = match !has_audits && !has_exclusions {
+        true -> LivePolicyOutcome::Admitted { audit_count: 0u64, exclusion_count: 0u64 },
+        false ->
+            match host.service_bytes > host.service_paths.length {
+                true ->
+                    LivePolicyOutcome::ServiceExclusionRefused {
+                        status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
+                        exclusion_index: 0u64,
+                        source_site_id: 0u32
+                    },
+                false -> {
+                    let pool: @[u8] = @host.service_paths[..host.service_bytes];
+                    let audit_outcome: LivePolicyOutcome = match !has_audits {
+                        true -> LivePolicyOutcome::Admitted { audit_count: 0u64, exclusion_count: 0u64 },
+                        false -> enforce_audits_dynamic(is_root_activation, host, buffers, pool, audit_spans, resolved)
+                    };
+                    match audit_outcome {
+                        LivePolicyOutcome::Admitted { audit_count,.. } ->
+                            match !has_exclusions {
+                                true -> LivePolicyOutcome::Admitted { audit_count: audit_count, exclusion_count: 0u64 },
+                                false -> enforce_exclusions_dynamic(host, buffers, pool, exclusion_spans, resolved, lowered, verdict_admitted, audit_count)
+                            },
+                        _ -> audit_outcome
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine enforce_audits_dynamic(
+        is_root_activation: bool8,
+        host: @|tickets|::Activation,
+        buffers: @|tickets|::ActivationBuffers,
+        pool: @[u8],
+        recorded: @[|paths|::PathSpan],
+        resolved: @|symbols|::ResolvedSyntaxSideTable
+    ) -> LivePolicyOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let alloc_count: u64 = match recorded.length == 0u64 {
+            true -> 1u64,
+            false -> recorded.length
+        };
+        let outcome: LivePolicyOutcome = match |dynamic_buffer|::allocate_zeroed::<|review_policy|::CriticalAuditRegistration>(alloc_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> LivePolicyOutcome::Capacity,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as regs_raw } -> {
+                mutable regs_buf: |dynamic_buffer|::DynamicBuffer<|review_policy|::CriticalAuditRegistration> = move regs_raw;
+                let result: LivePolicyOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(alloc_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> LivePolicyOutcome::Capacity,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ids_raw } -> {
+                        mutable ids_buf: |dynamic_buffer|::DynamicBuffer<u64> = move ids_raw;
+                        let regs_mut: @mutable [|review_policy|::CriticalAuditRegistration] = |dynamic_buffer|::as_mut_slice::<|review_policy|::CriticalAuditRegistration>(@mutable regs_buf);
+                        let _audit_built: bool8 = build_audit_registrations(pool, recorded, resolved, is_root_activation, regs_mut, 0u64);
+                        let regs_view: @[|review_policy|::CriticalAuditRegistration] = |dynamic_buffer|::as_slice::<|review_policy|::CriticalAuditRegistration>(@regs_buf);
+                        let ids_mut: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ids_buf);
+                        let empty_existing: [u64; 0] = [];
+                        let verdict: |review_policy|::AuditMergeResult = enforce_root_audit_services(
+                            is_root_activation,
+                            host,
+                            buffers,
+                            @empty_existing[..],
+                            0u64,
+                            @regs_view[..recorded.length],
+                            ids_mut
+                        );
+                        let merged: LivePolicyOutcome = match verdict.status == |review_policy|::AUDIT_MERGE_OK {
+                            true -> LivePolicyOutcome::Admitted { audit_count: verdict.count, exclusion_count: 0u64 },
+                            false -> LivePolicyOutcome::AuditServiceRefused { status: verdict.status, failing_index: verdict.failing_index }
+                        };
+                        |dynamic_buffer|::release::<u64>(move ids_buf);
+                        merged
+                    }
+                };
+                |dynamic_buffer|::release::<|review_policy|::CriticalAuditRegistration>(move regs_buf);
+                result
+            }
+        };
+        outcome
+    }
+
+    machine enforce_exclusions_dynamic(
+        host: @|tickets|::Activation,
+        buffers: @|tickets|::ActivationBuffers,
+        pool: @[u8],
+        recorded: @[|paths|::PathSpan],
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        lowered: @|ir|::LoweredProgram,
+        verdict_admitted: bool8,
+        audit_count: u64
+    ) -> LivePolicyOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let alloc_count: u64 = match recorded.length == 0u64 {
+            true -> 1u64,
+            false -> recorded.length
+        };
+        let outcome: LivePolicyOutcome = match |dynamic_buffer|::allocate_zeroed::<|exclusions|::PublishedBehaviorExclusionSpan>(alloc_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> LivePolicyOutcome::Capacity,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_raw } -> {
+                mutable scratch_buf: |dynamic_buffer|::DynamicBuffer<|exclusions|::PublishedBehaviorExclusionSpan> = move scratch_raw;
+                let result: LivePolicyOutcome = match |dynamic_buffer|::allocate_zeroed::<|exclusions|::ExecutableBehaviorEvidence>(alloc_count) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> LivePolicyOutcome::Capacity,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as evidence_raw } -> {
+                        mutable evidence_buf: |dynamic_buffer|::DynamicBuffer<|exclusions|::ExecutableBehaviorEvidence> = move evidence_raw;
+                        let ev_mut: @mutable [|exclusions|::ExecutableBehaviorEvidence] = |dynamic_buffer|::as_mut_slice::<|exclusions|::ExecutableBehaviorEvidence>(@mutable evidence_buf);
+                        let _evidence_built: bool8 = build_service_evidence(pool, recorded, resolved, lowered, verdict_admitted, ev_mut, 0u64);
+                        let ev_view: @[|exclusions|::ExecutableBehaviorEvidence] = |dynamic_buffer|::as_slice::<|exclusions|::ExecutableBehaviorEvidence>(@evidence_buf);
+                        let scratch_mut: @mutable [|exclusions|::PublishedBehaviorExclusionSpan] = |dynamic_buffer|::as_mut_slice::<|exclusions|::PublishedBehaviorExclusionSpan>(@mutable scratch_buf);
+                        let verdict: |exclusions|::BehaviorExclusionCheckResult = enforce_executed_service_exclusions(
+                            host,
+                            buffers,
+                            @ev_view[..recorded.length],
+                            verdict_admitted,
+                            scratch_mut
+                        );
+                        let checked: LivePolicyOutcome = match verdict.status == |exclusions|::EXCLUSION_OUTCOME_SATISFIED {
+                            true -> LivePolicyOutcome::Admitted { audit_count: audit_count, exclusion_count: recorded.length },
+                            false ->
+                                LivePolicyOutcome::ServiceExclusionRefused {
+                                    status: verdict.status,
+                                    exclusion_index: verdict.exclusion_index,
+                                    source_site_id: verdict.source_site_id
+                                }
+                        };
+                        |dynamic_buffer|::release::<|exclusions|::ExecutableBehaviorEvidence>(move evidence_buf);
+                        checked
+                    }
+                };
+                |dynamic_buffer|::release::<|exclusions|::PublishedBehaviorExclusionSpan>(move scratch_buf);
+                result
+            }
+        };
+        outcome
+    }
+}
+
+machine find_lowered_crash_route(
+    lowered: @|ir|::LoweredProgram,
+    crash_tag: u8,
+    route_index: u64
+) -> u32
+    requires route_index <= lowered.crash_route_count && lowered.crash_route_count <= lowered.crash_routes.length
+    terminates by lowered.crash_route_count - route_index
+{
+    let outcome: u32 = match route_index == lowered.crash_route_count {
+        true -> 0u32,
+        false -> {
+            let routes: @[|ir|::LoweredCrashRoute] = |dynamic_buffer|::as_slice::<|ir|::LoweredCrashRoute>(@lowered.crash_routes);
+            let route: |ir|::LoweredCrashRoute = routes[route_index];
+            let matched: bool8 = match crash_tag {
+                |exclusions|::CRASH_CAUSE_TRAP -> route.cause == |ir|::CRASH_TRAP,
+                |exclusions|::CRASH_CAUSE_ABORT -> route.cause == |ir|::CRASH_ABORT,
+                _ -> false
+            };
+            match matched {
+                true -> route.machine_id,
+                false -> find_lowered_crash_route(lowered, crash_tag, route_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Live `BA1-09` crash-cause exclusion evaluator over `LoweredProgram.crash_routes`
+// using unbounded `DynamicBuffer` scratch.
+public machine enforce_live_crash_exclusions(
+    excluded_crash_tags: @[u8],
+    lowered: @|ir|::LoweredProgram,
+    verdict_admitted: bool8
+) -> ExclusionEnforcement
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExclusionEnforcement = match excluded_crash_tags.length == 0u64 {
+        true ->
+            ExclusionEnforcement {
+                status: |exclusions|::EXCLUSION_OUTCOME_SATISFIED,
+                merged_count: 0u64,
+                exclusion_index: 0u64,
+                evidence_index: 0u64,
+                source_site_id: 0u32
+            },
+        false ->
+            match lowered.crash_route_count > lowered.crash_routes.length {
+                true ->
+                    ExclusionEnforcement {
+                        status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
+                        merged_count: 0u64,
+                        exclusion_index: 0u64,
+                        evidence_index: 0u64,
+                        source_site_id: 0u32
+                    },
+                false -> evaluate_dynamic(excluded_crash_tags, lowered, verdict_admitted)
+            }
+    };
+    outcome
+
+    machine populate_crash_rows(
+        tags: @[u8],
+        lowered: @|ir|::LoweredProgram,
+        verdict_admitted: bool8,
+        incoming: @mutable [|exclusions|::PublishedBehaviorExclusionSpan],
+        evidence: @mutable [|exclusions|::ExecutableBehaviorEvidence],
+        index: u64
+    ) -> bool8
+        requires tags.length <= incoming.length && tags.length <= evidence.length && index <= tags.length
+        requires lowered.crash_route_count <= lowered.crash_routes.length
+        terminates by tags.length - index
+    {
+        let done: bool8 = match index == tags.length {
+            true -> true,
+            false -> {
+                let tag: u8 = tags[index];
+                let hit_machine: u32 = find_lowered_crash_route(lowered, tag, 0u64);
+                let state: u8 = match {
+                    hit_machine != 0u32 -> |exclusions|::BEHAVIOR_EVIDENCE_POSSIBLE,
+                    verdict_admitted -> |exclusions|::BEHAVIOR_EVIDENCE_ABSENT_PROVED,
+                    _ -> |exclusions|::BEHAVIOR_EVIDENCE_UNPROVED
+                };
+                incoming[index] = |exclusions|::PublishedBehaviorExclusionSpan {
+                    kind: |exclusions|::EXCLUSION_CRASH_CAUSE,
+                    tag: tag,
+                    service_identity_start: 0u64,
+                    service_identity_len: 0u64,
+                    source_span: |exclusions|::SourceSpanRecord { file_id: 0u32, start_byte: 0u32, end_byte: 0u32 }
+                };
+                evidence[index] = |exclusions|::ExecutableBehaviorEvidence {
+                    kind: |exclusions|::EXCLUSION_CRASH_CAUSE,
+                    tag: tag,
+                    service_identity_start: 0u64,
+                    service_identity_len: 0u64,
+                    state: state,
+                    source_site_id: hit_machine
+                };
+                populate_crash_rows(tags, lowered, verdict_admitted, incoming, evidence, index + 1u64)
+            }
+        };
+        done
+    }
+
+    machine evaluate_dynamic(
+        tags: @[u8],
+        lowered: @|ir|::LoweredProgram,
+        verdict_admitted: bool8
+    ) -> ExclusionEnforcement
+        requires tags.length > 0u64 && lowered.crash_route_count <= lowered.crash_routes.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let cap_fail: ExclusionEnforcement = ExclusionEnforcement {
+            status: |exclusions|::EXCLUSION_OUTCOME_CAPACITY,
+            merged_count: 0u64,
+            exclusion_index: 0u64,
+            evidence_index: 0u64,
+            source_site_id: 0u32
+        };
+        let outcome: ExclusionEnforcement = match |dynamic_buffer|::allocate_zeroed::<|exclusions|::PublishedBehaviorExclusionSpan>(tags.length) {
+            |dynamic_buffer|::CreateOutcome::Failed -> cap_fail,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as inc_raw } -> {
+                mutable inc_buf: |dynamic_buffer|::DynamicBuffer<|exclusions|::PublishedBehaviorExclusionSpan> = move inc_raw;
+                let res: ExclusionEnforcement = match |dynamic_buffer|::allocate_zeroed::<|exclusions|::PublishedBehaviorExclusionSpan>(tags.length) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> cap_fail,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as merged_raw } -> {
+                        mutable merged_buf: |dynamic_buffer|::DynamicBuffer<|exclusions|::PublishedBehaviorExclusionSpan> = move merged_raw;
+                        let inner: ExclusionEnforcement = match |dynamic_buffer|::allocate_zeroed::<|exclusions|::ExecutableBehaviorEvidence>(tags.length) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> cap_fail,
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as ev_raw } -> {
+                                mutable ev_buf: |dynamic_buffer|::DynamicBuffer<|exclusions|::ExecutableBehaviorEvidence> = move ev_raw;
+                                let inc_mut: @mutable [|exclusions|::PublishedBehaviorExclusionSpan] = |dynamic_buffer|::as_mut_slice::<|exclusions|::PublishedBehaviorExclusionSpan>(@mutable inc_buf);
+                                let ev_mut: @mutable [|exclusions|::ExecutableBehaviorEvidence] = |dynamic_buffer|::as_mut_slice::<|exclusions|::ExecutableBehaviorEvidence>(@mutable ev_buf);
+                                let _crashes_built: bool8 = populate_crash_rows(tags, lowered, verdict_admitted, inc_mut, ev_mut, 0u64);
+                                let inc_view: @[|exclusions|::PublishedBehaviorExclusionSpan] = |dynamic_buffer|::as_slice::<|exclusions|::PublishedBehaviorExclusionSpan>(@inc_buf);
+                                let ev_view: @[|exclusions|::ExecutableBehaviorEvidence] = |dynamic_buffer|::as_slice::<|exclusions|::ExecutableBehaviorEvidence>(@ev_buf);
+                                let merged_mut: @mutable [|exclusions|::PublishedBehaviorExclusionSpan] = |dynamic_buffer|::as_mut_slice::<|exclusions|::PublishedBehaviorExclusionSpan>(@mutable merged_buf);
+                                let empty_existing: [|exclusions|::PublishedBehaviorExclusionSpan; 0] = [];
+                                let checked: ExclusionEnforcement = enforce_behavior_exclusions(
+                                    "",
+                                    @empty_existing[..],
+                                    0u64,
+                                    @inc_view[..tags.length],
+                                    @ev_view[..tags.length],
+                                    verdict_admitted,
+                                    merged_mut
+                                );
+                                |dynamic_buffer|::release::<|exclusions|::ExecutableBehaviorEvidence>(move ev_buf);
+                                checked
+                            }
+                        };
+                        |dynamic_buffer|::release::<|exclusions|::PublishedBehaviorExclusionSpan>(move merged_buf);
+                        inner
+                    }
+                };
+                |dynamic_buffer|::release::<|exclusions|::PublishedBehaviorExclusionSpan>(move inc_buf);
+                res
+            }
+        };
+        outcome
+    }
 }

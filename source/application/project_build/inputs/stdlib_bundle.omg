@@ -1609,3 +1609,132 @@ public machine open_verified_stdlib_product_set(
     };
     move outcome
 }
+
+// Fail-closed companion validation for Path A shipped `omega::` Build `.psi`
+// fast-load: every field must match the live captured package files and stay
+// within the caller's artifact buffer before the Build artifact is executed.
+public machine validate_mapped_build_companion(
+    companion: @|section6|::StdlibBuildCompanion,
+    prefix_len: u64,
+    expected_file_count: u64,
+    expected_total_bytes: u64,
+    max_artifact_bytes: u64
+) -> bool8 {
+    companion.ok && !companion.has_package_imports && companion.entry_machine_id != 0u32 && !|section6|::is_zero_digest(@companion.fingerprint)
+        && companion.entered_machine_len > 0u64 && companion.entered_machine_len <= companion.entered_machine.length && (companion.expected_file_count as u64) == expected_file_count
+        && companion.expected_total_bytes == expected_total_bytes && prefix_len > 0u64 && prefix_len <= max_artifact_bytes
+}
+
+// Pure fail-closed verification core over raw mapped Path A Build `.psi` bytes:
+// validates `PSIART  ` prefix boundary, Section 6 rev 4 header, compiler
+// binary identity, domain-separated source digest, whole-file BLAKE3, and
+// canonical Build companion invariants.
+public machine verify_stdlib_build_bytes(
+    mapped_bytes: @[u8],
+    compiler_id: @[u8; 32],
+    expected_source_digest: @[u8; 32],
+    expected_file_count: u64,
+    expected_total_bytes: u64,
+    max_artifact_bytes: u64
+) -> |section6|::StdlibBuildCompanion {
+    let invalid: |section6|::StdlibBuildCompanion = |section6|::StdlibBuildCompanion { .. };
+    let prefix_len: u64 = |section6|::find_psiart_prefix_len(mapped_bytes);
+    let header: |section6|::VerifiedSection6Header = match prefix_len == 0u64 || |section6|::is_zero_digest(compiler_id) || |section6|::is_zero_digest(expected_source_digest) {
+        true -> |section6|::VerifiedSection6Header { .. },
+        false -> |section6|::verify_section6_mapped(mapped_bytes, prefix_len, compiler_id, expected_source_digest, true)
+    };
+    let companion: |section6|::StdlibBuildCompanion = match header.ok && header.companion_start <= mapped_bytes.length && header.companion_len <= mapped_bytes.length - header.companion_start {
+        true -> |section6|::decode_build_companion(@mapped_bytes[header.companion_start..header.companion_start + header.companion_len]),
+        false -> invalid
+    };
+    let valid: bool8 = validate_mapped_build_companion(@companion, prefix_len, expected_file_count, expected_total_bytes, max_artifact_bytes);
+    transition valid {
+        true -> companion,
+        false -> invalid
+    }
+}
+
+// Path A fast-load against an explicit `stdlib_dir`: opens and verifies
+// `<stdlib_dir>/build/<package_name>.psi` via read-only OS `mmap` and enforces
+// all live file-count, byte-count, and artifact-capacity companion checks.
+public machine try_open_shipped_stdlib_build_at(
+    stdlib_dir: @[u8],
+    compiler_id: @[u8; 32],
+    package_name: @[u8],
+    expected_source_digest: @[u8; 32],
+    expected_file_count: u64,
+    expected_total_bytes: u64,
+    max_artifact_bytes: u64
+) -> MappedStdlibBuildResult
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: MappedStdlibBuildResult = match package_name.length == 0u64 || |section6|::is_zero_digest(compiler_id) || |section6|::is_zero_digest(expected_source_digest) {
+        true -> MappedStdlibBuildResult::Miss,
+        false ->
+            match blocks? open_verified_stdlib_build_at(stdlib_dir, compiler_id, package_name, expected_source_digest) {
+                MappedStdlibBuildResult::Miss -> MappedStdlibBuildResult::Miss,
+                MappedStdlibBuildResult::Ready { artifact } -> {
+                    let prefix_len: u64 = |section6|::mapped_build_prefix_bytes(@artifact).length;
+                    match validate_mapped_build_companion(@artifact.companion, prefix_len, expected_file_count, expected_total_bytes, max_artifact_bytes) {
+                        true -> MappedStdlibBuildResult::Ready { artifact: move artifact },
+                        false -> {
+                            blocks? |section6|::release_mapped_build(move artifact);
+                            MappedStdlibBuildResult::Miss
+                        }
+                    }
+                }
+            }
+    };
+    move outcome
+}
+
+// Live Path A fast-load entrypoint for bundled `omega::` package Builds.
+// Resolves the shipped stdlib directory first so cold builds without shipped
+// `.psi` artifacts return `Miss` in one directory probe without hashing the
+// compiler binary.
+public machine try_open_shipped_stdlib_build(
+    disabled: bool8,
+    package_name: @[u8],
+    expected_source_digest: @[u8; 32],
+    expected_file_count: u64,
+    expected_total_bytes: u64,
+    max_artifact_bytes: u64
+) -> MappedStdlibBuildResult
+    reaches |virtual_memory|::OsPageMemory + |process|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable dir_path: [u8; 4096];
+    let outcome: MappedStdlibBuildResult = match package_name.length == 0u64 || |section6|::is_zero_digest(expected_source_digest) {
+        true -> MappedStdlibBuildResult::Miss,
+        false ->
+            match blocks? resolve_shipped_stdlib_dir(disabled, @mutable dir_path[..]) {
+                StdlibDirOutcome::Unavailable -> MappedStdlibBuildResult::Miss,
+                StdlibDirOutcome::Found { length } ->
+                    match length > 0u64 && length <= dir_path.length {
+                        false -> MappedStdlibBuildResult::Miss,
+                        true ->
+                            match blocks? compute_compiler_identity() {
+                                RawCompilerIdentity::Unavailable -> MappedStdlibBuildResult::Miss,
+                                RawCompilerIdentity::Known { digest } ->
+                                    blocks? try_open_shipped_stdlib_build_at(
+                                        @dir_path[..length],
+                                        @digest,
+                                        package_name,
+                                        expected_source_digest,
+                                        expected_file_count,
+                                        expected_total_bytes,
+                                        max_artifact_bytes
+                                    )
+                            }
+                    }
+            }
+    };
+    move outcome
+}

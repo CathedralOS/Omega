@@ -4,6 +4,10 @@ use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_package_review}/policy_and_preparations.omg as review_policy;
 use {compiler_build_model}/policy/behavior_exclusions.omg as exclusions;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait BuildPolicyTests {
@@ -341,4 +345,198 @@ public machine test_aud3_11_audit_service_root_positive_and_dependency_refusal_t
     |closure|::retain_requests(@mutable cl, @buffers.session.host, @buffers.session_buffers.host_bufs, @buffers.session_buffers.activation, true);
     check(!cl.requires_admission && cl.service_audits == 1u64);
     |closure|::release_closure_buffers(move closure_buffers);
+}
+
+public machine test_live_product_policy_enforcement_and_crash_twins(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies BuildPolicyTests::run
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> check(false),
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as owned_resolved } -> {
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move owned_resolved;
+            match |ir|::lowered_program_create() {
+                |ir|::LoweredProgramCreateOutcome::Failed -> {
+                    |symbols|::resolved_syntax_side_table_release(move resolved);
+                    check(false);
+                },
+                |ir|::LoweredProgramCreateOutcome::Ok { program as owned_lowered } -> {
+                    mutable lowered: |ir|::LoweredProgram = move owned_lowered;
+                    run_live_policy_checks(buffers, @mutable resolved, @mutable lowered);
+                    |ir|::lowered_program_release(move lowered);
+                    |symbols|::resolved_syntax_side_table_release(move resolved);
+                }
+            }
+        }
+    };
+
+    machine run_live_policy_checks(
+        buffers: @mutable |fixtures|::Buffers,
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        lowered: @mutable |ir|::LoweredProgram
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        // Populate 3 symbols in `resolved`:
+        // 1: boundary trait `Console`
+        // 2: boundary trait `Network`
+        // 3: ordinary data `PlainRecord` (not a boundary trait)
+        let console_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Console");
+        let network_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Network");
+        let plain_name: u32 = |symbols|::intern_name(@mutable resolved.names, "PlainRecord");
+        check(console_name != 0u32 && network_name != 0u32 && plain_name != 0u32);
+        check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.symbol_name, 3u64));
+        check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable resolved.symbol_kind, 3u64));
+        check(|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable resolved.symbol_is_boundary_trait, 3u64));
+        resolved.symbol_count = 3u32;
+        |symbols|::symbol_name_set(resolved, 0u64, console_name);
+        |symbols|::symbol_kind_set(resolved, 0u64, |symbols|::KIND_TRAIT);
+        |symbols|::symbol_is_boundary_trait_set(resolved, 0u64, true);
+        |symbols|::symbol_name_set(resolved, 1u64, network_name);
+        |symbols|::symbol_kind_set(resolved, 1u64, |symbols|::KIND_TRAIT);
+        |symbols|::symbol_is_boundary_trait_set(resolved, 1u64, true);
+        |symbols|::symbol_name_set(resolved, 2u64, plain_name);
+        |symbols|::symbol_kind_set(resolved, 2u64, |symbols|::KIND_DATA);
+        |symbols|::symbol_is_boundary_trait_set(resolved, 2u64, false);
+
+        // Record one lowered service edge reaching boundary trait `Console` (symbol 1).
+        check(|lowered_types|::set_boundary_application_at(@mutable lowered.types, 0u64, |lowered_types|::BoundaryApplication { symbol: 1u32,.. }));
+        lowered.types.boundary_count = 1u64;
+        check(|lowered_types|::set_boundary_owner(@mutable lowered.types, 0u64, 1u32));
+        check(|dynamic_buffer|::push_in_place::<|ir|::ServiceEdge>(
+            @mutable lowered.service_edges,
+            |ir|::ServiceEdge { spec_id: 0u32, application: 1u32, selection: 0u32 }
+        ));
+
+        // 1. Positive twin: root Build excludes unreached `|net|::Network` and audits boundary trait `|con|::Console`.
+        mutable host: |tickets|::Activation;
+        let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9u64, .. };
+        let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 1u64, record_type: 2u64 };
+        |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, receiver);
+        let excl_prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 1u64, boundary_id: 11u64 };
+        let excl_sel: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 2u64, boundary_id: 12u64 };
+        let aud_prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 3u64, boundary_id: 13u64 };
+        let aud_sel: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: 4u64, boundary_id: 14u64 };
+        check(|tickets|::install_service_exclusion(@mutable host, @mutable buffers.session_buffers.activation, excl_prep, excl_sel, 1u32, "|net|::Network"));
+        check(|tickets|::install_service_audit(@mutable host, @mutable buffers.session_buffers.activation, aud_prep, aud_sel, 2u32, "|con|::Console"));
+        check(|tickets|::dispatch(
+            @mutable host,
+            @mutable buffers.session_buffers.activation,
+            owner,
+            excl_prep,
+            |tickets|::Arguments::Original { receiver: receiver }
+        ) in |tickets|::Result::Ticket);
+        check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, excl_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Unit);
+        check(|tickets|::dispatch(
+            @mutable host,
+            @mutable buffers.session_buffers.activation,
+            owner,
+            aud_prep,
+            |tickets|::Arguments::Original { receiver: receiver }
+        ) in |tickets|::Result::Ticket);
+        check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, aud_sel, |tickets|::Arguments::Unsigned { ticket: 1u64 }) in |tickets|::Result::Unit);
+        check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+
+        let admitted: |policy|::LivePolicyOutcome = |policy|::enforce_live_product_policies(
+            true,
+            @host,
+            @buffers.session_buffers.activation,
+            resolved,
+            lowered,
+            true
+        );
+        check(
+            match admitted {
+                |policy|::LivePolicyOutcome::Admitted { audit_count, exclusion_count } -> audit_count == 1u64 && exclusion_count == 1u64,
+                _ -> false
+            }
+        );
+
+        // 2. Negative twin (AUD3-11): child Build declaring `audit_service` fails closed with NOT_ROOT.
+        let child_audit: |policy|::LivePolicyOutcome = |policy|::enforce_child_audit_policy(@host, @buffers.session_buffers.activation);
+        check(
+            match child_audit {
+                |policy|::LivePolicyOutcome::AuditServiceRefused { status,.. } -> status == |review_policy|::AUDIT_MERGE_ERR_NOT_ROOT,
+                _ -> false
+            }
+        );
+
+        // 3. Negative twin (BA1-09): excluding reached service `|con|::Console` fails closed with PROHIBITED.
+        |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, receiver);
+        check(|tickets|::install_service_exclusion(@mutable host, @mutable buffers.session_buffers.activation, excl_prep, excl_sel, 1u32, "|con|::Console"));
+        check(|tickets|::dispatch(
+            @mutable host,
+            @mutable buffers.session_buffers.activation,
+            owner,
+            excl_prep,
+            |tickets|::Arguments::Original { receiver: receiver }
+        ) in |tickets|::Result::Ticket);
+        check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, excl_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Unit);
+        check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+        let refused_excl: |policy|::LivePolicyOutcome = |policy|::enforce_live_product_policies(
+            true,
+            @host,
+            @buffers.session_buffers.activation,
+            resolved,
+            lowered,
+            true
+        );
+        check(
+            match refused_excl {
+                |policy|::LivePolicyOutcome::ServiceExclusionRefused { status, source_site_id,.. } ->
+                    status == |exclusions|::EXCLUSION_OUTCOME_PROHIBITED && source_site_id == 1u32,
+                _ -> false
+            }
+        );
+
+        // 4. Negative twin (AUD3-11): root `audit_service` naming non-boundary `PlainRecord` fails closed.
+        |tickets|::begin(@mutable host, @mutable buffers.session_buffers.activation, owner, receiver);
+        check(|tickets|::install_service_audit(@mutable host, @mutable buffers.session_buffers.activation, aud_prep, aud_sel, 1u32, "PlainRecord"));
+        check(|tickets|::dispatch(
+            @mutable host,
+            @mutable buffers.session_buffers.activation,
+            owner,
+            aud_prep,
+            |tickets|::Arguments::Original { receiver: receiver }
+        ) in |tickets|::Result::Ticket);
+        check(|tickets|::dispatch(@mutable host, @mutable buffers.session_buffers.activation, owner, aud_sel, |tickets|::Arguments::Unsigned { ticket: 0u64 }) in |tickets|::Result::Unit);
+        check(|tickets|::finish(@mutable host, @mutable buffers.session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+        let refused_audit: |policy|::LivePolicyOutcome = |policy|::enforce_live_product_policies(
+            true,
+            @host,
+            @buffers.session_buffers.activation,
+            resolved,
+            lowered,
+            true
+        );
+        check(
+            match refused_audit {
+                |policy|::LivePolicyOutcome::AuditServiceRefused { status,.. } -> status == |review_policy|::AUDIT_MERGE_ERR_NOT_BOUNDARY_TRAIT,
+                _ -> false
+            }
+        );
+
+        // 5. Positive + Negative twins (BA1-09 `exclude_crash` over `LoweredProgram.crash_routes`).
+        let trap_only: [u8; 1] = [|exclusions|::CRASH_CAUSE_TRAP];
+        let crash_clean: |policy|::ExclusionEnforcement = |policy|::enforce_live_crash_exclusions(@trap_only[..], lowered, true);
+        check(crash_clean.status == |exclusions|::EXCLUSION_OUTCOME_SATISFIED);
+
+        check(|dynamic_buffer|::push_in_place::<|ir|::LoweredCrashRoute>(
+            @mutable lowered.crash_routes,
+            |ir|::LoweredCrashRoute {
+                machine_id: 4u32,
+                cause: |ir|::CRASH_TRAP,
+                unconditional: false,
+                guaranteed: false
+            }
+        ));
+        lowered.crash_route_count = 1u64;
+        let crash_hit: |policy|::ExclusionEnforcement = |policy|::enforce_live_crash_exclusions(@trap_only[..], lowered, true);
+        check(crash_hit.status == |exclusions|::EXCLUSION_OUTCOME_PROHIBITED && crash_hit.source_site_id == 4u32);
+    }
 }
