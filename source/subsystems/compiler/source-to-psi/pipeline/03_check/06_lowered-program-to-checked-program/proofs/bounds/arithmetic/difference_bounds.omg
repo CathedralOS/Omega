@@ -761,22 +761,30 @@ machine match_sub_edge(
                     let x_op: Addend = addend(program, facts, verdict, instruction.arg_b);
                     let y_op: Addend = addend(program, facts, verdict, cmp_id);
                     let u_is_len: bool8 = is_length_expr(program, instruction.arg_a);
+                    let carrier: |checks|::Interval = |bounds|::carrier(|types|::type_data_b(@facts.pool, carrier_ty), false);
                     match {
                         u_op.float_kind != |bounds|::FLOAT_NONE || x_op.value.float_kind != |bounds|::FLOAT_NONE || y_op.value.float_kind != |bounds|::FLOAT_NONE ->
                             DifferenceBound { .. },
                         u_op.delta != 0i128 -> DifferenceBound { .. },
+                        edge_strict && carrier.known && y_op.value.range.known && y_op.value.range.minimum >= carrier.maximum -> DifferenceBound { .. },
                         // Exact unsigned subtraction establishes a carrier
                         // ceiling even when its minuend has no stable name.
                         // Proving a specific endpoint still requires identity.
                         want_upper_local != 0u32 && (u_op.local != want_upper_local || (want_upper_length && !u_is_len)) -> DifferenceBound { .. },
                         _ -> {
-                            let first_addend_match: AddendMatch = match same_addend(program, history, x_op, a_op) {
-                                true -> match_addend(program, history, caller, branches, positive, negative, y_op, b_op, edge_strict),
-                                false -> AddendMatch { .. }
+                            // Spending the strict edge on one integer step leaves only <=.
+                            // Compare the predecessor of the addend to avoid forming K + 1.
+                            let allow_successor: bool8 = edge_strict && !want_strict && carrier.known && y_op.value.range.known && y_op.value.range.minimum >= 0i128
+                                && y_op.value.range.minimum < carrier.maximum;
+                            let first_addend_match: AddendMatch = match {
+                                !same_addend(program, history, x_op, a_op) -> AddendMatch { .. },
+                                allow_successor && reaches_successor(y_op.value.range, b_op.value.range) -> AddendMatch { matched: true, strict: false },
+                                _ -> match_addend(program, history, caller, branches, positive, negative, y_op, b_op, edge_strict)
                             };
-                            let second_addend_match: AddendMatch = match same_addend(program, history, x_op, b_op) {
-                                true -> match_addend(program, history, caller, branches, positive, negative, y_op, a_op, edge_strict),
-                                false -> AddendMatch { .. }
+                            let second_addend_match: AddendMatch = match {
+                                !same_addend(program, history, x_op, b_op) -> AddendMatch { .. },
+                                allow_successor && reaches_successor(y_op.value.range, a_op.value.range) -> AddendMatch { matched: true, strict: false },
+                                _ -> match_addend(program, history, caller, branches, positive, negative, y_op, a_op, edge_strict)
                             };
                             let matched: bool8 = first_addend_match.matched || second_addend_match.matched;
                             let strict: bool8 = (first_addend_match.matched && first_addend_match.strict) || (second_addend_match.matched && second_addend_match.strict);
@@ -810,6 +818,13 @@ machine match_sub_edge(
         }
     };
     outcome
+}
+
+machine reaches_successor(
+    threshold: |checks|::Interval,
+    step: |checks|::Interval
+) -> bool8 {
+    step.known && step.minimum >= 0i128 && step.maximum > 0i128 && step.maximum - 1i128 == threshold.minimum
 }
 
 machine match_sum_edge(
