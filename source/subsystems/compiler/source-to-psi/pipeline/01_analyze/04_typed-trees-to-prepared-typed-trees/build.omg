@@ -36,6 +36,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/specialization/specialization_index" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/specialization/template_copy_validation" }));
     _ = builder.tests.group::<|prepare_tests|::PrepareSyntaxTests::run>();
+    _ = builder.tests.group::<|prepare_tests|::ImportedInterfacePrepareTests::run>();
     _ = builder.tests.group::<|prepare_tests|::SpecializationTests::run>();
     _ = builder.tests.group::<|prepare_tests|::ConstStringPrepareTests::run>();
     _ = builder.tests.group::<|prepare_tests|::NestedGenericStateEntryTests::run>();

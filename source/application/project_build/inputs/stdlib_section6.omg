@@ -6,9 +6,16 @@
 // matching compiler binary identity, exact 64-byte alignment padding, canonical
 // CSR reverse graphs, exact EOF, and a trailing whole-file BLAKE3 commitment.
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {psi_artifact_wire}/codecs/sections/interface/rows.omg as interface_rows;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {psi_artifact_wire}/interface_summary.omg;
+use {psi_artifact_wire}/loading_and_sections.omg as psi_loading;
+use {symbol_table}/imported_interfaces.omg as imported;
 use {wire}/codec_bytes.omg as wire_bytes;
 use {wire}/hashes/blake3.omg;
+use {wire}/hashes/digest_encoder.omg;
 use {system}/filesystem/mapping.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const STDLIB_LEDGER_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 76u8, 78u8, 0u8, 0u8];
@@ -965,4 +972,530 @@ public machine encode_section6_stdlib(
         };
         outcome
     }
+}
+
+// Unbounded `DynamicBuffer`-backed projection container converting verified
+// Section 6 (`PSISUM\0\0` and `PSIALN\0\0`) headers into Stage 02's zero-copy
+// `ImportedInterfaceView` with zero fixed-capacity limits.
+public data ProjectedSection6Interfaces [linear] {
+    interfaces: |dynamic_buffer|::DynamicBuffer<|imported|::ImportedInterfaceHeader>;
+    declarations: |dynamic_buffer|::DynamicBuffer<|imported|::ImportedPublicDeclaration>;
+    name_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    machines: |dynamic_buffer|::DynamicBuffer<|imported|::ImportedMachineSummary>;
+}
+
+public data ProjectedSection6CreateOutcome {
+    case Ok(projected: ProjectedSection6Interfaces);
+    case Failed;
+}
+
+public machine create_projected_section6_interfaces(
+) -> ProjectedSection6CreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ProjectedSection6CreateOutcome = match |dynamic_buffer|::allocate::<|imported|::ImportedInterfaceHeader>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ProjectedSection6CreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as interfaces_buffer } ->
+            match |dynamic_buffer|::allocate::<|imported|::ImportedPublicDeclaration>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|imported|::ImportedInterfaceHeader>(move interfaces_buffer);
+                    ProjectedSection6CreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as declarations_buffer } ->
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|imported|::ImportedPublicDeclaration>(move declarations_buffer);
+                            |dynamic_buffer|::release::<|imported|::ImportedInterfaceHeader>(move interfaces_buffer);
+                            ProjectedSection6CreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as names_buffer } ->
+                            match |dynamic_buffer|::allocate::<|imported|::ImportedMachineSummary>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move names_buffer);
+                                    |dynamic_buffer|::release::<|imported|::ImportedPublicDeclaration>(move declarations_buffer);
+                                    |dynamic_buffer|::release::<|imported|::ImportedInterfaceHeader>(move interfaces_buffer);
+                                    ProjectedSection6CreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as machines_buffer } ->
+                                    ProjectedSection6CreateOutcome::Ok {
+                                        projected: ProjectedSection6Interfaces {
+                                            interfaces: move interfaces_buffer,
+                                            declarations: move declarations_buffer,
+                                            name_bytes: move names_buffer,
+                                            machines: move machines_buffer
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine release_projected_section6_interfaces(
+    projected: ProjectedSection6Interfaces
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { interfaces, declarations, name_bytes, machines } = move projected;
+    |dynamic_buffer|::release::<|imported|::ImportedMachineSummary>(move machines);
+    |dynamic_buffer|::release::<u8>(move name_bytes);
+    |dynamic_buffer|::release::<|imported|::ImportedPublicDeclaration>(move declarations);
+    |dynamic_buffer|::release::<|imported|::ImportedInterfaceHeader>(move interfaces);
+}
+
+public machine clear_projected_section6_interfaces(
+    projected: @mutable ProjectedSection6Interfaces
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<|imported|::ImportedInterfaceHeader>(@mutable projected.interfaces);
+    |dynamic_buffer|::clear::<|imported|::ImportedPublicDeclaration>(@mutable projected.declarations);
+    |dynamic_buffer|::clear::<u8>(@mutable projected.name_bytes);
+    |dynamic_buffer|::clear::<|imported|::ImportedMachineSummary>(@mutable projected.machines);
+}
+
+public machine projected_section6_as_view<'owner>(
+    projected: @'owner ProjectedSection6Interfaces
+) -> |imported|::ImportedInterfaceView<'owner>
+    reaches none
+{
+    |imported|::ImportedInterfaceView {
+        interfaces: |dynamic_buffer|::as_slice::<|imported|::ImportedInterfaceHeader>(@projected.interfaces),
+        declarations: |dynamic_buffer|::as_slice::<|imported|::ImportedPublicDeclaration>(@projected.declarations),
+        name_bytes: |dynamic_buffer|::as_slice::<u8>(@projected.name_bytes),
+        machines: |dynamic_buffer|::as_slice::<|imported|::ImportedMachineSummary>(@projected.machines)
+    }
+}
+
+machine rollback_projected_section6(
+    projected: @mutable ProjectedSection6Interfaces,
+    saved_interfaces: u64,
+    saved_declarations: u64,
+    saved_name_bytes: u64,
+    saved_machines: u64
+)
+    reaches none
+{
+    |dynamic_buffer|::truncate::<|imported|::ImportedInterfaceHeader>(@mutable projected.interfaces, saved_interfaces);
+    |dynamic_buffer|::truncate::<|imported|::ImportedPublicDeclaration>(@mutable projected.declarations, saved_declarations);
+    |dynamic_buffer|::truncate::<u8>(@mutable projected.name_bytes, saved_name_bytes);
+    |dynamic_buffer|::truncate::<|imported|::ImportedMachineSummary>(@mutable projected.machines, saved_machines);
+}
+
+machine append_psisum_declarations(
+    encoded: @[u8],
+    identity_slots: @[|semantic_prefix|::IdentitySlot],
+    identity_count: u64,
+    table_start: u64,
+    cursor: u64,
+    total_count: u64,
+    previous_decl_id: u64,
+    projected: @mutable ProjectedSection6Interfaces
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires cursor <= total_count
+    terminates by total_count - cursor
+{
+    let outcome: bool8 = match cursor < total_count {
+        false -> true,
+        true -> {
+            let offset: u64 = table_start +| (cursor *| |interface_rows|::DECL_BYTES);
+            let bounds_ok: bool8 = offset <= encoded.length && |interface_rows|::DECL_BYTES <= encoded.length - offset;
+            match bounds_ok {
+                false -> false,
+                true -> {
+                    let read: |interface_rows|::ReadDecl = |interface_rows|::read_decl(encoded, offset);
+                    let row: |interface_rows|::PublicDeclSummary = read.row;
+                    let name_index: u64 = row.name_index as u64;
+                    let row_ok: bool8 = read.ok && row.decl_id != 0u64 && row.decl_id > previous_decl_id && |imported|::imported_decl_kind_valid(row.kind)
+                        && name_index > 0u64 && name_index < identity_count && name_index < identity_slots.length;
+                    match row_ok {
+                        false -> false,
+                        true -> {
+                            let name_slot: |semantic_prefix|::IdentitySlot = identity_slots[name_index];
+                            let slot_valid: bool8 = name_slot.start < name_slot.end && name_slot.end <= encoded.length;
+                            match slot_valid {
+                                false -> false,
+                                true -> {
+                                    let name_start: u64 = projected.name_bytes.length;
+                                    let name_len: u64 = name_slot.end - name_slot.start;
+                                    let name_copied: bool8 = |dynamic_buffer|::extend_bytes_in_place(
+                                        @mutable projected.name_bytes,
+                                        @encoded[name_slot.start..name_slot.end]
+                                    );
+                                    let decl_pushed: bool8 = match name_copied {
+                                        false -> false,
+                                        true ->
+                                            |dynamic_buffer|::push_in_place::<|imported|::ImportedPublicDeclaration>(
+                                                @mutable projected.declarations,
+                                                |imported|::ImportedPublicDeclaration {
+                                                    decl_id: row.decl_id,
+                                                    kind: row.kind,
+                                                    name_start: name_start,
+                                                    name_len: name_len,
+                                                    flags: row.flags,
+                                                    abi_hash: row.abi_hash
+                                                }
+                                            )
+                                    };
+                                    match decl_pushed {
+                                        false -> false,
+                                        true ->
+                                            append_psisum_declarations(
+                                                encoded,
+                                                identity_slots,
+                                                identity_count,
+                                                table_start,
+                                                cursor + 1u64,
+                                                total_count,
+                                                row.decl_id,
+                                                projected
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine append_psisum_machines(
+    encoded: @[u8],
+    table_start: u64,
+    cursor: u64,
+    total_count: u64,
+    previous_decl_id: u64,
+    projected: @mutable ProjectedSection6Interfaces
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires cursor <= total_count
+    terminates by total_count - cursor
+{
+    let outcome: bool8 = match cursor < total_count {
+        false -> true,
+        true -> {
+            let offset: u64 = table_start +| (cursor *| |interface_summary|::MACHINE_ENTRY_BYTES);
+            let bounds_ok: bool8 = offset <= |psi_loading|::U64_MAX - |interface_summary|::MACHINE_ENTRY_BYTES && offset <= encoded.length && |interface_summary|::MACHINE_ENTRY_BYTES <= encoded.length - offset;
+            match bounds_ok {
+                false -> false,
+                true -> {
+                    let entry: |interface_summary|::MachineEntry = |interface_summary|::read_machine_entry(encoded, offset);
+                    let record: |interface_summary|::MachineSummary = entry.record;
+                    let row_ok: bool8 = record.decl_id != 0u64 && record.decl_id > previous_decl_id && !|imported|::bytes32_is_zero(entry.content_digest)
+                        && record.ret_lo <= record.ret_hi && (record.flags & 4294967232u32) == 0u32 && (record.crashes_mask & 4294967292u32) == 0u32;
+                    match row_ok {
+                        false -> false,
+                        true -> {
+                            let pushed: bool8 = |dynamic_buffer|::push_in_place::<|imported|::ImportedMachineSummary>(
+                                @mutable projected.machines,
+                                |imported|::ImportedMachineSummary {
+                                    decl_id: record.decl_id,
+                                    reaches_mask: record.reaches_mask,
+                                    write_frame: record.write_frame,
+                                    ret_lo: record.ret_lo,
+                                    ret_hi: record.ret_hi,
+                                    abi_hash: record.abi_hash,
+                                    crashes_mask: record.crashes_mask,
+                                    flags: record.flags,
+                                    frame_bytes: record.frame_bytes,
+                                    code_offset: record.code_offset,
+                                    content_sha256: entry.content_digest
+                                }
+                            );
+                            match pushed {
+                                false -> false,
+                                true -> append_psisum_machines(encoded, table_start, cursor + 1u64, total_count, record.decl_id, projected)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Verifies a raw Section 6 `PSISUM\0\0` byte slice against caller-authorized
+// `Commitments` and projects its public declarations, UTF-8 names, and 64-byte
+// `MachineSummary` rows directly into `projected` transactionally (rolls back
+// on any refusal).
+public machine project_verified_psisum_section(
+    encoded: @[u8],
+    package_id: u64,
+    expected_commitments: @|interface_summary|::Commitments,
+    projected: @mutable ProjectedSection6Interfaces
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let saved_interfaces: u64 = projected.interfaces.length;
+    let saved_declarations: u64 = projected.declarations.length;
+    let saved_name_bytes: u64 = projected.name_bytes.length;
+    let saved_machines: u64 = projected.machines.length;
+    let header_ok: bool8 = encoded.length >= |interface_summary|::HEADER_BYTES + 4u64 && expected_commitments.semantic.vocabulary_marker != 0u16
+        && !is_zero_digest(@expected_commitments.semantic.program_fingerprint) && !is_zero_digest(@expected_commitments.abi_hash) && !is_zero_digest(@expected_commitments.content_sha256);
+    let outcome: bool8 = match header_ok {
+        false -> false,
+        true -> {
+            let identity_count: u64 = |byte_obs|::load_u32_le(encoded, |interface_summary|::HEADER_BYTES) as u64;
+            let count_valid: bool8 = identity_count >= 1u64 && identity_count <= 2147483647u64;
+            match count_valid {
+                false -> false,
+                true -> {
+                    let slot_capacity: u64 = identity_count * 2u64;
+                    match |dynamic_buffer|::allocate_zeroed::<|semantic_prefix|::IdentitySlot>(slot_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_slots } -> {
+                            mutable slots_buffer: |dynamic_buffer|::DynamicBuffer<|semantic_prefix|::IdentitySlot> = move owned_slots;
+                            let slots_slice: @mutable [|semantic_prefix|::IdentitySlot] = |dynamic_buffer|::as_mut_slice::<|semantic_prefix|::IdentitySlot>(@mutable slots_buffer);
+                            mutable domain_encoder: |digest_encoder|::DomainDigestEncoder;
+                            let work_budget: u64 = (encoded.length *| 8u64) +| 1024u64;
+                            mutable work_account: |psi_loading|::LoadAccount = |psi_loading|::LoadAccount { used: 0u64, limit: work_budget };
+                            let section: |interface_summary|::Section = |interface_summary|::decode_interface_summary_section(
+                                encoded,
+                                @mutable domain_encoder,
+                                @mutable work_account,
+                                slots_slice
+                            );
+                            let expected_copy: |interface_summary|::Commitments = |interface_summary|::Commitments {
+                                semantic: expected_commitments.semantic,
+                                abi_hash: expected_commitments.abi_hash,
+                                content_sha256: expected_commitments.content_sha256
+                            };
+                            let trusted_entries: [|interface_summary|::Commitments; 1] = [expected_copy];
+                            let admitted: bool8 = section.status == |interface_summary|::SUMMARY_OK && |interface_summary|::admit_interface_summary(
+                                section,
+                                @trusted_entries[..]
+                            ) && section.identity_count == identity_count;
+                            let projected_ok: bool8 = match admitted {
+                                false -> false,
+                                true -> {
+                                    let decls_ok: bool8 = append_psisum_declarations(
+                                        encoded,
+                                        |dynamic_buffer|::as_slice::<|semantic_prefix|::IdentitySlot>(@slots_buffer),
+                                        section.identity_count,
+                                        section.decls.start,
+                                        0u64,
+                                        section.decls.count,
+                                        0u64,
+                                        projected
+                                    );
+                                    let machines_ok: bool8 = match decls_ok {
+                                        false -> false,
+                                        true -> append_psisum_machines(encoded, section.machines.start, 0u64, section.machines.count, 0u64, projected)
+                                    };
+                                    match machines_ok {
+                                        false -> false,
+                                        true ->
+                                            |dynamic_buffer|::push_in_place::<|imported|::ImportedInterfaceHeader>(
+                                                @mutable projected.interfaces,
+                                                |imported|::ImportedInterfaceHeader {
+                                                    package_id: package_id,
+                                                    program_fingerprint: section.commitments.semantic.program_fingerprint,
+                                                    abi_hash: section.commitments.abi_hash,
+                                                    content_sha256: section.commitments.content_sha256,
+                                                    decl_start: saved_declarations,
+                                                    decl_count: section.decls.count,
+                                                    machine_start: saved_machines,
+                                                    machine_count: section.machines.count
+                                                }
+                                            )
+                                    }
+                                }
+                            };
+                            |dynamic_buffer|::release::<|semantic_prefix|::IdentitySlot>(move slots_buffer);
+                            match projected_ok {
+                                true -> true,
+                                false -> {
+                                    rollback_projected_section6(projected, saved_interfaces, saved_declarations, saved_name_bytes, saved_machines);
+                                    false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine append_supplied_declarations(
+    declarations: @[|imported|::ImportedPublicDeclaration],
+    declaration_names: @[u8],
+    cursor: u64,
+    previous_decl_id: u64,
+    projected: @mutable ProjectedSection6Interfaces
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires cursor <= declarations.length
+    terminates by declarations.length - cursor
+{
+    let outcome: bool8 = match cursor < declarations.length {
+        false -> true,
+        true -> {
+            let declaration: |imported|::ImportedPublicDeclaration = declarations[cursor];
+            let name_ok: bool8 = declaration.name_len > 0u64 && declaration.name_start <= declaration_names.length && declaration.name_len <= declaration_names.length - declaration.name_start;
+            let row_ok: bool8 = declaration.decl_id != 0u64 && declaration.decl_id > previous_decl_id && |imported|::imported_decl_kind_valid(declaration.kind)
+                && declaration.abi_hash != 0u64 && name_ok;
+            match row_ok {
+                false -> false,
+                true -> {
+                    let name_start: u64 = projected.name_bytes.length;
+                    let name_end: u64 = declaration.name_start + declaration.name_len;
+                    let copied: bool8 = |dynamic_buffer|::extend_bytes_in_place(
+                        @mutable projected.name_bytes,
+                        @declaration_names[declaration.name_start..name_end]
+                    );
+                    let pushed: bool8 = match copied {
+                        false -> false,
+                        true ->
+                            |dynamic_buffer|::push_in_place::<|imported|::ImportedPublicDeclaration>(
+                                @mutable projected.declarations,
+                                |imported|::ImportedPublicDeclaration {
+                                    decl_id: declaration.decl_id,
+                                    kind: declaration.kind,
+                                    name_start: name_start,
+                                    name_len: declaration.name_len,
+                                    flags: declaration.flags,
+                                    abi_hash: declaration.abi_hash
+                                }
+                            )
+                    };
+                    match pushed {
+                        false -> false,
+                        true -> append_supplied_declarations(declarations, declaration_names, cursor + 1u64, declaration.decl_id, projected)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine append_psialn_rows(
+    bytes: @[u8],
+    rows_start: u64,
+    slot_index: u64,
+    machine_count: u64,
+    projected: @mutable ProjectedSection6Interfaces
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires slot_index <= machine_count
+    terminates by machine_count - slot_index
+{
+    let outcome: bool8 = match slot_index < machine_count {
+        false -> true,
+        true -> {
+            let row_offset: u64 = rows_start +| (slot_index *| STDLIB_ROW_BYTES);
+            let row_end: BoundedAddResult = bounded_add(row_offset, STDLIB_ROW_BYTES, bytes.length);
+            match !row_end.ok || row_offset > row_end.value || row_end.value - row_offset != STDLIB_ROW_BYTES {
+                true -> false,
+                false -> {
+                    let row: @[u8] = @bytes[row_offset..row_end.value];
+                    let machine_id: u64 = |byte_obs|::load_u64_le(row, 0u64);
+                    let abi_digest: [u8; 32] = read_digest_slice(@row[16u64..48u64]);
+                    let content_digest: [u8; 32] = read_digest_slice(@row[48u64..80u64]);
+                    let identity_digest: [u8; 32] = read_digest_slice(@row[80u64..112u64]);
+                    let reserved: u32 = |byte_obs|::load_u32_le(row, 124u64);
+                    let abi_hash_u64: u64 = |byte_obs|::load_u64_le(row, 16u64);
+                    let row_valid: bool8 = machine_id == slot_index + 1u64 && reserved == 0u32 && abi_hash_u64 != 0u64 && !is_zero_digest(@abi_digest)
+                        && !is_zero_digest(@content_digest) && !is_zero_digest(@identity_digest);
+                    match row_valid {
+                        false -> false,
+                        true -> {
+                            let summary_flags: u32 = |interface_summary|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |interface_summary|::MACHINE_FLAG_SUMMARIZED | |interface_summary|::MACHINE_FLAG_IS_PUBLIC;
+                            let pushed: bool8 = |dynamic_buffer|::push_in_place::<|imported|::ImportedMachineSummary>(
+                                @mutable projected.machines,
+                                |imported|::ImportedMachineSummary {
+                                    decl_id: machine_id,
+                                    reaches_mask: 0u64,
+                                    write_frame: 0u64,
+                                    ret_lo: 0i64,
+                                    ret_hi: 0i64,
+                                    abi_hash: abi_hash_u64,
+                                    crashes_mask: 0u32,
+                                    flags: summary_flags,
+                                    frame_bytes: 0u32,
+                                    code_offset: 0u32,
+                                    content_sha256: content_digest
+                                }
+                            );
+                            match pushed {
+                                false -> false,
+                                true -> append_psialn_rows(bytes, rows_start, slot_index + 1u64, machine_count, projected)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Projects a verified `PSIALN\0\0` rev 4 Section 6 proof-ledger header and its
+// 128-byte aligned machine rows into `projected` transactionally. Fails closed
+// on unverified headers, whole-file BLAKE3 mismatch, zero commitments,
+// misaligned rows, or malformed public declaration metadata.
+public machine project_verified_psialn_header(
+    bytes: @[u8],
+    header: @VerifiedSection6Header,
+    package_id: u64,
+    program_fingerprint: @[u8; 32],
+    declarations: @[|imported|::ImportedPublicDeclaration],
+    declaration_names: @[u8],
+    projected: @mutable ProjectedSection6Interfaces
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let saved_interfaces: u64 = projected.interfaces.length;
+    let saved_declarations: u64 = projected.declarations.length;
+    let saved_name_bytes: u64 = projected.name_bytes.length;
+    let saved_machines: u64 = projected.machines.length;
+    let machine_count: u64 = header.machine_count as u64;
+    let rows_bytes: u64 = machine_count *| STDLIB_ROW_BYTES;
+    let header_valid: bool8 = header.ok && !is_zero_digest(program_fingerprint) && !is_zero_digest(@header.compiler_binary_identity) && !is_zero_digest(@header.declarations_digest)
+        && !is_zero_digest(@header.source_digest) && header.rows_start <= bytes.length && header.rows_start % 64u64 == 0u64 && rows_bytes <= bytes.length - header.rows_start
+        && verify_whole_file_blake3(bytes);
+    let outcome: bool8 = match header_valid {
+        false -> false,
+        true -> {
+            let decls_ok: bool8 = append_supplied_declarations(declarations, declaration_names, 0u64, 0u64, projected);
+            let rows_ok: bool8 = match decls_ok {
+                false -> false,
+                true -> append_psialn_rows(bytes, header.rows_start, 0u64, machine_count, projected)
+            };
+            let fingerprint_copy: [u8; 32] = read_digest_slice(@program_fingerprint[..]);
+            let header_pushed: bool8 = match rows_ok {
+                false -> false,
+                true ->
+                    |dynamic_buffer|::push_in_place::<|imported|::ImportedInterfaceHeader>(
+                        @mutable projected.interfaces,
+                        |imported|::ImportedInterfaceHeader {
+                            package_id: package_id,
+                            program_fingerprint: fingerprint_copy,
+                            abi_hash: header.declarations_digest,
+                            content_sha256: header.source_digest,
+                            decl_start: saved_declarations,
+                            decl_count: declarations.length,
+                            machine_start: saved_machines,
+                            machine_count: machine_count
+                        }
+                    )
+            };
+            match header_pushed {
+                true -> true,
+                false -> {
+                    rollback_projected_section6(projected, saved_interfaces, saved_declarations, saved_name_bytes, saved_machines);
+                    false
+                }
+            }
+        }
+    };
+    outcome
 }
