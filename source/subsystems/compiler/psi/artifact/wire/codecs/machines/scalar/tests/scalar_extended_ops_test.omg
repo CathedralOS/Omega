@@ -7,6 +7,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_wire_call_operations}/call_operations.omg as register_ops;
 use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_ops;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
@@ -1255,4 +1256,474 @@ public machine test_register_access_and_hardware_descriptor_ops_twins()
         @empty_produced,
         true
     );
+}
+
+machine write_boundary_slice_call_wire(
+    buffer: @mutable [u8],
+    boundary_id: u64,
+    scalar_argument_count: u32,
+    record_argument_count: u32,
+    first_place: u64,
+    first_access: u8,
+    second_place: u64,
+    second_access: u8
+) -> u64
+    requires buffer.length >= 112u64 && scalar_argument_count <= 5u32 && record_argument_count <= 3u32
+    ensures result <= buffer.length
+{
+    put_u64_le(buffer, 0u64, boundary_id);
+    put_u32_le(buffer, 8u64, scalar_argument_count);
+    let scalar_count_u64: u64 = scalar_argument_count as u64;
+    let record_count_u64: u64 = record_argument_count as u64;
+    write_scalar_ids(buffer, 12u64, scalar_count_u64, 0u64);
+    let records_header_offset: u64 = 12u64 + (scalar_count_u64 * 8u64);
+    put_u32_le(buffer, records_header_offset, record_argument_count);
+    let first_record_offset: u64 = records_header_offset + 4u64;
+    match record_argument_count >= 1u32 {
+        true -> write_empty_arg(buffer, first_record_offset, first_place, first_access),
+        false -> {}
+    };
+    match record_argument_count >= 2u32 {
+        true -> write_empty_arg(buffer, first_record_offset + 13u64, second_place, second_access),
+        false -> {}
+    };
+    match record_argument_count >= 3u32 {
+        true -> write_empty_arg(buffer, first_record_offset + 26u64, second_place, second_access),
+        false -> {}
+    };
+    // Empty completion_receipts list (u32 0) and requirement_obligations list (u32 0).
+    let tail_offset: u64 = first_record_offset + (record_count_u64 * 13u64);
+    put_u32_le(buffer, tail_offset, 0u32);
+    put_u32_le(buffer, tail_offset + 4u64, 0u32);
+    tail_offset + 8u64
+
+    machine write_scalar_ids(
+        buffer: @mutable [u8],
+        base_offset: u64,
+        count: u64,
+        index: u64
+    )
+        requires buffer.length >= 112u64 && base_offset == 12u64 && count <= 5u64 && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            true -> {
+                put_u64_le(buffer, base_offset + (index * 8u64), index + 1u64);
+                write_scalar_ids(buffer, base_offset, count, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine init_pending_byte_view_place(
+    locals: @mutable |homes|::Locals,
+    layout: @mutable |body|::FieldLayout,
+    slot_id: u64,
+    field_first: u64,
+    producer_op: u64,
+    storage_type: u64,
+    view_mutable: bool8
+)
+    requires slot_id >= 1u64
+        && slot_id <= locals.slots.length
+        && slot_id <= layout.first.length
+        && layout.fields.length >= 2u64
+        && field_first <= layout.fields.length - 2u64
+{
+    match locals.count < slot_id {
+        true -> {
+            locals.count = slot_id;
+        },
+        false -> {}
+    };
+    let multiplicity: u8 = match view_mutable {
+        true -> |tags|::MULTIPLICITY_AFFINE,
+        false -> |tags|::MULTIPLICITY_UNRESTRICTED
+    };
+    locals.slots[slot_id - 1u64] = |homes|::Place {
+        multiplicity: multiplicity,
+        producer: producer_op,
+        storage: storage_type,
+        first: field_first,
+        count: 2u64,
+        byte_view: true,
+        view_mutable: view_mutable,
+        live: false,
+        ..
+    };
+    layout.first[slot_id - 1u64] = field_first as u16;
+    layout.fields[field_first] = |body|::address_type();
+    layout.fields[field_first + 1u64] = |body|::unsigned_type(64u16);
+    match layout.field_count < field_first + 2u64 {
+        true -> {
+            layout.field_count = field_first + 2u64;
+        },
+        false -> {}
+    };
+}
+
+public machine test_core_resident_borrow_slice_byte_view_admission_and_fail_closed_twins()
+    satisfies ScalarExtendedOpsTests::run
+    crashes? Trap
+{
+    mutable decode_store: |support|::OperandDecodeStore;
+    mutable locals: |homes|::Locals;
+    locals.count = 6u64;
+    // Place 1: resident storage / PageBuffer owner; Place 2: ActiveAddressSpace witness.
+    init_live_place(@mutable locals, 1u64, 50u64, |tags|::MULTIPLICITY_LINEAR);
+    init_live_place(@mutable locals, 2u64, 51u64, |tags|::MULTIPLICITY_LINEAR);
+    decode_store.layout.first[0u64] = 0u16;
+    decode_store.layout.fields[0u64] = |body|::address_type();
+    decode_store.layout.first[1u64] = 1u16;
+    decode_store.layout.fields[1u64] = |body|::unsigned_type(8u16);
+    decode_store.layout.field_count = 2u64;
+
+    mutable wire: [u8; 112];
+    mutable cursor_pos: |cursor|::Cursor;
+
+    // Positive 1: CORE_RESIDENT borrow_slice (shared, 1 structural arg) admits immutable byte_view and tracks origin.
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 41u64, 60u64, false);
+    let shared_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 701u64, 5u32, 1u32, 1u64, |tags|::ACCESS_SHARED_BORROW, 0u64, 0u8);
+    let shared_site: |body|::CallSite = |body|::CallSite {
+        boundary: 701u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 41u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::CoreResident { operation: |body|::CORE_RESIDENT_OP_BORROW_SLICE },
+        ..
+    };
+    let shared_produced: |results|::DecodeOperationResult = |support|::decoded_result(3u64, 60u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    mutable shared_op: |body|::ScalarOperation = |support|::kind_operation(41u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    cursor_pos.offset = 0u64;
+    |support|::require_true(|support|::read_operands_at(
+        @wire[..shared_len],
+        @mutable cursor_pos,
+        @mutable decode_store,
+        @mutable shared_op,
+        shared_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    ));
+    |support|::require_true(cursor_pos.offset == shared_len && shared_op.kind == |body|::SCALAR_CALL && shared_op.callee == 0u64 && shared_op.argument_count == 5u64
+        && shared_op.record_arguments.count == 1u16 && |homes|::is_open_view(@locals, 3u64) && locals.slots[2u64].origin == 1u64 && locals.slots[2u64].from_call
+        && locals.slots[2u64].view_subrange);
+    |support|::require_true(|homes|::open_view_aliases(@locals, 1u64, false) && !|homes|::open_view_aliases(@locals, 1u64, true));
+
+    // Positive 2: a second concurrent shared borrow_slice on the same owner succeeds.
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 4u64, 4u64, 42u64, 60u64, false);
+    let second_shared_site: |body|::CallSite = |body|::CallSite {
+        boundary: 701u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 42u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::CoreResident { operation: |body|::CORE_RESIDENT_OP_BORROW_SLICE },
+        ..
+    };
+    let second_shared_produced: |results|::DecodeOperationResult = |support|::decoded_result(4u64, 60u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    mutable second_shared_op: |body|::ScalarOperation = |support|::kind_operation(42u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    cursor_pos.offset = 0u64;
+    |support|::require_true(|support|::read_operands_at(
+        @wire[..shared_len],
+        @mutable cursor_pos,
+        @mutable decode_store,
+        @mutable second_shared_op,
+        second_shared_site,
+        @mutable locals,
+        @second_shared_produced,
+        true
+    ));
+    |support|::require_true(|homes|::is_open_view(@locals, 4u64));
+
+    // Negative 1: mutable borrow_slice_mut on place 1 while shared views are open fails closed.
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 5u64, 6u64, 43u64, 61u64, true);
+    let mut_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 702u64, 5u32, 1u32, 1u64, |tags|::ACCESS_MUTABLE_BORROW, 0u64, 0u8);
+    let mut_site: |body|::CallSite = |body|::CallSite {
+        boundary: 702u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 43u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::CoreResident { operation: |body|::CORE_RESIDENT_OP_BORROW_SLICE_MUT },
+        ..
+    };
+    let mut_produced: |results|::DecodeOperationResult = |support|::decoded_result(5u64, 61u64, |tags|::MULTIPLICITY_AFFINE);
+    mutable conflict_mut_op: |body|::ScalarOperation = |support|::kind_operation(43u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    |support|::require_operands_from_start(
+        false,
+        @wire[..mut_len],
+        @mutable decode_store,
+        @mutable conflict_mut_op,
+        mut_site,
+        @mutable locals,
+        @mut_produced,
+        true
+    );
+    |support|::require_true(!|homes|::is_open_view(@locals, 5u64));
+
+    // Release both shared views, then Positive 3: mutable borrow_slice_mut succeeds and blocks conflicting reads.
+    |support|::require_true(|homes|::finish_reference(@mutable locals, 3u64, false));
+    |support|::require_true(|homes|::finish_reference(@mutable locals, 4u64, false));
+    |support|::require_true(!|homes|::has_open_views(@locals));
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 5u64, 6u64, 43u64, 61u64, true);
+    mutable ok_mut_op: |body|::ScalarOperation = |support|::kind_operation(43u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    cursor_pos.offset = 0u64;
+    |support|::require_true(|support|::read_operands_at(
+        @wire[..mut_len],
+        @mutable cursor_pos,
+        @mutable decode_store,
+        @mutable ok_mut_op,
+        mut_site,
+        @mutable locals,
+        @mut_produced,
+        true
+    ));
+    |support|::require_true(cursor_pos.offset == mut_len && ok_mut_op.kind == |body|::SCALAR_CALL && |homes|::is_open_view(@locals, 5u64) && locals.slots[4u64].origin == 1u64
+        && locals.slots[4u64].view_mutable && |homes|::open_view_aliases(@locals, 1u64, true));
+    |support|::require_true(|homes|::finish_reference(@mutable locals, 5u64, false));
+    |support|::require_true(!|homes|::has_open_views(@locals));
+
+    // Positive 4: 2-arg borrow_slice_mut_in tracks both residents (origin) and ActiveAddressSpace witness (joined_origins).
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 6u64, 8u64, 44u64, 61u64, true);
+    let mut_in_len: u64 = write_boundary_slice_call_wire(
+        @mutable wire[..],
+        702u64,
+        5u32,
+        2u32,
+        1u64,
+        |tags|::ACCESS_MUTABLE_BORROW,
+        2u64,
+        |tags|::ACCESS_SHARED_BORROW
+    );
+    let mut_in_site: |body|::CallSite = |body|::CallSite {
+        boundary: 702u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 44u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::CoreResident { operation: |body|::CORE_RESIDENT_OP_BORROW_SLICE_MUT },
+        ..
+    };
+    let mut_in_produced: |results|::DecodeOperationResult = |support|::decoded_result(6u64, 61u64, |tags|::MULTIPLICITY_AFFINE);
+    mutable mut_in_op: |body|::ScalarOperation = |support|::kind_operation(44u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    cursor_pos.offset = 0u64;
+    |support|::require_true(|support|::read_operands_at(
+        @wire[..mut_in_len],
+        @mutable cursor_pos,
+        @mutable decode_store,
+        @mutable mut_in_op,
+        mut_in_site,
+        @mutable locals,
+        @mut_in_produced,
+        true
+    ));
+    |support|::require_true(cursor_pos.offset == mut_in_len && |homes|::is_open_view(@locals, 6u64) && locals.slots[5u64].origin == 1u64 && |sets|::contains (
+        locals.slots[5u64].joined_origins,
+        2u64
+    ) && |homes|::open_view_aliases(@locals, 2u64, false));
+    |support|::require_true(|homes|::finish_reference(@mutable locals, 6u64, false));
+    |support|::require_true(!|homes|::open_view_aliases(@locals, 2u64, false));
+
+    // Negative 2: non-CORE_RESIDENT boundary calls (Import, CoreEach, wrong CoreResident op, provider callee) fail closed.
+    let shared_neg_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 701u64, 5u32, 1u32, 1u64, |tags|::ACCESS_SHARED_BORROW, 0u64, 0u8);
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 45u64, 60u64, false);
+    mutable neg_op: |body|::ScalarOperation = |support|::kind_operation(45u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let import_site: |body|::CallSite = |body|::CallSite {
+        boundary: 701u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 45u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::Import { index: 0u64 },
+        ..
+    };
+    |support|::require_operands_from_start(
+        false,
+        @wire[..shared_neg_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        import_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    );
+
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 45u64, 60u64, false);
+    neg_op = |support|::kind_operation(45u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let each_site: |body|::CallSite = |body|::CallSite {
+        boundary: 701u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 45u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::CoreEach { operation: |body|::CORE_EACH_OP_BORROW_ONE },
+        ..
+    };
+    |support|::require_operands_from_start(
+        false,
+        @wire[..shared_neg_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        each_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    );
+
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 45u64, 60u64, false);
+    neg_op = |support|::kind_operation(45u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let wrong_resident_site: |body|::CallSite = |body|::CallSite {
+        boundary: 701u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 45u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::CoreResident { operation: |body|::CORE_RESIDENT_OP_BORROW_SHARED },
+        ..
+    };
+    |support|::require_operands_from_start(
+        false,
+        @wire[..shared_neg_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        wrong_resident_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    );
+
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 45u64, 60u64, false);
+    neg_op = |support|::kind_operation(45u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let provider_boundary_site: |body|::CallSite = |body|::CallSite {
+        boundary: 701u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 45u64 },
+        callee: 99u64,
+        external: |body|::ExternalCall::None,
+        ..
+    };
+    |support|::require_operands_from_start(
+        false,
+        @wire[..shared_neg_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        provider_boundary_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    );
+
+    // Negative 3: mutability mismatch (BORROW_SLICE -> mutable view, BORROW_SLICE_MUT -> shared view) fails closed.
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 5u64, 6u64, 46u64, 61u64, true);
+    neg_op = |support|::kind_operation(46u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let mismatch_shared_to_mut_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 701u64, 5u32, 1u32, 1u64, |tags|::ACCESS_MUTABLE_BORROW, 0u64, 0u8);
+    let mismatch_shared_site: |body|::CallSite = |body|::CallSite {
+        boundary: 701u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 46u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::CoreResident { operation: |body|::CORE_RESIDENT_OP_BORROW_SLICE },
+        ..
+    };
+    |support|::require_operands_from_start(
+        false,
+        @wire[..mismatch_shared_to_mut_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        mismatch_shared_site,
+        @mutable locals,
+        @mut_produced,
+        true
+    );
+
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 47u64, 60u64, false);
+    neg_op = |support|::kind_operation(47u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let mismatch_mut_site: |body|::CallSite = |body|::CallSite {
+        boundary: 702u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 47u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::CoreResident { operation: |body|::CORE_RESIDENT_OP_BORROW_SLICE_MUT },
+        ..
+    };
+    let mismatch_mut_to_shared_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 702u64, 5u32, 1u32, 1u64, |tags|::ACCESS_SHARED_BORROW, 0u64, 0u8);
+    |support|::require_operands_from_start(
+        false,
+        @wire[..mismatch_mut_to_shared_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        mismatch_mut_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    );
+
+    // Negative 4: wrong scalar arity (4 instead of 5), wrong witness access (MutableBorrow on active), or 0 structural args fails closed.
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 48u64, 60u64, false);
+    neg_op = |support|::kind_operation(48u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let bad_arity_site: |body|::CallSite = |body|::CallSite {
+        boundary: 701u64,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 48u64 },
+        callee: 0u64,
+        external: |body|::ExternalCall::CoreResident { operation: |body|::CORE_RESIDENT_OP_BORROW_SLICE },
+        ..
+    };
+    let bad_scalar_arity_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 701u64, 4u32, 1u32, 1u64, |tags|::ACCESS_SHARED_BORROW, 0u64, 0u8);
+    |support|::require_operands_from_start(
+        false,
+        @wire[..bad_scalar_arity_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        bad_arity_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    );
+
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 48u64, 60u64, false);
+    neg_op = |support|::kind_operation(48u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let bad_active_access_len: u64 = write_boundary_slice_call_wire(
+        @mutable wire[..],
+        701u64,
+        5u32,
+        2u32,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        2u64,
+        |tags|::ACCESS_MUTABLE_BORROW
+    );
+    |support|::require_operands_from_start(
+        false,
+        @wire[..bad_active_access_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        bad_arity_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    );
+
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 48u64, 60u64, false);
+    neg_op = |support|::kind_operation(48u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let zero_record_args_len: u64 = write_boundary_slice_call_wire(@mutable wire[..], 701u64, 5u32, 0u32, 0u64, 0u8, 0u64, 0u8);
+    |support|::require_operands_from_start(
+        false,
+        @wire[..zero_record_args_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        bad_arity_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    );
+
+    init_pending_byte_view_place(@mutable locals, @mutable decode_store.layout, 3u64, 2u64, 48u64, 60u64, false);
+    neg_op = |support|::kind_operation(48u64, |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS);
+    let three_record_args_len: u64 = write_boundary_slice_call_wire(
+        @mutable wire[..],
+        701u64,
+        5u32,
+        3u32,
+        1u64,
+        |tags|::ACCESS_SHARED_BORROW,
+        2u64,
+        |tags|::ACCESS_SHARED_BORROW
+    );
+    |support|::require_operands_from_start(
+        false,
+        @wire[..three_record_args_len],
+        @mutable decode_store,
+        @mutable neg_op,
+        bad_arity_site,
+        @mutable locals,
+        @shared_produced,
+        true
+    );
+    |support|::require_true(!|homes|::has_open_views(@locals));
 }
