@@ -346,10 +346,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .direct_call(at)
             .filter(|call| call.owner == DescriptorInvocationOwner::Operation(operation))?;
         let prepared = self.dataflow.snapshots.get(&caller)?.ready()?;
-        let before = prepared
-            .before
-            .get(&at)
-            .or_else(|| prepared.pruned_before.get(&at))?;
+        let before = prepared.state_at(&at)?;
         let query =
             self.dataflow
                 .actual_contents(machine, call, effect.parameter, &effect.steps)?;

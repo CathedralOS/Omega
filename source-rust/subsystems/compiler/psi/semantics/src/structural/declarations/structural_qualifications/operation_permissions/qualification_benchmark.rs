@@ -239,3 +239,107 @@ fn qualify_shared_types() {
         );
     }
 }
+
+#[test]
+fn multi_wave_operation_permissions_agree_between_owned_and_shared_and_refuse_unauthorized() {
+    use semantic_vocabulary::{QualifiedScalarType, ScalarQualificationSetId};
+    use terminal_psi::{ScalarPrimitiveQualification, ScalarQualificationSet};
+
+    // 270 machines exceed PERMISSION_WAVE_MACHINES (256) in closure extraction.
+    let mut module = fixture(270, 1);
+    let governed_domain = ScalarDomainId::new(1).unwrap();
+    let governed_set = ScalarQualificationSetId::new(1);
+    module
+        .types
+        .scalar_qualifications
+        .sets
+        .push(ScalarQualificationSet {
+            id: governed_set,
+            domains: vec![governed_domain],
+        });
+    let governed_scalar = module.types.structural_types[0].id;
+    module
+        .types
+        .scalar_qualifications
+        .primitives
+        .push(ScalarPrimitiveQualification {
+            structural_type: governed_scalar,
+            value_type: QualifiedScalarType {
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                qualifications: governed_set,
+            },
+        });
+
+    // Positive twin: all 270 machines carry the governed scalar parameter through
+    // the unified wave cursor without reading or writing it.
+    for body in &mut module.machines {
+        body.contract.result = TerminalMachineResult::Unit;
+        let param_places: Vec<_> = body
+            .structural_places
+            .iter()
+            .filter(|place| !matches!(place.kind, StructuralPlaceKind::Result))
+            .cloned()
+            .collect();
+        body.structural_places = param_places.into();
+        body.blocks[0].terminator = Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new().into(),
+        };
+    }
+
+    let analyses = crate::ModuleAnalyses::new(&module).unwrap();
+    assert_eq!(
+        crate::structural_qualifications::validate(&module),
+        Ok(()),
+        "owned evicting wave cursor must accept authorized multi-wave module"
+    );
+    assert_eq!(
+        crate::structural_qualifications::validate_in(&analyses),
+        Ok(()),
+        "shared cursor must match owned evicting wave cursor"
+    );
+
+    // Negative twin: wave-2 machine #1 performs an unauthorized PrimitiveScalarRead
+    // on the governed scalar leaf (scalar_policy denies readers).
+    let wave_two_index = 0usize;
+    let read_op = semantic_vocabulary::OperationId::new(1).unwrap();
+    let source_place = module.machines[wave_two_index]
+        .contract
+        .structural_parameters[0]
+        .place;
+    let expected_machine = module.machines[wave_two_index].id;
+    module.machines[wave_two_index].blocks[0].operations =
+        vec![terminal_psi::Operation::unsuspended(
+            read_op,
+            terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
+                id: semantic_vocabulary::ValueId::new(1).unwrap(),
+                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                qualifications: ScalarQualificationSetId::ZERO,
+            }),
+            terminal_psi::OperationKind::PrimitiveScalarRead {
+                source: source_place,
+                path: vec![
+                    terminal_psi::StructuralPathSegment::FixedIndex(0),
+                    terminal_psi::StructuralPathSegment::FixedIndex(0),
+                ],
+            },
+        )]
+        .into();
+
+    let owned_err = crate::structural_qualifications::validate(&module)
+        .expect_err("owned evicting wave cursor must reject unauthorized wave-2 read");
+    let analyses_bad = crate::ModuleAnalyses::new(&module).unwrap();
+    let shared_err = crate::structural_qualifications::validate_in(&analyses_bad)
+        .expect_err("shared cursor must reject unauthorized wave-2 read");
+    assert_eq!(owned_err, shared_err);
+    assert_eq!(owned_err.machine, Some(expected_machine));
+    assert_eq!(
+        owned_err.violation,
+        Some(
+            crate::structural_qualifications::QualificationViolation::Operation {
+                machine: expected_machine,
+                operation: read_op,
+            }
+        )
+    );
+}

@@ -1482,7 +1482,7 @@ fn native_borrow_results_follow_scalar_address_actuals_back_to_their_storage() {
             parameters: forwarded.into_iter().collect(),
         }];
         let history = States::from([(machine.entry, observed.clone())]);
-        let reads = DescriptorReadDepth::at(&machine, &state, Some(&history));
+        let reads = DescriptorReadDepth::at(&machine, &state, Some(HistoryStates::Map(&history)));
         let origins = dataflow.substitute_actuals_with_depth(
             &machine,
             &state,
@@ -5172,4 +5172,234 @@ fn reference_slot_dataflow_treats_untracked_view_scalar_writes_as_untracked_and_
         borrowed_plain.states(plain_graph[0].id, 0).is_none(),
         "BorrowedStorage tracks views and must fail closed on unresolved arrival backing"
     );
+}
+
+#[test]
+fn pruned_case_arm_snapshots_stay_queryable_without_leaking_into_reachable_exits_or_summaries() {
+    use crate::descriptors::dataflow::DescriptorCasePredicate;
+    use semantic_vocabulary::{StructuralCaseId, StructuralTypeId};
+    use terminal_psi::{StructuralCaseDeclaration, TerminalIdentityIndex};
+
+    let sum_id = StructuralTypeId::new(1).unwrap();
+    let scalar_id = StructuralTypeId::new(2).unwrap();
+    let ref_id = StructuralTypeId::new(3).unwrap();
+    let case_one = StructuralCaseId::new(1).unwrap();
+    let case_two = StructuralCaseId::new(2).unwrap();
+
+    let sum_type = crate::fixtures::structural_type(
+        sum_id,
+        TerminalIdentityIndex(1),
+        StructuralTypeShape::Sum {
+            cases: [case_one, case_two]
+                .into_iter()
+                .enumerate()
+                .map(|(ordinal, id)| StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id,
+                    identity: TerminalIdentityIndex(ordinal as u32 + 1),
+                    fields: Vec::new(),
+                })
+                .collect(),
+        },
+    );
+    let scalar = scalar_type(scalar_id.get());
+    let shared_ref = StructuralTypeDeclaration {
+        id: ref_id,
+        identity: TerminalIdentityIndex(3),
+        shape: StructuralTypeShape::Reference {
+            referent: scalar_id,
+            access: StructuralAccess::SharedBorrow,
+        },
+        ..scalar.clone()
+    };
+    let types = vec![sum_type, scalar, shared_ref];
+
+    let sum_place = PlaceId::new(1).unwrap();
+    let target_place = PlaceId::new(2).unwrap();
+    let ref_place = PlaceId::new(3).unwrap();
+
+    let build_machine = |establish_case_one: bool| {
+        let id = MachineId::new(1).unwrap();
+        let mut body = bare_machine(
+            id,
+            vec![
+                DescriptorPlace::parameter(
+                    target_place,
+                    0,
+                    StructuralAccess::SharedBorrow,
+                    scalar_id,
+                ),
+                DescriptorPlace::local(sum_place),
+                DescriptorPlace::local(ref_place),
+            ],
+            BTreeMap::from([
+                (sum_place, sum_id),
+                (target_place, scalar_id),
+                (ref_place, ref_id),
+            ]),
+            BTreeSet::new(),
+        );
+        let at = |ordinal| (body.entry.0, ordinal);
+        body.flow.insert(at(0), flow_step([at(1)]));
+        body.flow.insert(at(1), flow_step([at(2), at(3)]));
+        body.flow.insert(at(2), flow_step([]));
+        body.flow.insert(at(3), flow_step([at(4)]));
+        body.flow.insert(at(4), flow_step([]));
+        body.normal_exits = vec![at(2), at(4)];
+
+        // Establish a live outer borrow `ref_place -> target_place` at entry.
+        body.originations.insert(
+            at(0),
+            vec![(
+                DescriptorLocation::whole(ref_place),
+                DescriptorCallOrigin::Argument {
+                    source: target_place,
+                    projection: Projection::new(&[]),
+                },
+            )],
+        );
+
+        let pred_one = DescriptorCasePredicate {
+            subject: DescriptorFlowSource::Location(DescriptorLocation::whole(sum_place)),
+            case: case_one,
+        };
+        let pred_two = DescriptorCasePredicate {
+            subject: DescriptorFlowSource::Location(DescriptorLocation::whole(sum_place)),
+            case: case_two,
+        };
+        if establish_case_one {
+            body.case_constructors.insert(at(0), vec![pred_one.clone()]);
+        }
+        body.case_successors
+            .insert(at(1), vec![(pred_one, true), (pred_two, true)]);
+
+        // An unresolved contents write in the Case(2) arm invalidates contents at `at(4)`.
+        body.unresolved_contents_writes.insert(at(3));
+        body
+    };
+
+    // Pruned twin: Case(1) is established at `at(0)`, so Case(2) (`at(3)` -> `at(4)`) is pruned.
+    let pruned_machine = build_machine(true);
+    let at = |ordinal| (pruned_machine.entry.0, ordinal);
+    let mut pruned_df = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&pruned_machine),
+        DescriptorSlotKind::References,
+    );
+    pruned_df.prepare_states(pruned_machine.id).unwrap();
+    let prepared = pruned_df
+        .snapshots
+        .get(&pruned_machine.id)
+        .and_then(PreparedStateCache::ready)
+        .expect("prepared states present");
+
+    assert_eq!(
+        prepared.before.reachability(&at(0)),
+        Some(Reachability::Reachable)
+    );
+    assert_eq!(
+        prepared.before.reachability(&at(1)),
+        Some(Reachability::Reachable)
+    );
+    assert_eq!(
+        prepared.before.reachability(&at(2)),
+        Some(Reachability::Reachable)
+    );
+    assert_eq!(
+        prepared.before.reachability(&at(3)),
+        Some(Reachability::PrunedCaseArm)
+    );
+    assert_eq!(
+        prepared.before.reachability(&at(4)),
+        Some(Reachability::PrunedCaseArm)
+    );
+
+    // Positive: unified lookup & cursor scan find pruned-arm snapshots with outer borrows intact.
+    let pruned_state_3 = prepared
+        .before
+        .get(&at(3))
+        .expect("pruned arm entry snapshot present in unified States");
+    assert!(std::ptr::eq(
+        pruned_state_3,
+        prepared.state_at(&at(3)).unwrap()
+    ));
+    let mut cursor = 0;
+    assert!(std::ptr::eq(
+        pruned_state_3,
+        prepared.before.get_at_cursor(at(3), &mut cursor).unwrap()
+    ));
+    let origins_in_pruned = pruned_state_3
+        .slots
+        .get(&DescriptorLocation::whole(ref_place))
+        .and_then(|slot| slot.as_ref())
+        .expect("live outer borrow survives into pruned case arm");
+    assert_eq!(
+        origins_in_pruned.iter().collect::<Vec<_>>(),
+        vec![&Origin::Backing(DescriptorCallOrigin::Argument {
+            source: target_place,
+            projection: Projection::new(&[]),
+        })]
+    );
+    assert!(
+        prepared
+            .before
+            .get(&at(4))
+            .expect("pruned arm successor snapshot present")
+            .contents_invalidated,
+        "pruned-arm transfer still records local invalidation inside pruned snapshot"
+    );
+
+    // Negative: pruned snapshots never leak into reachable-only views, exits, or summary invalidation.
+    assert!(prepared.before.get_reachable(&at(2)).is_some());
+    assert!(prepared.before.get_reachable(&at(3)).is_none());
+    assert!(prepared.before.get_reachable(&at(4)).is_none());
+    assert_eq!(
+        prepared
+            .before
+            .reachable_keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![at(0), at(1), at(2)]
+    );
+    assert!(prepared.normal_exits.contains_key(&at(2)));
+    assert!(!prepared.normal_exits.contains_key(&at(4)));
+    assert!(
+        !prepared.before.any_reachable_invalidates_contents(),
+        "pruned-arm contents invalidation must not poison reachable invalidation flag"
+    );
+    let pruned_summary = pruned_df.summary(pruned_machine.id, 0).unwrap();
+    assert!(!pruned_summary.invalidates_contents);
+
+    // Contrast twin: without establishing Case(1), the exact same Case(2) arm is reachable and
+    // its invalidation propagates to reachable queries, normal_exits, and the machine summary.
+    let reachable_machine = build_machine(false);
+    let mut reachable_df = DescriptorDataflow::with_slot_kind(
+        &types,
+        std::slice::from_ref(&reachable_machine),
+        DescriptorSlotKind::References,
+    );
+    reachable_df.prepare_states(reachable_machine.id).unwrap();
+    let reachable_prepared = reachable_df
+        .snapshots
+        .get(&reachable_machine.id)
+        .and_then(PreparedStateCache::ready)
+        .expect("prepared states present");
+    assert_eq!(
+        reachable_prepared.before.reachability(&at(3)),
+        Some(Reachability::Reachable)
+    );
+    assert_eq!(
+        reachable_prepared.before.reachability(&at(4)),
+        Some(Reachability::Reachable)
+    );
+    assert!(reachable_prepared.before.get_reachable(&at(3)).is_some());
+    assert!(reachable_prepared.before.get_reachable(&at(4)).is_some());
+    assert!(reachable_prepared.normal_exits.contains_key(&at(4)));
+    assert!(
+        reachable_prepared
+            .before
+            .any_reachable_invalidates_contents()
+    );
+    let reachable_summary = reachable_df.summary(reachable_machine.id, 0).unwrap();
+    assert!(reachable_summary.invalidates_contents);
 }

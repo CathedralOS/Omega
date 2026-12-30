@@ -44,7 +44,9 @@ use terminal_psi::{
     TargetMachineCallable, TerminalMachine, TerminalModule, Terminator,
 };
 
-use crate::descriptors::row_source::DescriptorRowSource;
+use crate::descriptors::row_source::{
+    BorrowedStorageClosure, BorrowedStorageWaveCursor, DescriptorRowSource,
+};
 use crate::domain_issuance::{
     DeniedEstablishment, boundary_provider_authorizes_introduction, excludes_machine,
     issuer_route_authorizes,
@@ -824,41 +826,44 @@ use default_requirements::{call_restored_domains, call_restored_domains_at};
 pub(crate) use machine_validation::{MachineChanges, MachineChangesIndex};
 use machine_validation::{byte_change_judgment, validate_machine};
 
+fn with_owned_wave_cursor<'m, R>(
+    module: &'m TerminalModule,
+    run: impl FnOnce(&mut BorrowedStorageWaveCursor<'_, 'm>) -> R,
+) -> R {
+    match crate::ModuleAnalyses::new(module) {
+        Ok(mut analyses) => run(&mut BorrowedStorageWaveCursor::evicting(&mut analyses)),
+        Err(error) => run(&mut BorrowedStorageWaveCursor::malformed(module, error)),
+    }
+}
+
 /// Check the exact membership transfers, domain theories and issuer routes.
 /// Byte predicate truth is a separate establishment judgment at each cast edge.
 pub fn validate_shape(module: &TerminalModule) -> Judged<()> {
-    validate_shape_from(&mut DescriptorRowSource::new(module))
-}
-
-fn validate_shape_from(rows: &mut DescriptorRowSource<'_, '_>) -> Judged<()> {
-    let bodies = rows
-        .module()
+    let bodies = module
         .machines
         .iter()
         .map(|machine| machine.id)
         .collect::<Vec<_>>();
-    validate_shape_for_bodies_from(rows, &bodies)
+    validate_shape_for_bodies(module, &bodies)
 }
 
 /// Check the complete vocabulary and prove returned memberships for the exact
 /// checked bodies. Artifact ingress uses every module body through validate_shape.
 pub fn validate_shape_for_bodies(module: &TerminalModule, bodies: &[MachineId]) -> Judged<()> {
-    validate_shape_for_bodies_from(&mut DescriptorRowSource::new(module), bodies)
-}
-
-fn validate_shape_for_bodies_from(
-    rows: &mut DescriptorRowSource<'_, '_>,
-    bodies: &[MachineId],
-) -> Judged<()> {
-    validate_access_policies(rows.module())?;
-    let facts = crate::membership_facts::analyze_bodies_from(rows, bodies).map_err(|error| {
-        StructuralQualificationError {
-            violation: None,
-            machine: error.machine(),
-            detail: error.detail,
-        }
-    })?;
-    validate_shape_from_facts(rows, &facts, &[], &[], &[])
+    validate_access_policies(module)?;
+    with_owned_wave_cursor(module, |rows| {
+        let row_source = rows.as_row_source();
+        let facts =
+            crate::membership_facts::analyze_bodies_from(&row_source, bodies).map_err(|error| {
+                StructuralQualificationError {
+                    violation: None,
+                    machine: error.machine(),
+                    detail: error.detail,
+                }
+            })?;
+        drop(row_source);
+        validate_shape_from_facts(rows, &facts, &[], &[], &[])
+    })
 }
 
 /// Inputs for validating generic structural shape, routed replacements, and
@@ -907,23 +912,45 @@ impl MembershipFactsInput<'_, '_> {
 /// Validates generic structural shape, routed replacements, and operation
 /// permissions from precomputed body memberships, collecting every independent
 /// per-machine and operation-permission refusal.
+fn unchanged_non_scalar_skip(module: &TerminalModule, changed_non_scalar: Option<&[bool]>) -> bool {
+    changed_non_scalar.is_some_and(|mask| {
+        mask.len() == module.machines.len() && mask.iter().all(|&changed| !changed)
+    })
+}
+
 pub fn validate_generic_shape(
     request: GenericShapeValidationRequest<'_, '_>,
 ) -> Result<(), Vec<StructuralQualificationError>> {
-    let mut rows = match request.analyses {
-        Some(analyses) => DescriptorRowSource::of(analyses),
-        None => DescriptorRowSource::new(request.memberships.module()),
-    };
-    validate_generic_shape_inner(
-        request.memberships.module(),
-        MembershipFactsInput::Borrowed(request.memberships.facts()),
-        &mut rows,
-        request.static_parameters,
-        request.source_witnesses,
-        request.private_helpers,
-        request.review_members,
-        request.changed_non_scalar,
-    )
+    let module = request.memberships.module();
+    if unchanged_non_scalar_skip(module, request.changed_non_scalar) {
+        return Ok(());
+    }
+    if let Err(error) = validate_access_policies(module) {
+        return Err(vec![error]);
+    }
+    let memberships = MembershipFactsInput::Borrowed(request.memberships.facts());
+    match request.analyses {
+        Some(analyses) => validate_shape_from_facts_all(
+            &mut BorrowedStorageWaveCursor::shared(analyses),
+            memberships,
+            request.static_parameters,
+            request.source_witnesses,
+            request.private_helpers,
+            request.review_members,
+            request.changed_non_scalar,
+        ),
+        None => with_owned_wave_cursor(module, |rows| {
+            validate_shape_from_facts_all(
+                rows,
+                memberships,
+                request.static_parameters,
+                request.source_witnesses,
+                request.private_helpers,
+                request.review_members,
+                request.changed_non_scalar,
+            )
+        }),
+    }
 }
 
 /// Like [`validate_generic_shape`], taking ownership of `memberships` so its
@@ -941,55 +968,39 @@ pub fn validate_generic_shape_consuming<'m>(
     changed_non_scalar: Option<&[bool]>,
 ) -> Result<(), Vec<StructuralQualificationError>> {
     let module = memberships.module();
-    let mut rows = match analyses {
-        Some(analyses) => DescriptorRowSource::of_mut(analyses),
-        None => DescriptorRowSource::new(module),
-    };
-    validate_generic_shape_inner(
-        module,
-        MembershipFactsInput::Owned(memberships),
-        &mut rows,
-        static_parameters,
-        source_witnesses,
-        private_helpers,
-        review_members,
-        changed_non_scalar,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn validate_generic_shape_inner<'m>(
-    module: &'m TerminalModule,
-    memberships: MembershipFactsInput<'_, 'm>,
-    rows: &mut DescriptorRowSource<'_, 'm>,
-    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
-    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
-    private_helpers: &[MachineId],
-    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
-    changed_non_scalar: Option<&[bool]>,
-) -> Result<(), Vec<StructuralQualificationError>> {
-    if let Some(mask) = changed_non_scalar
-        && mask.len() == module.machines.len()
-        && mask.iter().all(|&changed| !changed)
-    {
+    if unchanged_non_scalar_skip(module, changed_non_scalar) {
         return Ok(());
     }
     if let Err(error) = validate_access_policies(module) {
         return Err(vec![error]);
     }
-    validate_shape_from_facts_all(
-        rows,
-        memberships,
-        static_parameters,
-        source_witnesses,
-        private_helpers,
-        review_members,
-        changed_non_scalar,
-    )
+    let memberships = MembershipFactsInput::Owned(memberships);
+    match analyses {
+        Some(analyses) => validate_shape_from_facts_all(
+            &mut BorrowedStorageWaveCursor::evicting(analyses),
+            memberships,
+            static_parameters,
+            source_witnesses,
+            private_helpers,
+            review_members,
+            changed_non_scalar,
+        ),
+        None => with_owned_wave_cursor(module, |rows| {
+            validate_shape_from_facts_all(
+                rows,
+                memberships,
+                static_parameters,
+                source_witnesses,
+                private_helpers,
+                review_members,
+                changed_non_scalar,
+            )
+        }),
+    }
 }
 
 fn validate_shape_from_facts(
-    rows: &mut DescriptorRowSource<'_, '_>,
+    rows: &mut BorrowedStorageWaveCursor<'_, '_>,
     facts: &crate::membership_facts::MembershipFacts,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
@@ -1009,7 +1020,7 @@ fn validate_shape_from_facts(
 
 #[allow(clippy::too_many_arguments)]
 fn validate_shape_from_facts_all<'m>(
-    rows: &mut DescriptorRowSource<'_, 'm>,
+    rows: &mut BorrowedStorageWaveCursor<'_, 'm>,
     memberships: MembershipFactsInput<'_, 'm>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
@@ -1043,6 +1054,7 @@ fn validate_shape_from_facts_all<'m>(
     // roots and refusals do not depend on which worker finished first.
     let checked_machines = {
         let facts = memberships.facts();
+        let row_source = rows.as_row_source();
         let check = |slot: usize| {
             let machine = &module.machines[slot];
             let places = Declared::new(machine)?;
@@ -1053,7 +1065,7 @@ fn validate_shape_from_facts_all<'m>(
                     Err(index) => index
                         .for_machine(&module.types.structural_qualification_changes, machine.id),
                 };
-                validate_machine(rows, &places, changes, facts, &inhabitation, None).err()
+                validate_machine(&row_source, &places, changes, facts, &inhabitation, None).err()
             } else {
                 None
             };
@@ -1130,10 +1142,8 @@ fn validate_shape_from_facts_all<'m>(
     } else {
         Ok(())
     };
-    if module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES
-        && let Ok(Some(analyses_mut)) = rows.analyses_mut()
-    {
-        analyses_mut.evict_descriptor_rows();
+    if module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES {
+        rows.evict_descriptor_rows();
     }
     let permission_result = if any_changed_permission {
         operation_permissions::validate_all(
@@ -1147,10 +1157,8 @@ fn validate_shape_from_facts_all<'m>(
     } else {
         Ok(())
     };
-    if module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES
-        && let Ok(Some(analyses_mut)) = rows.analyses_mut()
-    {
-        analyses_mut.evict_descriptor_rows();
+    if module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES {
+        rows.evict_descriptor_rows();
     }
     if let Err(error) = routed_result {
         errors.push(error);
@@ -1304,83 +1312,88 @@ fn byte_change_judgments(
 /// Its membership, cast and access-rule checks read their
 /// descriptor closures from one bundle built for this call.
 pub fn validate(module: &TerminalModule) -> Judged<()> {
-    validate_from(&mut DescriptorRowSource::new(module))
+    validate_access_policies(module)?;
+    with_owned_wave_cursor(module, validate_from)
 }
 
 /// `validate`, reading descriptor rows from the module's shared analyses.
 pub fn validate_in(analyses: &crate::ModuleAnalyses<'_>) -> Judged<()> {
-    validate_from(&mut DescriptorRowSource::of(analyses))
+    validate_access_policies(analyses.module())?;
+    validate_from(&mut BorrowedStorageWaveCursor::shared(analyses))
 }
 
-fn validate_from(rows: &mut DescriptorRowSource<'_, '_>) -> Judged<()> {
+fn validate_from(rows: &mut BorrowedStorageWaveCursor<'_, '_>) -> Judged<()> {
     let module = rows.module();
-    validate_access_policies(module)?;
-    let facts = crate::membership_facts::analyze_from(rows).map_err(|error| {
-        StructuralQualificationError {
-            violation: None,
-            machine: error.machine(),
-            detail: error.detail,
-        }
-    })?;
-    // Prepare one shared closure for actual cast roots. An unsupported body
-    // remains absent and cannot add evidence; it must not erase independent
-    // supported rows. Modules without casts need no descriptor preparation.
-    let graph = if module.types.structural_qualification_changes.is_empty() {
-        crate::module_analyses::DescriptorRows::Owned(Vec::new())
-    } else {
-        rows.successful_rows(
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            module
-                .types
-                .structural_qualification_changes
-                .iter()
-                .map(|change| change.machine),
-        )
-    };
-    let mut analysis = if module.types.structural_qualification_changes.is_empty() {
-        crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
-            &module.types.structural_types,
-            &graph,
-        )
-    } else if let Ok(analyses) = rows.analyses() {
-        analyses.analysis(
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            &graph,
-        )
-    } else {
-        crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
-            &module.types.structural_types,
-            &graph,
-        )
-    };
-    let changes_index = machine_validation::MachineChangesIndex::new(
-        &module.types.structural_qualification_changes,
-    );
-    let inhabitation = std::sync::OnceLock::new();
     let mut permissions = operation_permissions::PermissionRoots::new(module);
     let routed_domains = RoutedDomains::new(&module.types.structural_domains)?;
     let mut routed_declared: Vec<(usize, Declared<'_>)> = Vec::new();
-    for (slot, machine) in module.machines.iter().enumerate() {
-        let places = Declared::new(machine)?;
-        permissions.record(Ok(permissions.select(&places)));
-        if validate_machine(
-            rows,
-            &places,
-            changes_index.for_machine(&module.types.structural_qualification_changes, machine.id),
-            &facts,
-            &inhabitation,
-            Some(&mut analysis),
-        )?
-        .iter()
-        .any(|(_, established)| !established)
-        {
-            return malformed(
-                Some(machine.id),
-                "a byte transfer's source does not establish its primitive byte-domain qualifications",
-            );
-        }
-        if !routed_domains.is_empty() && machine_mentions_routed(machine, &routed_domains) {
-            routed_declared.push((slot, places));
+    {
+        let row_source = rows.as_row_source();
+        let facts = crate::membership_facts::analyze_from(&row_source).map_err(|error| {
+            StructuralQualificationError {
+                violation: None,
+                machine: error.machine(),
+                detail: error.detail,
+            }
+        })?;
+        // Prepare one shared closure for actual cast roots. An unsupported body
+        // remains absent and cannot add evidence; it must not erase independent
+        // supported rows. Modules without casts need no descriptor preparation.
+        let graph = if module.types.structural_qualification_changes.is_empty() {
+            crate::module_analyses::DescriptorRows::Owned(Vec::new())
+        } else {
+            row_source.successful_rows(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                module
+                    .types
+                    .structural_qualification_changes
+                    .iter()
+                    .map(|change| change.machine),
+            )
+        };
+        let mut analysis = if module.types.structural_qualification_changes.is_empty() {
+            crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+                &module.types.structural_types,
+                &graph,
+            )
+        } else if let Ok(analyses) = row_source.analyses() {
+            analyses.analysis(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                &graph,
+            )
+        } else {
+            crate::descriptor_results::DescriptorAnalysis::with_borrowed_storage_slots(
+                &module.types.structural_types,
+                &graph,
+            )
+        };
+        let changes_index = machine_validation::MachineChangesIndex::new(
+            &module.types.structural_qualification_changes,
+        );
+        let inhabitation = std::sync::OnceLock::new();
+        for (slot, machine) in module.machines.iter().enumerate() {
+            let places = Declared::new(machine)?;
+            permissions.record(Ok(permissions.select(&places)));
+            if validate_machine(
+                &row_source,
+                &places,
+                changes_index
+                    .for_machine(&module.types.structural_qualification_changes, machine.id),
+                &facts,
+                &inhabitation,
+                Some(&mut analysis),
+            )?
+            .iter()
+            .any(|(_, established)| !established)
+            {
+                return malformed(
+                    Some(machine.id),
+                    "a byte transfer's source does not establish its primitive byte-domain qualifications",
+                );
+            }
+            if !routed_domains.is_empty() && machine_mentions_routed(machine, &routed_domains) {
+                routed_declared.push((slot, places));
+            }
         }
     }
     validate_routed_replacements_with_declared(rows, &routed_domains, routed_declared)?;
@@ -1528,7 +1541,9 @@ fn validate_routed_replacements(rows: &mut DescriptorRowSource<'_, '_>) -> Judge
             prebuilt.push((slot, Declared::new(machine)?));
         }
     }
-    validate_routed_replacements_with_declared(rows, &routed_domains, prebuilt)
+    with_owned_wave_cursor(module, |cursor| {
+        validate_routed_replacements_with_declared(cursor, &routed_domains, prebuilt)
+    })
 }
 
 /// Reject whole-value replacements and weakened exclusive mutable loans that
@@ -1538,7 +1553,7 @@ fn validate_routed_replacements(rows: &mut DescriptorRowSource<'_, '_>) -> Judge
 /// Field mutations inside an existing issued value keep the value's issuance
 /// and are judged by `operation_permissions::validate` against `allow_writers`.
 fn validate_routed_replacements_with_declared<'a>(
-    rows: &mut DescriptorRowSource<'_, 'a>,
+    rows: &mut BorrowedStorageWaveCursor<'_, 'a>,
     routed_domains: &RoutedDomains<'_>,
     prebuilt: Vec<(usize, Declared<'a>)>,
 ) -> Judged<()> {
@@ -1548,169 +1563,112 @@ fn validate_routed_replacements_with_declared<'a>(
         return Ok(());
     }
     const ROUTED_WAVE_MACHINES: usize = 256;
-    if prebuilt.len() > ROUTED_WAVE_MACHINES
-        && let Some(analyses_mut) =
-            rows.analyses_mut()
-                .map_err(|error| StructuralQualificationError {
-                    violation: None,
-                    machine: Some(error.machine()),
-                    detail: "a routed replacement has no complete borrowed-storage graph",
-                })?
-    {
-        let mut slot_to_index = vec![None; module.machines.len()];
-        let mut routed_slots = Vec::with_capacity(prebuilt.len());
-        let mut pending_declared: Vec<Option<(usize, Declared<'a>)>> =
-            Vec::with_capacity(prebuilt.len());
-        for (order_index, (slot, declared)) in prebuilt.into_iter().enumerate() {
-            if slot < slot_to_index.len() {
-                slot_to_index[slot] = Some(order_index);
-                routed_slots.push(slot);
-            }
-            pending_declared.push(Some((slot, declared)));
+    let mut slot_to_index = vec![None; module.machines.len()];
+    let mut routed_slots = Vec::with_capacity(prebuilt.len());
+    let mut pending_declared: Vec<Option<(usize, Declared<'a>)>> =
+        Vec::with_capacity(prebuilt.len());
+    for (order_index, (slot, declared)) in prebuilt.into_iter().enumerate() {
+        if slot < slot_to_index.len() {
+            slot_to_index[slot] = Some(order_index);
+            routed_slots.push(slot);
         }
-        let waves = crate::borrowed_storage::bottom_up_slot_waves(
-            module,
-            &routed_slots,
-            ROUTED_WAVE_MACHINES,
-        );
-        let mut earliest_error: Option<(usize, StructuralQualificationError)> = None;
-        for (wave_index, wave_slots) in waves.into_iter().enumerate() {
-            let type_index = analyses_mut.types();
-            let mut wave_items: Vec<(usize, &TerminalMachine, DefaultRequirements<'_>)> =
-                Vec::with_capacity(wave_slots.len());
-            for &slot in &wave_slots {
-                let Some(order_index) = slot_to_index[slot] else {
-                    continue;
-                };
-                let Some((machine_slot, declared)) = pending_declared[order_index].take() else {
-                    continue;
-                };
-                let machine = &module.machines[machine_slot];
-                match DefaultRequirements::with_type_index_and_declared(
-                    type_index, domains, machine, declared,
-                ) {
-                    Ok(required) => wave_items.push((order_index, machine, required)),
-                    Err(error) => {
-                        earliest_error = Some(match earliest_error {
-                            Some(previous) if previous.0 <= order_index => previous,
-                            Some(_) | None => (order_index, error),
-                        });
-                    }
-                }
-            }
-            let wave_roots: Vec<MachineId> = wave_items
-                .iter()
-                .filter(|(_, _, required)| required.needs_borrowed_storage())
-                .map(|(_, machine, _)| machine.id)
-                .collect();
-            let graph = analyses_mut
-                .descriptor_closure_for_wave(
-                    crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                    wave_roots,
-                    &[],
-                )
-                .map_err(|error| StructuralQualificationError {
-                    violation: None,
-                    machine: Some(error.machine()),
-                    detail: "a routed replacement has no complete borrowed-storage graph",
-                })?;
-            let results = crate::ordered_work::map_in_order(
-                wave_items,
-                || {
-                    analyses_mut.analysis(
-                        crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                        &graph,
-                    )
-                },
-                |references, (order_index, machine, required)| {
-                    let checked = check_machine_routed_replacements(
-                        module,
-                        machine,
-                        &required,
-                        routed_domains,
-                        references,
-                    );
-                    references.release_storage_snapshots();
-                    (order_index, checked)
-                },
-            );
-            for (order_index, outcome) in results {
-                if let Err(error) = outcome {
+        pending_declared.push(Some((slot, declared)));
+    }
+    let waves =
+        crate::borrowed_storage::bottom_up_slot_waves(module, &routed_slots, ROUTED_WAVE_MACHINES);
+    let multi_wave = waves.len() > 1;
+    let mut earliest_error: Option<(usize, StructuralQualificationError)> = None;
+    for (wave_index, wave_slots) in waves.into_iter().enumerate() {
+        let type_index = rows.type_index();
+        let mut wave_items: Vec<(usize, &TerminalMachine, DefaultRequirements<'_>)> =
+            Vec::with_capacity(wave_slots.len());
+        for &slot in &wave_slots {
+            let Some(order_index) = slot_to_index[slot] else {
+                continue;
+            };
+            let Some((machine_slot, declared)) = pending_declared[order_index].take() else {
+                continue;
+            };
+            let machine = &module.machines[machine_slot];
+            match DefaultRequirements::with_type_index_and_declared(
+                type_index, domains, machine, declared,
+            ) {
+                Ok(required) => wave_items.push((order_index, machine, required)),
+                Err(error) => {
                     earliest_error = Some(match earliest_error {
                         Some(previous) if previous.0 <= order_index => previous,
                         Some(_) | None => (order_index, error),
                     });
                 }
             }
-            drop(graph);
-            analyses_mut.evict_descriptor_rows();
+        }
+        if !multi_wave && let Some((_, error)) = earliest_error {
+            return Err(error);
+        }
+        let wave_roots: Vec<MachineId> = wave_items
+            .iter()
+            .filter(|(_, _, required)| required.needs_borrowed_storage())
+            .map(|(_, machine, _)| machine.id)
+            .collect();
+        let analyses = rows
+            .analyses()
+            .map_err(|error| StructuralQualificationError {
+                violation: None,
+                machine: Some(error.machine()),
+                detail: "a routed replacement has no complete borrowed-storage graph",
+            })?;
+        let graph = analyses
+            .descriptor_closure_for_wave(
+                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                wave_roots,
+                &[],
+            )
+            .map_err(|error| StructuralQualificationError {
+                violation: None,
+                machine: Some(error.machine()),
+                detail: "a routed replacement has no complete borrowed-storage graph",
+            })?;
+        // Every machine in the wave is checked; the first refusal in module order is reported.
+        let results = crate::ordered_work::map_in_order(
+            wave_items,
+            || {
+                analyses.analysis(
+                    crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                    &graph,
+                )
+            },
+            |references, (order_index, machine, required)| {
+                let checked = check_machine_routed_replacements(
+                    module,
+                    machine,
+                    &required,
+                    routed_domains,
+                    references,
+                );
+                references.release_storage_snapshots();
+                (order_index, checked)
+            },
+        );
+        for (order_index, outcome) in results {
+            if let Err(error) = outcome {
+                earliest_error = Some(match earliest_error {
+                    Some(previous) if previous.0 <= order_index => previous,
+                    Some(_) | None => (order_index, error),
+                });
+            }
+        }
+        drop(graph);
+        if multi_wave {
+            rows.evict_descriptor_rows();
             if module.machines.len() >= 1024 && (wave_index + 1).is_multiple_of(4) {
                 worker_budget::purge_phase_memory();
             }
         }
-        if let Some((_, error)) = earliest_error {
-            return Err(error);
-        }
-        return Ok(());
     }
-    let type_index = rows.type_index();
-    let mut routed_machines: Vec<(usize, &TerminalMachine, DefaultRequirements<'_>)> =
-        Vec::with_capacity(prebuilt.len());
-    for (slot, declared) in prebuilt {
-        let machine = &module.machines[slot];
-        routed_machines.push((
-            slot,
-            machine,
-            DefaultRequirements::with_type_index_and_declared(
-                type_index, domains, machine, declared,
-            )?,
-        ));
+    if let Some((_, error)) = earliest_error {
+        return Err(error);
     }
-    let roots_vec: Vec<MachineId> = routed_machines
-        .iter()
-        .filter(|(_, _, required)| required.needs_borrowed_storage())
-        .map(|(_, machine, _)| machine.id)
-        .collect();
-    let analyses = rows
-        .analyses()
-        .map_err(|error| StructuralQualificationError {
-            violation: None,
-            machine: Some(error.machine()),
-            detail: "a routed replacement has no complete borrowed-storage graph",
-        })?;
-    let graph = analyses
-        .descriptor_closure(
-            crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-            roots_vec,
-        )
-        .map_err(|error| StructuralQualificationError {
-            violation: None,
-            machine: Some(error.machine()),
-            detail: "a routed replacement has no complete borrowed-storage graph",
-        })?;
-    // Every machine is checked, and the first refusal in module order is reported.
-    crate::ordered_work::map_in_order(
-        routed_machines,
-        || {
-            analyses.analysis(
-                crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                &graph,
-            )
-        },
-        |references, (_, machine, required)| {
-            let checked = check_machine_routed_replacements(
-                module,
-                machine,
-                &required,
-                routed_domains,
-                references,
-            );
-            references.release_storage_snapshots();
-            checked
-        },
-    )
-    .into_iter()
-    .collect()
+    Ok(())
 }
 
 fn check_machine_routed_replacements(
@@ -1772,15 +1730,17 @@ fn localized_declarations_expand_for_routed_and_permission_roots() {
     module.machines.push(changed.clone());
     module.machines.push(untouched);
     let check = |module: &TerminalModule, mask: &[bool]| {
-        validate_shape_from_facts_all(
-            &mut DescriptorRowSource::new(module),
-            MembershipFactsInput::Borrowed(&crate::membership_facts::MembershipFacts::default()),
-            &[],
-            &[],
-            &[],
-            &[],
-            Some(mask),
-        )
+        with_owned_wave_cursor(module, |rows| {
+            validate_shape_from_facts_all(
+                rows,
+                MembershipFactsInput::Borrowed(&crate::membership_facts::MembershipFacts::default()),
+                &[],
+                &[],
+                &[],
+                &[],
+                Some(mask),
+            )
+        })
     };
     let mask = &[true, false];
     assert_eq!(check(&module, mask), Ok(()));

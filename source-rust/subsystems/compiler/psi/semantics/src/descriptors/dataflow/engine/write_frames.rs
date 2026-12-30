@@ -1047,7 +1047,7 @@ impl<'a> DescriptorDataflow<'a> {
             .and_then(|cached| cached.ready())
             .map(|prepared| &prepared.before)
             .ok_or("storage write has no prepared flow")?;
-        let Some(before) = states.get(&position) else {
+        let Some(before) = states.get_reachable(&position) else {
             return Ok(Some(Vec::new()));
         };
         let mut writes = step.definitions.clone();
@@ -2862,7 +2862,7 @@ impl<'a> DescriptorDataflow<'a> {
             .and_then(|cached| cached.ready())
             .ok_or("storage frame has no prepared flow")?
             .before
-            .keys()
+            .reachable_keys()
             .copied()
             .collect();
         let mut accesses = Vec::new();
@@ -2960,7 +2960,7 @@ impl<'a> DescriptorDataflow<'a> {
             let has_invalidations = !machine.payload_invalidations.is_empty();
             let has_transfers = !machine.contents_transfers.is_empty();
             before
-                .keys()
+                .reachable_keys()
                 .copied()
                 .filter(|position| {
                     if (has_unresolved && machine.unresolved_contents_writes.contains(position))
@@ -3184,7 +3184,7 @@ impl<'a> DescriptorDataflow<'a> {
                             flat_targets.push(RawWriteFrameTarget::NativeAddress(formal));
                         }
                         for observed in &actual.sources {
-                            let Some(captured) = states.get(&observed.at) else {
+                            let Some(captured) = states.get_reachable(&observed.at) else {
                                 flat_targets.push(RawWriteFrameTarget::Opaque);
                                 continue;
                             };
@@ -3256,7 +3256,7 @@ impl<'a> DescriptorDataflow<'a> {
             .and_then(|cached| cached.ready())
             .map(|prepared| &prepared.before)
             .ok_or("write-frame dependency has no prepared storage flow")?
-            .keys()
+            .reachable_keys()
             .copied()
             .collect();
         let static_lookup = StaticCallbackSiteLookup::new(static_callbacks);
@@ -3370,7 +3370,7 @@ impl<'a> DescriptorDataflow<'a> {
                 .and_then(|cached| cached.ready())
                 .map(|prepared| &prepared.before)
                 .ok_or("write-frame dependency has no prepared flow")?;
-            let Some(_) = states.get(&position) else {
+            let Some(_) = states.get_reachable(&position) else {
                 continue;
             };
             for (call, &matched) in machine.calls_at(position).iter().zip(&call_matches) {
