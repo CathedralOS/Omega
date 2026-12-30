@@ -1,0 +1,252 @@
+// Top-level Phase 3A stage adapter (`psi_verify_stage_ownership_and_sync`)
+// wiring decoded `PSITERM\0` v332 catalog & streaming machine body tables into:
+// - `plain_affine/**`, `partial-affine`, `owned-shape-transfers`, `nominal-cleanup`, `shared-mutation`, `native-borrows`
+// - `references/**` (views + V1-B `absorb_qualifications_with_scratch`, resident-references, returned-addresses, suspension-loans)
+// - `execution/suspension-frontier` (V1-B `compute_live_in_with_scratch` & unbounded `compute_live_in_csr_with_scratch`)
+// - `storage/synchronization/{model, linear}` (lock order, masked CFG, linear tokens, readiness chain, CFG token flow)
+//
+// Strictly `reaches none` with caller-owned scratch slices so `psi/verify`'s
+// `verify_arena.omg` stays the sole `virtual_memory` owner.
+
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as module_cat;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body_cat;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {plain_affine}/permissions.omg as affine_permissions;
+use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
+use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
+use {psi_semantics_shared_mutation}/shared_mutation.omg;
+use {psi_semantics_shared_mutation}/inline_carriers.omg;
+use {psi_semantics_resident_references}/resident_references.omg as resident_refs;
+use {suspension_loans}/suspension_loans.omg;
+use {sync_model}/sync_model.omg;
+use {sync_model}/token_wait.omg;
+use {psi_semantics_sync_linear}/linear.omg as sync_linear;
+use refusals.omg;
+use catalog_projection.omg;
+use machine_ownership.omg;
+use references_and_frontier.omg;
+use sync_and_linear_flow.omg;
+
+public machine required_scratch_for_catalog(
+    structural_types: @[|structural_cat|::StructuralRow]
+) -> |refusals|::CatalogScratchSizing
+    reaches none
+{
+    |catalog_projection|::required_scratch_for_catalog(structural_types)
+}
+
+public machine required_scratch_for_machine_body(
+    block_count: u64,
+    edge_count: u64,
+    combined_qualification_count: u64,
+    live_token_count: u64,
+    lock_node_count: u64
+) -> |refusals|::MachineScratchSizing
+    reaches none
+{
+    |refusals|::required_scratch_for_machine_counts(block_count, edge_count, combined_qualification_count, live_token_count, lock_node_count)
+}
+
+// Unified Phase 3A entrypoint for `V3` (`verify.omg` + `verify_arena.omg`):
+// 1. Verifies decoded wire catalog (`StructuralRow` + `MachineEntryRow` + `OptionalEnvelopeRow`)
+//    via permissions, fences, nominal cleanup, owned shapes, shared mutation & inline carriers.
+// 2. Verifies decoded streaming `ScalarBodyResult` + `ScalarBlock` + `ScalarOperation`
+//    (native-borrow Build admission, nominal decomposition, atomic sync summary).
+// 3. Verifies reference views, V1-B `absorb_qualifications_with_scratch`, and resident plans.
+// 4. Verifies suspension loans and V1-B unbounded suspension frontier (`compute_live_in_with_scratch` / CSR).
+// 5. Verifies lock-order CSR, masked CFG, linear token wait graph, and readiness chain.
+// Fails closed at the first refusal or undersized scratch slice.
+public machine verify_ownership_and_sync_with_scratch(
+    catalog_policy: @|catalog_projection|::CatalogOwnershipPolicy,
+    semantic_bytes: @[u8],
+    structural_types: @[|structural_cat|::StructuralRow],
+    catalog_machines: @[|module_cat|::MachineEntryRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    perm_types: @mutable [|affine_permissions|::TypePermDesc],
+    perm_children: @mutable [u64],
+    shape_types: @mutable [|shape_transfers|::ShapeType],
+    shape_fields: @mutable [|shape_transfers|::ShapeField],
+    shape_state_scratch: @mutable [u8],
+    shape_stack_index_scratch: @mutable [u64],
+    shape_stack_current_scratch: @mutable [u64],
+    shared_types: @mutable [|shared_mutation|::SharedMutTypeRow],
+    shared_fields: @mutable [|shared_mutation|::SharedMutFieldRow],
+    shared_frames_scratch: @mutable [|shared_mutation|::MutFrame],
+    shared_marks_scratch: @mutable [u8],
+    inline_carrier_types: @mutable [|inline_carriers|::InlineCarrierTypeRow],
+    inline_carrier_fields: @mutable [|inline_carriers|::InlineCarrierFieldRow],
+    body_policy: @|machine_ownership|::DecodedBodyOwnershipPolicy,
+    decoded_body: @|scalar_body|::ScalarBodyResult,
+    body_meta: @|body_cat|::MachineBodyRow,
+    decoded_blocks: @[|scalar_body|::ScalarBlock],
+    decoded_operations: @[|scalar_body|::ScalarOperation],
+    decomposition_fields: @[|nominal_cleanup|::DecompositionFieldSpec],
+    decomposition_is_record: bool8,
+    views_input: @|references_and_frontier|::ReferenceViewsCheckInput,
+    qual_target: @mutable [u32],
+    qual_source: @[u32],
+    qual_probe_slots: @mutable [u32],
+    resident_backing_fields: @[|resident_refs|::BackingRangeFieldSpec],
+    resident_fields: @[|resident_refs|::ResidentFieldSpec],
+    resident_domains: @[|resident_refs|::ResidentDomainRow],
+    resident_plan_carriers: @[u64],
+    frontier_input: @|references_and_frontier|::SuspensionFrontierCheckInput,
+    loan_argument_path: @[|suspension_loans|::ArgPathSeg],
+    loan_births: @[|suspension_loans|::BirthNode],
+    loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
+    materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
+    birth_handles_scratch: @mutable [u64],
+    birth_emitted_scratch: @mutable [bool8],
+    parent_handles_scratch: @mutable [u64],
+    frontier_block_uses: @[u64],
+    frontier_block_defs: @[u64],
+    use_csr_frontier: bool8,
+    frontier_succ_masks: @[u64],
+    frontier_succ_starts: @[u64],
+    frontier_succ_counts: @[u64],
+    frontier_succ_targets: @[u64],
+    frontier_op_defs: @[u64],
+    frontier_op_uses: @[u64],
+    frontier_live_in: @mutable [u64],
+    frontier_pred_masks_or_starts: @mutable [u64],
+    frontier_pred_counts: @mutable [u64],
+    frontier_pred_targets: @mutable [u64],
+    frontier_worklist: @mutable [u64],
+    frontier_in_worklist: @mutable [bool8],
+    sync_input: @|sync_and_linear_flow|::SyncModelCheckInput,
+    lock_target_offsets: @[u64],
+    lock_target_rows: @[|sync_model|::CsrLockTargetRow],
+    lock_color_scratch: @mutable [u64],
+    lock_stack_node_scratch: @mutable [u64],
+    lock_stack_cursor_scratch: @mutable [u64],
+    masked_reachable: @[bool8],
+    masked_edges: @[|sync_model|::MaskedCfgEdgeRow],
+    masked_color_scratch: @mutable [u64],
+    masked_stack_node_scratch: @mutable [u64],
+    masked_stack_edge_scratch: @mutable [u64],
+    live_tokens: @[|token_wait|::LiveToken],
+    token_sites: @[|sync_linear|::TokenSiteMeta],
+    projections: @[|token_wait|::Projection],
+    interrupt_locks: @[|token_wait|::PlacePath],
+    wait_edges_scratch: @mutable [|token_wait|::WaitEdge],
+    readiness_steps: @[|sync_linear|::ReadinessStepRow]
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let cat_res: |refusals|::OwnershipSyncOutcome = |catalog_projection|::verify_catalog_ownership_and_sync_with_scratch(
+        catalog_policy,
+        semantic_bytes,
+        structural_types,
+        catalog_machines,
+        machine_envelopes,
+        perm_types,
+        perm_children,
+        shape_types,
+        shape_fields,
+        shape_state_scratch,
+        shape_stack_index_scratch,
+        shape_stack_current_scratch,
+        shared_types,
+        shared_fields,
+        shared_frames_scratch,
+        shared_marks_scratch,
+        inline_carrier_types,
+        inline_carrier_fields
+    );
+    let outcome: |refusals|::OwnershipSyncOutcome = match !cat_res.admitted {
+        true -> cat_res,
+        false -> {
+            let body_res: |refusals|::OwnershipSyncOutcome = |machine_ownership|::verify_decoded_scalar_body_operations(
+                body_policy,
+                decoded_body,
+                body_meta,
+                decoded_blocks,
+                decoded_operations,
+                decomposition_fields,
+                decomposition_is_record
+            );
+            match !body_res.admitted {
+                true -> body_res,
+                false -> {
+                    let views_res: |references_and_frontier|::ReferenceViewsVerifyResult = |references_and_frontier|::verify_reference_views_and_qualifications_with_scratch(
+                        views_input,
+                        qual_target,
+                        qual_source,
+                        qual_probe_slots,
+                        resident_backing_fields,
+                        resident_fields,
+                        resident_domains,
+                        resident_plan_carriers
+                    );
+                    match !views_res.outcome.admitted {
+                        true -> views_res.outcome,
+                        false -> {
+                            let front_res: |refusals|::OwnershipSyncOutcome = |references_and_frontier|::verify_suspension_loans_and_frontier_with_scratch(
+                                frontier_input,
+                                loan_argument_path,
+                                loan_births,
+                                loan_surviving,
+                                materialized_loans_scratch,
+                                birth_handles_scratch,
+                                birth_emitted_scratch,
+                                parent_handles_scratch,
+                                frontier_block_uses,
+                                frontier_block_defs,
+                                use_csr_frontier,
+                                frontier_succ_masks,
+                                frontier_succ_starts,
+                                frontier_succ_counts,
+                                frontier_succ_targets,
+                                frontier_op_defs,
+                                frontier_op_uses,
+                                frontier_live_in,
+                                frontier_pred_masks_or_starts,
+                                frontier_pred_counts,
+                                frontier_pred_targets,
+                                frontier_worklist,
+                                frontier_in_worklist
+                            );
+                            match !front_res.admitted {
+                                true -> front_res,
+                                false -> {
+                                    let sync_res: |refusals|::OwnershipSyncOutcome = |sync_and_linear_flow|::verify_sync_model_and_tokens_with_scratch(
+                                        sync_input,
+                                        lock_target_offsets,
+                                        lock_target_rows,
+                                        lock_color_scratch,
+                                        lock_stack_node_scratch,
+                                        lock_stack_cursor_scratch,
+                                        masked_reachable,
+                                        masked_edges,
+                                        masked_color_scratch,
+                                        masked_stack_node_scratch,
+                                        masked_stack_edge_scratch,
+                                        live_tokens,
+                                        token_sites,
+                                        projections,
+                                        interrupt_locks,
+                                        wait_edges_scratch,
+                                        readiness_steps
+                                    );
+                                    match !sync_res.admitted {
+                                        true -> sync_res,
+                                        false ->
+                                            |refusals|::outcome_admitted(
+                                                cat_res.verified_types,
+                                                cat_res.verified_machines,
+                                                body_res.verified_blocks,
+                                                body_res.verified_operations
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

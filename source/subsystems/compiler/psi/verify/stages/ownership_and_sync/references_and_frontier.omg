@@ -1,0 +1,655 @@
+// Reference views, V1-B caller-scratch qualification absorption, resident
+// references, suspension loans, and unbounded suspension-frontier verification
+// (both <=64-block bitmask `compute_live_in_with_scratch` and >64-block CSR
+// `compute_live_in_csr_with_scratch` directly from decoded `ScalarBlock`s or CSR).
+//
+// Strictly `reaches none`, zero internal stack caps, fail-closed on undersized
+// or non-power-of-two caller scratch.
+
+use {psi_access_capabilities}/capabilities.omg as caps;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_semantics_reference_views}/entry_values.omg;
+use {psi_semantics_reference_views}/reference_views.omg as ref_views;
+use {psi_semantics_resident_references}/resident_references.omg as resident_refs;
+use {suspension_loans}/suspension_loans.omg;
+use {suspension_loans}/surviving_index.omg as suspension_surviving;
+use {suspension_frontier}/suspension_frontier.omg;
+use refusals.omg;
+
+public data ReferenceViewsCheckInput [copy] {
+    subject_id: u64;
+    check_qualification_absorb: bool8;
+    target_qual_len: u64;
+    source_qual_len: u64;
+    check_accessor_read: bool8;
+    accessor_op_kind: u8;
+    accessor_is_copyable: bool8;
+    check_region_leaf: bool8;
+    leaf_logical_scalar_tag: u32;
+    leaf_stored_scalar_tag: u32;
+    leaf_width_bytes: u64;
+    leaf_region_transfer_width_bits: u64;
+    leaf_region_byte_offset: u64;
+    leaf_region_byte_length: u64;
+    leaf_byte_offset: u64;
+    check_descriptor_geometry: bool8;
+    source_view_shape: |ref_views|::ViewShapeSpec;
+    source_access: u8;
+    source_occurrence_access: u8;
+    target_view_shape: |ref_views|::ViewShapeSpec;
+    requested_reborrow_access: u8;
+    require_reborrow_match: bool8;
+    require_mutability_upgrade_match: bool8;
+    check_resident_plan: bool8;
+    resident_owner: |resident_refs|::ResidentOwner;
+    resident_result: |resident_refs|::ResidentResult;
+    resident_access: |caps|::StructuralAccess;
+    resident_source: |resident_refs|::ResidentReferenceSource;
+}
+
+public data ReferenceViewsVerifyResult [copy] {
+    outcome: |refusals|::OwnershipSyncOutcome;
+    absorbed_qual_length: u64;
+    resident_plan_handle: u64;
+}
+
+// Verifies qualification absorption via V1-B `entry_values::absorb_qualifications_with_scratch`,
+// accessor structural reads, access-region leaf projections, reference view /
+// reborrow / mutability-upgrade geometries, and resident-reference plans.
+public machine verify_reference_views_and_qualifications_with_scratch(
+    input: @ReferenceViewsCheckInput,
+    qual_target: @mutable [u32],
+    qual_source: @[u32],
+    qual_probe_slots: @mutable [u32],
+    resident_backing_fields: @[|resident_refs|::BackingRangeFieldSpec],
+    resident_fields: @[|resident_refs|::ResidentFieldSpec],
+    resident_domains: @[|resident_refs|::ResidentDomainRow],
+    resident_plan_carriers: @[u64]
+) -> ReferenceViewsVerifyResult
+    reaches none
+{
+    mutable absorbed_len: u64 = input.target_qual_len;
+    let absorb_check: |refusals|::OwnershipSyncOutcome = match !input.check_qualification_absorb {
+        true -> |refusals|::outcome_admitted(0u64, 0u64, 0u64, 0u64),
+        false -> {
+            let combined: u64 = input.target_qual_len +| input.source_qual_len;
+            let need_probe: u64 = |refusals|::required_probe_slots_for_count(combined);
+            let probe_valid: bool8 = |refusals|::is_power_of_two_nonzero(qual_probe_slots.length) && qual_probe_slots.length >= need_probe;
+            match input.target_qual_len > qual_target.length || input.source_qual_len > qual_source.length || !probe_valid {
+                true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 1u8, input.subject_id),
+                false -> {
+                    let abs: |entry_values|::AbsorbQualificationsResult = |entry_values|::absorb_qualifications_with_scratch(
+                        qual_target,
+                        input.target_qual_len,
+                        qual_source,
+                        input.source_qual_len,
+                        qual_probe_slots
+                    );
+                    match !abs.ok {
+                        true ->
+                            |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                                |refusals|::DETAIL_QUALIFICATION_ABSORB_FAILED,
+                                1u8,
+                                input.subject_id
+                            ),
+                        false -> {
+                            absorbed_len = abs.length;
+                            |refusals|::outcome_admitted(0u64, 0u64, 0u64, 0u64)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    let res: ReferenceViewsVerifyResult = match !absorb_check.admitted {
+        true -> ReferenceViewsVerifyResult {
+                outcome: absorb_check,
+                absorbed_qual_length: absorbed_len,
+                resident_plan_handle: 0u64
+            },
+        false -> {
+            let read_status: u8 = match input.check_accessor_read {
+                true -> |entry_values|::validate_accessor_structural_read(input.accessor_op_kind, input.accessor_is_copyable),
+                false -> |entry_values|::ACC_OK
+            };
+            let leaf_res: |entry_values|::AccessRegionProjectionResult = match input.check_region_leaf {
+                true ->
+                    |entry_values|::validate_access_region_leaf(
+                        input.leaf_logical_scalar_tag,
+                        input.leaf_stored_scalar_tag,
+                        input.leaf_width_bytes,
+                        input.leaf_region_transfer_width_bits,
+                        input.leaf_region_byte_offset,
+                        input.leaf_region_byte_length,
+                        input.leaf_byte_offset
+                    ),
+                false -> |entry_values|::AccessRegionProjectionResult { status: |entry_values|::ACC_OK, byte_offset: 0u64 }
+            };
+            let geom_ok: bool8 = !input.check_descriptor_geometry || |ref_views|::descriptor_geometry_matches(input.source_view_shape, input.target_view_shape);
+            let reborrow_ok: bool8 = !input.require_reborrow_match || |ref_views|::descriptor_reborrow_shapes_match(
+                input.source_view_shape,
+                input.source_access,
+                input.source_occurrence_access,
+                input.target_view_shape,
+                input.requested_reborrow_access
+            );
+            let upgrade_ok: bool8 = !input.require_mutability_upgrade_match || |ref_views|::mutability_upgrade_shapes_match(
+                input.source_view_shape,
+                input.source_occurrence_access,
+                input.target_view_shape
+            );
+            match {
+                read_status != |entry_values|::ACC_OK ->
+                    ReferenceViewsVerifyResult {
+                        outcome: |refusals|::outcome_refused(
+                            |refusals|::STAGE_REFUSAL_ACCESS_REFERENT,
+                            |refusals|::DETAIL_REFERENCE_VIEW_INVALID,
+                            read_status,
+                            input.subject_id
+                        ),
+                        absorbed_qual_length: absorbed_len,
+                        resident_plan_handle: 0u64
+                    },
+                leaf_res.status != |entry_values|::ACC_OK ->
+                    ReferenceViewsVerifyResult {
+                        outcome: |refusals|::outcome_refused(
+                            |refusals|::STAGE_REFUSAL_ACCESS_REFERENT,
+                            |refusals|::DETAIL_REFERENCE_VIEW_INVALID,
+                            leaf_res.status,
+                            input.subject_id
+                        ),
+                        absorbed_qual_length: absorbed_len,
+                        resident_plan_handle: 0u64
+                    },
+                !geom_ok || !reborrow_ok || !upgrade_ok ->
+                    ReferenceViewsVerifyResult {
+                        outcome: |refusals|::outcome_refused(
+                            |refusals|::STAGE_REFUSAL_ACCESS_REFERENT,
+                            |refusals|::DETAIL_REFERENCE_VIEW_INVALID,
+                            10u8,
+                            input.subject_id
+                        ),
+                        absorbed_qual_length: absorbed_len,
+                        resident_plan_handle: 0u64
+                    },
+                !input.check_resident_plan ->
+                    ReferenceViewsVerifyResult {
+                        outcome: |refusals|::outcome_admitted(0u64, 0u64, 0u64, 0u64),
+                        absorbed_qual_length: absorbed_len,
+                        resident_plan_handle: 0u64
+                    },
+                _ -> {
+                    let plan: |resident_refs|::ResidentPlanValidationOutcome = |resident_refs|::resident_reference_plan(
+                        input.resident_owner,
+                        resident_backing_fields,
+                        resident_fields,
+                        input.resident_result,
+                        input.resident_access,
+                        input.resident_source,
+                        resident_domains,
+                        resident_plan_carriers
+                    );
+                    match plan.status != |resident_refs|::RESIDENT_STATUS_OK || plan.plan_handle == 0u64 {
+                        true ->
+                            ReferenceViewsVerifyResult {
+                                outcome: |refusals|::outcome_refused(
+                                    |refusals|::STAGE_REFUSAL_ACCESS_REFERENT,
+                                    |refusals|::DETAIL_RESIDENT_REFERENCE_INVALID,
+                                    plan.status,
+                                    input.subject_id
+                                ),
+                                absorbed_qual_length: absorbed_len,
+                                resident_plan_handle: 0u64
+                            },
+                        false ->
+                            ReferenceViewsVerifyResult {
+                                outcome: |refusals|::outcome_admitted(0u64, 0u64, 0u64, 0u64),
+                                absorbed_qual_length: absorbed_len,
+                                resident_plan_handle: plan.plan_handle
+                            }
+                    }
+                }
+            }
+        }
+    };
+    res
+}
+
+public data SuspensionFrontierCheckInput [copy] {
+    machine_id: u64;
+    num_blocks: u64;
+    check_loans: bool8;
+    loan_arg_place_id: u64;
+    loan_arg_place_kind: u8;
+    loan_arg_place_access: u8;
+    loan_arg_is_byte_literal: bool8;
+    loan_arg_tip_is_descriptor: bool8;
+    loan_arg_tip_access: u8;
+    loan_query_op_id: u64;
+    loan_query_loc: u64;
+    require_surviving_loan: bool8;
+    call_kind: u32;
+    call_has_contract_entry: bool8;
+    call_contract_suspends: bool8;
+    call_has_possibilities: bool8;
+    call_all_contracts_present: bool8;
+    call_any_descriptor_suspends: bool8;
+    call_any_input_suspends: bool8;
+    call_any_ceiling_suspends: bool8;
+    call_block_index: u64;
+    call_op_index: u64;
+    call_term_uses: u64;
+    require_loans_resolved: bool8;
+    resolved_loan_mask: u64;
+}
+
+data BuildCsrOut [copy] {
+    ok: bool8;
+    family: u8;
+    detail: u8;
+    edge_count: u64;
+}
+
+// Extracts block-level successor CSR directly from decoded streaming
+// `ScalarBlock` exits in `[body.first_block..body.first_block + body.block_count]`
+// and computes live-in suspension frontiers using `compute_live_in_with_scratch`
+// (<= 64 blocks) or `compute_live_in_csr_with_scratch` (> 64 blocks).
+public machine build_and_verify_decoded_body_frontier_with_scratch(
+    machine_id: u64,
+    body: @|scalar_body|::ScalarBodyResult,
+    blocks: @[|scalar_body|::ScalarBlock],
+    block_uses: @[u64],
+    block_defs: @[u64],
+    succ_starts: @mutable [u64],
+    succ_counts: @mutable [u64],
+    succ_targets: @mutable [u64],
+    live_in: @mutable [u64],
+    pred_starts: @mutable [u64],
+    pred_counts: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool8]
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let block_count: u64 = body.block_count;
+    let outcome: |refusals|::OwnershipSyncOutcome = match {
+        body.first_block > blocks.length || block_count > blocks.length - body.first_block ->
+            |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_CONTROL_GRAPH, |refusals|::DETAIL_MALFORMED_WIRE_CATALOG, 3u8, machine_id),
+        block_count > block_uses.length || block_count > block_defs.length || block_count > succ_starts.length || block_count > succ_counts.length || block_count > live_in.length || block_count > pred_starts.length || block_count > pred_counts.length || block_count > worklist.length || block_count > in_worklist.length ->
+            |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 2u8, machine_id),
+        block_count == 0u64 -> |refusals|::outcome_admitted(0u64, 1u64, 0u64, 0u64),
+        _ -> {
+            let body_blocks: @[|scalar_body|::ScalarBlock] = @blocks[body.first_block..body.first_block + block_count];
+            let built: BuildCsrOut = populate_succ_csr(body_blocks, succ_starts, succ_counts, succ_targets, 0u64, 0u64);
+            match !built.ok {
+                true -> |refusals|::outcome_refused(built.family, built.detail, 0u8, machine_id),
+                false ->
+                    match pred_targets.length < built.edge_count || succ_targets.length < built.edge_count {
+                        true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 3u8, machine_id),
+                        false -> {
+                            let ok_csr: bool8 = |suspension_frontier|::compute_live_in_csr_with_scratch(
+                                block_count,
+                                @block_uses[..block_count],
+                                @block_defs[..block_count],
+                                @succ_starts[..block_count],
+                                @succ_counts[..block_count],
+                                @succ_targets[..built.edge_count],
+                                @mutable live_in[..block_count],
+                                @mutable pred_starts[..block_count],
+                                @mutable pred_counts[..block_count],
+                                @mutable pred_targets[..built.edge_count],
+                                @mutable worklist[..block_count],
+                                @mutable in_worklist[..block_count]
+                            );
+                            match !ok_csr {
+                                true ->
+                                    |refusals|::outcome_refused(
+                                        |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                        |refusals|::DETAIL_SUSPENSION_FRONTIER_UNSAFE,
+                                        1u8,
+                                        machine_id
+                                    ),
+                                false -> |refusals|::outcome_admitted(0u64, 1u64, block_count, 0u64)
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine find_block_slot_by_id(
+        body_blocks: @[|scalar_body|::ScalarBlock],
+        target_id: u64,
+        index: u64
+    ) -> u64
+        requires index <= body_blocks.length
+        ensures result <= body_blocks.length
+        terminates by body_blocks.length - index
+        reaches none
+    {
+        transition {
+            index == body_blocks.length -> body_blocks.length,
+            body_blocks[index].id == target_id -> index,
+            _ -> find_block_slot_by_id(body_blocks, target_id, index + 1u64)
+        }
+    }
+
+    machine populate_succ_csr(
+        body_blocks: @[|scalar_body|::ScalarBlock],
+        starts: @mutable [u64],
+        counts: @mutable [u64],
+        targets: @mutable [u64],
+        block_index: u64,
+        edge_used: u64
+    ) -> BuildCsrOut
+        requires block_index <= body_blocks.length && body_blocks.length <= starts.length && body_blocks.length <= counts.length
+        requires edge_used <= targets.length
+        terminates by body_blocks.length - block_index
+        reaches none
+    {
+        let res: BuildCsrOut = match block_index == body_blocks.length {
+            true -> BuildCsrOut {
+                    ok: true,
+                    family: |refusals|::STAGE_REFUSAL_NONE,
+                    detail: |refusals|::DETAIL_NONE,
+                    edge_count: edge_used
+                },
+            false -> {
+                starts[block_index] = edge_used;
+                let blk: |scalar_body|::ScalarBlock = body_blocks[block_index];
+                match blk.exit {
+                    |scalar_body|::ScalarExit::Jump { successor } -> {
+                        let dst: u64 = find_block_slot_by_id(body_blocks, successor.target, 0u64);
+                        match {
+                            dst >= body_blocks.length ->
+                                BuildCsrOut {
+                                    ok: false,
+                                    family: |refusals|::STAGE_REFUSAL_CONTROL_GRAPH,
+                                    detail: |refusals|::DETAIL_MALFORMED_WIRE_CATALOG,
+                                    edge_count: edge_used
+                                },
+                            edge_used >= targets.length ->
+                                BuildCsrOut {
+                                    ok: false,
+                                    family: |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                                    detail: |refusals|::DETAIL_INSUFFICIENT_SCRATCH,
+                                    edge_count: edge_used
+                                },
+                            _ -> {
+                                targets[edge_used] = dst;
+                                counts[block_index] = 1u64;
+                                populate_succ_csr(body_blocks, starts, counts, targets, block_index + 1u64, edge_used + 1u64)
+                            }
+                        }
+                    },
+                    |scalar_body|::ScalarExit::Conditional { condition as _, when_true, when_false } -> {
+                        let t_dst: u64 = find_block_slot_by_id(body_blocks, when_true.target, 0u64);
+                        let f_dst: u64 = find_block_slot_by_id(body_blocks, when_false.target, 0u64);
+                        match {
+                            t_dst >= body_blocks.length || f_dst >= body_blocks.length ->
+                                BuildCsrOut {
+                                    ok: false,
+                                    family: |refusals|::STAGE_REFUSAL_CONTROL_GRAPH,
+                                    detail: |refusals|::DETAIL_MALFORMED_WIRE_CATALOG,
+                                    edge_count: edge_used
+                                },
+                            targets.length - edge_used < 2u64 ->
+                                BuildCsrOut {
+                                    ok: false,
+                                    family: |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                                    detail: |refusals|::DETAIL_INSUFFICIENT_SCRATCH,
+                                    edge_count: edge_used
+                                },
+                            _ -> {
+                                targets[edge_used] = t_dst;
+                                targets[edge_used + 1u64] = f_dst;
+                                counts[block_index] = 2u64;
+                                populate_succ_csr(body_blocks, starts, counts, targets, block_index + 1u64, edge_used + 2u64)
+                            }
+                        }
+                    },
+                    |scalar_body|::ScalarExit::Return { .. } -> {
+                        counts[block_index] = 0u64;
+                        populate_succ_csr(body_blocks, starts, counts, targets, block_index + 1u64, edge_used)
+                    },
+                    |scalar_body|::ScalarExit::ReturnUnit { .. } -> {
+                        counts[block_index] = 0u64;
+                        populate_succ_csr(body_blocks, starts, counts, targets, block_index + 1u64, edge_used)
+                    },
+                    |scalar_body|::ScalarExit::ReturnStructural { .. } -> {
+                        counts[block_index] = 0u64;
+                        populate_succ_csr(body_blocks, starts, counts, targets, block_index + 1u64, edge_used)
+                    },
+                    |scalar_body|::ScalarExit::Crash { .. } -> {
+                        counts[block_index] = 0u64;
+                        populate_succ_csr(body_blocks, starts, counts, targets, block_index + 1u64, edge_used)
+                    },
+                    |scalar_body|::ScalarExit::ExternalCompletion { .. } -> {
+                        counts[block_index] = 0u64;
+                        populate_succ_csr(body_blocks, starts, counts, targets, block_index + 1u64, edge_used)
+                    },
+                    |scalar_body|::ScalarExit::StructuralCase { .. } -> {
+                        counts[block_index] = 0u64;
+                        populate_succ_csr(body_blocks, starts, counts, targets, block_index + 1u64, edge_used)
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+// Verifies suspension loans (`classify_argument_origin`, `materialize_all_births`,
+// `finalize_surviving_entries`) and unbounded suspension-frontier liveness
+// (`compute_live_in_with_scratch` for <= 64 blocks with bitmask successors, or
+// `compute_live_in_csr_with_scratch` for arbitrary block counts).
+public machine verify_suspension_loans_and_frontier_with_scratch(
+    input: @SuspensionFrontierCheckInput,
+    loan_argument_path: @[|suspension_loans|::ArgPathSeg],
+    loan_births: @[|suspension_loans|::BirthNode],
+    loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
+    materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
+    birth_handles_scratch: @mutable [u64],
+    birth_emitted_scratch: @mutable [bool8],
+    parent_handles_scratch: @mutable [u64],
+    block_uses: @[u64],
+    block_defs: @[u64],
+    use_csr_frontier: bool8,
+    succ_masks: @[u64],
+    succ_starts: @[u64],
+    succ_counts: @[u64],
+    succ_targets: @[u64],
+    frontier_op_defs: @[u64],
+    frontier_op_uses: @[u64],
+    live_in: @mutable [u64],
+    pred_masks_or_starts: @mutable [u64],
+    pred_counts: @mutable [u64],
+    pred_targets: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool8]
+) -> |refusals|::OwnershipSyncOutcome
+    reaches none
+{
+    let loans_check: |refusals|::OwnershipSyncOutcome = match !input.check_loans {
+        true -> |refusals|::outcome_admitted(0u64, 1u64, 0u64, 0u64),
+        false ->
+            match materialized_loans_scratch.length < loan_births.length || birth_handles_scratch.length < loan_births.length || birth_emitted_scratch.length < loan_births.length
+                    || parent_handles_scratch.length < loan_births.length {
+                true -> |refusals|::outcome_refused(|refusals|::STAGE_REFUSAL_RESOURCE_LIMIT, |refusals|::DETAIL_INSUFFICIENT_SCRATCH, 4u8, input.machine_id),
+                false -> {
+                    let origin: |suspension_loans|::ArgOriginOut = |suspension_loans|::classify_argument_origin(
+                        input.loan_arg_place_id,
+                        input.loan_arg_place_kind,
+                        input.loan_arg_place_access,
+                        input.loan_arg_is_byte_literal,
+                        input.loan_arg_tip_is_descriptor,
+                        input.loan_arg_tip_access,
+                        loan_argument_path
+                    );
+                    let surviving_count: u64 = |suspension_surviving|::finalize_surviving_entries(loan_surviving, loan_surviving.length);
+                    let mat_write: |suspension_loans|::LoanWrite = |suspension_loans|::materialize_all_births(
+                        loan_births,
+                        @loan_surviving[..surviving_count],
+                        materialized_loans_scratch,
+                        birth_handles_scratch,
+                        birth_emitted_scratch,
+                        parent_handles_scratch
+                    );
+                    let mat_ok: bool8 = match mat_write {
+                        |suspension_loans|::LoanWrite::Written { count } -> count >= loan_births.length,
+                        |suspension_loans|::LoanWrite::Refused -> false
+                    };
+                    let has_surviving: bool8 = |suspension_surviving|::has_surviving_birth_at(
+                        @loan_surviving[..surviving_count],
+                        input.loan_query_op_id,
+                        input.loan_query_loc
+                    );
+                    let bad_loan: bool8 = origin.kind == |suspension_loans|::ORIGIN_INVALID || !mat_ok || (input.require_surviving_loan && !has_surviving);
+                    match bad_loan {
+                        true ->
+                            |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                |refusals|::DETAIL_SUSPENSION_LOAN_DANGLING,
+                                origin.kind,
+                                input.machine_id
+                            ),
+                        false -> |refusals|::outcome_admitted(0u64, 1u64, 0u64, 0u64)
+                    }
+                }
+            }
+    };
+    let outcome: |refusals|::OwnershipSyncOutcome = match !loans_check.admitted {
+        true -> loans_check,
+        false -> {
+            let block_count: u64 = input.num_blocks;
+            let frontier_ok: |refusals|::OwnershipSyncOutcome = match block_count == 0u64 {
+                true -> |refusals|::outcome_admitted(0u64, 1u64, 0u64, 0u64),
+                false ->
+                    match use_csr_frontier {
+                        false ->
+                            match block_count > |suspension_frontier|::BITMASK_WORD_BLOCKS || block_count > block_uses.length || block_count > block_defs.length
+                                    || block_count > succ_masks.length || block_count > live_in.length || block_count > pred_masks_or_starts.length
+                                    || block_count > worklist.length || block_count > in_worklist.length {
+                                true ->
+                                    |refusals|::outcome_refused(
+                                        |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                                        |refusals|::DETAIL_INSUFFICIENT_SCRATCH,
+                                        5u8,
+                                        input.machine_id
+                                    ),
+                                false -> {
+                                    let solved: bool8 = |suspension_frontier|::compute_live_in_with_scratch(
+                                        block_count,
+                                        block_uses,
+                                        block_defs,
+                                        succ_masks,
+                                        live_in,
+                                        pred_masks_or_starts,
+                                        worklist,
+                                        in_worklist
+                                    );
+                                    match !solved {
+                                        true ->
+                                            |refusals|::outcome_refused(
+                                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                                |refusals|::DETAIL_SUSPENSION_FRONTIER_UNSAFE,
+                                                2u8,
+                                                input.machine_id
+                                            ),
+                                        false -> |refusals|::outcome_admitted(0u64, 1u64, block_count, 0u64)
+                                    }
+                                }
+                            },
+                        true ->
+                            match block_count > block_uses.length || block_count > block_defs.length || block_count > succ_starts.length || block_count > succ_counts.length
+                                    || block_count > live_in.length || block_count > pred_masks_or_starts.length || block_count > pred_counts.length
+                                    || pred_targets.length < succ_targets.length || block_count > worklist.length || block_count > in_worklist.length {
+                                true ->
+                                    |refusals|::outcome_refused(
+                                        |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT,
+                                        |refusals|::DETAIL_INSUFFICIENT_SCRATCH,
+                                        6u8,
+                                        input.machine_id
+                                    ),
+                                false -> {
+                                    let solved_csr: bool8 = |suspension_frontier|::compute_live_in_csr_with_scratch(
+                                        block_count,
+                                        block_uses,
+                                        block_defs,
+                                        succ_starts,
+                                        succ_counts,
+                                        succ_targets,
+                                        live_in,
+                                        pred_masks_or_starts,
+                                        pred_counts,
+                                        pred_targets,
+                                        worklist,
+                                        in_worklist
+                                    );
+                                    match !solved_csr {
+                                        true ->
+                                            |refusals|::outcome_refused(
+                                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                                |refusals|::DETAIL_SUSPENSION_FRONTIER_UNSAFE,
+                                                3u8,
+                                                input.machine_id
+                                            ),
+                                        false -> |refusals|::outcome_admitted(0u64, 1u64, block_count, 0u64)
+                                    }
+                                }
+                            }
+                    }
+            };
+            match !frontier_ok.admitted {
+                true -> frontier_ok,
+                false -> {
+                    let susp_contract: u32 = |suspension_frontier|::call_may_suspend_from_contract(
+                        input.call_kind,
+                        input.call_has_contract_entry,
+                        input.call_contract_suspends
+                    );
+                    let may_suspend: u32 = |suspension_frontier|::narrow_callable_may_suspend(
+                        input.call_has_possibilities,
+                        input.call_all_contracts_present,
+                        input.call_any_descriptor_suspends,
+                        input.call_any_input_suspends,
+                        input.call_any_ceiling_suspends,
+                        susp_contract
+                    );
+                    let call_may_susp: bool8 = may_suspend != |suspension_frontier|::SUSP_NO;
+                    let succ_live: u64 = match input.call_block_index < block_count && input.call_block_index < live_in.length {
+                        true -> live_in[input.call_block_index],
+                        false -> 0u64
+                    };
+                    let live_after: u64 = match input.call_op_index < frontier_op_defs.length && frontier_op_defs.length == frontier_op_uses.length {
+                        true ->
+                            |suspension_frontier|::compute_live_after_call(
+                                frontier_op_defs,
+                                frontier_op_uses,
+                                frontier_op_defs.length,
+                                input.call_op_index,
+                                input.call_term_uses,
+                                succ_live
+                            ),
+                        false -> succ_live
+                    };
+                    let missing_loans: bool8 = input.require_loans_resolved && call_may_susp && ((live_after & input.resolved_loan_mask) != live_after);
+                    match missing_loans {
+                        true ->
+                            |refusals|::outcome_refused(
+                                |refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC,
+                                |refusals|::DETAIL_SUSPENSION_FRONTIER_UNSAFE,
+                                4u8,
+                                input.machine_id
+                            ),
+                        false -> |refusals|::outcome_admitted(0u64, 1u64, block_count, frontier_op_defs.length)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

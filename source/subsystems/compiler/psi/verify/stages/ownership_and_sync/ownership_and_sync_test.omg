@@ -1,0 +1,1746 @@
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as module_cat;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body_cat;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_access_capabilities}/capabilities.omg as caps;
+use {plain_affine}/permissions.omg as affine_permissions;
+use {plain_affine_liveness_transferred}/plain_affine_liveness_transferred.omg as transferred_moves;
+use {plain_affine_walk_and_frontiers}/plain_affine_walk.omg as affine_walk;
+use {psi_semantics_plain_affine_claims_and_indices}/claims_state_and_bindings.omg as claims_state;
+use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
+use {psi_semantics_affine_schedule_and_prepared_owner}/prepared_owner_invocation.omg as prepared_owner;
+use {partial_affine}/partial_affine.omg as partial_core;
+use {partial_affine}/return_claims.omg as claim_catalog;
+use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
+use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
+use {psi_semantics_shared_mutation}/shared_mutation.omg;
+use {psi_semantics_shared_mutation}/inline_carriers.omg;
+use {native_borrows}/native_borrows.omg;
+use {psi_semantics_returned_addresses}/returned_addresses.omg;
+use {psi_semantics_reference_views}/entry_values.omg;
+use {psi_semantics_reference_views}/reference_views.omg as ref_views;
+use {psi_semantics_resident_references}/resident_references.omg as resident_refs;
+use {suspension_loans}/suspension_loans.omg;
+use {suspension_frontier}/suspension_frontier.omg;
+use {sync_model}/sync_model.omg;
+use {sync_model}/token_wait.omg;
+use {psi_semantics_sync_linear}/linear.omg as sync_linear;
+use {psi_semantics_sync_linear}/flow_state.omg as sync_flow_state;
+use {psi_semantics_sync_linear}/flow_classification.omg as sync_flow_classification;
+use {psi_semantics_sync_linear}/verdict.omg as sync_verdict;
+use refusals.omg;
+use catalog_projection.omg;
+use machine_ownership.omg;
+use references_and_frontier.omg;
+use sync_and_linear_flow.omg;
+use ownership_and_sync.omg;
+
+public trait OwnershipAndSyncStageTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine make_scalar_field_decl(
+    field_id: u64,
+    identity: u32
+) -> |field_wire|::FieldDeclaration
+    reaches none
+{
+    |field_wire|::FieldDeclaration {
+        header: |field_wire|::StructuralFieldHeader {
+            field_id: field_id,
+            identity: identity,
+            declaration_identity: identity,
+            relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+            has_inline_carrier: false,
+            inline_carrier: 0u64
+        },
+        field_type: |field_wire|::FieldType::Scalar {
+            value: |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 64u16,
+                contract_id: 0u64
+            }
+        },
+        end: 0u64
+    }
+}
+
+machine make_structural_field_decl(
+    field_id: u64,
+    identity: u32,
+    target_type_id: u64
+) -> |field_wire|::FieldDeclaration
+    reaches none
+{
+    |field_wire|::FieldDeclaration {
+        header: |field_wire|::StructuralFieldHeader {
+            field_id: field_id,
+            identity: identity,
+            declaration_identity: identity,
+            relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+            has_inline_carrier: false,
+            inline_carrier: 0u64
+        },
+        field_type: |field_wire|::FieldType::Structural { type_id: target_type_id },
+        end: 0u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 1: Wire catalog projection (permissions, owned shapes, shared mutation,
+// inline carriers, nominal cleanup, fences) + negative & undersized-scratch twins.
+// ---------------------------------------------------------------------------
+public machine test_catalog_projection_wire_and_scratch_twins()
+    satisfies OwnershipAndSyncStageTests::run
+    crashes? Trap
+{
+    // Encode a packed record (type 10, affine, 1 scalar u64 field) + atomic cell (type 20, unrestricted).
+    mutable semantic: [u8; 128];
+    let c0: |field_wire|::WireCursor = |field_wire|::write_u32_le(@mutable semantic[..], 4u64, 1u32);
+    require_true(c0.code == |field_wire|::OK);
+    let f0: |field_wire|::FieldDeclaration = make_scalar_field_decl(1u64, 11u32);
+    mutable w1: |decl_wire|::WireWriter = |decl_wire|::WireWriter {
+        offset: c0.offset,
+        role: |decl_wire|::ROLE_CLOSED_PUBLICATION
+    };
+    let s1: u8 = |field_wire|::encode_field(@mutable w1, @mutable semantic[..], @f0);
+    require_true(s1 == |codec|::CODEC_OK);
+
+    // Encode a second packed record (type 30) holding a structural field referencing type 20 (atomic cell).
+    let rec2_start: u64 = w1.offset;
+    let c2: |field_wire|::WireCursor = |field_wire|::write_u32_le(@mutable semantic[..], rec2_start, 1u32);
+    require_true(c2.code == |field_wire|::OK);
+    let f1: |field_wire|::FieldDeclaration = make_structural_field_decl(2u64, 12u32, 20u64);
+    mutable w2: |decl_wire|::WireWriter = |decl_wire|::WireWriter {
+        offset: c2.offset,
+        role: |decl_wire|::ROLE_CLOSED_PUBLICATION
+    };
+    let s2: u8 = |field_wire|::encode_field(@mutable w2, @mutable semantic[..], @f1);
+    require_true(s2 == |codec|::CODEC_OK);
+
+    let row_rec: |structural_cat|::StructuralRow = |structural_cat|::StructuralRow {
+        start: 0u64,
+        header: |type_wire|::DeclarationHeader {
+            quotient_carrier: 0u64,
+            type_id: 10u64,
+            identity: 1u32,
+            declaration_identity: 1u32,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+            has_nominal_cleanup: true,
+            cleanup_declaration: 5u32,
+            cleanup_machine: 100u64,
+            authorized_consumers_offset: 0u64,
+            authorized_consumer_count: 0u64,
+            shape: |type_wire|::ShapeHeaderDecoded {
+                code: |type_wire|::OK,
+                shape_tag: |type_wire|::TAG_RECORD_PACKED,
+                declares_requires: false,
+                offset: 4u64
+            }
+        },
+        payload_end: w1.offset,
+        end: w1.offset,
+        field_count: 1u64,
+        cases_start: 0u64,
+        case_count: 0u64,
+        clause_count: 0u64,
+        target_type: 0u64,
+        target_access: 0u8,
+        byte_domains: |structural_cat|::StructuralRow { .. }.byte_domains,
+        byte_size: 8u64,
+        byte_alignment: 8u64,
+        storage_start: 0u64
+    };
+    let row_atomic: |structural_cat|::StructuralRow = |structural_cat|::StructuralRow {
+        start: 0u64,
+        header: |type_wire|::DeclarationHeader {
+            quotient_carrier: 0u64,
+            type_id: 20u64,
+            identity: 2u32,
+            declaration_identity: 2u32,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+            has_nominal_cleanup: false,
+            cleanup_declaration: 0u32,
+            cleanup_machine: 0u64,
+            authorized_consumers_offset: 0u64,
+            authorized_consumer_count: 0u64,
+            shape: |type_wire|::ShapeHeaderDecoded {
+                code: |type_wire|::OK,
+                shape_tag: |type_wire|::TAG_ATOMIC_CELL,
+                declares_requires: false,
+                offset: 0u64
+            }
+        },
+        payload_end: w1.offset,
+        end: w1.offset,
+        field_count: 0u64,
+        cases_start: 0u64,
+        case_count: 0u64,
+        clause_count: 0u64,
+        target_type: 0u64,
+        target_access: 0u8,
+        byte_domains: |structural_cat|::StructuralRow { .. }.byte_domains,
+        byte_size: 8u64,
+        byte_alignment: 8u64,
+        storage_start: 0u64
+    };
+    let row_rec_atomic: |structural_cat|::StructuralRow = |structural_cat|::StructuralRow {
+        start: 0u64,
+        header: |type_wire|::DeclarationHeader {
+            quotient_carrier: 0u64,
+            type_id: 30u64,
+            identity: 3u32,
+            declaration_identity: 3u32,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+            has_nominal_cleanup: false,
+            cleanup_declaration: 0u32,
+            cleanup_machine: 0u64,
+            authorized_consumers_offset: 0u64,
+            authorized_consumer_count: 0u64,
+            shape: |type_wire|::ShapeHeaderDecoded {
+                code: |type_wire|::OK,
+                shape_tag: |type_wire|::TAG_RECORD_PACKED,
+                declares_requires: false,
+                offset: rec2_start
+            }
+        },
+        payload_end: w2.offset,
+        end: w2.offset,
+        field_count: 1u64,
+        cases_start: 0u64,
+        case_count: 0u64,
+        clause_count: 0u64,
+        target_type: 0u64,
+        target_access: 0u8,
+        byte_domains: |structural_cat|::StructuralRow { .. }.byte_domains,
+        byte_size: 8u64,
+        byte_alignment: 8u64,
+        storage_start: 0u64
+    };
+
+    let good_types: [|structural_cat|::StructuralRow; 3] = [row_rec, row_atomic, row_rec_atomic];
+    let sizing: |refusals|::CatalogScratchSizing = |ownership_and_sync|::required_scratch_for_catalog(@good_types[..]);
+    require_true(sizing.perm_types_len == 3u64 && sizing.shape_fields_len == 2u64);
+
+    let cleanup_machine: |module_cat|::MachineEntryRow = |module_cat|::MachineEntryRow {
+        body: |body_cat|::MachineBodyRow { machine_id: 100u64, block_count: 1u64, .. },
+        ..
+    };
+    let good_machines: [|module_cat|::MachineEntryRow; 1] = [cleanup_machine];
+    let safe_env: |callables|::OptionalEnvelopeRow = |callables|::OptionalEnvelopeRow {
+        present: true,
+        owner_id: 100u64,
+        envelope: |callables|::EnvelopeSummary { terminates: true, .. },
+        ..
+    };
+    let good_envs: [|callables|::OptionalEnvelopeRow; 1] = [safe_env];
+
+    mutable perm_types: [|affine_permissions|::TypePermDesc; 4];
+    mutable perm_children: [u64; 4];
+    mutable shape_types: [|shape_transfers|::ShapeType; 4];
+    mutable shape_fields: [|shape_transfers|::ShapeField; 4];
+    mutable shape_state: [u8; 4];
+    mutable shape_stack_idx: [u64; 4];
+    mutable shape_stack_cur: [u64; 4];
+    mutable shared_types: [|shared_mutation|::SharedMutTypeRow; 4];
+    mutable shared_fields: [|shared_mutation|::SharedMutFieldRow; 4];
+    mutable shared_frames: [|shared_mutation|::MutFrame; 8];
+    mutable shared_marks: [u8; 4];
+    mutable ic_types: [|inline_carriers|::InlineCarrierTypeRow; 4];
+    mutable ic_fields: [|inline_carriers|::InlineCarrierFieldRow; 4];
+
+    // Positive twin: valid wire-encoded catalog passes cleanly.
+    let policy_ok: |catalog_projection|::CatalogOwnershipPolicy = |catalog_projection|::default_catalog_ownership_policy();
+    let ok_res: |refusals|::OwnershipSyncOutcome = |catalog_projection|::verify_catalog_ownership_and_sync_with_scratch(
+        @policy_ok,
+        @semantic[..],
+        @good_types[..],
+        @good_machines[..],
+        @good_envs[..],
+        @mutable perm_types[..],
+        @mutable perm_children[..],
+        @mutable shape_types[..],
+        @mutable shape_fields[..],
+        @mutable shape_state[..],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @mutable shared_types[..],
+        @mutable shared_fields[..],
+        @mutable shared_frames[..],
+        @mutable shared_marks[..],
+        @mutable ic_types[..],
+        @mutable ic_fields[..]
+    );
+    require_true(ok_res.admitted && ok_res.verified_types == 3u64 && ok_res.verified_machines == 1u64);
+
+    // Negative twin 1: undersized perm_types scratch fails closed with STAGE_REFUSAL_RESOURCE_LIMIT.
+    mutable short_perm_types: [|affine_permissions|::TypePermDesc; 2];
+    let short_res: |refusals|::OwnershipSyncOutcome = |catalog_projection|::verify_catalog_ownership_and_sync_with_scratch(
+        @policy_ok,
+        @semantic[..],
+        @good_types[..],
+        @good_machines[..],
+        @good_envs[..],
+        @mutable short_perm_types[..],
+        @mutable perm_children[..],
+        @mutable shape_types[..],
+        @mutable shape_fields[..],
+        @mutable shape_state[..],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @mutable shared_types[..],
+        @mutable shared_fields[..],
+        @mutable shared_frames[..],
+        @mutable shared_marks[..],
+        @mutable ic_types[..],
+        @mutable ic_fields[..]
+    );
+    require_true(!short_res.admitted && short_res.refusal_family == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Negative twin 2: disallow inline shared mutation -> refuses AtomicCell / record containing AtomicCell!
+    mutable policy_no_inline_mut: |catalog_projection|::CatalogOwnershipPolicy = policy_ok;
+    policy_no_inline_mut.allow_inline_shared_mutation = false;
+    let mut_res: |refusals|::OwnershipSyncOutcome = |catalog_projection|::verify_catalog_ownership_and_sync_with_scratch(
+        @policy_no_inline_mut,
+        @semantic[..],
+        @good_types[..],
+        @good_machines[..],
+        @good_envs[..],
+        @mutable perm_types[..],
+        @mutable perm_children[..],
+        @mutable shape_types[..],
+        @mutable shape_fields[..],
+        @mutable shape_state[..],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @mutable shared_types[..],
+        @mutable shared_fields[..],
+        @mutable shared_frames[..],
+        @mutable shared_marks[..],
+        @mutable ic_types[..],
+        @mutable ic_fields[..]
+    );
+    require_true(!mut_res.admitted && mut_res.detail_code == |refusals|::DETAIL_SHARED_MUTATION_CONFLICT);
+
+    // Negative twin 3: nominal cleanup target machine missing -> refused fail-closed!
+    let empty_machines: [|module_cat|::MachineEntryRow; 0] = [];
+    let cleanup_bad: |refusals|::OwnershipSyncOutcome = |catalog_projection|::verify_catalog_ownership_and_sync_with_scratch(
+        @policy_ok,
+        @semantic[..],
+        @good_types[..],
+        @empty_machines[..],
+        @good_envs[..],
+        @mutable perm_types[..],
+        @mutable perm_children[..],
+        @mutable shape_types[..],
+        @mutable shape_fields[..],
+        @mutable shape_state[..],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @mutable shared_types[..],
+        @mutable shared_fields[..],
+        @mutable shared_frames[..],
+        @mutable shared_marks[..],
+        @mutable ic_types[..],
+        @mutable ic_fields[..]
+    );
+    require_true(!cleanup_bad.admitted && cleanup_bad.detail_code == |refusals|::DETAIL_NOMINAL_CLEANUP_INVALID);
+
+    // Negative twin 4: unsafe nominal cleanup target (suspends = true) -> refused fail-closed!
+    let suspending_env: [|callables|::OptionalEnvelopeRow; 1] = [|callables|::OptionalEnvelopeRow { present: true, owner_id: 100u64, envelope: |callables|::EnvelopeSummary { suspends: true, terminates: true,.. },.. }];
+    let cleanup_susp: |refusals|::OwnershipSyncOutcome = |catalog_projection|::verify_catalog_ownership_and_sync_with_scratch(
+        @policy_ok,
+        @semantic[..],
+        @good_types[..],
+        @good_machines[..],
+        @suspending_env[..],
+        @mutable perm_types[..],
+        @mutable perm_children[..],
+        @mutable shape_types[..],
+        @mutable shape_fields[..],
+        @mutable shape_state[..],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @mutable shared_types[..],
+        @mutable shared_fields[..],
+        @mutable shared_frames[..],
+        @mutable shared_marks[..],
+        @mutable ic_types[..],
+        @mutable ic_fields[..]
+    );
+    require_true(!cleanup_susp.admitted && cleanup_susp.detail_code == |refusals|::DETAIL_NOMINAL_CLEANUP_INVALID);
+
+    // Negative twin 5: structural field referencing a missing type_id (row_atomic omitted) fails closed!
+    let dangling_types: [|structural_cat|::StructuralRow; 2] = [row_rec, row_rec_atomic];
+    let dangling_res: |refusals|::OwnershipSyncOutcome = |catalog_projection|::verify_catalog_ownership_and_sync_with_scratch(
+        @policy_ok,
+        @semantic[..],
+        @dangling_types[..],
+        @good_machines[..],
+        @good_envs[..],
+        @mutable perm_types[..],
+        @mutable perm_children[..],
+        @mutable shape_types[..],
+        @mutable shape_fields[..],
+        @mutable shape_state[..],
+        @mutable shape_stack_idx[..],
+        @mutable shape_stack_cur[..],
+        @mutable shared_types[..],
+        @mutable shared_fields[..],
+        @mutable shared_frames[..],
+        @mutable shared_marks[..],
+        @mutable ic_types[..],
+        @mutable ic_fields[..]
+    );
+    require_true(!dangling_res.admitted && dangling_res.detail_code == |refusals|::DETAIL_MALFORMED_WIRE_CATALOG);
+}
+
+// ---------------------------------------------------------------------------
+// Test 2: Streaming ScalarOperation native-borrow admission, decomposition,
+// affine moves/claims/schedules, and returned-address escape refusal.
+// ---------------------------------------------------------------------------
+public machine test_machine_body_ownership_borrows_and_escape_twins()
+    satisfies OwnershipAndSyncStageTests::run
+    crashes? Trap
+{
+    let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation { kind: |scalar_body|::OP_BORROW_AT, disposition: 2u8, .. };
+    let decomp_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation { kind: |scalar_body|::OP_DECOMPOSE_STRUCTURAL_VALUE, .. };
+    let ops: [|scalar_body|::ScalarOperation; 2] = [borrow_op, decomp_op];
+    let blk: |scalar_body|::ScalarBlock = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 0u64 },
+        ..
+    };
+    let blocks: [|scalar_body|::ScalarBlock; 1] = [blk];
+    let body: |scalar_body|::ScalarBodyResult = |scalar_body|::ScalarBodyResult { first_block: 0u64, block_count: 1u64, entry_block: 1u64, .. };
+    let meta: |body_cat|::MachineBodyRow = |body_cat|::MachineBodyRow {
+        machine_id: 77u64,
+        block_count: 1u64,
+        operation_count: 2u64,
+        ..
+    };
+    let decomp_fields: [|nominal_cleanup|::DecompositionFieldSpec; 1] = [|nominal_cleanup|::DecompositionFieldSpec { field_type_kind: |nominal_cleanup|::DECOMP_FIELD_SCALAR, is_erased_relevance: false }];
+
+    // Positive twin: explicit RAW_READ Build admission + authorized record decomposition admits cleanly.
+    let pol_admitted: |machine_ownership|::DecodedBodyOwnershipPolicy = |machine_ownership|::DecodedBodyOwnershipPolicy {
+        machine_id: 77u64,
+        native_borrow_authority_mask: |machine_ownership|::NATIVE_BORROW_AUTH_RAW_READ,
+        allow_structural_decomposition: true,
+        require_atomic_sync_summary: true
+    };
+    let body_ok: |refusals|::OwnershipSyncOutcome = |machine_ownership|::verify_decoded_scalar_body_operations(
+        @pol_admitted,
+        @body,
+        @meta,
+        @blocks[..],
+        @ops[..],
+        @decomp_fields[..],
+        true
+    );
+    require_true(body_ok.admitted && body_ok.verified_blocks == 1u64 && body_ok.verified_operations == 2u64);
+
+    // Negative twin 1: missing Build admission on OP_BORROW_AT -> fail closed!
+    mutable pol_unadmitted: |machine_ownership|::DecodedBodyOwnershipPolicy = pol_admitted;
+    pol_unadmitted.native_borrow_authority_mask = 0u64;
+    let body_bad_borrow: |refusals|::OwnershipSyncOutcome = |machine_ownership|::verify_decoded_scalar_body_operations(
+        @pol_unadmitted,
+        @body,
+        @meta,
+        @blocks[..],
+        @ops[..],
+        @decomp_fields[..],
+        true
+    );
+    require_true(!body_bad_borrow.admitted && body_bad_borrow.detail_code == |refusals|::DETAIL_NATIVE_BORROW_UNADMITTED);
+
+    // Negative twin 2: unauthorized OP_DECOMPOSE_STRUCTURAL_VALUE -> fail closed!
+    mutable pol_no_decomp: |machine_ownership|::DecodedBodyOwnershipPolicy = pol_admitted;
+    pol_no_decomp.allow_structural_decomposition = false;
+    let body_bad_decomp: |refusals|::OwnershipSyncOutcome = |machine_ownership|::verify_decoded_scalar_body_operations(
+        @pol_no_decomp,
+        @body,
+        @meta,
+        @blocks[..],
+        @ops[..],
+        @decomp_fields[..],
+        true
+    );
+    require_true(!body_bad_decomp.admitted && body_bad_decomp.detail_code == |refusals|::DETAIL_DECOMPOSITION_UNAUTHORIZED);
+
+    // Affine flow + partial-affine + claims + cleanup schedule positive & negative twins.
+    let dom: [bool8; 1] = [true];
+    let no_events: [|transferred_moves|::OpEventRow; 0] = [];
+    let no_moves: [|transferred_moves|::MoveRow; 0] = [];
+    let no_move_paths: [u64; 0] = [];
+    let p_segs: [|partial_core|::PathSeg; 2] = [
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 1u64 },
+        |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 2u64 }
+    ];
+    let p_missing: [|partial_core|::PathSlice; 1] = [|partial_core|::PathSlice { start: 0u64, len: 1u64 }];
+    let c_pool: [|partial_core|::PathSeg; 1] = [|partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 1u64 }];
+    mutable c_spans: [|partial_core|::PathSlice; 1] = [|partial_core|::PathSlice { start: 0u64, len: 1u64 }];
+    let r_binds: [|claim_catalog|::ReturnBinding; 1] = [|claim_catalog|::ReturnBinding { claim_id: 1u64, path: |partial_core|::PathSlice { start: 0u64, len: 1u64 } }];
+    mutable c_seen_ok: [u8; 2];
+    mutable c_seen_empty: [u8; 0] = [];
+    let exp_bindings: [u64; 1] = [10u64];
+    let sup_bindings: [|claims_state|::BindingRow; 1] = [|claims_state|::BindingRow { claim: 1u64, path_tag: 10u64 }];
+    let sched_row: |affine_schedule|::CleanupActionRow = |affine_schedule|::CleanupActionRow {
+        kind: |affine_schedule|::ACTION_DISPOSE_AFFINE,
+        place: 0u64,
+        ..
+    };
+    let s_actions: [|affine_schedule|::CleanupActionRow; 1] = [sched_row];
+    let s_expected: [|affine_schedule|::CleanupActionRow; 1] = [sched_row];
+
+    let aff_in: |machine_ownership|::AffineFlowCheckInput = |machine_ownership|::AffineFlowCheckInput {
+        machine_id: 77u64,
+        dom_block_count: 1u64,
+        def_info: |transferred_moves|::PlaceDefInfo {
+            kind: |transferred_moves|::DEF_OWNED_PARAM,
+            producer_op: 0u64,
+            param_block: 0u64
+        },
+        terminator_borrows_root: false,
+        borrowed_block_end: 10u32,
+        borrowed_has_last_use: true,
+        borrowed_last_use_pos: 5u32,
+        borrowed_query_pos: 3u32,
+        require_borrowed_address_live: true,
+        transfer_consume: true,
+        transfer_affine: true,
+        transfer_access_owned: true,
+        transfer_root_owned: true,
+        transfer_lends_window: false,
+        transfer_path_empty: true,
+        transfer_region_contains_partition: false,
+        transfer_nominal_ancestors_partitioned: true,
+        successor_arity_matches: true,
+        successor_arg_access: |affine_walk|::ACCESS_OWNED,
+        successor_param_access: |affine_walk|::ACCESS_OWNED,
+        successor_source_access: |affine_walk|::ACCESS_OWNED,
+        successor_projection_accessible: true,
+        partial_query_region: |partial_core|::PathSlice { start: 1u64, len: 1u64 },
+        partial_allow_empty: false,
+        claim_path_limit: 8u64,
+        live_claims_at_return: 0u64,
+        open_vacancy_windows_at_return: 0u64,
+        binding_complete: true,
+        schedule_place_count: 1u64,
+        schedule_affine_roots_mask: 1u64,
+        schedule_copyable_roots_mask: 0u64,
+        schedule_scheduled_roots_mask: 1u64,
+        transfer_spec: |affine_schedule|::TransferSpec {
+            op_kind: |affine_schedule|::OP_MOVE_STRUCTURAL,
+            has_structural_result: true,
+            result_type: 1u64,
+            current_carrier: 1u64,
+            moved_owner_carries: true,
+            ..
+        },
+        activation_operation: |prepared_owner|::ACT_PREPARE,
+        require_valid_activation: true
+    };
+    let aff_ok: |refusals|::OwnershipSyncOutcome = |machine_ownership|::verify_affine_moves_claims_and_schedule_with_scratch(
+        @aff_in,
+        @dom[..],
+        @no_events[..],
+        @no_moves[..],
+        @no_move_paths[..],
+        @p_segs[..],
+        @p_missing[..],
+        @c_pool[..],
+        @mutable c_spans[..],
+        @r_binds[..],
+        @mutable c_seen_ok[..],
+        @exp_bindings[..],
+        @sup_bindings[..],
+        @s_actions[..],
+        @s_expected[..]
+    );
+    require_true(aff_ok.admitted);
+
+    // Negative twin 3: undersized catalog_seen_scratch -> STAGE_REFUSAL_RESOURCE_LIMIT.
+    let aff_short: |refusals|::OwnershipSyncOutcome = |machine_ownership|::verify_affine_moves_claims_and_schedule_with_scratch(
+        @aff_in,
+        @dom[..],
+        @no_events[..],
+        @no_moves[..],
+        @no_move_paths[..],
+        @p_segs[..],
+        @p_missing[..],
+        @c_pool[..],
+        @mutable c_spans[..],
+        @r_binds[..],
+        @mutable c_seen_empty[..],
+        @exp_bindings[..],
+        @sup_bindings[..],
+        @s_actions[..],
+        @s_expected[..]
+    );
+    require_true(!aff_short.admitted && aff_short.refusal_family == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Negative twin 4: untransferred linear claim at return -> DETAIL_OWNED_CLAIM_CATALOG.
+    mutable aff_leaked_claim: |machine_ownership|::AffineFlowCheckInput = aff_in;
+    aff_leaked_claim.live_claims_at_return = 1u64;
+    let aff_leak_res: |refusals|::OwnershipSyncOutcome = |machine_ownership|::verify_affine_moves_claims_and_schedule_with_scratch(
+        @aff_leaked_claim,
+        @dom[..],
+        @no_events[..],
+        @no_moves[..],
+        @no_move_paths[..],
+        @p_segs[..],
+        @p_missing[..],
+        @c_pool[..],
+        @mutable c_spans[..],
+        @r_binds[..],
+        @mutable c_seen_ok[..],
+        @exp_bindings[..],
+        @sup_bindings[..],
+        @s_actions[..],
+        @s_expected[..]
+    );
+    require_true(!aff_leak_res.admitted && aff_leak_res.detail_code == |refusals|::DETAIL_OWNED_CLAIM_CATALOG);
+
+    // Native address escape refusal twin: local home returned -> DETAIL_RETURNED_ADDRESS_ESCAPE!
+    let addr_defs_local: [|native_borrows|::AddressDefRow; 1] = [|native_borrows|::AddressDefRow { kind: |native_borrows|::DEF_STORAGE, source_id: 0u64,.. }];
+    let no_inc: [u64; 0] = [];
+    mutable tr_queue: [u64; 4];
+    mutable tr_slots: [|native_borrows|::TraceSlot; 4];
+    mutable tr_edges: [|native_borrows|::DepEdgeRow; 4];
+    let home_borrowed: [|native_borrows|::HomeRow; 1] = [|native_borrows|::HomeRow { kind: |native_borrows|::HOME_FORMAL_BORROWED,.. }];
+    let home_local: [|native_borrows|::HomeRow; 1] = [|native_borrows|::HomeRow { kind: |native_borrows|::HOME_LOCAL,.. }];
+    let no_segs: [|native_borrows|::SegmentRow; 0] = [];
+
+    mutable ret_hdr: |returned_addresses|::SummaryTableHeader;
+    mutable ret_sums: [|returned_addresses|::FlatSummaryEntry; 1];
+    mutable ret_slots: [u64; 1];
+    mutable ret_s_st: [|returned_addresses|::FlatStorageInput; 1];
+    mutable ret_s_p: [u64; 1];
+    mutable ret_s_pa: [u64; 1];
+    mutable ret_cur: |returned_addresses|::FlatArenaCursor;
+    let no_bodies: [|returned_addresses|::FlatAddressReturnBody; 0] = [];
+    let no_u64: [u64; 0] = [];
+    let no_defs: [|returned_addresses|::FlatAddressDefinition; 0] = [];
+    let no_bool: [bool8; 0] = [];
+    let no_st: [|returned_addresses|::FlatStorage; 0] = [];
+    mutable m_u64_1: [u64; 1];
+    mutable m_u64_2: [u64; 1];
+    mutable m_u64_3: [u64; 1];
+    mutable m_u64_4: [u64; 1];
+    mutable m_u64_5: [u64; 1];
+    mutable m_u64_6: [u64; 1];
+    mutable m_u64_7: [u64; 1];
+    mutable m_u64_8: [u64; 1];
+    mutable m_bool_1: [bool8; 1];
+    mutable m_bool_2: [bool8; 1];
+    mutable m_bool_3: [bool8; 1];
+    mutable m_st_1: [|returned_addresses|::FlatStorage; 1];
+    mutable m_st_2: [|returned_addresses|::FlatStorage; 1];
+    mutable m_edges: [|returned_addresses|::AddressCallEdge; 1];
+
+    let nb_in: |machine_ownership|::NativeBorrowAndEscapeInput = |machine_ownership|::NativeBorrowAndEscapeInput {
+        machine_id: 77u64,
+        native_op_kind: |native_borrows|::OP_BORROW_AT,
+        native_result_is_ref: true,
+        native_result_access: |native_borrows|::ACCESS_SHARED,
+        native_authority_mask: |machine_ownership|::NATIVE_BORROW_AUTH_RAW_READ,
+        trace_root: 0u64,
+        require_address_trace: true,
+        check_returned_storage: true,
+        storage_root: 0u64,
+        storage_path_start: 0u64,
+        storage_path_len: 0u64,
+        address_call: |returned_addresses|::FlatAddressCall { .. },
+        require_exact_returned_addresses: false,
+        check_returned_addresses: false
+    };
+    let nb_ok: |refusals|::OwnershipSyncOutcome = |machine_ownership|::verify_native_borrows_and_returned_addresses_with_scratch(
+        @nb_in,
+        @addr_defs_local[..],
+        @no_inc[..],
+        @mutable tr_queue[..],
+        @mutable tr_slots[..],
+        @mutable tr_edges[..],
+        @home_borrowed[..],
+        @no_segs[..],
+        @mutable ret_hdr,
+        @mutable ret_sums[..],
+        @mutable ret_slots[..],
+        @mutable ret_s_st[..],
+        @mutable ret_s_p[..],
+        @mutable ret_s_pa[..],
+        @mutable ret_cur,
+        @no_bodies[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_defs[..],
+        @no_bool[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_st[..],
+        @no_u64[..],
+        @mutable m_u64_1[..],
+        @mutable m_bool_1[..],
+        @mutable m_u64_2[..],
+        @mutable m_st_1[..],
+        @mutable m_u64_3[..],
+        @mutable m_bool_2[..],
+        @mutable m_u64_4[..],
+        @mutable m_edges[..],
+        @mutable m_u64_5[..],
+        @mutable m_bool_3[..],
+        @mutable m_u64_6[..],
+        @mutable m_u64_7[..],
+        @mutable m_st_2[..],
+        @mutable m_u64_8[..]
+    );
+    require_true(nb_ok.admitted);
+
+    let nb_escape: |refusals|::OwnershipSyncOutcome = |machine_ownership|::verify_native_borrows_and_returned_addresses_with_scratch(
+        @nb_in,
+        @addr_defs_local[..],
+        @no_inc[..],
+        @mutable tr_queue[..],
+        @mutable tr_slots[..],
+        @mutable tr_edges[..],
+        @home_local[..],
+        @no_segs[..],
+        @mutable ret_hdr,
+        @mutable ret_sums[..],
+        @mutable ret_slots[..],
+        @mutable ret_s_st[..],
+        @mutable ret_s_p[..],
+        @mutable ret_s_pa[..],
+        @mutable ret_cur,
+        @no_bodies[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_defs[..],
+        @no_bool[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_st[..],
+        @no_u64[..],
+        @mutable m_u64_1[..],
+        @mutable m_bool_1[..],
+        @mutable m_u64_2[..],
+        @mutable m_st_1[..],
+        @mutable m_u64_3[..],
+        @mutable m_bool_2[..],
+        @mutable m_u64_4[..],
+        @mutable m_edges[..],
+        @mutable m_u64_5[..],
+        @mutable m_bool_3[..],
+        @mutable m_u64_6[..],
+        @mutable m_u64_7[..],
+        @mutable m_st_2[..],
+        @mutable m_u64_8[..]
+    );
+    require_true(!nb_escape.admitted && nb_escape.detail_code == |refusals|::DETAIL_RETURNED_ADDRESS_ESCAPE);
+}
+
+// ---------------------------------------------------------------------------
+// Test 3: References/views (V1-B absorb_qualifications_with_scratch past 256
+// with dirty probe_slots), resident references, suspension loans, and
+// unbounded 80-block CSR + <=64-block bitmask suspension frontier twins.
+// ---------------------------------------------------------------------------
+public machine test_references_views_and_unbounded_frontier_twins()
+    satisfies OwnershipAndSyncStageTests::run
+    crashes? Trap
+{
+    // 1. Qualification absorption past 256 items with dirty caller probe_slots (V1-B lift!).
+    mutable qual_target: [u32; 300];
+    mutable qual_source: [u32; 280];
+    fill_quals(@mutable qual_target[..], 10u64, 1u32, 0u64);
+    fill_quals(@mutable qual_source[..], 280u64, 5u32, 0u64);
+    mutable probe_dirty_ok: [u32; 1024];
+    fill_dirty_u32(@mutable probe_dirty_ok[..], 0u64);
+    mutable probe_non_pow2: [u32; 600];
+    mutable probe_short: [u32; 256];
+
+    let view_shared: |ref_views|::ViewShapeSpec = |ref_views|::ViewShapeSpec {
+        kind: |ref_views|::RV_SHAPE_ELEMENT_VIEW,
+        payload_type_id: 42u32,
+        byte_capacity: 0u64,
+        access: |ref_views|::RV_ACCESS_SHARED
+    };
+    let view_mut: |ref_views|::ViewShapeSpec = |ref_views|::ViewShapeSpec {
+        kind: |ref_views|::RV_SHAPE_ELEMENT_VIEW,
+        payload_type_id: 42u32,
+        byte_capacity: 0u64,
+        access: |ref_views|::RV_ACCESS_MUTABLE
+    };
+    let res_owner: |resident_refs|::ResidentOwner = |resident_refs|::ResidentOwner {
+        id: 500u64,
+        is_record: true,
+        multiplicity: |resident_refs|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: false
+    };
+    let res_backing: [|resident_refs|::BackingRangeFieldSpec; 2] = [
+        |resident_refs|::BackingRangeFieldSpec {
+            field_identity: 1u64,
+            is_scalar: false,
+            is_structural: true,
+            child_type_id: 500u64,
+            child_owns_linear_claim: true,
+            child_is_zero_byte_record: true
+        },
+        |resident_refs|::BackingRangeFieldSpec {
+            field_identity: 2u64,
+            is_scalar: true,
+            is_structural: false,
+            child_type_id: 0u64,
+            child_owns_linear_claim: false,
+            child_is_zero_byte_record: false
+        }
+    ];
+    let res_fields: [|resident_refs|::ResidentFieldSpec; 2] = [
+        |resident_refs|::ResidentFieldSpec {
+            field_id: 10u64,
+            is_erased: false,
+            scalar_kind: |resident_refs|::FIELD_SCALAR_ADDRESS
+        },
+        |resident_refs|::ResidentFieldSpec {
+            field_id: 11u64,
+            is_erased: false,
+            scalar_kind: |resident_refs|::FIELD_SCALAR_UNSIGNED_64
+        }
+    ];
+    let res_domains: [|resident_refs|::ResidentDomainRow; 2] = [
+        |resident_refs|::ResidentDomainRow { id: 700u64, carrier: 500u64 },
+        |resident_refs|::ResidentDomainRow { id: 701u64, carrier: 500u64 }
+    ];
+    let res_plans: [u64; 1] = [600u64];
+
+    let views_in: |references_and_frontier|::ReferenceViewsCheckInput = |references_and_frontier|::ReferenceViewsCheckInput {
+        subject_id: 500u64,
+        check_qualification_absorb: true,
+        target_qual_len: 10u64,
+        source_qual_len: 280u64,
+        check_accessor_read: true,
+        accessor_op_kind: |entry_values|::ACC_OP_READ,
+        accessor_is_copyable: true,
+        check_region_leaf: true,
+        leaf_logical_scalar_tag: 2u32,
+        leaf_stored_scalar_tag: 2u32,
+        leaf_width_bytes: 8u64,
+        leaf_region_transfer_width_bits: 64u64,
+        leaf_region_byte_offset: 0u64,
+        leaf_region_byte_length: 16u64,
+        leaf_byte_offset: 8u64,
+        check_descriptor_geometry: true,
+        source_view_shape: view_mut,
+        source_access: |ref_views|::RV_ACCESS_MUTABLE,
+        source_occurrence_access: |ref_views|::RV_ACCESS_MUTABLE,
+        target_view_shape: view_shared,
+        requested_reborrow_access: |ref_views|::RV_ACCESS_SHARED,
+        require_reborrow_match: true,
+        require_mutability_upgrade_match: false,
+        check_resident_plan: true,
+        resident_owner: res_owner,
+        resident_result: |resident_refs|::ResidentResult {
+            referent: 600u64,
+            access: |caps|::StructuralAccess::SharedBorrow
+        },
+        resident_access: |caps|::StructuralAccess::MutableBorrow,
+        resident_source: |resident_refs|::ResidentReferenceSource {
+            base: 10u64,
+            length: 11u64,
+            granted: 700u64,
+            resident: 701u64
+        }
+    };
+
+    // Positive twin: dirty 1024-slot probe table absorbs 10 + 280 -> 284 unique sorted quals, views & resident plan admit!
+    let v_ok: |references_and_frontier|::ReferenceViewsVerifyResult = |references_and_frontier|::verify_reference_views_and_qualifications_with_scratch(
+        @views_in,
+        @mutable qual_target[..],
+        @qual_source[..],
+        @mutable probe_dirty_ok[..],
+        @res_backing[..],
+        @res_fields[..],
+        @res_domains[..],
+        @res_plans[..]
+    );
+    require_true(v_ok.outcome.admitted && v_ok.absorbed_qual_length == 284u64 && v_ok.resident_plan_handle == 1u64);
+
+    // Negative twin 1: non-power-of-two or short probe_slots fails closed with STAGE_REFUSAL_RESOURCE_LIMIT.
+    let v_non_pow2: |references_and_frontier|::ReferenceViewsVerifyResult = |references_and_frontier|::verify_reference_views_and_qualifications_with_scratch(
+        @views_in,
+        @mutable qual_target[..],
+        @qual_source[..],
+        @mutable probe_non_pow2[..],
+        @res_backing[..],
+        @res_fields[..],
+        @res_domains[..],
+        @res_plans[..]
+    );
+    require_true(!v_non_pow2.outcome.admitted && v_non_pow2.outcome.refusal_family == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    let v_short: |references_and_frontier|::ReferenceViewsVerifyResult = |references_and_frontier|::verify_reference_views_and_qualifications_with_scratch(
+        @views_in,
+        @mutable qual_target[..],
+        @qual_source[..],
+        @mutable probe_short[..],
+        @res_backing[..],
+        @res_fields[..],
+        @res_domains[..],
+        @res_plans[..]
+    );
+    require_true(!v_short.outcome.admitted && v_short.outcome.refusal_family == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Negative twin 2: non-copyable accessor read -> STAGE_REFUSAL_ACCESS_REFERENT!
+    mutable views_noncopy: |references_and_frontier|::ReferenceViewsCheckInput = views_in;
+    views_noncopy.check_qualification_absorb = false;
+    views_noncopy.accessor_is_copyable = false;
+    let v_nc: |references_and_frontier|::ReferenceViewsVerifyResult = |references_and_frontier|::verify_reference_views_and_qualifications_with_scratch(
+        @views_noncopy,
+        @mutable qual_target[..],
+        @qual_source[..],
+        @mutable probe_dirty_ok[..],
+        @res_backing[..],
+        @res_fields[..],
+        @res_domains[..],
+        @res_plans[..]
+    );
+    require_true(!v_nc.outcome.admitted && v_nc.outcome.refusal_family == |refusals|::STAGE_REFUSAL_ACCESS_REFERENT);
+
+    // Negative twin 3: resident reference access escalation (Shared -> Mutable) -> DETAIL_RESIDENT_REFERENCE_INVALID!
+    mutable views_escalate: |references_and_frontier|::ReferenceViewsCheckInput = views_in;
+    views_escalate.check_qualification_absorb = false;
+    views_escalate.resident_access = |caps|::StructuralAccess::SharedBorrow;
+    views_escalate.resident_result = |resident_refs|::ResidentResult {
+        referent: 600u64,
+        access: |caps|::StructuralAccess::MutableBorrow
+    };
+    let v_esc: |references_and_frontier|::ReferenceViewsVerifyResult = |references_and_frontier|::verify_reference_views_and_qualifications_with_scratch(
+        @views_escalate,
+        @mutable qual_target[..],
+        @qual_source[..],
+        @mutable probe_dirty_ok[..],
+        @res_backing[..],
+        @res_fields[..],
+        @res_domains[..],
+        @res_plans[..]
+    );
+    require_true(!v_esc.outcome.admitted && v_esc.outcome.detail_code == |refusals|::DETAIL_RESIDENT_REFERENCE_INVALID);
+
+    // 2. Unbounded 80-block CSR suspension frontier (> 64 legacy bitmask cap) built directly from decoded ScalarBlocks!
+    mutable chain_blocks: [|scalar_body|::ScalarBlock; 80];
+    build_chain_blocks(@mutable chain_blocks[..], 0u64);
+    let chain_body: |scalar_body|::ScalarBodyResult = |scalar_body|::ScalarBodyResult { first_block: 0u64, block_count: 80u64, entry_block: 1u64, .. };
+    mutable block_uses: [u64; 80];
+    mutable block_defs: [u64; 80];
+    block_uses[79u64] = 8u64;
+    mutable succ_starts: [u64; 80];
+    mutable succ_counts: [u64; 80];
+    mutable succ_targets: [u64; 80];
+    mutable live_in: [u64; 80];
+    mutable pred_starts: [u64; 80];
+    mutable pred_counts: [u64; 80];
+    mutable pred_targets: [u64; 80];
+    mutable worklist: [u64; 80];
+    mutable in_worklist: [bool8; 80];
+
+    let csr_ok: |refusals|::OwnershipSyncOutcome = |references_and_frontier|::build_and_verify_decoded_body_frontier_with_scratch(
+        88u64,
+        @chain_body,
+        @chain_blocks[..],
+        @block_uses[..],
+        @block_defs[..],
+        @mutable succ_starts[..],
+        @mutable succ_counts[..],
+        @mutable succ_targets[..],
+        @mutable live_in[..],
+        @mutable pred_starts[..],
+        @mutable pred_counts[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(csr_ok.admitted && csr_ok.verified_blocks == 80u64 && live_in[0u64] == 8u64);
+
+    // Negative twin 4: undersized frontier worklist (40 < 80) -> STAGE_REFUSAL_RESOURCE_LIMIT.
+    mutable short_worklist: [u64; 40];
+    let csr_short: |refusals|::OwnershipSyncOutcome = |references_and_frontier|::build_and_verify_decoded_body_frontier_with_scratch(
+        88u64,
+        @chain_body,
+        @chain_blocks[..],
+        @block_uses[..],
+        @block_defs[..],
+        @mutable succ_starts[..],
+        @mutable succ_counts[..],
+        @mutable succ_targets[..],
+        @mutable live_in[..],
+        @mutable pred_starts[..],
+        @mutable pred_counts[..],
+        @mutable pred_targets[..],
+        @mutable short_worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(!csr_short.admitted && csr_short.refusal_family == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // 3. Bitmask <=64-block `compute_live_in_with_scratch` + unresolved loan refusal twin.
+    let small_uses: [u64; 2] = [0u64, 4u64];
+    let small_defs: [u64; 2] = [0u64, 0u64];
+    let small_succ: [u64; 2] = [2u64, 0u64];
+    let no_arg_path: [|suspension_loans|::ArgPathSeg; 0] = [];
+    let no_births: [|suspension_loans|::BirthNode; 0] = [];
+    mutable no_surv: [|suspension_loans|::SurvivingEntry; 0] = [];
+    mutable no_loans: [|suspension_loans|::LoanRecord; 0] = [];
+    mutable no_h: [u64; 0] = [];
+    mutable no_em: [bool8; 0] = [];
+    let no_csr_u64: [u64; 0] = [];
+    let op_defs: [u64; 1] = [0u64];
+    let op_uses: [u64; 1] = [0u64];
+    mutable small_live: [u64; 2];
+    mutable small_preds: [u64; 2];
+    mutable small_work: [u64; 2];
+    mutable small_in: [bool8; 2];
+    mutable empty_u64_m: [u64; 0] = [];
+
+    let fr_ok_in: |references_and_frontier|::SuspensionFrontierCheckInput = |references_and_frontier|::SuspensionFrontierCheckInput {
+        machine_id: 89u64,
+        num_blocks: 2u64,
+        check_loans: false,
+        loan_arg_place_id: 0u64,
+        loan_arg_place_kind: 0u8,
+        loan_arg_place_access: 0u8,
+        loan_arg_is_byte_literal: false,
+        loan_arg_tip_is_descriptor: false,
+        loan_arg_tip_access: 0u8,
+        loan_query_op_id: 0u64,
+        loan_query_loc: 0u64,
+        require_surviving_loan: false,
+        call_kind: |suspension_frontier|::CALL_DECLARED_MACHINE,
+        call_has_contract_entry: true,
+        call_contract_suspends: true,
+        call_has_possibilities: false,
+        call_all_contracts_present: true,
+        call_any_descriptor_suspends: false,
+        call_any_input_suspends: false,
+        call_any_ceiling_suspends: false,
+        call_block_index: 0u64,
+        call_op_index: 0u64,
+        call_term_uses: 0u64,
+        require_loans_resolved: true,
+        resolved_loan_mask: 4u64
+    };
+    mutable no_h_p: [u64; 0] = [];
+    mutable empty_u64_m2: [u64; 0] = [];
+    let fr_ok: |refusals|::OwnershipSyncOutcome = |references_and_frontier|::verify_suspension_loans_and_frontier_with_scratch(
+        @fr_ok_in,
+        @no_arg_path[..],
+        @no_births[..],
+        @mutable no_surv[..],
+        @mutable no_loans[..],
+        @mutable no_h[..],
+        @mutable no_em[..],
+        @mutable no_h_p[..],
+        @small_uses[..],
+        @small_defs[..],
+        false,
+        @small_succ[..],
+        @no_csr_u64[..],
+        @no_csr_u64[..],
+        @no_csr_u64[..],
+        @op_defs[..],
+        @op_uses[..],
+        @mutable small_live[..],
+        @mutable small_preds[..],
+        @mutable empty_u64_m[..],
+        @mutable empty_u64_m2[..],
+        @mutable small_work[..],
+        @mutable small_in[..]
+    );
+    require_true(fr_ok.admitted && small_live[0u64] == 4u64);
+
+    // Negative twin 5: live loan bit 4 NOT in resolved_loan_mask across suspending call -> DETAIL_SUSPENSION_FRONTIER_UNSAFE!
+    mutable fr_unresolved_in: |references_and_frontier|::SuspensionFrontierCheckInput = fr_ok_in;
+    fr_unresolved_in.resolved_loan_mask = 0u64;
+    let fr_bad: |refusals|::OwnershipSyncOutcome = |references_and_frontier|::verify_suspension_loans_and_frontier_with_scratch(
+        @fr_unresolved_in,
+        @no_arg_path[..],
+        @no_births[..],
+        @mutable no_surv[..],
+        @mutable no_loans[..],
+        @mutable no_h[..],
+        @mutable no_em[..],
+        @mutable no_h_p[..],
+        @small_uses[..],
+        @small_defs[..],
+        false,
+        @small_succ[..],
+        @no_csr_u64[..],
+        @no_csr_u64[..],
+        @no_csr_u64[..],
+        @op_defs[..],
+        @op_uses[..],
+        @mutable small_live[..],
+        @mutable small_preds[..],
+        @mutable empty_u64_m[..],
+        @mutable empty_u64_m2[..],
+        @mutable small_work[..],
+        @mutable small_in[..]
+    );
+    require_true(!fr_bad.admitted && fr_bad.detail_code == |refusals|::DETAIL_SUSPENSION_FRONTIER_UNSAFE);
+
+    machine fill_quals(
+        buf: @mutable [u32],
+        count: u64,
+        start_val: u32,
+        index: u64
+    )
+        requires count <= buf.length && count <= 500u64 && index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                buf[index] = start_val +| (index as u32);
+                fill_quals(buf, count, start_val, index + 1u64)
+            }
+        };
+    }
+
+    machine fill_dirty_u32(
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= buf.length
+        terminates by buf.length - index
+    {
+        match index < buf.length {
+            false -> {},
+            true -> {
+                buf[index] = 77777u32;
+                fill_dirty_u32(buf, index + 1u64)
+            }
+        };
+    }
+
+    machine build_chain_blocks(
+        buf: @mutable [|scalar_body|::ScalarBlock],
+        index: u64
+    )
+        requires buf.length == 80u64 && index <= 80u64
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
+            false -> {},
+            true -> {
+                let exit_term: |scalar_body|::ScalarExit = match index + 1u64 < 80u64 {
+                    true ->
+                        |scalar_body|::ScalarExit::Jump {
+                            successor: |scalar_body|::ScalarSuccessor {
+                                edge: index,
+                                target: index + 2u64,
+                                argument_start: 0u64,
+                                argument_count: 0u64
+                            }
+                        },
+                    false -> |scalar_body|::ScalarExit::ReturnUnit { edge: index }
+                };
+                buf[index] = |scalar_body|::ScalarBlock { id: index + 1u64, exit: exit_term, .. };
+                build_chain_blocks(buf, index + 1u64)
+            }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 4: Synchronization model (CSR lock order + masked CFG) & linear-token
+// verification + CFG linear-token flow positive/negative/undersized twins.
+// ---------------------------------------------------------------------------
+public machine test_sync_model_linear_tokens_and_cfg_flow_twins()
+    satisfies OwnershipAndSyncStageTests::run
+    crashes? Trap
+{
+    // 1. Acyclic lock order 0 -> 1 vs cyclic lock order 0 -> 1 -> 0.
+    let lock_offsets_acyclic: [u64; 3] = [0u64, 1u64, 1u64];
+    let lock_rows_acyclic: [|sync_model|::CsrLockTargetRow; 1] = [|sync_model|::CsrLockTargetRow { target_node: 1u64,.. }];
+    let lock_offsets_cyclic: [u64; 3] = [0u64, 1u64, 2u64];
+    let lock_rows_cyclic: [|sync_model|::CsrLockTargetRow; 2] = [
+        |sync_model|::CsrLockTargetRow { target_node: 1u64, .. },
+        |sync_model|::CsrLockTargetRow { target_node: 0u64, .. }
+    ];
+    mutable lock_color: [u64; 4];
+    mutable lock_s_node: [u64; 4];
+    mutable lock_s_cur: [u64; 4];
+    mutable lock_color_short: [u64; 1];
+
+    let masked_reach: [bool8; 2] = [true, true];
+    let masked_edges_ok: [|sync_model|::MaskedCfgEdgeRow; 1] = [|sync_model|::MaskedCfgEdgeRow { from_block: 0u64, to_block: 1u64,.. }];
+    let masked_edges_cycle: [|sync_model|::MaskedCfgEdgeRow; 2] = [
+        |sync_model|::MaskedCfgEdgeRow { from_block: 0u64, to_block: 1u64, .. },
+        |sync_model|::MaskedCfgEdgeRow { from_block: 1u64, to_block: 0u64, .. }
+    ];
+    mutable m_color: [u64; 4];
+    mutable m_node: [u64; 4];
+    mutable m_edge: [u64; 4];
+
+    let no_tokens: [|token_wait|::LiveToken; 0] = [];
+    let no_sites: [|sync_linear|::TokenSiteMeta; 0] = [];
+    let no_proj: [|token_wait|::Projection; 0] = [];
+    let no_locks: [|token_wait|::PlacePath; 0] = [];
+    mutable wait_edges: [|token_wait|::WaitEdge; 4];
+    let no_steps: [|sync_linear|::ReadinessStepRow; 0] = [];
+
+    let sync_in: |sync_and_linear_flow|::SyncModelCheckInput = |sync_and_linear_flow|::SyncModelCheckInput {
+        subject_id: 90u64,
+        lock_node_count: 2u64,
+        masked_block_count: 2u64,
+        check_readiness_chain: false,
+        readiness_entry_machine: 0u64,
+        readiness_parked_boundary: 0u64
+    };
+
+    // Positive twin: acyclic lock-order CSR + acyclic masked CFG admits.
+    let s_ok: |refusals|::OwnershipSyncOutcome = |sync_and_linear_flow|::verify_sync_model_and_tokens_with_scratch(
+        @sync_in,
+        @lock_offsets_acyclic[..],
+        @lock_rows_acyclic[..],
+        @mutable lock_color[..],
+        @mutable lock_s_node[..],
+        @mutable lock_s_cur[..],
+        @masked_reach[..],
+        @masked_edges_ok[..],
+        @mutable m_color[..],
+        @mutable m_node[..],
+        @mutable m_edge[..],
+        @no_tokens[..],
+        @no_sites[..],
+        @no_proj[..],
+        @no_locks[..],
+        @mutable wait_edges[..],
+        @no_steps[..]
+    );
+    require_true(s_ok.admitted);
+
+    // Negative twin 1: lock-order cycle -> DETAIL_LOCK_ORDER_CYCLE!
+    let s_lock_cyc: |refusals|::OwnershipSyncOutcome = |sync_and_linear_flow|::verify_sync_model_and_tokens_with_scratch(
+        @sync_in,
+        @lock_offsets_cyclic[..],
+        @lock_rows_cyclic[..],
+        @mutable lock_color[..],
+        @mutable lock_s_node[..],
+        @mutable lock_s_cur[..],
+        @masked_reach[..],
+        @masked_edges_ok[..],
+        @mutable m_color[..],
+        @mutable m_node[..],
+        @mutable m_edge[..],
+        @no_tokens[..],
+        @no_sites[..],
+        @no_proj[..],
+        @no_locks[..],
+        @mutable wait_edges[..],
+        @no_steps[..]
+    );
+    require_true(!s_lock_cyc.admitted && s_lock_cyc.refusal_family == |refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW && s_lock_cyc.detail_code == |refusals|::DETAIL_LOCK_ORDER_CYCLE);
+
+    // Negative twin 2: masked CFG cycle -> DETAIL_MASKED_CFG_CYCLE!
+    let s_masked_cyc: |refusals|::OwnershipSyncOutcome = |sync_and_linear_flow|::verify_sync_model_and_tokens_with_scratch(
+        @sync_in,
+        @lock_offsets_acyclic[..],
+        @lock_rows_acyclic[..],
+        @mutable lock_color[..],
+        @mutable lock_s_node[..],
+        @mutable lock_s_cur[..],
+        @masked_reach[..],
+        @masked_edges_cycle[..],
+        @mutable m_color[..],
+        @mutable m_node[..],
+        @mutable m_edge[..],
+        @no_tokens[..],
+        @no_sites[..],
+        @no_proj[..],
+        @no_locks[..],
+        @mutable wait_edges[..],
+        @no_steps[..]
+    );
+    require_true(!s_masked_cyc.admitted && s_masked_cyc.detail_code == |refusals|::DETAIL_MASKED_CFG_CYCLE);
+
+    // Negative twin 3: undersized lock_color scratch -> STAGE_REFUSAL_RESOURCE_LIMIT!
+    let s_short: |refusals|::OwnershipSyncOutcome = |sync_and_linear_flow|::verify_sync_model_and_tokens_with_scratch(
+        @sync_in,
+        @lock_offsets_acyclic[..],
+        @lock_rows_acyclic[..],
+        @mutable lock_color_short[..],
+        @mutable lock_s_node[..],
+        @mutable lock_s_cur[..],
+        @masked_reach[..],
+        @masked_edges_ok[..],
+        @mutable m_color[..],
+        @mutable m_node[..],
+        @mutable m_edge[..],
+        @no_tokens[..],
+        @no_sites[..],
+        @no_proj[..],
+        @no_locks[..],
+        @mutable wait_edges[..],
+        @no_steps[..]
+    );
+    require_true(!s_short.admitted && s_short.refusal_family == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+
+    // Negative twin 4: empty readiness chain when check_readiness_chain = true -> DETAIL_LINEAR_SYNC_READINESS_INVALID!
+    mutable sync_ready_bad: |sync_and_linear_flow|::SyncModelCheckInput = sync_in;
+    sync_ready_bad.check_readiness_chain = true;
+    sync_ready_bad.readiness_entry_machine = 90u64;
+    sync_ready_bad.readiness_parked_boundary = 91u64;
+    let s_ready: |refusals|::OwnershipSyncOutcome = |sync_and_linear_flow|::verify_sync_model_and_tokens_with_scratch(
+        @sync_ready_bad,
+        @lock_offsets_acyclic[..],
+        @lock_rows_acyclic[..],
+        @mutable lock_color[..],
+        @mutable lock_s_node[..],
+        @mutable lock_s_cur[..],
+        @masked_reach[..],
+        @masked_edges_ok[..],
+        @mutable m_color[..],
+        @mutable m_node[..],
+        @mutable m_edge[..],
+        @no_tokens[..],
+        @no_sites[..],
+        @no_proj[..],
+        @no_locks[..],
+        @mutable wait_edges[..],
+        @no_steps[..]
+    );
+    require_true(!s_ready.admitted && s_ready.detail_code == |refusals|::DETAIL_LINEAR_SYNC_READINESS_INVALID);
+
+    // 2. Full linear-sync CFG flow runner positive & undersized-scratch twins.
+    let f_machs: [|sync_flow_state|::FlowMachineRow; 1] = [|sync_flow_state|::FlowMachineRow { machine_id: 95u64, core_op: |sync_flow_classification|::CORE_OP_NONE, termination_guaranteed: true, block_start: 0u64, block_len: 1u64, entry_block_idx: 0u64,.. }];
+    let f_blocks: [|sync_flow_state|::FlowBlockRow; 1] = [|sync_flow_state|::FlowBlockRow { block_id: 0u64, term_kind: |sync_flow_state|::FLOW_TERM_RETURN,.. }];
+    let no_places: [|sync_flow_state|::FlowPlaceRow; 0] = [];
+    let no_ftypes: [|sync_flow_classification|::FlowTypeRow; 0] = [];
+    let no_carries: [bool8; 0] = [];
+    let no_fops: [|sync_flow_state|::FlowOpRow; 0] = [];
+    let no_fargs: [|sync_flow_state|::FlowStructuralArg; 0] = [];
+    let no_fedges: [|sync_flow_state|::FlowEdgeRow; 0] = [];
+    let no_fclean: [|sync_flow_state|::FlowCleanupRow; 0] = [];
+    let no_fu64: [u64; 0] = [];
+    let no_fbound: [|sync_flow_state|::FlowBoundaryRow; 0] = [];
+    let no_fimp: [|sync_flow_state|::FlowSummaryMeta; 0] = [];
+    mutable f_offsets: [u64; 1];
+    mutable f_offsets_empty: [u64; 0] = [];
+    mutable f_sums: [|sync_flow_state|::FlowSummaryMeta; 1];
+    mutable f_has: [bool8; 1];
+    mutable f_proj: [|token_wait|::Projection; 4];
+    mutable f_em: [|sync_flow_state|::FlowBlockEntryMeta; 4];
+    mutable f_el: [|sync_flow_state|::FlowLiveToken; 4];
+    mutable f_eo: [|sync_flow_state|::FlowOriginEntry; 4];
+    mutable f_eoc: [|sync_flow_state|::FlowOccupancyEntry; 4];
+    mutable f_wl: [|sync_flow_state|::FlowLiveToken; 4];
+    mutable f_wo: [|sync_flow_state|::FlowOriginEntry; 4];
+    mutable f_wf: [|sync_flow_state|::FlowFieldEntry; 4];
+    mutable f_wp: [|sync_flow_state|::FlowTaskPoolEntry; 4];
+    mutable f_woc: [|sync_flow_state|::FlowOccupancyEntry; 4];
+    mutable f_tl: [|sync_flow_state|::FlowLiveToken; 4];
+    mutable f_act: [|token_wait|::PlacePath; 4];
+    mutable f_pq: [u64; 4];
+    mutable f_ol: [|sync_flow_state|::FlowLiveToken; 4];
+    mutable f_os: [|sync_flow_state|::FlowSite; 4];
+    mutable f_vt: [|token_wait|::LiveToken; 4];
+    mutable f_ve: [|token_wait|::WaitEdge; 4];
+
+    let flow_ok: |refusals|::OwnershipSyncOutcome = |sync_and_linear_flow|::verify_linear_sync_cfg_flow_with_scratch(
+        @f_machs[..],
+        @no_places[..],
+        @no_ftypes[..],
+        @no_carries[..],
+        @f_blocks[..],
+        @no_fops[..],
+        @no_fargs[..],
+        @no_fedges[..],
+        @no_fclean[..],
+        @no_fu64[..],
+        @no_fbound[..],
+        @no_fu64[..],
+        @no_fu64[..],
+        @no_fimp[..],
+        |sync_verdict|::SCOPE_EXECUTABLE,
+        @no_locks[..],
+        @mutable f_offsets[..],
+        @mutable f_sums[..],
+        @mutable f_has[..],
+        @mutable f_proj[..],
+        @mutable f_em[..],
+        @mutable f_el[..],
+        @mutable f_eo[..],
+        @mutable f_eoc[..],
+        @mutable f_wl[..],
+        @mutable f_wo[..],
+        @mutable f_wf[..],
+        @mutable f_wp[..],
+        @mutable f_woc[..],
+        @mutable f_tl[..],
+        @mutable f_act[..],
+        @mutable f_pq[..],
+        @mutable f_ol[..],
+        @mutable f_os[..],
+        @mutable f_vt[..],
+        @mutable f_ve[..]
+    );
+    require_true(flow_ok.admitted && flow_ok.verified_machines == 1u64);
+
+    let flow_short: |refusals|::OwnershipSyncOutcome = |sync_and_linear_flow|::verify_linear_sync_cfg_flow_with_scratch(
+        @f_machs[..],
+        @no_places[..],
+        @no_ftypes[..],
+        @no_carries[..],
+        @f_blocks[..],
+        @no_fops[..],
+        @no_fargs[..],
+        @no_fedges[..],
+        @no_fclean[..],
+        @no_fu64[..],
+        @no_fbound[..],
+        @no_fu64[..],
+        @no_fu64[..],
+        @no_fimp[..],
+        |sync_verdict|::SCOPE_EXECUTABLE,
+        @no_locks[..],
+        @mutable f_offsets_empty[..],
+        @mutable f_sums[..],
+        @mutable f_has[..],
+        @mutable f_proj[..],
+        @mutable f_em[..],
+        @mutable f_el[..],
+        @mutable f_eo[..],
+        @mutable f_eoc[..],
+        @mutable f_wl[..],
+        @mutable f_wo[..],
+        @mutable f_wf[..],
+        @mutable f_wp[..],
+        @mutable f_woc[..],
+        @mutable f_tl[..],
+        @mutable f_act[..],
+        @mutable f_pq[..],
+        @mutable f_ol[..],
+        @mutable f_os[..],
+        @mutable f_vt[..],
+        @mutable f_ve[..]
+    );
+    require_true(!flow_short.admitted && flow_short.refusal_family == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+}
+
+// ---------------------------------------------------------------------------
+// Test 5: Unified `verify_ownership_and_sync_with_scratch` end-to-end V3 entry
+// and `required_scratch_*` sizing helpers.
+// ---------------------------------------------------------------------------
+public machine test_unified_stage_entrypoint_and_sizing_twins()
+    satisfies OwnershipAndSyncStageTests::run
+    crashes? Trap
+{
+    let m_sizing: |refusals|::MachineScratchSizing = |ownership_and_sync|::required_scratch_for_machine_body(80u64, 120u64, 300u64, 4u64, 8u64);
+    require_true(m_sizing.frontier_blocks_len == 80u64 && m_sizing.frontier_edges_len == 120u64 && m_sizing.qualification_probe_slots_len == 1024u64
+        && m_sizing.sync_wait_edges_len == 16u64 && m_sizing.lock_order_nodes_len == 8u64);
+
+    let no_bytes: [u8; 0] = [];
+    let no_types: [|structural_cat|::StructuralRow; 0] = [];
+    let mach: [|module_cat|::MachineEntryRow; 1] = [|module_cat|::MachineEntryRow { body: |body_cat|::MachineBodyRow { machine_id: 1u64, block_count: 1u64,.. },.. }];
+    let no_envs: [|callables|::OptionalEnvelopeRow; 0] = [];
+    mutable perm_t: [|affine_permissions|::TypePermDesc; 1];
+    mutable perm_c: [u64; 1];
+    mutable sh_t: [|shape_transfers|::ShapeType; 1];
+    mutable sh_f: [|shape_transfers|::ShapeField; 1];
+    mutable sh_s: [u8; 1];
+    mutable sh_i: [u64; 1];
+    mutable sh_u: [u64; 1];
+    mutable sm_t: [|shared_mutation|::SharedMutTypeRow; 1];
+    mutable sm_f: [|shared_mutation|::SharedMutFieldRow; 1];
+    mutable sm_fr: [|shared_mutation|::MutFrame; 2];
+    mutable sm_m: [u8; 1];
+    mutable ic_t: [|inline_carriers|::InlineCarrierTypeRow; 1];
+    mutable ic_f: [|inline_carriers|::InlineCarrierFieldRow; 1];
+
+    let cat_pol: |catalog_projection|::CatalogOwnershipPolicy = |catalog_projection|::default_catalog_ownership_policy();
+    let body_pol: |machine_ownership|::DecodedBodyOwnershipPolicy = |machine_ownership|::DecodedBodyOwnershipPolicy {
+        machine_id: 1u64,
+        native_borrow_authority_mask: 0u64,
+        allow_structural_decomposition: false,
+        require_atomic_sync_summary: true
+    };
+    let body: |scalar_body|::ScalarBodyResult = |scalar_body|::ScalarBodyResult { first_block: 0u64, block_count: 1u64, entry_block: 1u64, .. };
+    let blocks: [|scalar_body|::ScalarBlock; 1] = [|scalar_body|::ScalarBlock { id: 1u64, exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 0u64 },.. }];
+    let ops: [|scalar_body|::ScalarOperation; 0] = [];
+    let no_decomp: [|nominal_cleanup|::DecompositionFieldSpec; 0] = [];
+
+    let views_in: |references_and_frontier|::ReferenceViewsCheckInput = |references_and_frontier|::ReferenceViewsCheckInput {
+        subject_id: 1u64,
+        check_qualification_absorb: false,
+        target_qual_len: 0u64,
+        source_qual_len: 0u64,
+        check_accessor_read: false,
+        accessor_op_kind: 0u8,
+        accessor_is_copyable: true,
+        check_region_leaf: false,
+        leaf_logical_scalar_tag: 0u32,
+        leaf_stored_scalar_tag: 0u32,
+        leaf_width_bytes: 0u64,
+        leaf_region_transfer_width_bits: 0u64,
+        leaf_region_byte_offset: 0u64,
+        leaf_region_byte_length: 0u64,
+        leaf_byte_offset: 0u64,
+        check_descriptor_geometry: false,
+        source_view_shape: |ref_views|::ViewShapeSpec { .. },
+        source_access: 0u8,
+        source_occurrence_access: 0u8,
+        target_view_shape: |ref_views|::ViewShapeSpec { .. },
+        requested_reborrow_access: 0u8,
+        require_reborrow_match: false,
+        require_mutability_upgrade_match: false,
+        check_resident_plan: false,
+        resident_owner: |resident_refs|::ResidentOwner { .. },
+        resident_result: |resident_refs|::ResidentResult { referent: 0u64, access: |caps|::StructuralAccess::Owned },
+        resident_access: |caps|::StructuralAccess::Owned,
+        resident_source: |resident_refs|::ResidentReferenceSource { .. }
+    };
+    mutable q_t: [u32; 4];
+    let q_s: [u32; 0] = [];
+    mutable q_p: [u32; 4];
+    let no_rb: [|resident_refs|::BackingRangeFieldSpec; 0] = [];
+    let no_rf: [|resident_refs|::ResidentFieldSpec; 0] = [];
+    let no_rd: [|resident_refs|::ResidentDomainRow; 0] = [];
+    let no_u64: [u64; 0] = [];
+
+    let fr_in: |references_and_frontier|::SuspensionFrontierCheckInput = |references_and_frontier|::SuspensionFrontierCheckInput {
+        machine_id: 1u64,
+        num_blocks: 1u64,
+        check_loans: false,
+        ..
+    };
+    let no_ap: [|suspension_loans|::ArgPathSeg; 0] = [];
+    let no_bn: [|suspension_loans|::BirthNode; 0] = [];
+    mutable no_sv: [|suspension_loans|::SurvivingEntry; 0] = [];
+    mutable no_lr: [|suspension_loans|::LoanRecord; 0] = [];
+    mutable no_mu64_1: [u64; 0] = [];
+    mutable no_mu64_2: [u64; 0] = [];
+    mutable no_mu64_3: [u64; 0] = [];
+    mutable no_mu64_4: [u64; 0] = [];
+    mutable no_mu64_5: [u64; 0] = [];
+    mutable no_mu64_6: [u64; 0] = [];
+    mutable no_mu64_7: [u64; 0] = [];
+    mutable no_mu64_8: [u64; 0] = [];
+    mutable no_mu64_9: [u64; 0] = [];
+    mutable no_mu64_10: [u64; 0] = [];
+    mutable no_mu64_11: [u64; 0] = [];
+    mutable no_mb: [bool8; 0] = [];
+    let b_uses: [u64; 1] = [0u64];
+    let b_defs: [u64; 1] = [0u64];
+    let b_succ: [u64; 1] = [0u64];
+    mutable b_live: [u64; 1];
+    mutable b_pred: [u64; 1];
+    mutable b_work: [u64; 1];
+    mutable b_inw: [bool8; 1];
+
+    let sync_in: |sync_and_linear_flow|::SyncModelCheckInput = |sync_and_linear_flow|::SyncModelCheckInput {
+        subject_id: 1u64,
+        lock_node_count: 0u64,
+        masked_block_count: 0u64,
+        check_readiness_chain: false,
+        readiness_entry_machine: 0u64,
+        readiness_parked_boundary: 0u64
+    };
+    let no_lrows: [|sync_model|::CsrLockTargetRow; 0] = [];
+    let no_bools: [bool8; 0] = [];
+    let no_medges: [|sync_model|::MaskedCfgEdgeRow; 0] = [];
+    let no_toks: [|token_wait|::LiveToken; 0] = [];
+    let no_tsites: [|sync_linear|::TokenSiteMeta; 0] = [];
+    let no_projs: [|token_wait|::Projection; 0] = [];
+    let no_plocks: [|token_wait|::PlacePath; 0] = [];
+    mutable no_wedges: [|token_wait|::WaitEdge; 0] = [];
+    let no_rsteps: [|sync_linear|::ReadinessStepRow; 0] = [];
+
+    let full_ok: |refusals|::OwnershipSyncOutcome = |ownership_and_sync|::verify_ownership_and_sync_with_scratch(
+        @cat_pol,
+        @no_bytes[..],
+        @no_types[..],
+        @mach[..],
+        @no_envs[..],
+        @mutable perm_t[..],
+        @mutable perm_c[..],
+        @mutable sh_t[..],
+        @mutable sh_f[..],
+        @mutable sh_s[..],
+        @mutable sh_i[..],
+        @mutable sh_u[..],
+        @mutable sm_t[..],
+        @mutable sm_f[..],
+        @mutable sm_fr[..],
+        @mutable sm_m[..],
+        @mutable ic_t[..],
+        @mutable ic_f[..],
+        @body_pol,
+        @body,
+        @mach[0u64].body,
+        @blocks[..],
+        @ops[..],
+        @no_decomp[..],
+        false,
+        @views_in,
+        @mutable q_t[..],
+        @q_s[..],
+        @mutable q_p[..],
+        @no_rb[..],
+        @no_rf[..],
+        @no_rd[..],
+        @no_u64[..],
+        @fr_in,
+        @no_ap[..],
+        @no_bn[..],
+        @mutable no_sv[..],
+        @mutable no_lr[..],
+        @mutable no_mu64_1[..],
+        @mutable no_mb[..],
+        @mutable no_mu64_2[..],
+        @b_uses[..],
+        @b_defs[..],
+        false,
+        @b_succ[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_u64[..],
+        @mutable b_live[..],
+        @mutable b_pred[..],
+        @mutable no_mu64_3[..],
+        @mutable no_mu64_4[..],
+        @mutable b_work[..],
+        @mutable b_inw[..],
+        @sync_in,
+        @no_u64[..],
+        @no_lrows[..],
+        @mutable no_mu64_5[..],
+        @mutable no_mu64_6[..],
+        @mutable no_mu64_7[..],
+        @no_bools[..],
+        @no_medges[..],
+        @mutable no_mu64_8[..],
+        @mutable no_mu64_9[..],
+        @mutable no_mu64_10[..],
+        @no_toks[..],
+        @no_tsites[..],
+        @no_projs[..],
+        @no_plocks[..],
+        @mutable no_wedges[..],
+        @no_rsteps[..]
+    );
+    require_true(full_ok.admitted && full_ok.verified_machines == 1u64 && full_ok.verified_blocks == 1u64);
+
+    // Negative twin: pass an empty frontier worklist to unified entry -> STAGE_REFUSAL_RESOURCE_LIMIT!
+    let full_short: |refusals|::OwnershipSyncOutcome = |ownership_and_sync|::verify_ownership_and_sync_with_scratch(
+        @cat_pol,
+        @no_bytes[..],
+        @no_types[..],
+        @mach[..],
+        @no_envs[..],
+        @mutable perm_t[..],
+        @mutable perm_c[..],
+        @mutable sh_t[..],
+        @mutable sh_f[..],
+        @mutable sh_s[..],
+        @mutable sh_i[..],
+        @mutable sh_u[..],
+        @mutable sm_t[..],
+        @mutable sm_f[..],
+        @mutable sm_fr[..],
+        @mutable sm_m[..],
+        @mutable ic_t[..],
+        @mutable ic_f[..],
+        @body_pol,
+        @body,
+        @mach[0u64].body,
+        @blocks[..],
+        @ops[..],
+        @no_decomp[..],
+        false,
+        @views_in,
+        @mutable q_t[..],
+        @q_s[..],
+        @mutable q_p[..],
+        @no_rb[..],
+        @no_rf[..],
+        @no_rd[..],
+        @no_u64[..],
+        @fr_in,
+        @no_ap[..],
+        @no_bn[..],
+        @mutable no_sv[..],
+        @mutable no_lr[..],
+        @mutable no_mu64_1[..],
+        @mutable no_mb[..],
+        @mutable no_mu64_2[..],
+        @b_uses[..],
+        @b_defs[..],
+        false,
+        @b_succ[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_u64[..],
+        @no_u64[..],
+        @mutable b_live[..],
+        @mutable b_pred[..],
+        @mutable no_mu64_3[..],
+        @mutable no_mu64_4[..],
+        @mutable no_mu64_11[..],
+        @mutable b_inw[..],
+        @sync_in,
+        @no_u64[..],
+        @no_lrows[..],
+        @mutable no_mu64_5[..],
+        @mutable no_mu64_6[..],
+        @mutable no_mu64_7[..],
+        @no_bools[..],
+        @no_medges[..],
+        @mutable no_mu64_8[..],
+        @mutable no_mu64_9[..],
+        @mutable no_mu64_10[..],
+        @no_toks[..],
+        @no_tsites[..],
+        @no_projs[..],
+        @no_plocks[..],
+        @mutable no_wedges[..],
+        @no_rsteps[..]
+    );
+    require_true(!full_short.admitted && full_short.refusal_family == |refusals|::STAGE_REFUSAL_RESOURCE_LIMIT);
+}
