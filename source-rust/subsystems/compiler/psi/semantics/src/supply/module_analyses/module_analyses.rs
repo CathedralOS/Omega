@@ -729,6 +729,133 @@ impl DescriptorRowFamily {
     }
 }
 
+pub(crate) const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
+
+/// One immutable planning round. Only walks needing storage force the graph.
+pub struct AffineWave<'a> {
+    analyses: &'a ModuleAnalyses<'a>,
+    roots: Box<[usize]>,
+    graph: OnceLock<Option<AffineGraph>>,
+}
+
+struct AffineGraph {
+    offsets: Box<[usize]>,
+    slots: Box<[usize]>,
+}
+
+impl<'a> AffineWave<'a> {
+    pub fn affine(
+        &self,
+        machine: MachineId,
+    ) -> Result<crate::plain_affine::MachineAffine<'_>, crate::plain_affine::Error> {
+        self.analyses.affine(machine).map(|walk| walk.in_wave(self))
+    }
+
+    pub(crate) fn view(&self, machine: MachineId) -> Option<DescriptorRowView<'_>> {
+        let slot = self.analyses.machine_slots.slot(machine)?;
+        let position = self.roots.binary_search(&slot).ok()?;
+        let graph = self.graph.get_or_init(|| self.prepare()).as_ref()?;
+        let analyses = self.analyses;
+        Some(DescriptorRowView {
+            rows: ViewRows::Shared {
+                analyses,
+                family: analyses.family(DescriptorSlotKind::BorrowedStorage),
+                machine_slots: &analyses.machine_slots,
+                members: &graph.slots[graph.offsets[position]..graph.offsets[position + 1]],
+            },
+        })
+    }
+
+    fn prepare(&self) -> Option<AffineGraph> {
+        // Dynamic resolution and graph failures must remain root-specific.
+        let analyses = self.analyses;
+        if self.roots.len() < 2
+            || !analyses.dynamic_slots().is_empty()
+            || analyses.module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES
+        {
+            return None;
+        }
+        let rows = analyses
+            .descriptor_closure(
+                DescriptorSlotKind::BorrowedStorage,
+                self.roots
+                    .iter()
+                    .map(|&slot| analyses.module.machines[slot].id),
+            )
+            .ok()?;
+        let DescriptorRows::Shared {
+            members,
+            family,
+            machine_slots,
+            ..
+        } = &rows
+        else {
+            return None;
+        };
+        // The ownership walker records every visible machine as a dependency.
+        // Project the union back to exact closures without a BFS or sort per root.
+        let count = analyses.module.machines.len();
+        let mut offsets = vec![0u32; count + 1];
+        let mut edges = Vec::new();
+        for &caller in members {
+            let callees = family.callees_by_slot[caller].get()?.as_ref().ok()?;
+            for &callee in callees.iter() {
+                let slot = machine_slots.slot(callee)?;
+                offsets[slot + 1] += 1;
+                edges.push((slot, caller as u32));
+            }
+        }
+        for slot in 0..count {
+            offsets[slot + 1] += offsets[slot];
+        }
+        let mut cursors = offsets.clone();
+        let mut callers = vec![0; edges.len()];
+        for (slot, caller) in edges {
+            callers[cursors[slot] as usize] = caller;
+            cursors[slot] += 1;
+        }
+        let mut slots = Vec::new();
+        let mut starts = vec![0];
+        let mut masks = vec![0u64; count * self.roots.len().div_ceil(64)];
+        for (position, &root) in self.roots.iter().enumerate() {
+            masks[position / 64 * count + root] |= 1 << (position % 64);
+        }
+        ModuleSummaryTable::propagate_roots(&offsets, &callers, &mut masks);
+        for (chunk, masks) in self.roots.chunks(64).zip(masks.chunks_exact(count)) {
+            // Transpose only reached pairs, in module order. A wide level
+            // of independent leaves should take linear space and work.
+            fn visit(mut mask: u64, mut emit: impl FnMut(usize)) {
+                while mask != 0 {
+                    emit(mask.trailing_zeros() as usize);
+                    mask &= mask - 1;
+                }
+            }
+            let mut positions = [0usize; 64];
+            for &slot in members {
+                visit(masks[slot], |bit| positions[bit] += 1);
+            }
+            let mut end = slots.len();
+            for position in &mut positions[..chunk.len()] {
+                let size = *position;
+                *position = end;
+                end += size;
+                starts.push(end);
+            }
+            slots.resize(end, 0);
+            for &slot in members {
+                visit(masks[slot], |bit| {
+                    slots[positions[bit]] = slot;
+                    positions[bit] += 1;
+                });
+            }
+        }
+        Some(AffineGraph {
+            offsets: starts.into(),
+            slots: slots.into(),
+        })
+    }
+}
+
 /// The descriptor rows of one closure.
 pub enum DescriptorRows<'a> {
     /// Members of a bundle's row family, in module order. Every member's row
@@ -2811,6 +2938,16 @@ impl<'m> ModuleAnalyses<'m> {
         self.tracks_native_addresses
     }
 
+    pub fn affine_wave(&self, slots: impl IntoIterator<Item = usize>) -> AffineWave<'_> {
+        let mut roots: Vec<_> = slots.into_iter().collect();
+        roots.sort_unstable();
+        AffineWave {
+            analyses: self,
+            roots: roots.into(),
+            graph: OnceLock::new(),
+        }
+    }
+
     /// The affine walks of `machine`. They take the machine's borrowed-storage
     /// closure from this bundle's shared rows, unless the closure reaches a
     /// dynamic call, and share the bundle's call fences, type permissions and
@@ -2906,10 +3043,9 @@ impl<'m> ModuleAnalyses<'m> {
     }
 
     /// Validate the `BorrowedStorage` closure of `roots` in bounded waves of
-    /// `wave_size` machines, invoking `on_row` for each reached row before
-    /// immediately evicting that wave's adapted `DescriptorMachine` rows while
-    /// retaining `callees_by_slot`. Returns `Ok(Some(sorted_member_slots))` on
-    /// the shared path or `Ok(None)` when dynamic slots require owned rows.
+    /// `wave_size` machines, invoking `on_row` for each reached row and
+    /// evicting batches only for large modules while retaining call edges.
+    /// Returns sorted member slots or None when dynamic slots require owned rows.
     pub(crate) fn stream_borrowed_storage_closure<E>(
         &mut self,
         roots: impl IntoIterator<Item = MachineId>,
@@ -2952,7 +3088,9 @@ impl<'m> ModuleAnalyses<'m> {
                     .iter()
                     .any(|&slot| members_contains(&dynamic_slots, slot))
             {
-                self.evict_descriptor_rows();
+                if machine_count > KEEP_WARM_WRITE_FRAME_MACHINES {
+                    self.evict_descriptor_rows();
+                }
                 return Ok(Ok(None));
             }
             pending_callees.clear();
@@ -2985,13 +3123,16 @@ impl<'m> ModuleAnalyses<'m> {
                     missing = Some(missing.map_or(callee, |previous| previous.min(callee)));
                 }
             }
+            if machine_count <= KEEP_WARM_WRITE_FRAME_MACHINES {
+                continue;
+            }
             self.evict_borrowed_storage_slots(&batch);
             batch_index += 1;
-            if machine_count >= 1024 && batch_index.is_multiple_of(4) {
+            if batch_index.is_multiple_of(4) {
                 worker_budget::purge_phase_memory();
             }
         }
-        if machine_count >= 1024 {
+        if machine_count > KEEP_WARM_WRITE_FRAME_MACHINES {
             worker_budget::purge_phase_memory();
         }
         if let Some((_, error)) = first_error {
@@ -3467,7 +3608,15 @@ impl<'m> ModuleAnalyses<'m> {
         kind: DescriptorSlotKind,
         rows: &'s DescriptorRows<'_>,
     ) -> DescriptorAnalysis<'s> {
-        let mut analysis = DescriptorAnalysis::with_type_index(self, rows.view(), kind);
+        self.analysis_for_view(kind, rows.view())
+    }
+
+    pub(crate) fn analysis_for_view<'s>(
+        &'s self,
+        kind: DescriptorSlotKind,
+        view: DescriptorRowView<'s>,
+    ) -> DescriptorAnalysis<'s> {
+        let mut analysis = DescriptorAnalysis::with_type_index(self, view, kind);
         if kind == DescriptorSlotKind::BorrowedStorage {
             let descriptor_summaries = self.descriptor_summaries.get_or_init(|| {
                 ModuleSummaries::for_family(self.module, self.family(kind).identity)
@@ -4026,6 +4175,11 @@ impl<'m> ModuleAnalyses<'m> {
             machine_slots: &self.machine_slots,
             members,
         })
+    }
+
+    /// Dynamic targets are resolved against the current root set.
+    pub fn has_dynamic_calls(&self) -> bool {
+        !self.dynamic_slots().is_empty()
     }
 
     fn dynamic_slots(&self) -> &[usize] {
@@ -4660,5 +4814,31 @@ mod immutable_reuse_tests {
                 .is_none(),
             "boundary-calling machine must not pre-warm precise write frame"
         );
+    }
+}
+
+#[test]
+fn storage_stream_respects_warm_module_limit() {
+    let mut module = TerminalModule::declarations();
+    module.machines = (1..=KEEP_WARM_WRITE_FRAME_MACHINES as u64)
+        .map(|identity| tests::machine(identity, Vec::new()))
+        .collect();
+    for warm in [true, false] {
+        if !warm {
+            module
+                .machines
+                .push(tests::machine(module.machines.len() as u64 + 1, Vec::new()));
+        }
+        let mut analyses = ModuleAnalyses::new(&module).unwrap();
+        let roots = module.machines.iter().take(257).map(|machine| machine.id);
+        let members = analyses
+            .stream_borrowed_storage_closure(roots, 256, |_| Ok::<_, ()>(()))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(members, (0..257).collect::<Vec<_>>());
+        let resident = analyses.warm_borrowed_storage_slots();
+        assert!(resident[..257].iter().all(|&kept| kept == warm));
+        assert!(!resident[257..].contains(&true));
     }
 }

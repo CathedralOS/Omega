@@ -699,7 +699,20 @@ pub(super) fn validate_collecting<'m>(
         }
     };
 
-    let fallback_graph = if streamed_members.is_none() {
+    // Warm modules use the same permission context and worker states across all roots.
+    let (streamed_members, warm_members) =
+        if module.machines.len() > crate::module_analyses::KEEP_WARM_WRITE_FRAME_MACHINES {
+            (streamed_members, None)
+        } else {
+            (None, streamed_members)
+        };
+    let resident_graph = if let Some(members) = warm_members {
+        Some(
+            rows.analyses()
+                .expect("streamed rows have analyses")
+                .shared_rows_from_members(DescriptorSlotKind::BorrowedStorage, members),
+        )
+    } else if streamed_members.is_none() {
         extraction.clear();
         let analyses = rows
             .analyses()
@@ -936,18 +949,16 @@ pub(super) fn validate_collecting<'m>(
             incoming = wave_context.incoming;
             drop(graph);
             analyses_mut.evict_descriptor_rows();
-            if module.machines.len() >= 1024 && (wave_index + 1).is_multiple_of(2) {
+            if (wave_index + 1).is_multiple_of(2) {
                 worker_budget::purge_phase_memory();
             }
         }
-        if module.machines.len() >= 1024 {
-            worker_budget::purge_phase_memory();
-        }
+        worker_budget::purge_phase_memory();
     } else {
-        let graph = fallback_graph.expect("fallback graph present when not streamed");
+        let graph = resident_graph.expect("resident graph present when not streamed");
         let analyses = rows
             .analyses()
-            .expect("analyses present for fallback graph");
+            .expect("analyses present for resident graph");
         let context = PermissionsContext {
             bare_inputs,
             module,
@@ -999,5 +1010,54 @@ pub(super) fn atomic_permissions_permit(
         AtomicAccessOperation::CompareExchange { .. } => permissions.compare_exchange,
         AtomicAccessOperation::CompareExchangeOnce { .. } => permissions.compare_exchange_once,
         AtomicAccessOperation::TryExchangeOnce { .. } => permissions.try_exchange_once,
+    }
+}
+
+#[test]
+fn permission_roots_keep_untiled_rows_for_frame_publication() {
+    for count in [12, 330] {
+        let mut module = TerminalModule::declarations();
+        module.machines = (1..=count)
+            .map(|ordinal| crate::module_analyses::tests::machine(ordinal, Vec::new()))
+            .collect();
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let mut analyses = crate::ModuleAnalyses::new(&module).unwrap();
+                    let mut roots = PermissionRoots::new(&module);
+                    roots.selected = Ok(module.machines.iter().map(|machine| machine.id).collect());
+                    validate_all(
+                        roots,
+                        &mut DescriptorRowSource::of_mut(&mut analyses),
+                        &[],
+                        &[],
+                        &[],
+                        &[],
+                    )
+                    .unwrap();
+                    assert!(
+                        analyses
+                            .warm_borrowed_storage_slots()
+                            .into_iter()
+                            .all(|warm| warm)
+                    );
+                    let frames = crate::borrowed_storage::inferred_published_write_frames_in(
+                        &mut analyses,
+                        std::iter::empty(),
+                    )
+                    .unwrap();
+                    assert!(
+                        analyses
+                            .warm_borrowed_storage_slots()
+                            .into_iter()
+                            .all(|warm| warm)
+                    );
+                    frames
+                })
+        };
+        let serial = run(1);
+        assert_eq!(serial, run(4));
+        assert_eq!(serial, run(16));
     }
 }
