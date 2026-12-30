@@ -373,7 +373,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                     && u16::from(shift) + u16::from(width) <= 64
                                     && inst.implicit_uses.is_empty()
                                     && inst.implicit_defs.is_empty()
-                                    && inst.provenance.edges.is_empty()
+                                    && inst.provenance.edges_slice().is_empty()
                                     && inst.operands[0].access == RegisterOperandAccess::Use
                                     && inst.operands[0].fixed_view.is_none()
                                     && inst.operands[0].tied_to.is_none()
@@ -387,7 +387,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                     && mem_inst_ids.binary_search(&inst.id).is_err()
                                     && !origin_index.has_other(inst.id, sh_reg)
                                 {
-                                    let sh_has_work = !inst.provenance.work.is_empty();
+                                    let sh_has_work = !inst.provenance.work_slice().is_empty();
                                     let sh_has_obl = inst.provenance.has_any_obligations();
                                     found = Some((
                                         prior_index,
@@ -432,7 +432,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                         && (mid.kind.is_call_or_barrier()
                                             || mid.kind.effect().may_trap
                                             || mid.provenance.has_any_obligations()
-                                            || (sh_has_obl && !mid.provenance.work.is_empty()))
+                                            || (sh_has_obl
+                                                && !mid.provenance.work_slice().is_empty()))
                                     {
                                         blocked = true;
                                         break;
@@ -568,7 +569,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         if let Some((dir, shift)) = immediate_shift_kind(inst.kind)
                             && inst.implicit_uses.is_empty()
                             && inst.implicit_defs.is_empty()
-                            && inst.provenance.edges.is_empty()
+                            && inst.provenance.edges_slice().is_empty()
                             && inst.operands[0].access == RegisterOperandAccess::Use
                             && inst.operands[0].fixed_view.is_none()
                             && inst.operands[0].tied_to.is_none()
@@ -591,7 +592,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                 Some(_) => is_aarch64,
                             };
                             if valid_for_target {
-                                let sh_has_work = !inst.provenance.work.is_empty();
+                                let sh_has_work = !inst.provenance.work_slice().is_empty();
                                 let sh_has_obl = inst.provenance.has_any_obligations();
                                 found = Some((
                                     prior_index,
@@ -643,7 +644,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         && (mid.kind.is_call_or_barrier()
                             || mid.kind.effect().may_trap
                             || mid.provenance.has_any_obligations()
-                            || (sh_has_obl && !mid.provenance.work.is_empty()))
+                            || (sh_has_obl && !mid.provenance.work_slice().is_empty()))
                     {
                         blocked = true;
                         break;

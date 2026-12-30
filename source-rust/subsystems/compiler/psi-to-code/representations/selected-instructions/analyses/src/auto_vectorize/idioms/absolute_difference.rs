@@ -107,7 +107,7 @@ fn admitted_subtraction(instruction: &SelectedInstruction) -> bool {
         Kind::WrappingSubtractI64 => !provenance.has_any_obligations(),
         Kind::ExactSubtractI64 { obligation, .. } => {
             match (
-                provenance.obligations.as_slice(),
+                provenance.obligations_slice(),
                 provenance.inlined_obligations(),
             ) {
                 ([local], []) => *local == obligation,
@@ -563,7 +563,7 @@ pub(in crate::auto_vectorize) fn recognize(
         .instructions
         .iter()
         .chain(instructions)
-        .find_map(|instruction| instruction.provenance.operations.first().copied())?;
+        .find_map(|instruction| instruction.provenance.operations_slice().first().copied())?;
     body.reads.push(VecDagNode::Binary {
         op: VectorBinaryOp::Difference {
             operation,

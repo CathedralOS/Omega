@@ -61,7 +61,7 @@ pub(crate) fn case_payload_address_corresponds(
         return false;
     }
     let clean_edge_instruction = |instruction: &selected_instructions::SelectedInstruction| {
-        instruction.provenance.edges == [edge]
+        instruction.provenance.edges_slice() == [edge]
             && instruction.implicit_uses.is_empty()
             && instruction.implicit_defs.is_empty()
             && instruction.clobbers.is_empty()
@@ -81,7 +81,7 @@ pub(crate) fn case_payload_address_corresponds(
             return false;
         };
         if u32::from(width.byte_size()) != byte_count
-            || load.provenance.edges != [edge]
+            || load.provenance.edges_slice() != [edge]
             || load.constraint != constraint.key
             || load.implicit_uses != constraint.implicit_uses
             || load.implicit_defs != constraint.implicit_defs
@@ -181,7 +181,7 @@ pub(crate) fn case_payload_address_corresponds(
                 // (and clobbers condition flags on x86-64), so verify its unit
                 // effects against the environment's `FrameAddress` constraint
                 // rather than requiring empty `implicit_uses`/`clobbers`.
-                return producer.provenance.edges == [edge]
+                return producer.provenance.edges_slice() == [edge]
                     && producer.constraint == frame_address.key
                     && producer.implicit_uses == frame_address.implicit_uses
                     && producer.implicit_defs == frame_address.implicit_defs

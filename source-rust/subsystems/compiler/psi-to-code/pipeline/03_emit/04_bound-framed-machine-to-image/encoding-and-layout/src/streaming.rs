@@ -1419,25 +1419,31 @@ fn extract_function_placement_facts(
                 }
                 match owner {
                     target_vocabulary::CallSiteOwner::Operation(operation)
-                        if instruction.provenance.operations.contains(&operation) => {}
+                        if instruction
+                            .provenance
+                            .operations_slice()
+                            .contains(&operation) => {}
                     target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
                         validate_invocation_site(
                             semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
-                            &instruction.provenance.operations,
-                            &instruction.provenance.edges,
+                            instruction.provenance.operations_slice(),
+                            instruction.provenance.edges_slice(),
                         )?;
                     }
                     target_vocabulary::CallSiteOwner::ExternalCompletion(edge) => {
                         validate_invocation_site(
                             semantic_vocabulary::InvocationSite::ExternalCompletion(edge),
-                            &instruction.provenance.operations,
-                            &instruction.provenance.edges,
+                            instruction.provenance.operations_slice(),
+                            instruction.provenance.edges_slice(),
                         )?;
                     }
                     target_vocabulary::CallSiteOwner::Installation { operation, .. }
-                        if instruction.provenance.operations.contains(&operation) => {}
+                        if instruction
+                            .provenance
+                            .operations_slice()
+                            .contains(&operation) => {}
                     target_vocabulary::CallSiteOwner::CleanupAction { edge, .. }
-                        if instruction.provenance.edges.contains(&edge) => {}
+                        if instruction.provenance.edges_slice().contains(&edge) => {}
                     target_vocabulary::CallSiteOwner::Operation(_)
                     | target_vocabulary::CallSiteOwner::CleanupAction { .. }
                     | target_vocabulary::CallSiteOwner::Installation { .. } => {
@@ -1480,8 +1486,8 @@ fn extract_function_placement_facts(
                 }
                 validate_invocation_site(
                     invocation_site,
-                    &instruction.provenance.operations,
-                    &instruction.provenance.edges,
+                    instruction.provenance.operations_slice(),
+                    instruction.provenance.edges_slice(),
                 )?;
                 foreign_calls.push(resolve_foreign(
                     architecture,

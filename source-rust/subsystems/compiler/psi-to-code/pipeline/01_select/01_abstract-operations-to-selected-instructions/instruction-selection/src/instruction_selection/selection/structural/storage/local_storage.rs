@@ -258,7 +258,7 @@ pub(crate) fn address(
     )?;
     let mut provenance = provenance_for(builder, row);
     if settles_work {
-        provenance.work = row.invocation_work().to_vec();
+        provenance.set_work(row.invocation_work().to_vec());
     }
     builder.emit_frame_address(FrameStorageSlotId::Local(slot), register, provenance)?;
     Ok(register)

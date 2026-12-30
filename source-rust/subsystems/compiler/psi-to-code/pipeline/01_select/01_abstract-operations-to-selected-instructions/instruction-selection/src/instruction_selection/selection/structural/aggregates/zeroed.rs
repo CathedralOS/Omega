@@ -25,11 +25,12 @@ pub(crate) fn establish(
             .place_aliasing
             .is_direct_zero_store_establish(row.operation, established.place)
     {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         return Ok(());
     }
     if let Some(vec_spec) = builder.transport.vector_ssa.spec(established.place)
@@ -67,11 +68,12 @@ pub(crate) fn establish(
             )?;
         }
         if builder.instructions.len() == before {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
         }
         builder
             .transport

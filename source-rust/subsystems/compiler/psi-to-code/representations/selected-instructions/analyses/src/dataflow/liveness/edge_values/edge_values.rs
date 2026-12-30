@@ -298,9 +298,9 @@ pub(crate) fn validate_transports_reusing(
                             operation: *operation,
                             role: target_vocabulary::InstallationCallRole::Work,
                         })
-                    || instruction.provenance.operations.as_slice() != [*operation]
-                    || !instruction.provenance.edges.is_empty()
-                    || !instruction.provenance.work.is_empty()
+                    || instruction.provenance.operations_slice() != [*operation]
+                    || !instruction.provenance.edges_slice().is_empty()
+                    || !instruction.provenance.work_slice().is_empty()
                 {
                     return Err(mismatch());
                 }
@@ -315,9 +315,9 @@ pub(crate) fn validate_transports_reusing(
                         selected_instructions::SelectedInstructionKind::Crash
                             | selected_instructions::SelectedInstructionKind::PrivilegedCrash
                     )
-                    || instruction.provenance.operations.as_slice() != [*operation]
-                    || !instruction.provenance.edges.is_empty()
-                    || !instruction.provenance.work.is_empty())
+                    || instruction.provenance.operations_slice() != [*operation]
+                    || !instruction.provenance.edges_slice().is_empty()
+                    || !instruction.provenance.work_slice().is_empty())
             {
                 return Err(mismatch());
             }
@@ -362,15 +362,15 @@ pub(crate) fn validate_transports_reusing(
                         && edge.structural_case.is_none()
                         && selected_instructions::terminator_instruction(&block.terminator)
                             .provenance
-                            .operations
+                            .operations_slice()
                             .contains(&operation)
                         && selected_instructions::terminator_instruction(&block.terminator)
                             .provenance
-                            .edges
+                            .edges_slice()
                             .is_empty()
                         && selected_instructions::terminator_instruction(&block.terminator)
                             .provenance
-                            .work
+                            .work_slice()
                             .is_empty() => {}
                     (
                         SelectedBlockOrigin::EdgeTransfer {

@@ -47,7 +47,7 @@ pub(crate) fn emit(
         state,
         value: result.value,
         site: result.definition_site,
-        provenance: operation_provenance(operation, vec![left, right, result.value]),
+        provenance: operation_provenance(operation, [left, right, result.value]),
     };
     let zero = emitter.constant(0)?;
     let sign_register = emitter.constant(sign)?;

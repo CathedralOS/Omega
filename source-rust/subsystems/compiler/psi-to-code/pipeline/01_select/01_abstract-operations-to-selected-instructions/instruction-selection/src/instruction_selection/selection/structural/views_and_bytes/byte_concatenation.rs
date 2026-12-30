@@ -5,7 +5,7 @@ use crate::instruction_selection::selection::byte_concatenation_input::field_off
 use crate::instruction_selection::selection::construction::scalar_graph::structural::byte_field_read::payload_pointer;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    SelectedInstructionKind, SelectedInstructionProvenance, SelectedMemoryAccessRole,
+    SelectedInstructionKind, SelectedMemoryAccessRole,
     VirtualRegisterId, memory,
 };
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
@@ -106,18 +106,11 @@ pub(crate) fn establish(
         8,
         SelectedMemoryAccessRole::WritePlace,
     )?;
-    builder.emit_store(
-        0,
-        8,
-        owner,
-        length,
-        SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
-                work: row.work.to_vec(),
-                ..evidence.into_data()
-            },
-        ),
-    )?;
+    builder.emit_store(0, 8, owner, length, {
+        let mut evidence = evidence;
+        evidence.set_work(row.work.to_vec());
+        evidence
+    })?;
     builder.transport.pointers.push((result.place, owner));
     Ok(())
 }

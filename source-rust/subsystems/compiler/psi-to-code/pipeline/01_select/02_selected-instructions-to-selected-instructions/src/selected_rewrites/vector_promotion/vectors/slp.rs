@@ -108,12 +108,15 @@ impl Tree<'_> {
                     .map(|&position| self.rows[position].provenance.clone()),
             );
             for &position in others {
-                provenance
-                    .values
-                    .extend_from_slice(&self.rows[position].provenance.values);
+                provenance.extend_values(
+                    self.rows[position]
+                        .provenance
+                        .values_slice()
+                        .iter()
+                        .copied(),
+                );
             }
-            provenance.values.sort_unstable();
-            provenance.values.dedup();
+            provenance.canonicalize_values();
         }
         let mut registers = inputs.to_vec();
         if !store {
@@ -311,8 +314,8 @@ impl Tree<'_> {
             };
             let store = matches!(row.kind, Kind::Store { .. });
             if row.provenance.has_any_obligations()
-                || !row.provenance.work.is_empty()
-                || !row.provenance.edges.is_empty()
+                || !row.provenance.work_slice().is_empty()
+                || !row.provenance.edges_slice().is_empty()
                 || row.implicit_uses != implicit_reads
                 || !row.implicit_defs.is_empty()
                 || (store && self.facts.origins.has_any(row.id))

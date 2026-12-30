@@ -1237,11 +1237,12 @@ fn emit_packed_chunk_array_copy_into_vector_ssa(
             .push_packed_vector(dest_place, cursor, copy.chunk_bytes, chunk_reg);
     }
     if prov_slot.is_none() {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().copied());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().copied());
     }
     Ok(())
 }
@@ -1442,15 +1443,15 @@ fn establish_in_fragments(
                 register,
             });
     }
-    builder.pending_provenance.operations.push(row.operation);
     builder
         .pending_provenance
-        .values
-        .extend_from_slice(elements);
+        .extend_operations([row.operation]);
     builder
         .pending_provenance
-        .work
-        .extend(row.work.iter().copied());
+        .extend_values(elements.iter().copied());
+    builder
+        .pending_provenance
+        .extend_work(row.work.iter().copied());
     Ok(true)
 }
 
@@ -1517,11 +1518,12 @@ pub(crate) fn establish(
             pointer
         } else {
             if alias.base_offset == 0 {
-                builder.pending_provenance.operations.push(row.operation);
                 builder
                     .pending_provenance
-                    .work
-                    .extend(row.work.iter().copied());
+                    .extend_operations([row.operation]);
+                builder
+                    .pending_provenance
+                    .extend_work(row.work.iter().copied());
             }
             backing
         };
@@ -2536,7 +2538,12 @@ mod tests {
             }
             if matches!(usage, ArrayUse::Read | ArrayUse::DeferredRead) && shape.byte_size <= 64 {
                 assert!(builder.transport.local_slots.is_empty());
-                assert!(builder.pending_provenance.operations.contains(&array_op));
+                assert!(
+                    builder
+                        .pending_provenance
+                        .operations_slice()
+                        .contains(&array_op)
+                );
                 let read = legalized.blocks[0].instructions.last().unwrap();
                 let output = super::super::super::read(&source, builder, read).unwrap();
                 assert!(

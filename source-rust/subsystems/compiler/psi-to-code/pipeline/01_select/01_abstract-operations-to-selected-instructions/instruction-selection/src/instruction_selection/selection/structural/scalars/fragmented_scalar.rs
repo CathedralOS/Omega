@@ -141,7 +141,7 @@ pub(crate) fn shift_into(
                 definition.definition_site,
                 definition.scalar_type,
             )?,
-            super::super::operation_provenance(row, vec![definition.value]),
+            super::super::operation_provenance(row, [definition.value]),
         ),
         None => (transport_register(builder, place, 0)?, provenance(row)),
     };
@@ -208,7 +208,7 @@ pub(crate) fn mask_low_bits_into(
                     definition.definition_site,
                     definition.scalar_type,
                 )?,
-                super::super::operation_provenance(row, vec![definition.value]),
+                super::super::operation_provenance(row, [definition.value]),
             ),
             None => (transport_register(builder, place, 0)?, provenance(row)),
         };
@@ -233,7 +233,7 @@ pub(crate) fn mask_low_bits_into(
             SelectedInstructionKind::BitwiseAndI64,
             constraint,
             &[input, mask_register, output],
-            super::super::operation_provenance(row, vec![definition.value]),
+            super::super::operation_provenance(row, [definition.value]),
         )?;
         return Ok(output);
     }
@@ -594,9 +594,9 @@ pub(crate) fn store_container(
         )?;
         let mut operation_provenance = provenance(row);
         if let Some(value) = value
-            && !operation_provenance.values.contains(&value)
+            && !operation_provenance.values_slice().contains(&value)
         {
-            operation_provenance.values.push(value);
+            operation_provenance.extend_values([value]);
         }
         builder.emit_store(displacement, 1, address, payload, operation_provenance)?;
     }

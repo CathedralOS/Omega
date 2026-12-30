@@ -41,9 +41,9 @@ fn implementation_successor(
         SelectedSuccessorRole::CaseDispatchContinuation => successor.psi_edge.is_some(),
         SelectedSuccessorRole::OperationContinuation { operation } => {
             successor.psi_edge.is_none()
-                && provenance.operations.contains(&operation)
-                && provenance.edges.is_empty()
-                && provenance.work.is_empty()
+                && provenance.operations_slice().contains(&operation)
+                && provenance.edges_slice().is_empty()
+                && provenance.work_slice().is_empty()
         }
         SelectedSuccessorRole::Semantic | SelectedSuccessorRole::EdgeTransferContinuation => false,
     }
@@ -100,14 +100,14 @@ pub(super) fn produce_current(
                 });
                 Ok(())
             };
-        for operation in &instruction.provenance.operations {
+        for operation in instruction.provenance.operations_slice() {
             push(SemanticCodeSite::Operation(*operation), offset, length)?;
         }
         match &instruction.control {
             Control::OperationTrap { operation } => {
-                if instruction.provenance.operations.as_slice() != [*operation]
-                    || !instruction.provenance.edges.is_empty()
-                    || !instruction.provenance.work.is_empty()
+                if instruction.provenance.operations_slice() != [*operation]
+                    || !instruction.provenance.edges_slice().is_empty()
+                    || !instruction.provenance.work_slice().is_empty()
                 {
                     return Err(Error::Mismatch(
                         "operation trap changed its owning occurrence",
@@ -193,7 +193,7 @@ pub(super) fn produce_current(
                 }
             }
             Control::None => {
-                for edge in &instruction.provenance.edges {
+                for edge in instruction.provenance.edges_slice() {
                     push(SemanticCodeSite::Edge(*edge), offset, length)?;
                 }
             }
@@ -437,7 +437,7 @@ pub(super) fn validate_current(
                     })
             })
         };
-        for operation in &instruction.provenance.operations {
+        for operation in instruction.provenance.operations_slice() {
             if !present(
                 SemanticCodeSite::Operation(*operation),
                 host(instruction.offset)?,
@@ -448,9 +448,9 @@ pub(super) fn validate_current(
         }
         let edges = match &instruction.control {
             Control::OperationTrap { operation } => {
-                if instruction.provenance.operations.as_slice() != [*operation]
-                    || !instruction.provenance.edges.is_empty()
-                    || !instruction.provenance.work.is_empty()
+                if instruction.provenance.operations_slice() != [*operation]
+                    || !instruction.provenance.edges_slice().is_empty()
+                    || !instruction.provenance.work_slice().is_empty()
                 {
                     return Err(Error::Mismatch(
                         "operation trap changed its owning occurrence",
@@ -525,7 +525,7 @@ pub(super) fn validate_current(
                     ControlEdges::One(*edge)
                 }
             },
-            Control::None => ControlEdges::Slice(&instruction.provenance.edges),
+            Control::None => ControlEdges::Slice(instruction.provenance.edges_slice()),
         };
         let instruction_offset = host(instruction.offset)?;
         let instruction_end = instruction_offset
@@ -723,7 +723,11 @@ fn supports(
         u64::try_from(offset).ok() == Some(instruction.offset) && length == instruction.bytes.len();
     match site {
         SemanticCodeSite::Operation(operation) => {
-            ordinary && instruction.provenance.operations.contains(&operation)
+            ordinary
+                && instruction
+                    .provenance
+                    .operations_slice()
+                    .contains(&operation)
         }
         SemanticCodeSite::Edge(edge) => match &instruction.control {
             Control::OperationTrap { .. } => false,
@@ -756,7 +760,7 @@ fn supports(
                             Some(FunctionFragmentBranchEvidence::Conditional(branch)) if u64::try_from(offset).ok() == Some(branch.when_fallthrough_offset)
                         ))
             }
-            Control::None => ordinary && instruction.provenance.edges.contains(&edge),
+            Control::None => ordinary && instruction.provenance.edges_slice().contains(&edge),
             Control::InternalCall { owner, .. } => ordinary && owner.edge() == Some(edge),
             Control::NormalizedForeignCall {
                 invocation_site, ..

@@ -272,8 +272,8 @@ fn dce_retires_repeated_reads_by_round_and_keeps_the_usedef_anchor() {
     // the terminator, yielding source order only if the rounds stay distinct.
     let operations = [1, 2, 3].map(|id| OperationId::new(id).unwrap());
     for (instruction, operation) in instructions[1..=3].iter_mut().zip(operations) {
-        instruction.provenance.operations.push(operation);
-        instruction.provenance.work.push(WorkSettlement {
+        instruction.provenance.push_operation(operation);
+        instruction.provenance.push_work(WorkSettlement {
             site: PsiProvenance::Operation(operation),
             units: 1,
         });
@@ -304,9 +304,9 @@ fn dce_retires_repeated_reads_by_round_and_keeps_the_usedef_anchor() {
         [0, 4]
     );
     let evidence = &terminator_instruction(&block.terminator).provenance;
-    assert_eq!(evidence.operations, operations);
-    assert_eq!(evidence.work.len(), operations.len());
-    for (item, operation) in evidence.work.iter().zip(operations) {
+    assert_eq!(evidence.operations_slice(), operations);
+    assert_eq!(evidence.work_slice().len(), operations.len());
+    for (item, operation) in evidence.work_slice().iter().zip(operations) {
         assert_eq!(item.site, PsiProvenance::Operation(operation));
         assert_eq!(item.units, 1);
     }

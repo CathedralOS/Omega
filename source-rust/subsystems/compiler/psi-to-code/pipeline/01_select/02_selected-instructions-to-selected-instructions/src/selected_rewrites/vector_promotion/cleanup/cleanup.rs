@@ -196,7 +196,7 @@ pub(crate) fn collect_protected_foreign_ops_into(
                     SelectedInstructionKind::NormalizedForeignCall { .. }
                 )
             })
-            .flat_map(|inst| inst.provenance.operations.iter().copied()),
+            .flat_map(|inst| inst.provenance.operations_slice().iter().copied()),
     );
     for record in &function.normalized_foreign_calls {
         if let Some(operation) = record.invocation_site.operation() {
@@ -234,7 +234,7 @@ pub(crate) fn has_protected_foreign_op(
     !protected_foreign_ops.is_empty()
         && instruction
             .provenance
-            .operations
+            .operations_slice()
             .iter()
             .any(|operation| protected_foreign_ops.binary_search(operation).is_ok())
 }
@@ -450,11 +450,13 @@ pub(super) fn make_operands(
 }
 
 pub(super) fn is_pure_provenance(provenance: &SelectedInstructionProvenance) -> bool {
-    provenance.work.is_empty() && !provenance.has_any_obligations() && provenance.edges.is_empty()
+    provenance.work_slice().is_empty()
+        && !provenance.has_any_obligations()
+        && provenance.edges_slice().is_empty()
 }
 
 pub(super) fn is_pure_scalar_provenance(provenance: &SelectedInstructionProvenance) -> bool {
-    provenance.work.is_empty() && provenance.edges.is_empty()
+    provenance.work_slice().is_empty() && provenance.edges_slice().is_empty()
 }
 
 fn is_provenance_transfer_host(

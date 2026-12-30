@@ -291,11 +291,11 @@ pub fn resolve(
                 crate::SelectedTerminator::HostedExitProcess { instruction, completion_edge }
                     if *completion_edge == edge
                     && instruction.kind == SelectedInstructionKind::Crash
-                    && instruction.provenance.edges.as_slice() == [edge]
-                    && instruction.provenance.operations.is_empty()
-                    && instruction.provenance.values.is_empty()
+                    && instruction.provenance.edges_slice() == [edge]
+                    && instruction.provenance.operations_slice().is_empty()
+                    && instruction.provenance.values_slice().is_empty()
                     && !instruction.provenance.has_any_obligations()
-                    && instruction.provenance.work.is_empty()
+                    && instruction.provenance.work_slice().is_empty()
                     && instruction.operands.is_empty())
             || call_position.checked_add(1)? != block.instructions.len()
         {
@@ -385,7 +385,7 @@ pub fn resolve(
             != (SelectedInstructionKind::RestoreFloatingControl {
                 slot: LocalStorageSlotId::Boundary { operation },
             })
-            || restore.provenance.operations.as_slice() != [operation]
+            || restore.provenance.operations_slice() != [operation]
         {
             return None;
         }
@@ -422,8 +422,8 @@ pub fn resolve(
             || input.virtual_register != pointer
             || input.access != RegisterOperandAccess::Use
             || output.access != RegisterOperandAccess::Def
-            || load.provenance.operations.as_slice() != [operation]
-            || load.provenance.values.as_slice() != [home.source_value]
+            || load.provenance.operations_slice() != [operation]
+            || load.provenance.values_slice() != [home.source_value]
             || value.scalar_type != home.scalar_type
             || value.origin
                 != (VirtualRegisterOrigin::InstructionResult {
@@ -529,8 +529,8 @@ fn result_buffer_address(
             byte_offset: 0,
         })
         || output.access != RegisterOperandAccess::Def
-        || instruction.provenance.operations.as_slice() != [operation]
-        || instruction.provenance.values.as_slice() != [source_value]
+        || instruction.provenance.operations_slice() != [operation]
+        || instruction.provenance.values_slice() != [source_value]
         || function.virtual_register(output.virtual_register)?.origin
             != (VirtualRegisterOrigin::ScalarAbiAddress {
                 instruction: instruction.id,
@@ -590,10 +590,10 @@ fn copy_result(
         || !instruction.implicit_uses.is_empty()
         || !instruction.implicit_defs.is_empty()
         || !instruction.clobbers.is_empty()
-        || !instruction.provenance.operations.is_empty()
-        || !instruction.provenance.edges.is_empty()
+        || !instruction.provenance.operations_slice().is_empty()
+        || !instruction.provenance.edges_slice().is_empty()
         || instruction.provenance.has_any_obligations()
-        || !instruction.provenance.work.is_empty()
+        || !instruction.provenance.work_slice().is_empty()
         || instruction.operands.iter().any(|operand| {
             operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber
         })
@@ -616,7 +616,7 @@ fn copy_result(
         .get(output.virtual_register.0 as usize)?;
     let expected_origin = match input_value.origin {
         VirtualRegisterOrigin::InstructionResult { source_value, .. } => {
-            if instruction.provenance.values.as_slice() != [source_value] {
+            if instruction.provenance.values_slice() != [source_value] {
                 return None;
             }
             VirtualRegisterOrigin::InstructionResult {
@@ -627,7 +627,7 @@ fn copy_result(
         VirtualRegisterOrigin::AbiTransport {
             place, byte_offset, ..
         } => {
-            if !instruction.provenance.values.is_empty() {
+            if !instruction.provenance.values_slice().is_empty() {
                 return None;
             }
             VirtualRegisterOrigin::AbiTransport {
@@ -688,11 +688,11 @@ pub fn save_position(
             .any(|instruction| {
                 instruction.kind == SelectedInstructionKind::SaveFloatingControl { slot }
             })
-        || save.provenance.operations.as_slice() != [operation]
-        || !save.provenance.edges.is_empty()
-        || !save.provenance.values.is_empty()
+        || save.provenance.operations_slice() != [operation]
+        || !save.provenance.edges_slice().is_empty()
+        || !save.provenance.values_slice().is_empty()
         || save.provenance.has_any_obligations()
-        || !save.provenance.work.is_empty()
+        || !save.provenance.work_slice().is_empty()
     {
         return None;
     }
@@ -700,7 +700,10 @@ pub fn save_position(
         .iter()
         .enumerate()
     {
-        if !instruction.provenance.operations.contains(&operation)
+        if !instruction
+            .provenance
+            .operations_slice()
+            .contains(&operation)
             && !private_transport(function, block, position + 1 + index, instruction, rows)
         {
             return None;
@@ -750,10 +753,10 @@ fn private_transport(
     rows: SpillRows<'_>,
 ) -> bool {
     let provenance = &instruction.provenance;
-    if !provenance.operations.is_empty()
-        || !provenance.edges.is_empty()
+    if !provenance.operations_slice().is_empty()
+        || !provenance.edges_slice().is_empty()
         || provenance.has_any_obligations()
-        || !provenance.work.is_empty()
+        || !provenance.work_slice().is_empty()
     {
         return false;
     }
@@ -790,7 +793,7 @@ fn private_transport(
             let [input, scratch] = instruction.operands.as_slice() else {
                 return false;
             };
-            provenance.values.is_empty()
+            provenance.values_slice().is_empty()
                 && input.access == RegisterOperandAccess::Use
                 && scratch.access == RegisterOperandAccess::Def
                 && instruction.implicit_defs.is_empty()
@@ -803,7 +806,7 @@ fn private_transport(
             let [output] = instruction.operands.as_slice() else {
                 return false;
             };
-            provenance.values.is_empty()
+            provenance.values_slice().is_empty()
                 && output.access == RegisterOperandAccess::Def
                 && function
                     .virtual_register(output.virtual_register)
@@ -860,7 +863,7 @@ fn private_transport(
             ) else {
                 return false;
             };
-            provenance.values.is_empty()
+            provenance.values_slice().is_empty()
                 && output.class == reloaded.class
                 && register != reloaded.id
                 && victim.id != reloaded.id
@@ -892,7 +895,7 @@ fn private_transport(
             let Some(address_position) = block.instruction_index(address_instruction) else {
                 return false;
             };
-            provenance.values.is_empty()
+            provenance.values_slice().is_empty()
                 && address.access == RegisterOperandAccess::Use
                 && output.access == RegisterOperandAccess::Def
                 && instruction.implicit_uses.is_empty()
@@ -1005,7 +1008,7 @@ fn float_transfer(
     ) else {
         return false;
     };
-    instruction.provenance.values.is_empty()
+    instruction.provenance.values_slice().is_empty()
         && row.is_some_and(|row| matches_row(instruction, row, access))
         && data_value.class == data.class
         && temp.class == scratch.class

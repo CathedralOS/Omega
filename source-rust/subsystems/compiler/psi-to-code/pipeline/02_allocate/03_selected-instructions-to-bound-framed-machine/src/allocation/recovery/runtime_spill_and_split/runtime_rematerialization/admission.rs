@@ -692,13 +692,13 @@ fn admit_inner<'source>(
     // duplicate `WorkSettlement` entries or obligations, or duplicate a unique
     // `NormalizedForeignCall` scalar-home producer (`scalar_observation_producer`).
     if !is_pure_constant && initializer.is_none() {
-        if !defined_instruction.provenance.work.is_empty()
+        if !defined_instruction.provenance.work_slice().is_empty()
             || defined_instruction.provenance.has_any_obligations()
         {
             return Err(RuntimeRematerializationError::UnsupportedValue);
         }
         if !function.normalized_foreign_calls.is_empty()
-            && !defined_instruction.provenance.operations.is_empty()
+            && !defined_instruction.provenance.operations_slice().is_empty()
             && let Lineage::Value(source_value) = lineage
         {
             let duplicates_foreign_scalar_home =
@@ -710,7 +710,7 @@ fn admit_inner<'source>(
                                 if home.source_value == source_value
                                     && defined_instruction
                                         .provenance
-                                        .operations
+                                        .operations_slice()
                                         .contains(&home.defining_operation)
                         )
                     })

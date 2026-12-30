@@ -357,7 +357,7 @@ pub(crate) fn emit_splat_into_stack_slot(
         },
         broadcast_key,
         &[gpr_register, broadcast_register],
-        super::super::operation_provenance(row, vec![element_value]),
+        super::super::operation_provenance(row, [element_value]),
     )?;
     let mut chunk_offset = 0u32;
     while chunk_offset < shape.byte_size {

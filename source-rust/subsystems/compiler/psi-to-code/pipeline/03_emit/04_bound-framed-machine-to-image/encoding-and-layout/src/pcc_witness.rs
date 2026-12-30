@@ -921,7 +921,7 @@ fn capture_function_witness_impl(
                 0
             } else {
                 span.provenance
-                    .obligations
+                    .obligations_slice()
                     .first()
                     .and_then(|id| u32::try_from(id.get()).ok())
                     .unwrap_or(0)
@@ -941,7 +941,7 @@ fn capture_function_witness_impl(
                 }
             })?;
 
-            for obligation in &span.provenance.obligations {
+            for obligation in span.provenance.obligations_slice() {
                 if let Ok(obl_u32) = u32::try_from(obligation.get()) {
                     obligations.push(ObligationEntry {
                         obligation_id: obl_u32,
@@ -1268,6 +1268,25 @@ fn collect_span_traps(
     Ok(())
 }
 
+struct WorkerBudgetExecutor;
+impl native_pcc_witness::ParallelExecutor for WorkerBudgetExecutor {
+    fn workers(&self) -> usize {
+        worker_budget::current_workers()
+    }
+
+    fn for_each_indexed<Item: Send, Run: Fn(usize, &mut Item) + Sync>(
+        &self,
+        items: &mut [Item],
+        run: Run,
+    ) {
+        use worker_budget::prelude::*;
+        items
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(index, item)| run(index, item));
+    }
+}
+
 /// Seals all streamed per-function witnesses into one flat POD `PSINWIT\0` blob
 /// bound to the exact final placed `.text` section bytes and `.psi` identity.
 pub(crate) fn finalize_witness(
@@ -1277,6 +1296,16 @@ pub(crate) fn finalize_witness(
     placed_functions: &[PlacedFunctionFragment],
     streamed: &[StreamedFunctionWitness],
 ) -> Result<Arc<[u8]>, WitnessCodecError> {
+    witness_builder(psi, target, placed_functions, streamed)?
+        .finish_with(text_bytes, &WorkerBudgetExecutor)
+        .map(Arc::from)
+}
+fn witness_builder(
+    psi: TerminalPsiIdentity,
+    target: NativeTarget,
+    placed_functions: &[PlacedFunctionFragment],
+    streamed: &[StreamedFunctionWitness],
+) -> Result<WitnessBuilder, WitnessCodecError> {
     let Some((arch, abi)) = target_witness_arch_and_abi(target) else {
         return Err(WitnessCodecError::UnknownArchitecture(0));
     };
@@ -1327,7 +1356,7 @@ pub(crate) fn finalize_witness(
         )?;
     }
 
-    builder.finish(text_bytes).map(Arc::from)
+    Ok(builder)
 }
 
 #[cfg(test)]
@@ -1418,5 +1447,69 @@ mod tests {
             span_operation(&FunctionFragmentControlProvenance::None, &operations),
             Some(length)
         );
+    }
+
+    #[test]
+    fn parallel_finalization_matches_serial_text_and_witness_hashes() {
+        let psi = TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([17; 32]),
+        };
+        let target = target::TargetProfile::LinuxX64.native_target();
+        let machine = MachineId::new(1).unwrap();
+        let text = vec![0x90; 262144];
+        let placed = [PlacedFunctionFragment {
+            source_function_index: 0,
+            machine,
+            section_offset: 0,
+            byte_count: text.len() as u64,
+            blocks: vec![],
+        }];
+        let streamed = [StreamedFunctionWitness {
+            machine,
+            code_byte_count: text.len() as u32,
+            prologue_len: 0,
+            epilogue_count: 0,
+            committed_frame_bytes: 0,
+            red_zone_bytes: 0,
+            stack_probe_touches: 0,
+            callee_saved_gpr_mask: 0,
+            callee_saved_vec_mask: 0,
+            function_flags: 0,
+            op_spans: (0..16384)
+                .map(|index| OpSpan {
+                    psi_op_id: index + 1,
+                    code_offset: index * 16,
+                    code_len: 16,
+                    flags: OP_SPAN_FLAG_BODY_OP,
+                })
+                .collect(),
+            homes: Arc::from([]),
+            obligations: Arc::from([]),
+        }];
+        let serial = witness_builder(psi, target, &placed, &streamed)
+            .unwrap()
+            .finish(&text)
+            .unwrap();
+        let digest = native_pcc_witness::compute_text_digest(&text);
+        for workers in [1, 4, 16] {
+            let result = worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    assert_eq!(worker_budget::current_workers(), workers);
+                    finalize_witness(psi, target, &text, &placed, &streamed).unwrap()
+                });
+            assert_eq!(
+                native_pcc_witness::WitnessView::parse(&result)
+                    .unwrap()
+                    .header()
+                    .text_digest,
+                digest
+            );
+            assert!(
+                result.as_ref() == serial,
+                "witness differs with {workers} workers"
+            );
+        }
     }
 }

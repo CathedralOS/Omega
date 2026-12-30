@@ -213,28 +213,32 @@ pub(crate) fn belongs_to_normalized_foreign_call(
     use target_vocabulary::TargetUnitScalarArgumentSource as Src;
     !function.normalized_foreign_calls.is_empty()
         && function.normalized_foreign_calls.iter().any(|record| {
-            record
-                .invocation_site
-                .operation()
-                .is_some_and(|operation| instruction.provenance.operations.contains(&operation))
-                || record.call.scalar_arguments.iter().any(|arg| {
-                    let defining_operation = match arg.source {
-                        Src::Home(home) => Some(home.defining_operation),
-                        Src::IntegerImmediate {
-                            defining_operation, ..
-                        }
-                        | Src::BooleanImmediate {
-                            defining_operation, ..
-                        }
-                        | Src::IeeeFloatImmediate {
-                            defining_operation, ..
-                        } => Some(defining_operation),
-                        Src::BlockParameter(_) | Src::Parameter { .. } => None,
-                    };
-                    defining_operation.is_some_and(|operation| {
-                        instruction.provenance.operations.contains(&operation)
-                    })
+            record.invocation_site.operation().is_some_and(|operation| {
+                instruction
+                    .provenance
+                    .operations_slice()
+                    .contains(&operation)
+            }) || record.call.scalar_arguments.iter().any(|arg| {
+                let defining_operation = match arg.source {
+                    Src::Home(home) => Some(home.defining_operation),
+                    Src::IntegerImmediate {
+                        defining_operation, ..
+                    }
+                    | Src::BooleanImmediate {
+                        defining_operation, ..
+                    }
+                    | Src::IeeeFloatImmediate {
+                        defining_operation, ..
+                    } => Some(defining_operation),
+                    Src::BlockParameter(_) | Src::Parameter { .. } => None,
+                };
+                defining_operation.is_some_and(|operation| {
+                    instruction
+                        .provenance
+                        .operations_slice()
+                        .contains(&operation)
                 })
+            })
         })
 }
 

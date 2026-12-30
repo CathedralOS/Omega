@@ -1278,7 +1278,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                     (src0, src1, dst_opt)
                 && function.blocks[block_index].instructions[instruction_index]
                     .provenance
-                    .edges
+                    .edges_slice()
                     .is_empty()
                 && !function.blocks[block_index].instructions[instruction_index]
                     .provenance
@@ -1612,7 +1612,7 @@ fn is_clean_xor_node(
         && inst.operands.len() == 3
         && inst.implicit_uses.is_empty()
         && !mem_insts.contains(inst.id.0)
-        && inst.provenance.edges.is_empty()
+        && inst.provenance.edges_slice().is_empty()
         && !inst.provenance.has_any_obligations()
         && inst.operands[0].access == RegisterOperandAccess::Use
         && inst.operands[1].access == RegisterOperandAccess::Use
@@ -2713,7 +2713,7 @@ mod rotate_fusion_tests {
                 .iter_mut()
                 .find(|inst| inst.kind == SelectedInstructionKind::BitwiseXorI64)
                 .unwrap();
-            internal_xor.provenance.work.push(work_item);
+            internal_xor.provenance.push_work(work_item);
             assert!(
                 fuse_rotate_right_in_place(&mut positive, &environment, &keys, |_| false),
                 "expected Sigma1 XOR tree to fuse on {:?}",
@@ -2723,7 +2723,7 @@ mod rotate_fusion_tests {
                 positive.blocks[0]
                     .instructions
                     .iter()
-                    .any(|inst| inst.provenance.work == vec![work_item]),
+                    .any(|inst| inst.provenance.work_slice() == vec![work_item]),
                 "expected in-place XOR tree fusion to preserve internal work provenance"
             );
             let mut ror_shifts: Vec<u8> = positive.blocks[0]

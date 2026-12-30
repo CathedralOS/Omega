@@ -76,7 +76,7 @@ fn big_endian_stores(
         let mut ops = function.provenance.operations.to_vec();
         ops.push(operation);
         function.provenance.operations = ops.into();
-        store.provenance.operations.push(operation);
+        store.provenance.push_operation(operation);
         function.memory_accesses.push(SelectedMemoryAccess {
             instruction: store.id,
             origin: SelectedMemoryAccessOrigin::Operation(operation),
@@ -134,9 +134,12 @@ fn reversed_word_store_retains_each_byte_write_and_its_evidence() {
             access.instruction = store.id;
         }
         assert_eq!(function.memory_accesses, expected);
-        assert_eq!(store.provenance.operations.len(), usize::from(byte_size));
+        assert_eq!(
+            store.provenance.operations_slice().len(),
+            usize::from(byte_size)
+        );
         for operation in function.provenance.operations.iter() {
-            assert!(store.provenance.operations.contains(operation));
+            assert!(store.provenance.operations_slice().contains(operation));
         }
     }
 }
@@ -173,8 +176,7 @@ fn refuses_noncontiguous_mixed_or_unproved_bytes_without_mutation() {
     let mut detached = original;
     detached.blocks[0].instructions[5]
         .provenance
-        .operations
-        .clear();
+        .clear_operations();
     for mut function in [
         shuffled,
         mixed,
@@ -301,7 +303,7 @@ fn preserves_inline_site_and_dynamic_backing_bounds() {
     let call = OperationId::new(7).unwrap();
     let machine = MachineId::new(2).unwrap();
     for row in &mut function.blocks[0].instructions {
-        row.provenance.operations = vec![call];
+        row.provenance.set_operations(vec![call]);
         row.provenance.set_inlined_machine(machine);
     }
     for access in &mut function.memory_accesses {
@@ -465,8 +467,7 @@ fn guards_sparse_vreg_ids_intervening_obligations_and_unclaimed_work() {
         let mut with_unclaimed_work = original.clone();
         with_unclaimed_work.blocks[0].instructions[1]
             .provenance
-            .work
-            .push(operation_evidence::provenance::WorkSettlement {
+            .push_work(operation_evidence::provenance::WorkSettlement {
                 site: operation_evidence::provenance::PsiProvenance::Operation(
                     OperationId::new(99).unwrap(),
                 ),

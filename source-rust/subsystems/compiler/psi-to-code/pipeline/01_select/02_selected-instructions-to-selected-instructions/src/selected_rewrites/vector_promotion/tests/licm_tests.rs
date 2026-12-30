@@ -1548,7 +1548,7 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
         // Discharged obligations from hoisted Exact* ops must remain accounted for on block 2's terminator.
         let terminator_obligations = &terminator_instruction(&function.blocks[2].terminator)
             .provenance
-            .obligations;
+            .obligations_slice();
         assert!(
             terminator_obligations.contains(&multiply_obligation)
                 && terminator_obligations.contains(&add_obligation),

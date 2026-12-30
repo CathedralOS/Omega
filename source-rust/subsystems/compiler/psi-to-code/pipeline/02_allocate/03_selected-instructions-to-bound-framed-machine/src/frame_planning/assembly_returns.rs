@@ -240,9 +240,12 @@ fn establishes(
     version.materialization == AssemblyRegisterMaterialization::IntegerImmediate(literal)
         && instruction
             .provenance
-            .operations
+            .operations_slice()
             .contains(&version.operation)
-        && instruction.provenance.values.contains(&version.value)
+        && instruction
+            .provenance
+            .values_slice()
+            .contains(&version.value)
 }
 
 fn validate_hardware_entry(

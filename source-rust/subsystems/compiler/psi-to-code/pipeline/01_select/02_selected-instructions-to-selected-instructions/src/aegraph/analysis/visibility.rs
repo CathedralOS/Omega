@@ -131,7 +131,7 @@ pub(super) fn foldable_tail(
     }
     // No call, store, flag dependency, ABI constraint, edge transfer or
     // foreign transport. Keep each separator intact, including memory IDs.
-    let producer_has_work = !producer.provenance.work.is_empty();
+    let producer_has_work = !producer.provenance.work_slice().is_empty();
     for separator in gap {
         if !matches!(
             separator.kind,
@@ -155,7 +155,7 @@ pub(super) fn foldable_tail(
                 || separator.provenance.has_any_obligations()))
             || !separator.implicit_uses.is_empty()
             || !separator.implicit_defs.is_empty()
-            || !separator.provenance.edges.is_empty()
+            || !separator.provenance.edges_slice().is_empty()
             || separator.operands.iter().any(|operand| {
                 operand.early_clobber
                     || operand.tied_to.is_some()
@@ -214,8 +214,8 @@ mod tests {
         };
         let operation_id = OperationId::new(1).unwrap();
         let mut work_prov = SelectedInstructionProvenance::default();
-        work_prov.operations.push(operation_id);
-        work_prov.work.push(WorkSettlement {
+        work_prov.extend_operations([operation_id]);
+        work_prov.push_work(WorkSettlement {
             site: PsiProvenance::Operation(operation_id),
             units: 1,
         });

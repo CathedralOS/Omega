@@ -588,17 +588,17 @@ fn dce_eliminates_dead_frame_address_and_edge_copy_by_transferring_provenance_to
     else {
         panic!("expected Jump terminator");
     };
-    assert!(terminator_inst.provenance.work.is_empty());
-    assert!(terminator_inst.provenance.edges.is_empty());
+    assert!(terminator_inst.provenance.work_slice().is_empty());
+    assert!(terminator_inst.provenance.edges_slice().is_empty());
     // Surviving host instruction must carry both the transferred work and folded edge.
     let host = function.blocks[0].instructions.last().unwrap();
-    assert!(host.provenance.edges.contains(&folded_edge));
+    assert!(host.provenance.edges_slice().contains(&folded_edge));
     assert!(
         host.provenance
-            .operations
+            .operations_slice()
             .contains(&frame_address_operation)
     );
-    assert_eq!(host.provenance.work.len(), 1);
+    assert_eq!(host.provenance.work_slice().len(), 1);
 }
 
 #[test]
@@ -1331,7 +1331,10 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
         .iter()
         .find(|instruction| instruction.id == SelectedInstructionId(0))
         .expect("foreign-call scalar home producer CopyI64 must survive DCE and copy propagation");
-    assert_eq!(pinned_copy.provenance.operations, vec![pinned_operation]);
+    assert_eq!(
+        pinned_copy.provenance.operations_slice(),
+        vec![pinned_operation]
+    );
     let argument_transport = block_instructions
         .iter()
         .find(|instruction| instruction.id == SelectedInstructionId(1))
@@ -1642,7 +1645,7 @@ fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
         .find(|instruction| instruction.id == SelectedInstructionId(2))
         .expect("foreign-call scalar result normalization CopyI64 must survive");
     assert_eq!(
-        normalization_copy.provenance.operations,
+        normalization_copy.provenance.operations_slice(),
         vec![foreign_operation],
         "foreign-call result normalization CopyI64 must not absorb dead operation provenance"
     );
@@ -1652,11 +1655,15 @@ fn dce_does_not_attach_dead_obligations_to_foreign_call_result_normalization() {
     );
     let terminator_provenance = &terminator_instruction(&function.blocks[0].terminator).provenance;
     assert!(
-        terminator_provenance.operations.contains(&dead_operation),
+        terminator_provenance
+            .operations_slice()
+            .contains(&dead_operation),
         "dead operation provenance should fall back to the block terminator"
     );
     assert!(
-        terminator_provenance.obligations.contains(&dead_obligation),
+        terminator_provenance
+            .obligations_slice()
+            .contains(&dead_obligation),
         "dead obligation should fall back to the block terminator"
     );
 }

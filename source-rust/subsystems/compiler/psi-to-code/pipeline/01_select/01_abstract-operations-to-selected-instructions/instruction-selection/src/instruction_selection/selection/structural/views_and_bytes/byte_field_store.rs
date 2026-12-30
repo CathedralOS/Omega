@@ -261,7 +261,7 @@ pub(crate) fn replace(
         8,
         root,
         count,
-        operation_provenance(row, vec![*length]),
+        operation_provenance(row, [*length]),
     )
 }
 
@@ -360,7 +360,7 @@ pub(crate) fn replace_byte(
         1,
         address,
         value_register,
-        operation_provenance(row, vec![*index, *value, *length]),
+        operation_provenance(row, [*index, *value, *length]),
     )
 }
 

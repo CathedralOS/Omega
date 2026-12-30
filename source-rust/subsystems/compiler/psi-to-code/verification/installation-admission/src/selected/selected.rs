@@ -84,7 +84,7 @@ pub(super) fn unique_constant_operand_row(
             "constant operand has no unique function-local instruction",
         ));
     }
-    let [_] = row.provenance.operations.as_slice() else {
+    let [_] = row.provenance.operations_slice() else {
         return Err(Error::Mismatch(
             "constant operand lost its exact source operation",
         ));

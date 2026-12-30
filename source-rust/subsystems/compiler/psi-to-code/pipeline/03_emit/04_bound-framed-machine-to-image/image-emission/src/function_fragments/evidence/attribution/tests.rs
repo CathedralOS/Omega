@@ -380,8 +380,12 @@ fn bridge_continuation_does_not_attribute_the_semantic_edge_twice() {
 fn disjoint_same_site_spans_are_not_widened_over_another_operation() {
     let (mut fragment, source) = fixture();
     let instructions = &mut fragment.blocks[0].instructions;
-    instructions[1].provenance.operations = vec![OperationId::new(2).unwrap()];
-    instructions[2].provenance.operations = vec![OperationId::new(1).unwrap()];
+    instructions[1]
+        .provenance
+        .set_operations(vec![OperationId::new(2).unwrap()]);
+    instructions[2]
+        .provenance
+        .set_operations(vec![OperationId::new(1).unwrap()]);
     let rows = produce(&fragment, &source).unwrap();
     validate(&fragment, &source, &rows).unwrap();
     assert_eq!(rows.len(), 4);
@@ -414,7 +418,9 @@ fn disjoint_same_site_spans_are_not_widened_over_another_operation() {
 fn operation_trap_attributes_only_its_owning_occurrence() {
     let (mut fragment, source) = fixture();
     let expected = produce(&fragment, &source).unwrap();
-    let operation = fragment.blocks[0].instructions[0].provenance.operations[0];
+    let operation = fragment.blocks[0].instructions[0]
+        .provenance
+        .operations_slice()[0];
     fragment.blocks[0].instructions[0].control = Control::OperationTrap { operation };
     let actual = produce(&fragment, &source).unwrap();
     assert_eq!(actual, expected);
@@ -427,8 +433,7 @@ fn operation_trap_attributes_only_its_owning_occurrence() {
     fragment.blocks[0].instructions[0].control = Control::OperationTrap { operation };
     fragment.blocks[0].instructions[0]
         .provenance
-        .edges
-        .push(EdgeId::new(1).unwrap());
+        .push_edge(EdgeId::new(1).unwrap());
     assert!(produce(&fragment, &source).is_err());
     assert!(validate(&fragment, &source, &actual).is_err());
 }
@@ -437,7 +442,9 @@ fn operation_trap_attributes_only_its_owning_occurrence() {
 fn internal_jump_attributes_its_operation_not_a_fabricated_edge() {
     let (mut fragment, source) = fixture();
     let expected = produce(&fragment, &source).unwrap();
-    let operation = fragment.blocks[0].instructions[0].provenance.operations[0];
+    let operation = fragment.blocks[0].instructions[0]
+        .provenance
+        .operations_slice()[0];
     let successor = machine_code::FunctionFragmentSuccessorProvenance {
         role: SelectedSuccessorRole::OperationContinuation { operation },
         psi_edge: None,
@@ -477,7 +484,9 @@ fn compiler_spill_gaps_remain_unattributed_and_every_site_interval_is_required()
     let (mut fragment, source) = fixture();
     let instructions = &mut fragment.blocks[0].instructions;
     instructions[1].provenance = Default::default();
-    instructions[2].provenance.operations = vec![OperationId::new(1).unwrap()];
+    instructions[2]
+        .provenance
+        .set_operations(vec![OperationId::new(1).unwrap()]);
     let rows = produce(&fragment, &source).unwrap();
     validate(&fragment, &source, &rows).unwrap();
     assert_eq!(rows.len(), 3);
@@ -524,7 +533,9 @@ fn duplicate_provenance_entries_on_adjacent_instruction_coalesce_cleanly() {
     // Adjacent instruction carrying duplicate operation provenance `[first, first]`
     // must deduplicate before coalescing, matching canonical set-then-coalesce order.
     let (mut fragment, source) = fixture();
-    fragment.blocks[0].instructions[1].provenance.operations = vec![first, first];
+    fragment.blocks[0].instructions[1]
+        .provenance
+        .set_operations(vec![first, first]);
     let rows = produce(&fragment, &source).unwrap();
     assert_eq!((rows[0].code_offset, rows[0].byte_count), (0, 5));
     validate(&fragment, &source, &rows).unwrap();
@@ -533,14 +544,16 @@ fn duplicate_provenance_entries_on_adjacent_instruction_coalesce_cleanly() {
     let (mut edge_fragment, edge_source) = fixture();
     edge_fragment.blocks[0].instructions[0]
         .provenance
-        .operations
-        .clear();
-    edge_fragment.blocks[0].instructions[0].provenance.edges = vec![edge];
+        .clear_operations();
+    edge_fragment.blocks[0].instructions[0]
+        .provenance
+        .set_edges(vec![edge]);
     edge_fragment.blocks[0].instructions[1]
         .provenance
-        .operations
-        .clear();
-    edge_fragment.blocks[0].instructions[1].provenance.edges = vec![edge, edge];
+        .clear_operations();
+    edge_fragment.blocks[0].instructions[1]
+        .provenance
+        .set_edges(vec![edge, edge]);
     let edge_rows = produce(&edge_fragment, &edge_source).unwrap();
     let coalesced_edge = edge_rows
         .iter()

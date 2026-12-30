@@ -769,7 +769,7 @@ fn materialize(
     after.clear();
     let mut changed = false;
     let instruction_id = instruction.id;
-    let operations = &instruction.provenance.operations;
+    let operations = instruction.provenance.operations_slice();
     for (operand, &roster_index) in instruction.operands.iter_mut().zip(prepared_operands) {
         if roster_index == NO_ROSTER_INDEX {
             continue;
@@ -1678,7 +1678,7 @@ fn copy(
         VirtualRegisterOrigin::InstructionResult { source_value, .. }
         | VirtualRegisterOrigin::EntryParameter { source_value, .. }
         | VirtualRegisterOrigin::BlockParameter { source_value, .. } => {
-            instruction.provenance.values.push(source_value)
+            instruction.provenance.push_value(source_value)
         }
         VirtualRegisterOrigin::ActivationOwner
         | VirtualRegisterOrigin::InstructionScratch { .. }

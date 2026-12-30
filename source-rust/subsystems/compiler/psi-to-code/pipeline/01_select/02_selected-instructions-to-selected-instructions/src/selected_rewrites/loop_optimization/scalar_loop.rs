@@ -426,8 +426,8 @@ fn analyze_scalar_body(
     let mut source_places: Vec<PlaceId> = Vec::new();
 
     for (index, instruction) in body.instructions.iter().enumerate() {
-        if !instruction.provenance.work.is_empty()
-            || !instruction.provenance.edges.is_empty()
+        if !instruction.provenance.work_slice().is_empty()
+            || !instruction.provenance.edges_slice().is_empty()
             || instruction.provenance.has_any_obligations()
             || instruction.kind.is_call_or_barrier()
             || instruction.kind.effect().may_trap

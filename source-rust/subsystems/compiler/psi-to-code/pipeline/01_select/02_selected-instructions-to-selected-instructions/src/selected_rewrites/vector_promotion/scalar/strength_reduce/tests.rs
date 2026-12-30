@@ -553,8 +553,8 @@ fn shifted_alu_and_select_range_respect_inlined_obligations_traps_and_unclaimed_
     let claimed_work_provenance = || {
         let operation_id = OperationId::new(1).unwrap();
         let mut provenance = SelectedInstructionProvenance::default();
-        provenance.operations.push(operation_id);
-        provenance.work.push(WorkSettlement {
+        provenance.push_operation(operation_id);
+        provenance.push_work(WorkSettlement {
             site: PsiProvenance::Operation(operation_id),
             units: 1,
         });
@@ -645,7 +645,7 @@ fn shifted_alu_and_select_range_respect_inlined_obligations_traps_and_unclaimed_
     );
 
     let mut unclaimed_work = SelectedInstructionProvenance::default();
-    unclaimed_work.work.push(WorkSettlement {
+    unclaimed_work.push_work(WorkSettlement {
         site: PsiProvenance::Operation(OperationId::new(7).unwrap()),
         units: 1,
     });

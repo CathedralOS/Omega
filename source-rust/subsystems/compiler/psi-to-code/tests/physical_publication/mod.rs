@@ -1490,14 +1490,18 @@ fn native_pcc_verifier_accepts_real_output_and_rejects_tampering_on_every_hosted
     let mut emitted: Vec<(target::TargetProfile, Vec<u8>, Vec<u8>)> = Vec::new();
     for profile in [LinuxX64, LinuxArm64, MacosArm64, WindowsX64, WindowsArm64] {
         let (_, _, _, admitted) = admit_fixture(&artifact, false, profile);
-        let (body, _) = emit_body_inspecting_physical(
-            admitted,
-            profile,
-            false,
-            &optimization_core::PostTerminalOptimizationSelections::default(),
-            |_| {},
-            |_| {},
-        );
+        let (body, _) = worker_budget::ExecutionBudget::with_workers(4)
+            .unwrap()
+            .run(|| {
+                emit_body_inspecting_physical(
+                    admitted,
+                    profile,
+                    false,
+                    &optimization_core::PostTerminalOptimizationSelections::default(),
+                    |_| {},
+                    |_| {},
+                )
+            });
         let text = body.projection.object().text_bytes().to_vec();
         let witness = body.pcc_witness.to_vec();
         let report = verify_native_body(&artifact, &text, &witness)

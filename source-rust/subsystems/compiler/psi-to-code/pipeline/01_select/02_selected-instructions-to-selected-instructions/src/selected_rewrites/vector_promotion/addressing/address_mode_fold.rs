@@ -364,7 +364,7 @@ fn fold_addressing_modes(
             return false;
         };
         inst.provenance
-            .operations
+            .operations_slice()
             .last()
             .is_some_and(|&address_operation| {
                 protected_address_op_slots.contains_key(&(address_operation, local))
@@ -372,11 +372,15 @@ fn fold_addressing_modes(
     };
     let can_fold = |inst: &SelectedInstruction| {
         (protected_foreign_ops.is_empty()
-            || !inst.provenance.operations.iter().any(|foreign_operation| {
-                protected_foreign_ops
-                    .binary_search(foreign_operation)
-                    .is_ok()
-            }))
+            || !inst
+                .provenance
+                .operations_slice()
+                .iter()
+                .any(|foreign_operation| {
+                    protected_foreign_ops
+                        .binary_search(foreign_operation)
+                        .is_ok()
+                }))
             && !protected_structural_obs_insts.contains(inst.id.0)
             && !inst.operands.iter().any(|operand| {
                 operand.fixed_view.is_some()

@@ -212,7 +212,7 @@ fn append_function_effects_with_spans<'input, 'frag>(
                 family: MachineAlternativeFamily::PortWrite,
                 variant: 0,
             })
-            || span.provenance.operations.as_slice() != [psi_operation]
+            || span.provenance.operations_slice() != [psi_operation]
         {
             return Err(Error::Mismatch(
                 "port event differs from its current instruction",

@@ -1299,7 +1299,7 @@ fn run_dce_and_copy_prop(
                             SelectedInstructionKind::PackedCopy128Reg
                                 | SelectedInstructionKind::PackedCopy512Reg
                                 | SelectedInstructionKind::PackedCopy256Reg
-                        ) && inst.provenance.edges.is_empty()))
+                        ) && inst.provenance.edges_slice().is_empty()))
                     && !has_protected_foreign_op(inst, protected_foreign_ops)
                 {
                     let src = inst.operands[0].virtual_register;
@@ -1382,7 +1382,7 @@ fn run_dce_and_copy_prop(
                         && (is_pure_provenance(&inst.provenance)
                             || (plain_reads.get(inst.id.0) == Some(&true)
                                 && !inst.provenance.has_any_obligations()
-                                && (inst.provenance.edges.is_empty()
+                                && (inst.provenance.edges_slice().is_empty()
                                     || can_transfer_edges_in_block)
                                 && inst.implicit_uses.is_empty()
                                 && inst.implicit_defs.is_empty()
@@ -1442,7 +1442,7 @@ fn run_dce_and_copy_prop(
                         && (is_pure_provenance(&inst.provenance)
                             || (plain_reads.get(inst.id.0) == Some(&true)
                                 && !inst.provenance.has_any_obligations()
-                                && (inst.provenance.edges.is_empty()
+                                && (inst.provenance.edges_slice().is_empty()
                                     || can_transfer_edges_in_block)
                                 && inst.operands[0].access == RegisterOperandAccess::Use
                                 && inst.operands[1].access == RegisterOperandAccess::Def
@@ -1879,7 +1879,7 @@ fn run_dce_and_copy_prop(
                     || protected_origin_insts.contains_key(inst.id.0)
                     || obligation_read_insts.contains(inst.id.0)
                     || (!protected_foreign_ops.is_empty()
-                        && inst.provenance.operations.iter().any(|operation| {
+                        && inst.provenance.operations_slice().iter().any(|operation| {
                             protected_foreign_ops.binary_search(operation).is_ok()
                         }))
                 {
@@ -1965,7 +1965,7 @@ fn run_dce_and_copy_prop(
                         continue;
                     };
                     let needs_work_transfer = !is_pure_provenance(&inst.provenance);
-                    let needs_edge_transfer = !inst.provenance.edges.is_empty();
+                    let needs_edge_transfer = !inst.provenance.edges_slice().is_empty();
                     let transfer_provenance = if !needs_work_transfer {
                         false
                     } else {
@@ -2063,7 +2063,7 @@ fn run_dce_and_copy_prop(
                         // Do not search for a host if every transfer belongs to
                         // the terminator, even when an instruction survives.
                         let wants_host = transferred_provs.iter().any(|provenance| {
-                            if provenance.edges.is_empty() {
+                            if provenance.edges_slice().is_empty() {
                                 !can_transfer_to_term
                                     || (is_conditional_branch_term
                                         && provenance.has_any_obligations())
@@ -2106,7 +2106,7 @@ fn run_dce_and_copy_prop(
                             let prefer_host = is_conditional_branch_term
                                 && p.has_any_obligations()
                                 && host_index.is_some();
-                            let term_ok = if p.edges.is_empty() {
+                            let term_ok = if p.edges_slice().is_empty() {
                                 can_transfer_to_term && !prefer_host
                             } else {
                                 can_transfer_edges_to_term

@@ -1366,7 +1366,7 @@ pub(crate) fn emit(
             builder.emit_materialize_i64(
                 *value,
                 output,
-                operation_provenance(operation, vec![result.value]),
+                operation_provenance(operation, [result.value]),
             )?;
             output
         }
@@ -1383,7 +1383,7 @@ pub(crate) fn emit(
                     SelectedInstructionKind::CopyI64,
                     constraints.copy_i64,
                     &[input, output],
-                    operation_provenance(operation, vec![*left, *right, result.value]),
+                    operation_provenance(operation, [*left, *right, result.value]),
                 )?;
                 return Ok(output);
             }
@@ -1472,7 +1472,7 @@ pub(crate) fn emit(
                 },
                 constraints.subtract_i64,
                 &[left_register, right_register, output],
-                operation_provenance(operation, vec![*left, *right, result.value]),
+                operation_provenance(operation, [*left, *right, result.value]),
             )?;
             output
         }
@@ -1486,7 +1486,7 @@ pub(crate) fn emit(
                 SelectedInstructionKind::BitwiseNotI64,
                 constraints.copy_i64,
                 &[input, raw],
-                operation_provenance(operation, vec![*operand, result.value]),
+                operation_provenance(operation, [*operand, result.value]),
             )?;
             let normalization = if matches!(scalar_type, semantic_vocabulary::ClosedScalarType::Integer(integer)
                     if integer.sign() == IntegerSign::Unsigned)
@@ -1549,7 +1549,7 @@ pub(crate) fn emit(
                 kind,
                 constraint_key,
                 &[input, output],
-                operation_provenance(operation, vec![*operand, result.value]),
+                operation_provenance(operation, [*operand, result.value]),
             )?;
             output
         }
@@ -1580,7 +1580,7 @@ pub(crate) fn emit(
                     SaturatingCarrier::U64
                 },
             );
-            let mut provenance = operation_provenance(operation, vec![*left, *right, result.value]);
+            let mut provenance = operation_provenance(operation, [*left, *right, result.value]);
             let mut pinned = false;
             let (kind, constraint, scratch) = match *operator {
                 Operator::Add | Operator::Subtract => saturating_add_or_subtract_selection(
@@ -1601,7 +1601,7 @@ pub(crate) fn emit(
                     obligation,
                     accepted_fact,
                 } => {
-                    provenance.obligations.push(obligation);
+                    provenance.extend_obligations([obligation]);
                     pinned = environment.target().architecture == target::Architecture::X86_64;
                     saturating_division_selection(
                         matches!(operator, Operator::Divide { .. }),
@@ -1655,7 +1655,7 @@ pub(crate) fn emit(
             {
                 return Err(invalid());
             }
-            let provenance = operation_provenance(operation, vec![*left, *right, result.value]);
+            let provenance = operation_provenance(operation, [*left, *right, result.value]);
             if form.carrier.bits() == integer.bits() {
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
                 let constraint = trapping_constraint(*form, constraints)?;
@@ -1702,7 +1702,7 @@ pub(crate) fn emit(
             {
                 return Err(invalid());
             }
-            let provenance = operation_provenance(operation, vec![*operand, result.value]);
+            let provenance = operation_provenance(operation, [*operand, result.value]);
             if form.carrier.bits() == integer.bits() {
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
                 let scratch = instruction_scratch(builder, 2, IntegerSign::Unsigned)?;
@@ -1930,7 +1930,7 @@ pub(crate) fn emit(
                 kind,
                 key,
                 &[left_register, right_register, raw],
-                operation_provenance(operation, vec![*left, *right, result.value]),
+                operation_provenance(operation, [*left, *right, result.value]),
             )?;
             let normalization =
                 crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(scalar_type);

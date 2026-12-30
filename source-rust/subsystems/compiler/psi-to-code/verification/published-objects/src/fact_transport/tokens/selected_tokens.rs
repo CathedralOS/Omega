@@ -396,8 +396,8 @@ pub(super) fn shifted_product(
             let token = row.token;
             token.operator == ExactArithmeticKind::Multiply
                 && row.scalar_type.as_checking() == scalar
-                && provenance.values.contains(&row.value)
-                && provenance.operations.contains(&row.operation)
+                && provenance.values_slice().contains(&row.value)
+                && provenance.operations_slice().contains(&row.operation)
                 && (matches_operands(token.left_value, token.right_value)
                     || matches_operands(token.right_value, token.left_value))
         });

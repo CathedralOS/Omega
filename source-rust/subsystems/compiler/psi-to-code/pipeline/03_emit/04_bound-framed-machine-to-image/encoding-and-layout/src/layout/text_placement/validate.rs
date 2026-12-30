@@ -236,25 +236,31 @@ fn check_placed_functions(
                     }
                     match owner {
                         target_vocabulary::CallSiteOwner::Operation(operation)
-                            if source_row.provenance.operations.contains(&operation) => {}
+                            if source_row
+                                .provenance
+                                .operations_slice()
+                                .contains(&operation) => {}
                         target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
                             validate_invocation_site(
                                 semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
-                                &source_row.provenance.operations,
-                                &source_row.provenance.edges,
+                                source_row.provenance.operations_slice(),
+                                source_row.provenance.edges_slice(),
                             )?;
                         }
                         target_vocabulary::CallSiteOwner::ExternalCompletion(edge) => {
                             validate_invocation_site(
                                 semantic_vocabulary::InvocationSite::ExternalCompletion(edge),
-                                &source_row.provenance.operations,
-                                &source_row.provenance.edges,
+                                source_row.provenance.operations_slice(),
+                                source_row.provenance.edges_slice(),
                             )?;
                         }
                         target_vocabulary::CallSiteOwner::Installation { operation, .. }
-                            if source_row.provenance.operations.contains(&operation) => {}
+                            if source_row
+                                .provenance
+                                .operations_slice()
+                                .contains(&operation) => {}
                         target_vocabulary::CallSiteOwner::CleanupAction { edge, .. }
-                            if source_row.provenance.edges.contains(&edge) => {}
+                            if source_row.provenance.edges_slice().contains(&edge) => {}
                         target_vocabulary::CallSiteOwner::Operation(_)
                         | target_vocabulary::CallSiteOwner::CleanupAction { .. }
                         | target_vocabulary::CallSiteOwner::Installation { .. } => {
@@ -337,8 +343,8 @@ fn check_placed_functions(
                     }
                     validate_invocation_site(
                         invocation_site,
-                        &source_row.provenance.operations,
-                        &source_row.provenance.edges,
+                        source_row.provenance.operations_slice(),
+                        source_row.provenance.edges_slice(),
                     )?;
                     let candidate = foreign
                         .next()
@@ -370,7 +376,7 @@ fn check_placed_functions(
                         reference: fixup.reference,
                         operation: image_address_operation(
                             fixup.reference,
-                            &source_row.provenance.operations,
+                            source_row.provenance.operations_slice(),
                         )
                         .ok_or(RelocationFreeTextSectionPlacementError::ArtifactMismatch)?,
                         instruction_function_offset: source_row.offset,

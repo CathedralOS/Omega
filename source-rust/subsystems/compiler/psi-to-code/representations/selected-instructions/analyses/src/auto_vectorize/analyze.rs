@@ -2378,7 +2378,7 @@ pub(super) fn analyze_loop_at_header(
                 .into_iter()
                 .flat_map(|block| block.instructions.iter())
         }))
-        .find_map(|inst| inst.provenance.operations.first().copied())
+        .find_map(|inst| inst.provenance.operations_slice().first().copied())
         .ok_or("no_owner_op")?;
 
     let candidate = |domain, output, dag, root| VectorizableLoop {

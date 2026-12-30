@@ -69,11 +69,12 @@ pub(crate) fn establish(
             .place_aliasing
             .is_direct_zero_store_establish(row.operation, result.place)
     {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         return Ok(());
     }
     if let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
@@ -90,11 +91,12 @@ pub(crate) fn establish(
             .transport
             .forward_packed_vectors(arg.place, result.place)
         {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
             return Ok(());
         }
         let projected = super::leaf_copy::project_operand(source, row, builder, arg, &[])?;
@@ -207,11 +209,12 @@ pub(crate) fn establish(
                 );
             }
             if builder.instructions.len() == instructions_before {
-                builder.pending_provenance.operations.push(row.operation);
                 builder
                     .pending_provenance
-                    .work
-                    .extend(row.work.iter().cloned());
+                    .extend_operations([row.operation]);
+                builder
+                    .pending_provenance
+                    .extend_work(row.work.iter().cloned());
             }
             return Ok(());
         }
@@ -277,11 +280,10 @@ pub(crate) fn establish(
             && pointers.next().is_none()
         {
             let pointer = *pointer;
-            builder.pending_provenance.operations.push(row.operation);
+            builder.pending_provenance.extend_operations([row.operation]);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_work(row.work.iter().cloned());
             builder.transport.pointers.push((result.place, pointer));
             return Ok(());
         }
@@ -312,11 +314,10 @@ pub(crate) fn establish(
                 }
             }
             if has_any && !has_non_gpr {
-                builder.pending_provenance.operations.push(row.operation);
+                builder.pending_provenance.extend_operations([row.operation]);
                 builder
                     .pending_provenance
-                    .work
-                    .extend(row.work.iter().cloned());
+                    .extend_work(row.work.iter().cloned());
                 for fragment_index in 0..existing_len {
                     let mut fragment = builder.transport.fragments[fragment_index];
                     if fragment.place == arg.place {
@@ -363,11 +364,12 @@ pub(crate) fn establish(
             &fields,
         )?;
         if builder.instructions.len() == before {
-            builder.pending_provenance.operations.push(row.operation);
             builder
                 .pending_provenance
-                .work
-                .extend(row.work.iter().cloned());
+                .extend_operations([row.operation]);
+            builder
+                .pending_provenance
+                .extend_work(row.work.iter().cloned());
         }
         builder
             .transport
@@ -751,16 +753,16 @@ fn establish_in_fragments(
         }
     }
 
-    builder.pending_provenance.operations.push(row.operation);
-    builder.pending_provenance.values.extend(provenance_values);
     builder
         .pending_provenance
-        .obligations
-        .extend(provenance_obligations);
+        .extend_operations([row.operation]);
+    builder.pending_provenance.extend_values(provenance_values);
     builder
         .pending_provenance
-        .work
-        .extend(row.work.iter().cloned());
+        .extend_obligations(provenance_obligations);
+    builder
+        .pending_provenance
+        .extend_work(row.work.iter().cloned());
 
     for (bucket_index, entries) in buckets.into_iter().take(fragment_count).enumerate() {
         let frag_offset = (bucket_index as u32) * 8;
@@ -1135,13 +1137,12 @@ pub(crate) fn store(
         value,
         displacement,
         u32::from(width),
-        SelectedInstructionProvenance::from_data(
-            selected_instructions::SelectedInstructionProvenanceData {
-                values,
-                obligations,
-                ..provenance(row).into_data()
-            },
-        ),
+        {
+            let mut evidence = provenance(row);
+            evidence.set_values(values);
+            evidence.set_obligations(obligations);
+            evidence
+        },
     )?;
     Ok(())
 }

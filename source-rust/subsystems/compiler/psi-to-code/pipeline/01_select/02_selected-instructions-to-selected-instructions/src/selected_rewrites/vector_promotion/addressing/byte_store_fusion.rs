@@ -199,7 +199,7 @@ impl Facts<'_> {
                 (SelectedMemoryAccessRole::WriteByteSequence { .. }, 1)
                     | (SelectedMemoryAccessRole::WriteByteSpan { .. }, 0)
             )
-            && store.provenance.operations.contains(&operation)
+            && store.provenance.operations_slice().contains(&operation)
             && !self.origins.has_any(store.id))
         .then_some(WriteTarget {
             place: access.place,
@@ -246,7 +246,7 @@ impl Facts<'_> {
         let mut stores = [start; 8];
         let mut lane = 0u8;
         for (position, row) in rows.iter().enumerate().skip(start).take(WINDOW) {
-            if !row.provenance.edges.is_empty()
+            if !row.provenance.edges_slice().is_empty()
                 || !row.implicit_defs.is_empty()
                 // A frame load reads SP. It stays in place until ordinary
                 // dead-code elimination proves its loaded pointer unused.
@@ -304,11 +304,11 @@ impl Facts<'_> {
                 let last_index = stores[usize::from(width) - 1];
                 let mut merged_prov = rows[last_index].provenance.clone();
                 for &store_idx in &stores[..usize::from(width) - 1] {
-                    if (!rows[store_idx].provenance.work.is_empty()
+                    if (!rows[store_idx].provenance.work_slice().is_empty()
                         || rows[store_idx].provenance.has_any_obligations())
                         && (store_idx + 1..last_index).any(|between_index| {
                             !stores[..usize::from(width)].contains(&between_index)
-                                && (!rows[between_index].provenance.work.is_empty()
+                                && (!rows[between_index].provenance.work_slice().is_empty()
                                     || rows[between_index].provenance.has_any_obligations()
                                     || rows[between_index].kind.is_call_or_barrier()
                                     || rows[between_index].kind.effect().may_trap)
@@ -530,17 +530,17 @@ mod tests {
 
         let build = |store0_obl: bool, mid_work: bool, early_clobber_store: bool| {
             let mut store0_prov = SelectedInstructionProvenance::default();
-            store0_prov.operations.push(op_id);
+            store0_prov.extend_operations([op_id]);
             if store0_obl {
-                store0_prov.obligations.push(ObligationId::new(1).unwrap());
+                store0_prov.push_obligation(ObligationId::new(1).unwrap());
             }
             let mut store_prov = SelectedInstructionProvenance::default();
-            store_prov.operations.push(op_id);
+            store_prov.extend_operations([op_id]);
 
             let mut mid_prov = SelectedInstructionProvenance::default();
             if mid_work {
-                mid_prov.operations.push(work_op_id);
-                mid_prov.work.push(WorkSettlement {
+                mid_prov.extend_operations([work_op_id]);
+                mid_prov.push_work(WorkSettlement {
                     site: PsiProvenance::Operation(work_op_id),
                     units: 1,
                 });

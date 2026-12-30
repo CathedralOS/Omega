@@ -124,8 +124,8 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     let build_work_test = |with_fence: bool| {
         let op_id = OperationId::new(1).unwrap();
         let mut mat_prov = SelectedInstructionProvenance::default();
-        mat_prov.operations.push(op_id);
-        mat_prov.work.push(WorkSettlement {
+        mat_prov.push_operation(op_id);
+        mat_prov.push_work(WorkSettlement {
             site: PsiProvenance::Operation(op_id),
             units: 1,
         });
@@ -164,19 +164,36 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     let mut plain = build_work_test(false);
     fold_scalar_immediates(&mut plain, &env, &keys, |_| false);
     assert!(
-        plain.blocks[0].instructions[0].provenance.work.is_empty(),
+        plain.blocks[0].instructions[0]
+            .provenance
+            .work_slice()
+            .is_empty(),
         "without a barrier, folded constant work should transfer to consumer"
     );
-    assert_eq!(plain.blocks[0].instructions[1].provenance.work.len(), 1);
+    assert_eq!(
+        plain.blocks[0].instructions[1]
+            .provenance
+            .work_slice()
+            .len(),
+        1
+    );
 
     let mut fenced = build_work_test(true);
     fold_scalar_immediates(&mut fenced, &env, &keys, |_| false);
     assert_eq!(
-        fenced.blocks[0].instructions[0].provenance.work.len(),
+        fenced.blocks[0].instructions[0]
+            .provenance
+            .work_slice()
+            .len(),
         1,
         "must not move folded constant work across an AtomicFence barrier"
     );
-    assert!(fenced.blocks[0].instructions[2].provenance.work.is_empty());
+    assert!(
+        fenced.blocks[0].instructions[2]
+            .provenance
+            .work_slice()
+            .is_empty()
+    );
 
     // Case 3: intervening trapping op (`ExactRemainderI64`) and `inlined_obligations`
     // must both block transferring folded constant work, and `inlined_obligations`
@@ -192,7 +209,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     assert_eq!(
         mat_with_inlined_obl.blocks[0].instructions[0]
             .provenance
-            .work
+            .work_slice()
             .len(),
         1,
         "MaterializeI64 with inlined_obligations must retain its provenance"
@@ -200,7 +217,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     assert!(
         mat_with_inlined_obl.blocks[0].instructions[1]
             .provenance
-            .work
+            .work_slice()
             .is_empty()
     );
 
@@ -228,7 +245,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     assert_eq!(
         mid_inlined_obl.blocks[0].instructions[0]
             .provenance
-            .work
+            .work_slice()
             .len(),
         1,
         "must not move folded constant work across an intervening inlined_obligations barrier"
@@ -236,7 +253,7 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     assert!(
         mid_inlined_obl.blocks[0].instructions[2]
             .provenance
-            .work
+            .work_slice()
             .is_empty()
     );
 
@@ -259,14 +276,17 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
     mid_trap.blocks[0].instructions.insert(1, trap_instruction);
     fold_scalar_immediates(&mut mid_trap, &env, &keys, |_| false);
     assert_eq!(
-        mid_trap.blocks[0].instructions[0].provenance.work.len(),
+        mid_trap.blocks[0].instructions[0]
+            .provenance
+            .work_slice()
+            .len(),
         1,
         "must not move folded constant work across a trapping instruction"
     );
     assert!(
         mid_trap.blocks[0].instructions[2]
             .provenance
-            .work
+            .work_slice()
             .is_empty()
     );
 
@@ -303,7 +323,10 @@ fn fold_scalar_immediates_clears_masked_mod64_and_guards_work_barriers() {
         });
     fold_scalar_immediates(&mut settled, &env, &keys, |_| false);
     assert_eq!(
-        settled.blocks[0].instructions[0].provenance.work.len(),
+        settled.blocks[0].instructions[0]
+            .provenance
+            .work_slice()
+            .len(),
         1,
         "must not move folded constant work across a boundary settlement"
     );

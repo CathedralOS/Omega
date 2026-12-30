@@ -275,7 +275,7 @@ fn is_inst_unprotected(instruction: &SelectedInstruction, protected: &ProtectedS
     if (protected.present_flags & PROTECTED_FOREIGN_OPS) != 0
         && instruction
             .provenance
-            .operations
+            .operations_slice()
             .iter()
             .any(|op| protected.has_foreign_op(*op))
     {
@@ -963,11 +963,11 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                                 || source_value_of(dst) == source_value_of(prev_vreg);
                         let prov_ok = block.instructions[instruction_index]
                             .provenance
-                            .edges
+                            .edges_slice()
                             .is_empty()
                             && (block.instructions[instruction_index]
                                 .provenance
-                                .work
+                                .work_slice()
                                 .is_empty()
                                 || !(prev_idx + 1..instruction_index).any(|mid_idx| {
                                     !deleted.contains(mid_idx as u32)
@@ -981,9 +981,12 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                                 }))
                             && (block.instructions[instruction_index]
                                 .provenance
-                                .work
+                                .work_slice()
                                 .is_empty()
-                                && block.instructions[prev_idx].provenance.work.is_empty()
+                                && block.instructions[prev_idx]
+                                    .provenance
+                                    .work_slice()
+                                    .is_empty()
                                 || {
                                     let mut trial = block.instructions[prev_idx].provenance.clone();
                                     merge_provenance_into(
@@ -1006,7 +1009,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                             .then(|| {
                                 block.instructions[prev_idx]
                                     .provenance
-                                    .operations
+                                    .operations_slice()
                                     .last()
                                     .copied()
                             })
@@ -1019,13 +1022,15 @@ pub(super) fn cse_same_block_address_offsets_and_immediates_with_scratch(
                                 dead_prov,
                             );
                             if let Some(owner_operation) = preserved_image_owner
-                                && block.instructions[prev_idx].provenance.operations.last()
+                                && block.instructions[prev_idx]
+                                    .provenance
+                                    .operations_slice()
+                                    .last()
                                     != Some(&owner_operation)
                             {
                                 block.instructions[prev_idx]
                                     .provenance
-                                    .operations
-                                    .push(owner_operation);
+                                    .extend_operations([owner_operation]);
                             }
                             repl_map.insert(dst.0, prev_vreg);
                             block_replaced = true;
@@ -1248,12 +1253,10 @@ mod tests {
         let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
         func_work_barrier.blocks[0].instructions[1]
             .provenance
-            .operations
-            .push(op_id);
+            .extend_operations([op_id]);
         func_work_barrier.blocks[0].instructions[1]
             .provenance
-            .work
-            .push(operation_evidence::provenance::WorkSettlement {
+            .push_work(operation_evidence::provenance::WorkSettlement {
                 site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
                 units: 1,
             });
@@ -1281,8 +1284,7 @@ mod tests {
         let mut func_unclaimed_work = make_func(false, false);
         func_unclaimed_work.blocks[0].instructions[1]
             .provenance
-            .work
-            .push(operation_evidence::provenance::WorkSettlement {
+            .push_work(operation_evidence::provenance::WorkSettlement {
                 site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
                 units: 1,
             });

@@ -74,7 +74,7 @@ pub(crate) fn read_byte(
         SelectedInstructionKind::Load8Indexed,
         builder.constraints.load8_indexed.ok_or(invalid())?,
         &[payload, index_register, output],
-        operation_provenance(row, vec![*index, *length, definition.value]),
+        operation_provenance(row, [*index, *length, definition.value]),
     )?;
     Ok(output)
 }

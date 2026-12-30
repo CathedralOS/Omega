@@ -163,7 +163,7 @@ pub(crate) fn fuse_compare_zero_branches(
             | SelectedTerminator::TailCall { .. } => continue,
         };
         let mut merged_prov = terminator_instruction(&block.terminator).provenance.clone();
-        merge_provenance(&mut merged_prov, &last.provenance);
+        merged_prov.merge_from(&last.provenance);
         if !merged_prov.work_settles_only_claimed_sites() {
             continue;
         }
@@ -319,7 +319,7 @@ pub(crate) fn fuse_multiply_add(
                     || !mul.implicit_uses.is_empty()
                     || !mul.implicit_defs.is_empty()
                     || !mul.clobbers.is_empty()
-                    || !mul.provenance.edges.is_empty()
+                    || !mul.provenance.edges_slice().is_empty()
                     || mem_inst_ids.binary_search(&mul.id).is_ok()
                 {
                     continue;
@@ -366,7 +366,7 @@ pub(crate) fn fuse_multiply_add(
                     o0,
                     o1,
                     prod,
-                    !mul.provenance.work.is_empty(),
+                    !mul.provenance.work_slice().is_empty(),
                     mul.provenance.has_any_obligations(),
                 )
             };
@@ -445,10 +445,7 @@ pub(crate) fn fuse_multiply_add(
                         {
                             let mut merged_prov =
                                 block.instructions[consumer_index].provenance.clone();
-                            merge_provenance(
-                                &mut merged_prov,
-                                &block.instructions[producer_index].provenance,
-                            );
+                            merged_prov.merge_from(&block.instructions[producer_index].provenance);
                             if !merged_prov.work_settles_only_claimed_sites() {
                                 break;
                             }
@@ -498,7 +495,8 @@ pub(crate) fn fuse_multiply_add(
                 let is_call_barrier = cand.kind.is_call_or_barrier()
                     || cand.kind.effect().may_trap
                     || cand.provenance.has_any_obligations();
-                let blocks_obligation_work = mul_has_obl && !cand.provenance.work.is_empty();
+                let blocks_obligation_work =
+                    mul_has_obl && !cand.provenance.work_slice().is_empty();
                 if clobbers_input
                     || (mul_has_work_or_obl && is_call_barrier)
                     || blocks_obligation_work
@@ -1260,7 +1258,7 @@ pub(crate) fn fuse_rotate_right(
                 if inst.operands.len() != 2
                     || !inst.implicit_uses.is_empty()
                     || !inst.implicit_defs.is_empty()
-                    || !inst.provenance.edges.is_empty()
+                    || !inst.provenance.edges_slice().is_empty()
                     || mem_inst_ids.binary_search(&inst.id).is_ok()
                 {
                     return None;
@@ -1287,7 +1285,7 @@ pub(crate) fn fuse_rotate_right(
                     is_left,
                     shift,
                     s0,
-                    !inst.provenance.work.is_empty(),
+                    !inst.provenance.work_slice().is_empty(),
                     inst.provenance.has_any_obligations(),
                 ))
             };
@@ -1307,7 +1305,7 @@ pub(crate) fn fuse_rotate_right(
                 let inst = &block.instructions[inst_index];
                 if !inst.implicit_uses.is_empty()
                     || !inst.implicit_defs.is_empty()
-                    || !inst.provenance.edges.is_empty()
+                    || !inst.provenance.edges_slice().is_empty()
                     || mem_inst_ids.binary_search(&inst.id).is_ok()
                     || inst.operands.iter().any(|operand| {
                         operand.fixed_view.is_some()
@@ -1380,7 +1378,7 @@ pub(crate) fn fuse_rotate_right(
                     true,
                     shift,
                     inner_s0,
-                    inner_work || !inst.provenance.work.is_empty(),
+                    inner_work || !inst.provenance.work_slice().is_empty(),
                     inner_obl || inst.provenance.has_any_obligations(),
                     Some((inner_pos, inner_reg)),
                     true,
@@ -1433,7 +1431,7 @@ pub(crate) fn fuse_rotate_right(
                     || !u32_clean[source_index]
                     || !block.instructions[candidate_index]
                         .provenance
-                        .edges
+                        .edges_slice()
                         .is_empty()
                 {
                     continue;
@@ -1451,7 +1449,7 @@ pub(crate) fn fuse_rotate_right(
                         let inst = &block.instructions[def_position];
                         if inst.implicit_uses.is_empty()
                             && inst.implicit_defs.is_empty()
-                            && inst.provenance.edges.is_empty()
+                            && inst.provenance.edges_slice().is_empty()
                             && mem_inst_ids.binary_search(&inst.id).is_err()
                             && !origin_index.has_other(inst.id, source_register)
                             && !block_settlement_indices.contains(&def_position)
@@ -1614,7 +1612,7 @@ pub(crate) fn fuse_rotate_right(
                 }
                 is_ror32 = true;
                 if let Some((sp, rop)) = source_unmasked {
-                    let work_sp = !block.instructions[sp].provenance.work.is_empty();
+                    let work_sp = !block.instructions[sp].provenance.work_slice().is_empty();
                     let obl_sp = block.instructions[sp].provenance.has_any_obligations();
                     let work_or_obl_sp = work_sp || obl_sp;
                     let mut raw_blocked = work_or_obl_sp
@@ -1645,7 +1643,7 @@ pub(crate) fn fuse_rotate_right(
                             || mid.kind.effect().may_trap
                             || mid.provenance.has_any_obligations();
                         if (is_call_barrier && work_or_obl_sp)
-                            || (obl_sp && !mid.provenance.work.is_empty())
+                            || (obl_sp && !mid.provenance.work_slice().is_empty())
                         {
                             raw_blocked = true;
                             break;
@@ -1660,7 +1658,7 @@ pub(crate) fn fuse_rotate_right(
 
             let work_k = !block.instructions[candidate_index]
                 .provenance
-                .work
+                .work_slice()
                 .is_empty();
             let obl_k = block.instructions[candidate_index]
                 .provenance
@@ -1719,7 +1717,7 @@ pub(crate) fn fuse_rotate_right(
                     blocked = true;
                     break;
                 }
-                if !mid.provenance.work.is_empty()
+                if !mid.provenance.work_slice().is_empty()
                     && ((del0 && obl0 && mid_index > i0)
                         || (del1 && obl1 && mid_index > i1)
                         || del_inner0.is_some_and(|(pos, _)| obl0 && mid_index > pos)
@@ -1786,25 +1784,22 @@ pub(crate) fn fuse_rotate_right(
             }
             let mut merged_prov = block.instructions[target_index].provenance.clone();
             if del0 {
-                merge_provenance(&mut merged_prov, &block.instructions[i0].provenance);
+                merged_prov.merge_from(&block.instructions[i0].provenance);
             }
             if let Some((inner_pos, _)) = del_inner0 {
-                merge_provenance(&mut merged_prov, &block.instructions[inner_pos].provenance);
+                merged_prov.merge_from(&block.instructions[inner_pos].provenance);
             }
             if del1 {
-                merge_provenance(&mut merged_prov, &block.instructions[i1].provenance);
+                merged_prov.merge_from(&block.instructions[i1].provenance);
             }
             if let Some((inner_pos, _)) = del_inner1 {
-                merge_provenance(&mut merged_prov, &block.instructions[inner_pos].provenance);
+                merged_prov.merge_from(&block.instructions[inner_pos].provenance);
             }
             if replaces_combiner {
-                merge_provenance(
-                    &mut merged_prov,
-                    &block.instructions[candidate_index].provenance,
-                );
+                merged_prov.merge_from(&block.instructions[candidate_index].provenance);
             }
             if let Some(sp) = del_src_def {
-                merge_provenance(&mut merged_prov, &block.instructions[sp].provenance);
+                merged_prov.merge_from(&block.instructions[sp].provenance);
             }
             if !merged_prov.work_settles_only_claimed_sites() {
                 continue;

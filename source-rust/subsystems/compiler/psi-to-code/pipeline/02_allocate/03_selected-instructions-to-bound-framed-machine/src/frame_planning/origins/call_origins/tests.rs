@@ -10,7 +10,7 @@ use semantic_vocabulary::{BlockId, EdgeId, MachineId};
 fn completion() -> SelectedBlock {
     let edge = EdgeId::new(7).unwrap();
     let mut provenance = selected_instructions::SelectedInstructionProvenance::default();
-    provenance.edges.push(edge);
+    provenance.push_edge(edge);
     SelectedBlock {
         id: SelectedBlockId(0),
         origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),

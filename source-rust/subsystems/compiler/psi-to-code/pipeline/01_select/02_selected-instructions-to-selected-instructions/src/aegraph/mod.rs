@@ -122,7 +122,7 @@ use self::dp_extract::TargetCostModel;
 use self::egraph::{AeGraph, EClassId, ENode, RegFileClass};
 use self::emit_rows::integer_value_to_u64;
 #[cfg(test)]
-use self::emit_rows::{checked_arithmetic_kind, make_operands, merge_provenance_into};
+use self::emit_rows::{checked_arithmetic_kind, make_operands};
 use self::liveness::LiveImplicitUnits;
 #[cfg(test)]
 use self::region::RegionContext;

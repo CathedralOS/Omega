@@ -183,10 +183,10 @@ impl Expected {
             }
             let result = match transfer {
                 Transfer::Literal(value) => {
-                    let [operation] = instruction.provenance.operations[..] else {
+                    let [operation] = instruction.provenance.operations_slice()[..] else {
                         return Err("literal operation");
                     };
-                    let [id] = instruction.provenance.values[..] else {
+                    let [id] = instruction.provenance.values_slice()[..] else {
                         return Err("literal value");
                     };
                     if !self.literals.contains(&(operation, id, value)) {
@@ -196,9 +196,9 @@ impl Expected {
                 }
                 Transfer::Copy => {
                     let source = values[register_index(0)];
-                    if !instruction.provenance.values.is_empty()
+                    if !instruction.provenance.values_slice().is_empty()
                         && let Contents::Literal(actual) = source
-                        && instruction.provenance.values != [actual]
+                        && instruction.provenance.values_slice() != [actual]
                     {
                         return Err("argument copy");
                     }
@@ -206,7 +206,7 @@ impl Expected {
                 }
                 Transfer::Call(callee) => {
                     let expected = self.calls.get(sites.len()).ok_or("extra call")?;
-                    let [op_id] = instruction.provenance.operations[..] else {
+                    let [op_id] = instruction.provenance.operations_slice()[..] else {
                         return Err("call inputs");
                     };
                     let innermost = *expected.path.last().unwrap();

@@ -267,7 +267,7 @@ impl Facts<'_> {
             {
                 return None;
             }
-            super::super::emit_rows::merge_provenance_into(&mut provenance, &producer.provenance);
+            provenance.merge_in_order(&producer.provenance);
         }
         Some(Row {
             id: root.id,
@@ -296,7 +296,7 @@ impl Facts<'_> {
             if row.operands.is_empty()
                 || !row.implicit_defs.is_empty()
                 || !row.implicit_uses.is_empty()
-                || !row.provenance.edges.is_empty()
+                || !row.provenance.edges_slice().is_empty()
                 || barrier(row)
                 || row.operands.iter().enumerate().any(|(slot, operand)| {
                     self.definitions.get(operand.virtual_register.0 as usize) != Some(&1)

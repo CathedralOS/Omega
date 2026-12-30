@@ -25,7 +25,7 @@ pub(crate) fn emit(
         // so we emit a zero materialization solely to anchor the row's provenance and work.
         let anchor = transport_register(builder, source.place, 0)?;
         let mut origin = provenance(row);
-        origin.work = row.work.to_vec();
+        origin.set_work(row.work.to_vec());
         return builder.emit_materialize_i64(IntegerValue::Unsigned(0), anchor, origin);
     }
     let LegalizedScalarInstructionKind::EstablishActivationClaim {

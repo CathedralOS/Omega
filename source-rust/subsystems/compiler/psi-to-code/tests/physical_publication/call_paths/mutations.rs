@@ -127,14 +127,18 @@ impl Expected {
         let mut wrong = selected.clone();
         let op0 = wrong.blocks[0].instructions[calls[0]]
             .provenance
-            .operations
-            .clone();
+            .operations_slice()
+            .to_vec();
         let op1 = wrong.blocks[0].instructions[calls[1]]
             .provenance
-            .operations
-            .clone();
-        wrong.blocks[0].instructions[calls[0]].provenance.operations = op1;
-        wrong.blocks[0].instructions[calls[1]].provenance.operations = op0;
+            .operations_slice()
+            .to_vec();
+        wrong.blocks[0].instructions[calls[0]]
+            .provenance
+            .set_operations(op1);
+        wrong.blocks[0].instructions[calls[1]]
+            .provenance
+            .set_operations(op0);
         assert_eq!(
             self.trace(entry, inlined_origins, target, program, &wrong, bindings),
             Err("call inputs")

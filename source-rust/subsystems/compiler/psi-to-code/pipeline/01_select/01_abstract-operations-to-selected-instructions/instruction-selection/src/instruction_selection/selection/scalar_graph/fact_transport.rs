@@ -349,7 +349,7 @@ pub(crate) fn project_function_selection_transport_with_scratch(
         if let Some(last_trapping) = last_trapping_index {
             for (later_index, later) in block.instructions[..=last_trapping].iter().enumerate() {
                 if matches!(later.kind, SelectedInstructionKind::TrappingInteger { .. }) {
-                    let values = later.provenance.as_data().values.as_slice();
+                    let values = later.provenance.values_slice();
                     if !values.is_empty() {
                         for operand in &later.operands {
                             if operand.access.reads() {

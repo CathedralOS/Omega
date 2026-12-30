@@ -67,12 +67,12 @@ fn can_transfer_producers(
         }
         let prod = &instructions[prod_idx];
         if prod.provenance.has_any_obligations()
-            || !prod.provenance.edges.is_empty()
+            || !prod.provenance.edges_slice().is_empty()
             || !prod.provenance.work_settles_only_claimed_sites()
         {
             return false;
         }
-        if !prod.provenance.work.is_empty()
+        if !prod.provenance.work_slice().is_empty()
             && instructions[prod_idx + 1..consumer_index]
                 .iter()
                 .any(|mid| {
@@ -189,7 +189,7 @@ pub(super) fn fold_block(
                 continue;
             }
             let track = uses.get(destination.0) == Some(&1)
-                && inst.provenance.edges.is_empty()
+                && inst.provenance.edges_slice().is_empty()
                 && !inst.provenance.has_any_obligations()
                 && inst.provenance.work_settles_only_claimed_sites();
             (inst.kind, left, right, destination, lhs.class, track)
@@ -262,7 +262,10 @@ pub(super) fn fold_block(
                     if track
                         && bsl_target.is_some()
                         && !block.instructions[index].provenance.has_any_obligations()
-                        && block.instructions[index].provenance.edges.is_empty()
+                        && block.instructions[index]
+                            .provenance
+                            .edges_slice()
+                            .is_empty()
                         && block.instructions[index]
                             .provenance
                             .work_settles_only_claimed_sites()

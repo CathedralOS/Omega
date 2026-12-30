@@ -151,9 +151,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
             || !last.implicit_uses.is_empty()
             || origin_index.has_any(last.id)
             || last.provenance.has_any_obligations()
-            || !last.provenance.edges.is_empty()
+            || !last.provenance.edges_slice().is_empty()
             || !last.provenance.work_settles_only_claimed_sites()
-            || (has_op_continuation && !last.provenance.work.is_empty())
+            || (has_op_continuation && !last.provenance.work_slice().is_empty())
             || is_memory_instruction
         {
             continue;
@@ -364,7 +364,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
                 || !mat.implicit_defs.is_empty()
                 || !mat.clobbers.is_empty()
                 || mat.provenance.has_any_obligations()
-                || !mat.provenance.edges.is_empty()
+                || !mat.provenance.edges_slice().is_empty()
                 || !mat.provenance.work_settles_only_claimed_sites()
                 || origin_index.has_other(mat.id, term_register)
                 || use_counts.get(term_register.0).copied().unwrap_or(0) != 1
@@ -387,7 +387,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
                 || !cmp.implicit_uses.is_empty()
                 || origin_index.has_any(cmp.id)
                 || cmp.provenance.has_any_obligations()
-                || !cmp.provenance.edges.is_empty()
+                || !cmp.provenance.edges_slice().is_empty()
                 || !cmp.provenance.work_settles_only_claimed_sites()
             {
                 continue;
@@ -402,7 +402,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_compare_zero_branches
                         )
                     });
             if has_op_continuation
-                && (!cmp.provenance.work.is_empty() || !mat.provenance.work.is_empty())
+                && (!cmp.provenance.work_slice().is_empty()
+                    || !mat.provenance.work_slice().is_empty())
             {
                 continue;
             }
@@ -1472,7 +1473,7 @@ pub(crate) fn fold_constant_branches_with_scratch(
                         );
                     let removable_cmp = cmp_idx_opt.filter(|&cmp_idx| {
                         let cmp_inst = &block.instructions[cmp_idx];
-                        let work_barrier_between = !cmp_inst.provenance.work.is_empty()
+                        let work_barrier_between = !cmp_inst.provenance.work_slice().is_empty()
                             && block.instructions[cmp_idx + 1..].iter().any(|mid| {
                                 mid.kind.effect().may_trap
                                     || mid.kind.is_call_or_barrier()
@@ -1486,14 +1487,14 @@ pub(crate) fn fold_constant_branches_with_scratch(
                             && cmp_inst.operands.iter().all(|operand| {
                                 operand.fixed_view.is_none() && operand.tied_to.is_none()
                             })
-                            && cmp_inst.provenance.edges.is_empty()
+                            && cmp_inst.provenance.edges_slice().is_empty()
                             && !cmp_inst.provenance.has_any_obligations()
                             && cmp_inst.provenance.work_settles_only_claimed_sites()
                             && jump_inst.provenance.work_settles_only_claimed_sites()
                             && (!matches!(
                                 live_succ_owned.role,
                                 SelectedSuccessorRole::OperationContinuation { .. }
-                            ) || cmp_inst.provenance.work.is_empty())
+                            ) || cmp_inst.provenance.work_slice().is_empty())
                             && settlements.iter().all(|&(blk, settlement_index)| {
                                 blk != block.id || settlement_index < cmp_idx
                             })

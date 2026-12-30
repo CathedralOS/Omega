@@ -18,11 +18,12 @@ pub(crate) fn establish(
         .place_aliasing
         .is_deferred_establish(row.operation, established.place)
     {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         return Ok(());
     }
     // Marking the full byte range as already covered skips zero-initialization when

@@ -548,12 +548,14 @@ pub(super) fn tail_duplicate_empty_returns(
         let mut ret_clone = candidate.ret_inst.clone();
         let mut combined = a_jump.provenance.clone();
         if let Some(edge) = a_succ.psi_edge {
-            combined.edges.push(edge);
+            combined.push_edge(edge);
         }
-        merge_work_settlements(&mut combined.work, a_succ.work.iter().copied());
-        merge_provenance(&mut ret_clone.provenance, &combined);
+        for settlement in a_succ.work.iter().copied() {
+            combined.merge_work(settlement);
+        }
+        ret_clone.provenance.merge_from(&combined);
         if let Some(copy_prov) = &candidate.copy_prov {
-            merge_provenance(&mut ret_clone.provenance, copy_prov);
+            ret_clone.provenance.merge_from(copy_prov);
         }
         if !ret_clone.provenance.work_settles_only_claimed_sites() {
             continue;
@@ -609,7 +611,7 @@ pub(super) fn tail_duplicate_empty_returns(
                 && return_operand_compatible(function, src_vreg, ret_clone.operands[0].fixed_view)
             {
                 let mut next_prov = ret_clone.provenance.clone();
-                merge_provenance(&mut next_prov, &last.provenance);
+                next_prov.merge_from(&last.provenance);
                 if !next_prov.work_settles_only_claimed_sites() {
                     break;
                 }

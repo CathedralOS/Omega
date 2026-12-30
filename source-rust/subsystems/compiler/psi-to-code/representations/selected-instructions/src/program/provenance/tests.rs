@@ -33,28 +33,28 @@ fn work_custody_binds_sites_uniqueness_and_units() {
     );
 
     let mut forged = claimed.clone();
-    forged.work.push(WorkSettlement {
+    forged.push_work(WorkSettlement {
         site: PsiProvenance::Operation(OperationId::new(41).expect("operation id")),
         units: 1,
     });
     assert!(!forged.work_settles_only_claimed_sites());
 
     let mut forged = claimed.clone();
-    forged.work.push(WorkSettlement {
+    forged.push_work(WorkSettlement {
         site: PsiProvenance::Edge(EdgeId::new(43).expect("edge id")),
         units: 1,
     });
     assert!(!forged.work_settles_only_claimed_sites());
 
     let mut forged = claimed.clone();
-    forged.work.push(WorkSettlement {
+    forged.push_work(WorkSettlement {
         site: PsiProvenance::Operation(operation),
         units: 1,
     });
     assert!(!forged.work_settles_only_claimed_sites());
 
     let mut forged = claimed.clone();
-    forged.work[1].units = 0;
+    forged.storage_mut().data_mut().work[1].units = 0;
     assert!(!forged.work_settles_only_claimed_sites());
 
     assert!(
@@ -91,7 +91,7 @@ fn work_custody_checks_large_settlement_batches_without_false_positives() {
         });
     assert!(large.work_settles_only_claimed_sites());
 
-    large.work.push(WorkSettlement {
+    large.push_work(WorkSettlement {
         site: PsiProvenance::Operation(OperationId::new(10).expect("operation id")),
         units: 1,
     });
@@ -106,7 +106,7 @@ fn plain_and_inlined_storage_preserve_equality_and_size() {
     let machine = MachineId::new(7).expect("machine id");
     let obligation = ObligationId::new(9).expect("obligation id");
 
-    assert_eq!(std::mem::size_of::<SelectedInstructionProvenance>(), 8);
+    assert_eq!(std::mem::size_of::<SelectedInstructionProvenance>(), 24);
     assert!(
         std::mem::size_of::<super::ProvenanceStorage>()
             < std::mem::size_of::<super::InlinedProvenanceStorage>()
@@ -126,7 +126,7 @@ fn plain_and_inlined_storage_preserve_equality_and_size() {
     promoted.set_inlined_machine(machine);
     assert_ne!(plain, promoted);
     assert_eq!(promoted.inlined_machine(), Some(machine));
-    assert_eq!(promoted.operations.as_slice(), &[operation]);
+    assert_eq!(promoted.operations_slice(), &[operation]);
 
     promoted.push_inlined_obligation(machine, obligation);
     assert!(promoted.has_any_obligations());
@@ -163,7 +163,6 @@ fn compact_constructors_and_slice_accessors_round_trip() {
     assert!(empty.obligations_slice().is_empty());
     assert!(empty.work_slice().is_empty());
     assert!(!empty.has_work());
-    assert_eq!(empty.clone().into_data(), Default::default());
 
     let op_only = SelectedInstructionProvenance::from_operation(operation);
     assert_eq!(op_only.operations_slice(), &[operation]);
@@ -176,7 +175,6 @@ fn compact_constructors_and_slice_accessors_round_trip() {
             ..Default::default()
         })
     );
-    assert_eq!(op_only.clone().into_data().operations, vec![operation]);
 
     let val_only = SelectedInstructionProvenance::from_value(value);
     assert_eq!(val_only.values_slice(), &[value]);
@@ -231,4 +229,70 @@ fn compact_constructors_and_slice_accessors_round_trip() {
     assert_eq!(full.obligations_slice(), &[obligation]);
     assert_eq!(full.work_slice().len(), 1);
     assert_eq!(full.inlined_machine(), Some(machine));
+}
+
+#[test]
+fn all_inline_shapes_round_trip_and_promote_without_loss() {
+    use super::{
+        ObligationId, SelectedInstructionProvenance as Evidence, SelectedInstructionProvenanceData,
+        ValueId,
+    };
+    let operation = OperationId::new(9).unwrap();
+    let value = ValueId::new(4).unwrap();
+    let edge = EdgeId::new(3).unwrap();
+    let obligation = ObligationId::new(5).unwrap();
+    for expected in [
+        Evidence::default(),
+        Evidence::from_operation(operation),
+        Evidence::from_value(value),
+        Evidence::from_edge(edge),
+        Evidence::from_operation_value(operation, value),
+        Evidence::from_operation_edge(operation, edge),
+        Evidence::from_operation_obligation(operation, obligation),
+        Evidence::from_value_edge(value, edge),
+    ] {
+        let reconstructed = Evidence::from_data(SelectedInstructionProvenanceData {
+            operations: expected.operations_slice().to_vec(),
+            values: expected.values_slice().to_vec(),
+            edges: expected.edges_slice().to_vec(),
+            obligations: expected.obligations_slice().to_vec(),
+            work: vec![],
+        });
+        let mut merged = Evidence::default();
+        for &item in reconstructed.operations_slice() {
+            merged.merge_from(&Evidence::from_operation(item));
+        }
+        for &item in reconstructed.values_slice() {
+            merged.merge_from(&Evidence::from_value(item));
+        }
+        for &item in reconstructed.edges_slice() {
+            merged.merge_from(&Evidence::from_edge(item));
+        }
+        for &item in reconstructed.obligations_slice() {
+            merged.push_obligation(item);
+        }
+        merged.merge_from(&reconstructed);
+        assert_eq!(merged, expected);
+        assert_eq!(reconstructed, expected);
+        assert!(merged.storage().is_none());
+    }
+    let mut merged = Evidence::from_operation_obligation(operation, obligation);
+    let earlier = OperationId::new(1).unwrap();
+    merged.merge_from(&Evidence::from_operation(earlier));
+    assert!(merged.storage().is_some());
+    merged.merge_from(&Evidence::from_value_edge(value, edge));
+    merged.push_operation(earlier);
+    let work = WorkSettlement {
+        site: PsiProvenance::Operation(operation),
+        units: 7,
+    };
+    let mut charged = Evidence::from_operation(operation);
+    charged.push_work(work);
+    assert!(charged.storage().is_some());
+    merged.merge_from(&charged);
+    assert_eq!(merged.operations_slice(), [earlier, operation]);
+    assert_eq!(merged.values_slice(), [value]);
+    assert_eq!(merged.edges_slice(), [edge]);
+    assert_eq!(merged.obligations_slice(), [obligation]);
+    assert_eq!(merged.work_slice(), [work]);
 }

@@ -673,57 +673,23 @@ pub(super) fn if_convert_diamonds_core(
                     successor,
                 } = &function.blocks[block_index].terminator
                 {
-                    merge_provenance_data(&mut merged_prov, instruction.provenance.clone());
+                    merged_prov.merge_in_order(&instruction.provenance);
                     if !successor.work.is_empty() {
-                        let data = &mut *merged_prov;
-                        if let Some(edge) = successor.psi_edge
-                            && !data.edges.contains(&edge)
-                        {
-                            data.edges.push(edge);
+                        if let Some(edge) = successor.psi_edge {
+                            merged_prov.push_edge(edge);
                         }
-                        for work_item in &successor.work {
-                            if let Some(existing) = data
-                                .work
-                                .iter_mut()
-                                .find(|existing| existing.site == work_item.site)
-                            {
-                                existing.units = existing.units.saturating_add(work_item.units);
-                            } else {
-                                data.work.push(*work_item);
-                            }
-                        }
-                        if data.edges.len() > 1 {
-                            if !data.edges.is_sorted() {
-                                data.edges.sort();
-                            }
-                            data.edges.dedup();
+                        for &item in &successor.work {
+                            merged_prov.merge_work(item);
                         }
                     }
                 }
             }
             if !taken.work.is_empty() {
-                let data = &mut *merged_prov;
-                if let Some(edge) = taken.psi_edge
-                    && !data.edges.contains(&edge)
-                {
-                    data.edges.push(edge);
+                if let Some(edge) = taken.psi_edge {
+                    merged_prov.push_edge(edge);
                 }
-                for work_item in &taken.work {
-                    if let Some(existing) = data
-                        .work
-                        .iter_mut()
-                        .find(|existing| existing.site == work_item.site)
-                    {
-                        existing.units = existing.units.saturating_add(work_item.units);
-                    } else {
-                        data.work.push(*work_item);
-                    }
-                }
-                if data.edges.len() > 1 {
-                    if !data.edges.is_sorted() {
-                        data.edges.sort();
-                    }
-                    data.edges.dedup();
+                for &item in &taken.work {
+                    merged_prov.merge_work(item);
                 }
             }
             for &block_index in &full_else[..full_else.len() - 1] {
@@ -732,11 +698,11 @@ pub(super) fn if_convert_diamonds_core(
                 {
                     let mut else_prov = instruction.provenance.clone();
                     else_prov.clear_work();
-                    merge_provenance_data(&mut merged_prov, else_prov);
+                    merged_prov.merge_in_order(&else_prov);
                 }
             }
-            merge_provenance_data(&mut merged_prov, ret_e_prov);
-            merge_provenance_data(&mut ret_inst.provenance, merged_prov);
+            merged_prov.merge_in_order(&ret_e_prov);
+            ret_inst.provenance.merge_in_order(&merged_prov);
             if !ret_inst.provenance.work_settles_only_claimed_sites() {
                 continue;
             }
@@ -901,13 +867,13 @@ pub(super) fn if_convert_diamonds_core(
                         !compare.implicit_defs.contains(unit) && !compare.clobbers.contains(unit)
                     })
                     && compare.implicit_uses.is_empty()
-                    && compare.provenance.edges.is_empty()
+                    && compare.provenance.edges_slice().is_empty()
                     && !compare.provenance.has_any_obligations()
                     && compare.provenance.work_settles_only_claimed_sites()
                     && !origin_vregs_by_instruction.contains_key(&compare.id)
                     && !mem_access_insts.contains(&compare.id)
                 {
-                    merge_provenance_data(&mut ret_inst.provenance, compare.provenance.clone());
+                    ret_inst.provenance.merge_in_order(&compare.provenance);
                 } else {
                     header.instructions.extend(trailing_flag_group);
                 }
@@ -974,33 +940,36 @@ pub(super) fn if_convert_diamonds_core(
                     && then_join_succ.bindings.is_empty()
                     && else_join_succ.bindings.is_empty()
                     && then_join_succ.structural_bindings.is_empty()
-                    && branch_inst.provenance.edges.is_empty()
-                    && branch_inst.provenance.work.is_empty()
+                    && branch_inst.provenance.edges_slice().is_empty()
+                    && branch_inst.provenance.work_slice().is_empty()
                     && then_blocks
                         .iter()
                         .chain(else_blocks.iter())
                         .all(|&block_index| {
                             let term =
                                 terminator_instruction(&function.blocks[block_index].terminator);
-                            term.provenance.edges.is_empty()
-                                && term.provenance.work.is_empty()
+                            term.provenance.edges_slice().is_empty()
+                                && term.provenance.work_slice().is_empty()
                                 && function.blocks[block_index]
                                     .instructions
                                     .iter()
                                     .all(|inst| {
                                         !matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                                            || (inst.provenance.edges.is_empty()
-                                                && inst.provenance.work.is_empty())
+                                            || (inst.provenance.edges_slice().is_empty()
+                                                && inst.provenance.work_slice().is_empty())
                                     })
                         })
-                    && (branch_inst.provenance.operations.contains(&operation)
+                    && (branch_inst
+                        .provenance
+                        .operations_slice()
+                        .contains(&operation)
                         || then_blocks
                             .iter()
                             .chain(else_blocks.iter())
                             .any(|&block_index| {
                                 terminator_instruction(&function.blocks[block_index].terminator)
                                     .provenance
-                                    .operations
+                                    .operations_slice()
                                     .contains(&operation)
                             })) =>
             {
@@ -1097,8 +1066,8 @@ pub(super) fn if_convert_diamonds_core(
                 || st_e.provenance.has_any_obligations()
                 || obligation_mem_insts.contains(&st_t.id)
                 || obligation_mem_insts.contains(&st_e.id)
-                || !st_t.provenance.work.is_empty()
-                || !st_e.provenance.work.is_empty()
+                || !st_t.provenance.work_slice().is_empty()
+                || !st_e.provenance.work_slice().is_empty()
             {
                 return None;
             }
@@ -1348,16 +1317,20 @@ pub(super) fn if_convert_diamonds_core(
                 } = &function.blocks[block_index].terminator
                 {
                     edge_units += work_units(&successor.work);
-                    jinst_units += work_units(&instruction.provenance.work);
+                    jinst_units += work_units(instruction.provenance.work_slice());
                     has_edge_work |= !successor.work.is_empty();
-                    if !instruction.provenance.work.is_empty()
+                    if !instruction.provenance.work_slice().is_empty()
                         && (!instruction.provenance.work_settles_only_claimed_sites()
-                            || !instruction.provenance.work.iter().all(|settlement| {
-                                matches!(
-                                    settlement.site,
-                                    operation_evidence::provenance::PsiProvenance::Operation(_)
-                                )
-                            }))
+                            || !instruction
+                                .provenance
+                                .work_slice()
+                                .iter()
+                                .all(|settlement| {
+                                    matches!(
+                                        settlement.site,
+                                        operation_evidence::provenance::PsiProvenance::Operation(_)
+                                    )
+                                }))
                     {
                         jinst_ops_only = false;
                     }
@@ -1427,8 +1400,8 @@ pub(super) fn if_convert_diamonds_core(
                     else {
                         unreachable!()
                     };
-                    if !instruction.provenance.work.is_empty() {
-                        merge_provenance_data(&mut host_prov, instruction.provenance.clone());
+                    if !instruction.provenance.work_slice().is_empty() {
+                        host_prov.merge_in_order(&instruction.provenance);
                     }
                 }
                 if !host_prov.work_settles_only_claimed_sites() {
@@ -1452,7 +1425,7 @@ pub(super) fn if_convert_diamonds_core(
             if rehome_jump_work_to_arm == Some(true) {
                 then_prov.clear_work();
             }
-            merge_provenance_data(&mut merged_prov, then_prov);
+            merged_prov.merge_in_order(&then_prov);
         }
         for &block_index in &else_blocks {
             let SelectedTerminator::Jump { instruction, .. } =
@@ -1462,7 +1435,7 @@ pub(super) fn if_convert_diamonds_core(
             };
             let mut else_prov = instruction.provenance.clone();
             else_prov.clear_work();
-            merge_provenance_data(&mut merged_prov, else_prov);
+            merged_prov.merge_in_order(&else_prov);
         }
         if !merged_prov.work_settles_only_claimed_sites() {
             continue;
@@ -1853,14 +1826,14 @@ pub(super) fn if_convert_diamonds_core(
                                     && inst.implicit_defs.is_empty()
                                     && inst.clobbers.is_empty()
                                     && !inst.provenance.has_any_obligations()
-                                    && inst.provenance.edges.is_empty()
+                                    && inst.provenance.edges_slice().is_empty()
                                     && inst.provenance.work_settles_only_claimed_sites()
                                     && !origin_vregs_by_instruction
                                         .get(&inst.id)
                                         .is_some_and(|regs| regs.has_other_than(remapped_vreg))
                             }) {
                                 let dead = arm_insts.remove(position);
-                                merge_provenance_data(&mut merged_prov, dead.provenance);
+                                merged_prov.merge_in_order(&dead.provenance);
                                 removed_scratch_vregs.insert(remapped_vreg);
                                 has_removed_scratch_vregs = true;
                             }
@@ -1958,7 +1931,7 @@ pub(super) fn if_convert_diamonds_core(
                 removed_scratch_vregs.insert(else_store.operands[1].virtual_register);
                 has_removed_scratch_vregs = true;
             }
-            merge_provenance_data(&mut then_store.provenance, else_store.provenance);
+            then_store.provenance.merge_in_order(&else_store.provenance);
             select_insts.push(then_store);
             sunk_store_forward = Some((
                 sunk_slot,
@@ -2051,8 +2024,8 @@ pub(super) fn if_convert_diamonds_core(
                             && inst.implicit_defs.is_empty()
                             && !inst.provenance.has_any_obligations()
                             && !obligation_mem_insts.contains(&inst.id)
-                            && inst.provenance.work.is_empty()
-                            && inst.provenance.edges.is_empty()
+                            && inst.provenance.work_slice().is_empty()
+                            && inst.provenance.edges_slice().is_empty()
                         {
                             let destination = inst.operands[0].virtual_register;
                             let other_origin = origin_vregs_by_instruction

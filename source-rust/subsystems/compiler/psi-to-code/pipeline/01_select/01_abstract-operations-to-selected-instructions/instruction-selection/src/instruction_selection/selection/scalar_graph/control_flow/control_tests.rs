@@ -1621,7 +1621,7 @@ fn boolean_constant_equality_fuses_into_branch_for_true_and_false() {
                 if negate {
                     operations.push(OperationId::new(3).unwrap());
                 }
-                assert_eq!(instruction.provenance.operations, operations);
+                assert_eq!(instruction.provenance.operations_slice(), operations);
                 assert_eq!(
                     matches!(terminator, SelectedTerminator::ConditionalBranchZero { .. }),
                     expect_branch_zero,

@@ -191,12 +191,11 @@ pub(crate) fn index_register(
                 kind,
                 builder.constraints.copy_i64,
                 &[index_register, extended],
-                SelectedInstructionProvenance::from_data(
-                    selected_instructions::SelectedInstructionProvenanceData {
-                        values: vec![index.operand.value],
-                        ..provenance.as_data().clone()
-                    },
-                ),
+                {
+                    let mut evidence = provenance.clone();
+                    evidence.set_values(vec![index.operand.value]);
+                    evidence
+                },
             )?;
             extended
         }
@@ -214,7 +213,7 @@ pub(crate) fn scale_at_site(
     if indices.is_empty() {
         return Ok(address);
     }
-    let pure = provenance.as_data().work.is_empty();
+    let pure = provenance.work_slice().is_empty();
     for index in indices {
         let index_register = index_register(builder, place, byte_offset, index, &provenance)?;
         address = add_scaled_stride_lazy(
@@ -227,21 +226,15 @@ pub(crate) fn scale_at_site(
             pure,
             || provenance.clone(),
             || {
-                SelectedInstructionProvenance::from_data(
-                    selected_instructions::SelectedInstructionProvenanceData {
-                        values: vec![index.operand.value],
-                        ..provenance.as_data().clone()
-                    },
-                )
+                let mut evidence = provenance.clone();
+                evidence.set_values(vec![index.operand.value]);
+                evidence
             },
             || {
-                SelectedInstructionProvenance::from_data(
-                    selected_instructions::SelectedInstructionProvenanceData {
-                        values: vec![index.operand.value],
-                        obligations: vec![index.obligation],
-                        ..provenance.as_data().clone()
-                    },
-                )
+                let mut evidence = provenance.clone();
+                evidence.set_values(vec![index.operand.value]);
+                evidence.set_obligations(vec![index.obligation]);
+                evidence
             },
         )?;
     }

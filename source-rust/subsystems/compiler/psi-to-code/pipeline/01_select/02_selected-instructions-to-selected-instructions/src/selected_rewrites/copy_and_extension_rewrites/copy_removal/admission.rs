@@ -239,13 +239,17 @@ pub(crate) fn admit<'source>(
     if function.call(copy).is_some()
         || function.memory_access(copy).is_some()
         || copy_instruction.provenance.has_any_obligations()
-        || !copy_instruction.provenance.edges.is_empty()
-        || copy_instruction.provenance.work.iter().any(|settlement| {
-            matches!(
-                settlement.site,
-                operation_evidence::provenance::PsiProvenance::Edge(_)
-            )
-        })
+        || !copy_instruction.provenance.edges_slice().is_empty()
+        || copy_instruction
+            .provenance
+            .work_slice()
+            .iter()
+            .any(|settlement| {
+                matches!(
+                    settlement.site,
+                    operation_evidence::provenance::PsiProvenance::Edge(_)
+                )
+            })
         || crate::selected_rewrites::rewrites::belongs_to_normalized_foreign_call(
             function,
             copy_instruction,

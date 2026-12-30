@@ -224,12 +224,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                 }
                 let prod = &instructions[prod_idx];
                 if prod.provenance.has_any_obligations()
-                    || !prod.provenance.edges.is_empty()
+                    || !prod.provenance.edges_slice().is_empty()
                     || !prod.provenance.work_settles_only_claimed_sites()
                 {
                     return false;
                 }
-                if !prod.provenance.work.is_empty()
+                if !prod.provenance.work_slice().is_empty()
                     && instructions[prod_idx + 1..consumer_idx].iter().any(|mid| {
                         mid.kind.effect().may_trap
                             || mid.kind.is_call_or_barrier()
@@ -324,7 +324,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                                       destination: VirtualRegisterId,
                                       _srcs: &[VirtualRegisterId]|
              -> bool {
-                inst.provenance.edges.is_empty()
+                inst.provenance.edges_slice().is_empty()
                     && !inst.provenance.has_any_obligations()
                     && inst.provenance.work_settles_only_claimed_sites()
                     && !is_multi_def(destination)
@@ -1956,7 +1956,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
 
     let inst_is_pairable = |inst: &SelectedInstruction| -> bool {
         inst.operands.len() == 2
-            && inst.provenance.edges.is_empty()
+            && inst.provenance.edges_slice().is_empty()
             && inst.provenance.work_settles_only_claimed_sites()
             && inst.implicit_defs.is_empty()
             && inst.clobbers.is_empty()
@@ -2023,15 +2023,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
     };
     let merge_provenance = |destination: &mut SelectedInstructionProvenance,
                             source: SelectedInstructionProvenance| {
-        for value in &source.values {
-            if !destination.values.contains(value) {
-                destination.values.push(*value);
+        for value in source.values_slice() {
+            if !destination.values_slice().contains(value) {
+                destination.extend_values([*value]);
             }
         }
         merge_provenance_into(destination, source);
     };
     let has_ordered_evidence = |inst: &SelectedInstruction| -> bool {
-        inst.provenance.has_any_obligations() || !inst.provenance.work.is_empty()
+        inst.provenance.has_any_obligations() || !inst.provenance.work_slice().is_empty()
     };
 
     let (has_settlements, settled_blocks) = collect_settled_blocks(function);

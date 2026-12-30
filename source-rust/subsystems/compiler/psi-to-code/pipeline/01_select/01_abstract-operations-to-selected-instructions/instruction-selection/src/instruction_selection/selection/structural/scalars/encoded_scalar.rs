@@ -94,8 +94,8 @@ pub(crate) fn write(
         return Err(invalid());
     }
     let mut operation_provenance = provenance(row);
-    if !operation_provenance.values.contains(&value.value) {
-        operation_provenance.values.push(value.value);
+    if !operation_provenance.values_slice().contains(&value.value) {
+        operation_provenance.extend_values([value.value]);
     }
     let cursor = transport_register(builder, place, 0)?;
     let count = transport_register(builder, place, 8)?;

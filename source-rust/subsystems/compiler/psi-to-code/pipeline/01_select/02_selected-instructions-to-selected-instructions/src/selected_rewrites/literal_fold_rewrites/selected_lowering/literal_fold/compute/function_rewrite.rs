@@ -158,25 +158,28 @@ pub(crate) fn rewritten_consumer(
     let row = pair.row;
 
     let literal_inlined_obligations: Vec<_> = literal_provenance.inlined_obligations().to_vec();
-    let literal_provenance = literal_provenance.into_data();
+
     let mut operations = Vec::with_capacity(
-        literal_provenance.operations.len() + consumer.provenance.operations.len(),
+        literal_provenance.operations_slice().len() + consumer.provenance.operations_slice().len(),
     );
     for operation in literal_provenance
-        .operations
-        .into_iter()
-        .chain(consumer.provenance.operations.iter().copied())
+        .operations_slice()
+        .iter()
+        .copied()
+        .chain(consumer.provenance.operations_slice().iter().copied())
     {
         if !operations.contains(&operation) {
             operations.push(operation);
         }
     }
-    let mut work: Vec<WorkSettlement> =
-        Vec::with_capacity(literal_provenance.work.len() + consumer.provenance.work.len());
+    let mut work: Vec<WorkSettlement> = Vec::with_capacity(
+        literal_provenance.work_slice().len() + consumer.provenance.work_slice().len(),
+    );
     for settlement in literal_provenance
-        .work
-        .into_iter()
-        .chain(consumer.provenance.work.iter().copied())
+        .work_slice()
+        .iter()
+        .copied()
+        .chain(consumer.provenance.work_slice().iter().copied())
     {
         if let Some(existing) = work
             .iter_mut()
@@ -213,16 +216,20 @@ pub(crate) fn rewritten_consumer(
     consumer.implicit_uses = (row.implicit_uses.as_slice()).into();
     consumer.implicit_defs = (row.implicit_defs.as_slice()).into();
     consumer.clobbers = (row.clobbers.as_slice()).into();
-    consumer.provenance.operations = operations;
-    consumer.provenance.work = work;
-    for edge in literal_provenance.edges {
-        if !consumer.provenance.edges.contains(&edge) {
-            consumer.provenance.edges.push(edge);
+    consumer.provenance.set_operations(operations);
+    consumer.provenance.set_work(work);
+    for &edge in literal_provenance.edges_slice() {
+        if !consumer.provenance.edges_slice().contains(&edge) {
+            consumer.provenance.push_edge(edge);
         }
     }
-    for obligation in literal_provenance.obligations {
-        if !consumer.provenance.obligations.contains(&obligation) {
-            consumer.provenance.obligations.push(obligation);
+    for &obligation in literal_provenance.obligations_slice() {
+        if !consumer
+            .provenance
+            .obligations_slice()
+            .contains(&obligation)
+        {
+            consumer.provenance.extend_obligations([obligation]);
         }
     }
     consumer
@@ -715,9 +722,9 @@ mod tests {
 
         let merged =
             rewritten_consumer(0, &function, &action, &rows).expect("shared op should coalesce");
-        assert_eq!(merged.provenance.operations, vec![shared_op]);
+        assert_eq!(merged.provenance.operations_slice(), vec![shared_op]);
         assert_eq!(
-            merged.provenance.work,
+            merged.provenance.work_slice(),
             vec![WorkSettlement {
                 site: PsiProvenance::Operation(shared_op),
                 units: 5,
@@ -728,8 +735,7 @@ mod tests {
         // Negative case: unclaimed work site must be rejected rather than silently admitted.
         function.blocks[0].instructions[0]
             .provenance
-            .work
-            .push(WorkSettlement {
+            .push_work(WorkSettlement {
                 site: PsiProvenance::Operation(unclaimed_op),
                 units: 1,
             });

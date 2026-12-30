@@ -368,7 +368,7 @@ fn movable(row: &SelectedInstruction, function: &SelectedFunction) -> bool {
     let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     row.implicit_uses.is_empty()
         && row.implicit_defs.is_empty()
-        && row.provenance.edges.is_empty()
+        && row.provenance.edges_slice().is_empty()
         && !row.provenance.has_any_obligations()
         && row.provenance.work_settles_only_claimed_sites()
         && left.access == RegisterOperandAccess::Use

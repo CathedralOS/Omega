@@ -57,7 +57,7 @@ fn classify_candidate(instruction: &SelectedInstruction) -> Option<PairCandidate
                 instruction.kind,
                 SelectedInstructionKind::PackedStore128Streaming { .. }
             ))
-        || !instruction.provenance.edges.is_empty()
+        || !instruction.provenance.edges_slice().is_empty()
         || instruction.provenance.has_any_obligations()
     {
         return None;
@@ -1144,13 +1144,17 @@ pub(super) fn pair_aarch64_loads_and_stores(
             || (!protected_foreign_ops.is_empty()
                 && inst
                     .provenance
-                    .operations
+                    .operations_slice()
                     .iter()
                     .any(|operation| protected_foreign_ops.binary_search(operation).is_ok()))
             || (!protected_address_ops.is_empty()
-                && inst.provenance.operations.last().is_some_and(|operation| {
-                    protected_address_ops.binary_search(operation).is_ok()
-                }))
+                && inst
+                    .provenance
+                    .operations_slice()
+                    .last()
+                    .is_some_and(|operation| {
+                        protected_address_ops.binary_search(operation).is_ok()
+                    }))
             || (has_protected_abi_vregs
                 && inst
                     .operands
@@ -1256,9 +1260,9 @@ pub(super) fn pair_aarch64_loads_and_stores(
                         && (!c1.kind.is_load() || rt1 != rt2)
                     {
                         let moved_has_work = if c1.kind.is_load() {
-                            !block.instructions[i2].provenance.work.is_empty()
+                            !block.instructions[i2].provenance.work_slice().is_empty()
                         } else {
-                            !block.instructions[i1].provenance.work.is_empty()
+                            !block.instructions[i1].provenance.work_slice().is_empty()
                         };
                         // Verify all intervening surviving instructions between i1 and i2.
                         let mut safe = true;
@@ -1700,13 +1704,11 @@ mod local_ptr_worklist_tests {
         {
             let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
             let mut work_prov = SelectedInstructionProvenance::default();
-            work_prov.operations.push(op_id);
-            work_prov
-                .work
-                .push(operation_evidence::provenance::WorkSettlement {
-                    site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
-                    units: 1,
-                });
+            work_prov.extend_operations([op_id]);
+            work_prov.push_work(operation_evidence::provenance::WorkSettlement {
+                site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+                units: 1,
+            });
             let mut barrier_prov = SelectedInstructionProvenance::default();
             barrier_prov.push_inlined_obligation(
                 semantic_vocabulary::MachineId::new(2).unwrap(),

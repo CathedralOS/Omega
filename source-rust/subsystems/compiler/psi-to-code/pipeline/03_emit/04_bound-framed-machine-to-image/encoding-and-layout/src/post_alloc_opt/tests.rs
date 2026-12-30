@@ -696,13 +696,11 @@ fn x86_64_optimize_function_fragment_preserves_foreign_call_stack_argument_conti
         block
             .insn(&[0x48, 0x8d, 0x44, 0x24, 0x20])
             .provenance
-            .operations
-            .push(call_op);
+            .push_operation(call_op);
         block
             .insn(&[0x44, 0x89, 0x00])
             .provenance
-            .operations
-            .push(call_op);
+            .push_operation(call_op);
         block.insn(&[0x41, 0xb9, 0x78, 0x56, 0x34, 0x12]);
         block
             .control(
@@ -714,8 +712,7 @@ fn x86_64_optimize_function_fragment_preserves_foreign_call_stack_argument_conti
                 },
             )
             .provenance
-            .operations
-            .push(call_op);
+            .push_operation(call_op);
     });
     let original = builder.finish();
     let mut fragment = original.clone();

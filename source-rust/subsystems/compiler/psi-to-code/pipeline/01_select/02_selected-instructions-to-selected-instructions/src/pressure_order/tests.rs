@@ -115,8 +115,7 @@ fn reject_changed_effects_missing_leaves_and_illegal_sources() {
             }
             2 => invalid.blocks[0].instructions[8]
                 .provenance
-                .obligations
-                .push(semantic_vocabulary::ObligationId::new(1).unwrap()),
+                .push_obligation(semantic_vocabulary::ObligationId::new(1).unwrap()),
             3 => invalid.blocks[0].instructions[8].operands[0].tied_to = Some(1),
             _ => {
                 invalid.virtual_registers[1].scalar_type =
@@ -221,8 +220,8 @@ fn regrouping_keeps_work_at_its_operation_and_rejects_a_tampered_record() {
     let mut input = example(NativeTarget::windows_x64(), [0, 3, 1, 2]);
     for (site, row) in (51..).zip(input.blocks[0].instructions[8..].iter_mut()) {
         let operation = OperationId::new(site).unwrap();
-        row.provenance.operations.push(operation);
-        row.provenance.work.push(WorkSettlement {
+        row.provenance.push_operation(operation);
+        row.provenance.push_work(WorkSettlement {
             site: PsiProvenance::Operation(operation),
             units: 1,
         });
@@ -234,7 +233,7 @@ fn regrouping_keeps_work_at_its_operation_and_rejects_a_tampered_record() {
         .iter_mut()
         .find(|row| reduction(row))
         .unwrap();
-    first.provenance.work.clear();
+    first.provenance.clear_work();
     assert!(!certificate::valid(&input, &output, true, true));
 }
 

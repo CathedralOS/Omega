@@ -436,11 +436,13 @@ pub(super) fn thread_boolean_joins(
         let mut prov_no_work = SelectedInstructionProvenanceData::default();
         let mut work = Vec::new();
         for inst in block.instructions.iter().chain(std::iter::once(j_term)) {
-            let data = inst.provenance.clone().into_data();
-            prov_no_work.operations.extend(data.operations);
-            prov_no_work.values.extend(data.values);
-            prov_no_work.edges.extend(data.edges);
-            work.extend(data.work);
+            let data = &inst.provenance;
+            prov_no_work
+                .operations
+                .extend_from_slice(data.operations_slice());
+            prov_no_work.values.extend_from_slice(data.values_slice());
+            prov_no_work.edges.extend_from_slice(data.edges_slice());
+            work.extend_from_slice(data.work_slice());
         }
         joins.push(BooleanJoin {
             j_pos,
@@ -634,11 +636,11 @@ pub(super) fn thread_boolean_joins(
         let mut removed_work = Vec::new();
         if !target_uses_param {
             for inst in function.blocks[p_pos].instructions.drain(mat_idx..) {
-                let data = inst.provenance.into_data();
-                removed_ops.extend(data.operations);
-                removed_vals.extend(data.values);
-                removed_edges.extend(data.edges);
-                removed_work.extend(data.work);
+                let data = &inst.provenance;
+                removed_ops.extend_from_slice(data.operations_slice());
+                removed_vals.extend_from_slice(data.values_slice());
+                removed_edges.extend_from_slice(data.edges_slice());
+                removed_work.extend_from_slice(data.work_slice());
             }
         }
         let mut new_succ = if is_true {
@@ -678,16 +680,12 @@ pub(super) fn thread_boolean_joins(
                     obligations: Vec::new(),
                     work: Vec::new(),
                 });
-            extra.edges.extend(p_succ.psi_edge);
-            extra
-                .operations
-                .extend(join.prov_no_work.operations.iter().copied());
-            extra
-                .values
-                .extend(join.prov_no_work.values.iter().copied());
-            extra.edges.extend(join.prov_no_work.edges.iter().copied());
-            extra.edges.extend(target_edge);
-            merge_provenance(&mut p_jump.provenance, &extra);
+            extra.extend_edges(p_succ.psi_edge);
+            extra.extend_operations(join.prov_no_work.operations.iter().copied());
+            extra.extend_values(join.prov_no_work.values.iter().copied());
+            extra.extend_edges(join.prov_no_work.edges.iter().copied());
+            extra.extend_edges(target_edge);
+            p_jump.provenance.merge_from(&extra);
             *p_succ = new_succ;
         }
         let new_target_pos = id_to_pos
@@ -1291,7 +1289,7 @@ pub(super) fn fuse_materialized_boolean_branches(
         }
         let mut merged_term_prov = terminator_instruction(&block.terminator).provenance.clone();
         for inst in &block.instructions[remove_from..] {
-            merge_provenance(&mut merged_term_prov, &inst.provenance);
+            merged_term_prov.merge_from(&inst.provenance);
         }
         if !merged_term_prov.work_settles_only_claimed_sites() {
             continue;

@@ -130,25 +130,31 @@ pub(crate) fn place_fixed_frame(
                     }
                     match owner {
                         target_vocabulary::CallSiteOwner::Operation(operation)
-                            if instruction.provenance.operations.contains(&operation) => {}
+                            if instruction
+                                .provenance
+                                .operations_slice()
+                                .contains(&operation) => {}
                         target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
                             validate_invocation_site(
                                 semantic_vocabulary::InvocationSite::InvokeNoNormal(edge),
-                                &instruction.provenance.operations,
-                                &instruction.provenance.edges,
+                                instruction.provenance.operations_slice(),
+                                instruction.provenance.edges_slice(),
                             )?;
                         }
                         target_vocabulary::CallSiteOwner::ExternalCompletion(edge) => {
                             validate_invocation_site(
                                 semantic_vocabulary::InvocationSite::ExternalCompletion(edge),
-                                &instruction.provenance.operations,
-                                &instruction.provenance.edges,
+                                instruction.provenance.operations_slice(),
+                                instruction.provenance.edges_slice(),
                             )?;
                         }
                         target_vocabulary::CallSiteOwner::Installation { operation, .. }
-                            if instruction.provenance.operations.contains(&operation) => {}
+                            if instruction
+                                .provenance
+                                .operations_slice()
+                                .contains(&operation) => {}
                         target_vocabulary::CallSiteOwner::CleanupAction { edge, .. }
-                            if instruction.provenance.edges.contains(&edge) => {}
+                            if instruction.provenance.edges_slice().contains(&edge) => {}
                         target_vocabulary::CallSiteOwner::Operation(_)
                         | target_vocabulary::CallSiteOwner::CleanupAction { .. }
                         | target_vocabulary::CallSiteOwner::Installation { .. } => {
@@ -208,8 +214,8 @@ pub(crate) fn place_fixed_frame(
                     }
                     validate_invocation_site(
                         invocation_site,
-                        &instruction.provenance.operations,
-                        &instruction.provenance.edges,
+                        instruction.provenance.operations_slice(),
+                        instruction.provenance.edges_slice(),
                     )?;
                     unresolved_foreign.push(resolve_foreign(
                         architecture,
@@ -372,8 +378,11 @@ pub(crate) fn place_image_address(
         block,
         instruction: instruction.instruction,
         reference: fixup.reference,
-        operation: image_address_operation(fixup.reference, &instruction.provenance.operations)
-            .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?,
+        operation: image_address_operation(
+            fixup.reference,
+            instruction.provenance.operations_slice(),
+        )
+        .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?,
         instruction_function_offset: instruction.offset,
         instruction_section_offset: section_offset
             .checked_add(instruction.offset)

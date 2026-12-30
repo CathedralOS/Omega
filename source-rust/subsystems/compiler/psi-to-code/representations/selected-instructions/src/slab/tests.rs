@@ -50,10 +50,10 @@ fn wide_operands_and_provenance() {
     let mut provenance = SelectedInstructionProvenance::default();
     for step in 0..4 {
         if step == 1 {
-            provenance.operations.push(OperationId::new(1).unwrap());
-            provenance.edges.push(EdgeId::new(2).unwrap());
-            provenance.values.push(ValueId::new(4).unwrap());
-            provenance.obligations.push(obligation);
+            provenance.push_operation(OperationId::new(1).unwrap());
+            provenance.push_edge(EdgeId::new(2).unwrap());
+            provenance.push_value(ValueId::new(4).unwrap());
+            provenance.push_obligation(obligation);
         }
         if step == 2 {
             provenance.set_inlined_machine(machine);

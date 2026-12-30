@@ -54,11 +54,12 @@ pub(crate) fn establish(
             result.place,
         )
     {
-        builder.pending_provenance.operations.push(row.operation);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_operations([row.operation]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         return Ok(());
     }
     let (input, slots) = if address.pointer_slots.is_empty() {
@@ -271,13 +272,14 @@ pub(crate) fn establish_view_window(
             .transport
             .forward_packed_vectors(view.place, result.place)
     {
-        builder.pending_provenance.operations.push(row.operation);
-        builder.pending_provenance.obligations.push(*obligation);
-        builder.pending_provenance.values.push(*length);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().cloned());
+            .extend_operations([row.operation]);
+        builder.pending_provenance.extend_obligations([*obligation]);
+        builder.pending_provenance.extend_values([*length]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().cloned());
         return Ok(());
     }
     let parent = if !view.path.is_empty() {

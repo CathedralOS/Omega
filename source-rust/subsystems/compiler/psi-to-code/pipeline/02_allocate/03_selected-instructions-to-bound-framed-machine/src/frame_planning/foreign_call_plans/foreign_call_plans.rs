@@ -123,7 +123,10 @@ pub(crate) fn scalar_observation_producer(
     source_value: semantic_vocabulary::ValueId,
 ) -> Option<selected_instructions::SelectedInstructionId> {
     let mut producers = function.instructions().filter(|instruction| {
-        instruction.provenance.operations.contains(&operation)
+        instruction
+            .provenance
+            .operations_slice()
+            .contains(&operation)
             && instruction.operands.iter().any(|operand| {
                 function
                     .virtual_registers
@@ -258,11 +261,11 @@ fn rematerializes_argument(
         && instruction.implicit_uses.is_empty()
         && instruction.implicit_defs.is_empty()
         && instruction.clobbers.is_empty()
-        && instruction.provenance.operations.is_empty()
-        && instruction.provenance.edges.is_empty()
+        && instruction.provenance.operations_slice().is_empty()
+        && instruction.provenance.edges_slice().is_empty()
         && !instruction.provenance.has_any_obligations()
-        && instruction.provenance.work.is_empty()
-        && instruction.provenance.values.as_slice() == [source_value]
+        && instruction.provenance.work_slice().is_empty()
+        && instruction.provenance.values_slice() == [source_value]
 }
 
 pub fn scalar_call_result_producer(
@@ -325,12 +328,12 @@ pub fn foreign_invocation_provenance_matches(
         semantic_vocabulary::InvocationSite::InvokeNoNormal(_)
         | semantic_vocabulary::InvocationSite::Cleanup { .. } => false,
         semantic_vocabulary::InvocationSite::Operation(operation) => {
-            provenance.operations.last() == Some(&operation)
-                && provenance.edges.is_empty()
+            provenance.operations_slice().last() == Some(&operation)
+                && provenance.edges_slice().is_empty()
                 && provenance.work_settles_only_claimed_sites()
         }
         semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => {
-            provenance.edges.as_slice() == [edge] && provenance.work_settles_only_claimed_sites()
+            provenance.edges_slice() == [edge] && provenance.work_settles_only_claimed_sites()
         }
     }
 }

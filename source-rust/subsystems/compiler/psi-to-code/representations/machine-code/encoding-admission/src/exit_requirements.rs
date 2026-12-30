@@ -605,7 +605,7 @@ pub fn prepare_process_exit(
                         target_vocabulary::NativeCallOrigin::InstalledProvider { .. }
                     )
                     && row.call.validate_source(&[]).is_ok()
-                    && call.provenance.edges == [completion_edge]
+                    && call.provenance.edges_slice() == [completion_edge]
             }
             _ => false,
         };

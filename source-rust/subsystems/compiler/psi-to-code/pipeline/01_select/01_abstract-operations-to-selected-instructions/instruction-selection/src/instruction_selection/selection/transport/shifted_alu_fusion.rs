@@ -6,75 +6,8 @@ use crate::instruction_selection::selection::constraints::row;
 use register_model::{PreparedRegisterConstraintCatalog, RegisterOperandAccess};
 use selected_instructions::{
     SelectedBlockId, SelectedConstraintKeys, SelectedFunction, SelectedInstructionId,
-    SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand, ShiftDirection,
-    ShiftedAluOp, terminator_instruction,
+    SelectedInstructionKind, SelectedOperand, ShiftDirection, ShiftedAluOp, terminator_instruction,
 };
-
-fn merge_provenance(
-    target: &mut SelectedInstructionProvenance,
-    extra: &SelectedInstructionProvenance,
-) {
-    if extra.operations.is_empty()
-        && extra.values.is_empty()
-        && extra.edges.is_empty()
-        && extra.work.is_empty()
-        && !extra.has_any_obligations()
-    {
-        return;
-    }
-    if !extra.operations.is_empty() {
-        target.operations.extend(extra.operations.iter().copied());
-        if target.operations.len() > 1 {
-            if !target.operations.is_sorted() {
-                target.operations.sort_unstable();
-            }
-            target.operations.dedup();
-        }
-    }
-    if !extra.values.is_empty() {
-        target.values.extend(extra.values.iter().copied());
-        if target.values.len() > 1 {
-            if !target.values.is_sorted() {
-                target.values.sort_unstable();
-            }
-            target.values.dedup();
-        }
-    }
-    if !extra.edges.is_empty() {
-        target.edges.extend(extra.edges.iter().copied());
-        if target.edges.len() > 1 {
-            if !target.edges.is_sorted() {
-                target.edges.sort_unstable();
-            }
-            target.edges.dedup();
-        }
-    }
-    if !extra.work.is_empty() {
-        for &item in &extra.work {
-            if let Some(existing) = target
-                .work
-                .iter_mut()
-                .find(|work_item| work_item.site == item.site)
-            {
-                existing.units = existing.units.saturating_add(item.units);
-            } else {
-                target.work.push(item);
-            }
-        }
-    }
-    if !extra.obligations.is_empty() {
-        target.obligations.extend(extra.obligations.iter().copied());
-        if target.obligations.len() > 1 {
-            if !target.obligations.is_sorted() {
-                target.obligations.sort_unstable();
-            }
-            target.obligations.dedup();
-        }
-    }
-    if !extra.inlined_obligations().is_empty() {
-        target.extend_inlined_obligations(extra.inlined_obligations().iter().copied());
-    }
-}
 
 fn alu_kind(kind: SelectedInstructionKind) -> Option<(ShiftedAluOp, bool)> {
     #[allow(
@@ -527,7 +460,7 @@ pub(crate) fn fuse_shifted_alu(
                                 dir,
                                 shift,
                                 sh_inst.operands[0],
-                                !sh_inst.provenance.work.is_empty(),
+                                !sh_inst.provenance.work_slice().is_empty(),
                                 sh_inst.provenance.has_any_obligations(),
                                 sh_inst.id,
                             )
@@ -560,7 +493,7 @@ pub(crate) fn fuse_shifted_alu(
                         }
 
                         let mut merged_prov = block.instructions[cand_index].provenance.clone();
-                        merge_provenance(&mut merged_prov, &block.instructions[sh_pos].provenance);
+                        merged_prov.merge_from(&block.instructions[sh_pos].provenance);
                         if !merged_prov.work_settles_only_claimed_sites() {
                             continue;
                         }
@@ -604,7 +537,7 @@ pub(crate) fn fuse_shifted_alu(
                 && inst.implicit_uses.is_empty()
                 && inst.implicit_defs.is_empty()
                 && inst.clobbers.is_empty()
-                && inst.provenance.edges.is_empty()
+                && inst.provenance.edges_slice().is_empty()
                 && inst.operands[0].access == RegisterOperandAccess::Use
                 && inst.operands[0].fixed_view.is_none()
                 && inst.operands[0].tied_to.is_none()
@@ -648,7 +581,7 @@ pub(crate) fn fuse_shifted_alu(
             {
                 last_barrier_pos = Some(cand_index);
             }
-            if !inst.provenance.work.is_empty() {
+            if !inst.provenance.work_slice().is_empty() {
                 last_work_pos = Some(cand_index);
             }
         }
@@ -1022,25 +955,21 @@ mod tests {
         );
         let op1 = semantic_vocabulary::OperationId::new(1).unwrap();
         let shift_prov = &mut func.blocks[0].instructions[0].provenance;
-        shift_prov.operations.push(op1);
-        shift_prov
-            .work
-            .push(operation_evidence::provenance::WorkSettlement {
-                site: operation_evidence::provenance::PsiProvenance::Operation(op1),
-                units: 2,
-            });
+        shift_prov.extend_operations([op1]);
+        shift_prov.push_work(operation_evidence::provenance::WorkSettlement {
+            site: operation_evidence::provenance::PsiProvenance::Operation(op1),
+            units: 2,
+        });
         shift_prov.push_inlined_obligation(
             MachineId::new(7).unwrap(),
             semantic_vocabulary::ObligationId::new(11).unwrap(),
         );
         let alu_prov = &mut func.blocks[0].instructions[1].provenance;
-        alu_prov.operations.push(op1);
-        alu_prov
-            .work
-            .push(operation_evidence::provenance::WorkSettlement {
-                site: operation_evidence::provenance::PsiProvenance::Operation(op1),
-                units: 3,
-            });
+        alu_prov.extend_operations([op1]);
+        alu_prov.push_work(operation_evidence::provenance::WorkSettlement {
+            site: operation_evidence::provenance::PsiProvenance::Operation(op1),
+            units: 3,
+        });
         alu_prov.push_inlined_obligation(
             MachineId::new(8).unwrap(),
             semantic_vocabulary::ObligationId::new(12).unwrap(),
@@ -1050,8 +979,8 @@ mod tests {
         assert_eq!(func.blocks[0].instructions.len(), 1);
         let fused = &func.blocks[0].instructions[0];
         assert!(fused.provenance.work_settles_only_claimed_sites());
-        assert_eq!(fused.provenance.work.len(), 1);
-        assert_eq!(fused.provenance.work[0].units, 5);
+        assert_eq!(fused.provenance.work_slice().len(), 1);
+        assert_eq!(fused.provenance.work_slice()[0].units, 5);
         assert_eq!(
             fused.provenance.inlined_obligations(),
             &[
@@ -1157,13 +1086,11 @@ mod tests {
         // 2. Shift with inlined obligation must not cross intervening work-bearing instruction.
         let op2 = semantic_vocabulary::OperationId::new(2).unwrap();
         let mut work_prov = SelectedInstructionProvenance::default();
-        work_prov.operations.push(op2);
-        work_prov
-            .work
-            .push(operation_evidence::provenance::WorkSettlement {
-                site: operation_evidence::provenance::PsiProvenance::Operation(op2),
-                units: 1,
-            });
+        work_prov.extend_operations([op2]);
+        work_prov.push_work(operation_evidence::provenance::WorkSettlement {
+            site: operation_evidence::provenance::PsiProvenance::Operation(op2),
+            units: 1,
+        });
         let work_mid = crate::instruction_selection::selection::constraints::instruction(
             SelectedInstructionId(99),
             SelectedInstructionKind::CopyI64,
@@ -1217,7 +1144,7 @@ mod tests {
             true,
             false,
         );
-        unclaimed_fn.blocks[0].instructions[0].provenance.work.push(
+        unclaimed_fn.blocks[0].instructions[0].provenance.push_work(
             operation_evidence::provenance::WorkSettlement {
                 site: operation_evidence::provenance::PsiProvenance::Operation(
                     semantic_vocabulary::OperationId::new(99).unwrap(),
@@ -1241,8 +1168,7 @@ mod tests {
         let shift_val = ValueId::new(77).unwrap();
         func.blocks[0].instructions[0]
             .provenance
-            .values
-            .push(shift_val);
+            .extend_values([shift_val]);
         fuse_shifted_alu(&mut func, &constraints, &cat, None).unwrap();
         assert_eq!(func.blocks[0].instructions.len(), 1);
         assert!(matches!(
@@ -1256,7 +1182,7 @@ mod tests {
         assert!(
             func.blocks[0].instructions[0]
                 .provenance
-                .values
+                .values_slice()
                 .contains(&shift_val),
             "deleted shift provenance.values must be preserved on fused ShiftedAluI64"
         );

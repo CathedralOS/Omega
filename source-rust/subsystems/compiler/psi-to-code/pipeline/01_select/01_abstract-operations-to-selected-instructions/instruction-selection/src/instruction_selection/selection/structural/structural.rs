@@ -653,10 +653,7 @@ pub(crate) fn place_pointer_at_site(
             return Err(invalid());
         }
         let pointer = transport_register(builder, place, 0)?;
-        let origin = match (
-            provenance.operations.as_slice(),
-            provenance.edges.as_slice(),
-        ) {
+        let origin = match (provenance.operations_slice(), provenance.edges_slice()) {
             ([operation], []) => {
                 selected_instructions::SelectedMemoryAccessOrigin::Operation(*operation)
             }
@@ -674,11 +671,11 @@ pub(crate) fn place_pointer_at_site(
         builder.emit_local_frame_address(home.id, pointer, provenance.clone())?;
         pointer
     };
-    if byte_offset == 0 && provenance.as_data().work.is_empty() {
+    if byte_offset == 0 && provenance.work_slice().is_empty() {
         return Ok(input);
     }
     if byte_offset != 0
-        && provenance.as_data().work.is_empty()
+        && provenance.work_slice().is_empty()
         && let Some(cached) = builder.lookup_offset_address(input, byte_offset)
     {
         return Ok(cached);
@@ -869,16 +866,12 @@ pub(crate) fn provenance_for(
 
 pub(crate) fn operation_provenance(
     row: &LegalizedScalarInstruction,
-    values: Vec<ValueId>,
+    values: impl AsRef<[ValueId]>,
 ) -> SelectedInstructionProvenance {
-    SelectedInstructionProvenance::from_data(
-        selected_instructions::SelectedInstructionProvenanceData {
-            operations: vec![row.operation],
-            values,
-            work: row.work.to_vec(),
-            ..Default::default()
-        },
-    )
+    let mut evidence = SelectedInstructionProvenance::from_operation(row.operation);
+    evidence.extend_values(values.as_ref().iter().copied());
+    evidence.extend_work(row.work.iter().copied());
+    evidence
 }
 
 pub(crate) fn obligation_provenance(
@@ -886,14 +879,10 @@ pub(crate) fn obligation_provenance(
     values: &[ValueId],
     obligations: &[ObligationId],
 ) -> SelectedInstructionProvenance {
-    SelectedInstructionProvenance::from_data(
-        selected_instructions::SelectedInstructionProvenanceData {
-            operations: vec![row.operation],
-            values: values.to_vec(),
-            obligations: obligations.to_vec(),
-            ..Default::default()
-        },
-    )
+    let mut evidence = SelectedInstructionProvenance::from_operation(row.operation);
+    evidence.extend_values(values.iter().copied());
+    evidence.extend_obligations(obligations.iter().copied());
+    evidence
 }
 /// Store the scalar's exact byte extent, including unrounded three- through seven-byte words.
 pub(in crate::instruction_selection::selection::structural) fn store_scalar_to_place(
@@ -981,7 +970,7 @@ pub(crate) fn displaced_memory_pointer(
     if admits_memory_displacement(builder, byte_offset, byte_size) {
         return Ok((pointer, byte_offset));
     }
-    if provenance.as_data().work.is_empty()
+    if provenance.work_slice().is_empty()
         && let Some(existing) = builder.lookup_offset_address(pointer, byte_offset)
     {
         return Ok((existing, 0));

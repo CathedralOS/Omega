@@ -84,15 +84,15 @@ pub(super) fn classify(
     if defining.operands.len() != 1
         || defining.operands[0].virtual_register != victim.id
         || defining.operands[0].access != RegisterOperandAccess::Def
-        || defining.provenance.values.as_slice() != [source_value]
-        || defining.provenance.operations.len() != 1
-        || !defining.provenance.edges.is_empty()
+        || defining.provenance.values_slice() != [source_value]
+        || defining.provenance.operations_slice().len() != 1
+        || !defining.provenance.edges_slice().is_empty()
         || defining.provenance.has_any_obligations()
-        || defining.provenance.work.is_empty()
-        || !defining.provenance.work.iter().all(|work| {
+        || defining.provenance.work_slice().is_empty()
+        || !defining.provenance.work_slice().iter().all(|work| {
             work.site
                 == operation_evidence::provenance::PsiProvenance::Operation(
-                    defining.provenance.operations[0],
+                    defining.provenance.operations_slice()[0],
                 )
         })
         || !matches!(victim.scalar_type, ScalarType::Integer(integer) if integer.admits(value))

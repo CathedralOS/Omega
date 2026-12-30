@@ -251,8 +251,8 @@ impl HeaderScratch {
             if !(comparison || (effect.licm_hoistable && effect.pure_scalar_dce))
                 || effect.may_trap
                 || effect.memory != MemoryEffect::None
-                || !instruction.provenance.work.is_empty()
-                || !instruction.provenance.edges.is_empty()
+                || !instruction.provenance.work_slice().is_empty()
+                || !instruction.provenance.edges_slice().is_empty()
                 || instruction.provenance.has_any_obligations()
                 || !instruction.implicit_uses.is_empty()
                 || (!comparison
@@ -439,7 +439,7 @@ fn verify_vector_body(
     let mut body_defined_registers: Vec<VirtualRegisterId> = Vec::new();
 
     for (position, instruction) in body.instructions.iter().enumerate() {
-        if !instruction.provenance.work.is_empty() {
+        if !instruction.provenance.work_slice().is_empty() {
             return None;
         }
         if position == step_instruction_index {

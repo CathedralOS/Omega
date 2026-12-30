@@ -136,8 +136,8 @@ impl Difference {
             || block.id != selected.entry_block
             || *psi_return_edge != self.edge
             || returned.kind != Kind::ReturnScalar
-            || returned.provenance.values != [self.result.id]
-            || returned.provenance.edges != [self.edge]
+            || returned.provenance.values_slice() != [self.result.id]
+            || returned.provenance.edges_slice() != [self.edge]
         {
             return Err("operation or evidence");
         }
@@ -182,16 +182,16 @@ impl Difference {
         for (instruction, placed) in block.instructions.iter().zip(body) {
             let (destination_value_index, input_count, family) =
                 if matches!(instruction.kind, Kind::CopyI64) {
-                    let [value] = instruction.provenance.values[..] else {
+                    let [value] = instruction.provenance.values_slice()[..] else {
                         return Err("copy provenance");
                     };
                     let index = values
                         .iter()
                         .position(|&value_id| value_id == value)
                         .ok_or("copy provenance")?;
-                    if !instruction.provenance.operations.is_empty()
-                        || !instruction.provenance.obligations.is_empty()
-                        || !instruction.provenance.edges.is_empty()
+                    if !instruction.provenance.operations_slice().is_empty()
+                        || !instruction.provenance.obligations_slice().is_empty()
+                        || !instruction.provenance.edges_slice().is_empty()
                         || (index == 2) != live[2].is_some()
                     {
                         return Err("copy provenance");
@@ -204,9 +204,9 @@ impl Difference {
                     && live[2].is_none()
                     && obligation == self.obligation
                     && fact == accepted_fact
-                    && instruction.provenance.operations == [self.operation]
-                    && instruction.provenance.values == provenance
-                    && instruction.provenance.obligations == [self.obligation]
+                    && instruction.provenance.operations_slice() == [self.operation]
+                    && instruction.provenance.values_slice() == provenance
+                    && instruction.provenance.obligations_slice() == [self.obligation]
                 {
                     (2, 2, MachineAlternativeFamily::ExactSubtractI64)
                 } else {
@@ -408,7 +408,7 @@ impl Difference {
             .iter_mut()
             .find(|operation| operation.kind == Kind::CopyI64)
             .unwrap();
-        copy.provenance.values.clear();
+        copy.provenance.clear_values();
         assert_eq!(
             self.verify(target, program, &changed, binding, accepted_fact),
             Err("copy provenance")

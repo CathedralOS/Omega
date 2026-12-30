@@ -121,12 +121,12 @@ pub(super) fn foreign_scalar_result_custody(
         .get(output.virtual_register.0 as usize)
         .map(|register| register.origin);
     if normalization.kind != kind
-        || normalization.provenance.operations.as_slice()
+        || normalization.provenance.operations_slice()
             != [record
                 .invocation_site
                 .operation()
                 .ok_or_else(|| invalid("scalar result has no operation owner"))?]
-        || normalization.provenance.values.as_slice() != [home.source_value]
+        || normalization.provenance.values_slice() != [home.source_value]
         || output_origin
             != Some(
                 selected_instructions::VirtualRegisterOrigin::InstructionResult {

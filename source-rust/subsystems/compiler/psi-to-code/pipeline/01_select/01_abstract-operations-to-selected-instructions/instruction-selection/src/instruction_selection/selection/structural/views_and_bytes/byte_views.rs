@@ -158,7 +158,7 @@ pub(crate) fn write(
         byte_width,
         address,
         value_register,
-        operation_provenance(row, vec![index, value, length]),
+        operation_provenance(row, [index, value, length]),
     )
 }
 
@@ -376,7 +376,7 @@ fn byte_sequence_read(
             vec![obligation],
         )
     } else {
-        operation_provenance(row, vec![index, length, definition.value])
+        operation_provenance(row, [index, length, definition.value])
     };
     match byte_width {
         1 => {
@@ -636,19 +636,20 @@ fn byte_sequence_length_from_view(
                 .conversion_alias_plan
                 .can_alias_same_type(result.value));
     if can_reuse {
-        builder.pending_provenance.operations.push(row.operation);
-        builder.pending_provenance.values.push(result.value);
         builder
             .pending_provenance
-            .work
-            .extend(row.work.iter().copied());
+            .extend_operations([row.operation]);
+        builder.pending_provenance.extend_values([result.value]);
+        builder
+            .pending_provenance
+            .extend_work(row.work.iter().copied());
         return Ok(view.byte_length);
     }
     let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
     builder.emit_copy_i64(
         view.byte_length,
         output,
-        operation_provenance(row, vec![result.value]),
+        operation_provenance(row, [result.value]),
     )?;
     Ok(output)
 }
@@ -685,7 +686,7 @@ pub(crate) fn byte_predicate(
             .scan_byte_sequence
             .ok_or_else(|| invalid())?,
         &[base, count, cursor, byte, output],
-        operation_provenance(row, vec![operand.length(), result.value]),
+        operation_provenance(row, [operand.length(), result.value]),
     )?;
     Ok(output)
 }
@@ -735,7 +736,7 @@ pub(crate) fn byte_equal(
             right_byte,
             output,
         ],
-        operation_provenance(row, vec![left.length(), right.length(), result.value]),
+        operation_provenance(row, [left.length(), right.length(), result.value]),
     )?;
     Ok(output)
 }

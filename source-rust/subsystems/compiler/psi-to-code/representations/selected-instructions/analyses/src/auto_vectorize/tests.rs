@@ -696,11 +696,10 @@ pub(super) fn set_uniform_operand(
 ) -> &mut SelectedInstruction {
     let instruction = stored_operation(function);
     instruction.operands[side].virtual_register = source;
-    let operation = instruction.provenance.operations[0];
+    let operation = instruction.provenance.operations_slice()[0];
     instruction
         .provenance
-        .work
-        .push(operation_evidence::provenance::WorkSettlement {
+        .push_work(operation_evidence::provenance::WorkSettlement {
             site: operation_evidence::provenance::PsiProvenance::Operation(operation),
             units: 1,
         });
@@ -756,7 +755,7 @@ fn broadcast_is_guarded_and_preserves_operand_order_and_tail() {
             assert_eq!(
                 function
                     .instructions()
-                    .map(|inst| inst.provenance.work.len())
+                    .map(|inst| inst.provenance.work_slice().len())
                     .sum::<usize>(),
                 1
             );
@@ -1038,7 +1037,7 @@ fn broadcast_rejects_unclaimed_work_obligations_and_updated_indices() {
             build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
         let arithmetic = set_uniform_operand(&mut function, 1, VirtualRegisterId(3));
         match hazard {
-            Hazard::UnclaimedWork => arithmetic.provenance.operations.clear(),
+            Hazard::UnclaimedWork => arithmetic.provenance.clear_operations(),
             Hazard::InlinedObligation => arithmetic
                 .provenance
                 .push_inlined_obligation(MachineId::new(1).unwrap(), ObligationId::new(1).unwrap()),

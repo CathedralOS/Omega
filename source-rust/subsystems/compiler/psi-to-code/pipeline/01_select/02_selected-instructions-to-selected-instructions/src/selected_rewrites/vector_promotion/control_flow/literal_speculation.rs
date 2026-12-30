@@ -106,8 +106,8 @@ impl LiteralSpeculationSite<'_, '_> {
             return false;
         };
         if instruction.provenance.has_any_obligations()
-            || !instruction.provenance.work.is_empty()
-            || !instruction.provenance.edges.is_empty()
+            || !instruction.provenance.work_slice().is_empty()
+            || !instruction.provenance.edges_slice().is_empty()
             || !instruction.clobbers.is_empty()
             || !instruction.implicit_uses.is_empty()
             || !instruction.implicit_defs.is_empty()

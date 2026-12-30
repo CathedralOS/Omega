@@ -854,13 +854,13 @@ pub(super) fn analyze_function_with_scratch(
             if let Some(callee_machine) = direct_call_machine(&inst.kind) {
                 let invocation_sites: Vec<semantic_vocabulary::InvocationSite> = inst
                     .provenance
-                    .operations
+                    .operations_slice()
                     .iter()
                     .copied()
                     .map(semantic_vocabulary::InvocationSite::Operation)
                     .chain(
                         inst.provenance
-                            .edges
+                            .edges_slice()
                             .iter()
                             .copied()
                             .map(semantic_vocabulary::InvocationSite::InvokeNoNormal),
@@ -1375,11 +1375,11 @@ pub(super) fn analyze_function_with_scratch(
                         }
                         // Unknown side-effecting instruction: conservatively mark any pointer operand escaped
                         // and record any call provenance as an unknown call site.
-                        for &op_id in &inst.provenance.operations {
+                        for &op_id in inst.provenance.operations_slice() {
                             unknown_call_sites_buf
                                 .push(semantic_vocabulary::InvocationSite::Operation(op_id));
                         }
-                        for &edge_id in &inst.provenance.edges {
+                        for &edge_id in inst.provenance.edges_slice() {
                             unknown_call_sites_buf
                                 .push(semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id));
                         }
@@ -1434,10 +1434,10 @@ pub(super) fn analyze_function_with_scratch(
                 | selected_instructions::SelectedTerminator::InvokeNoNormal { .. }
                 | selected_instructions::SelectedTerminator::OperationInvokeNoNormal { .. }
         ) {
-            for &op_id in &term.provenance.operations {
+            for &op_id in term.provenance.operations_slice() {
                 unknown_call_sites_buf.push(semantic_vocabulary::InvocationSite::Operation(op_id));
             }
-            for &edge_id in &term.provenance.edges {
+            for &edge_id in term.provenance.edges_slice() {
                 unknown_call_sites_buf
                     .push(semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id));
             }

@@ -229,7 +229,7 @@ pub(super) fn owns_only_obligation(
     obligation: semantic_vocabulary::ObligationId,
 ) -> bool {
     match (
-        instruction.provenance.obligations.as_slice(),
+        instruction.provenance.obligations_slice(),
         instruction.provenance.inlined_obligations(),
     ) {
         ([local], []) => *local == obligation,
@@ -1651,7 +1651,7 @@ fn hoist_invariants_outcome(
                         && last_barrier_idx.is_none_or(|barrier| barrier <= inst_idx))
                         || local_transfer_slots[inst_idx];
                     let prov_ok = is_pure_provenance(&inst.provenance)
-                        || (inst.provenance.edges.is_empty()
+                        || (inst.provenance.edges_slice().is_empty()
                             && !inst.provenance.has_any_obligations()
                             && inst.provenance.work_settles_only_claimed_sites()
                             && can_transfer_work);
@@ -1878,7 +1878,7 @@ fn hoist_invariants_outcome(
                     // memory loads must still have empty obligations so bounds-guarded
                     // loads never hoist.
                     let prov_ok_for_pure = is_pure_provenance(&inst.provenance)
-                        || (inst.provenance.edges.is_empty()
+                        || (inst.provenance.edges_slice().is_empty()
                             && inst.provenance.work_settles_only_claimed_sites()
                             && (transfer_to_terminator
                                 || (!inst.provenance.has_any_obligations()
@@ -2216,7 +2216,7 @@ fn hoist_invariants_outcome(
                                 reference: SelectedImageAddressReference::InlinedByteLiteral { .. },
                             }
                         )
-                        .then(|| inst.provenance.operations.last().copied())
+                        .then(|| inst.provenance.operations_slice().last().copied())
                         .flatten();
                         if !is_pure_provenance(&inst.provenance) {
                             let transferred = std::mem::take(&mut inst.provenance);
@@ -2230,9 +2230,9 @@ fn hoist_invariants_outcome(
                             reference: SelectedImageAddressReference::ByteLiteral { operation, .. },
                         } = inst.kind
                         {
-                            inst.provenance.operations.push(operation);
+                            inst.provenance.extend_operations([operation]);
                         } else if let Some(operation) = inlined_literal_op {
-                            inst.provenance.operations.push(operation);
+                            inst.provenance.extend_operations([operation]);
                         }
                         hoist(inst, header_prefix_non_trapping);
                         if !is_ephemeral_vec_gpr {

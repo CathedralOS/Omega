@@ -182,10 +182,10 @@ impl Literal {
             || returned.kind != Kind::ReturnScalar
             || definition.id == returned.id
             || *psi_return_edge != self.edge
-            || definition.provenance.operations != [self.operation]
-            || definition.provenance.values != [self.result.id]
-            || returned.provenance.values != [self.result.id]
-            || returned.provenance.edges != [self.edge]
+            || definition.provenance.operations_slice() != [self.operation]
+            || definition.provenance.values_slice() != [self.result.id]
+            || returned.provenance.values_slice() != [self.result.id]
+            || returned.provenance.edges_slice() != [self.edge]
         {
             return Err("operation or value");
         }
@@ -307,8 +307,7 @@ impl Literal {
         let mut changed = selected.clone();
         changed.blocks[0].instructions[0]
             .provenance
-            .operations
-            .clear();
+            .clear_operations();
         assert_eq!(
             self.verify(program, &changed, binding),
             Err("operation or value")

@@ -1162,8 +1162,8 @@ mod liveness_worklist_tests {
         let build = |with_fence: bool| {
             let op_id = OperationId::new(1).unwrap();
             let mut cmp_prov = SelectedInstructionProvenance::default();
-            cmp_prov.operations.push(op_id);
-            cmp_prov.work.push(WorkSettlement {
+            cmp_prov.extend_operations([op_id]);
+            cmp_prov.push_work(WorkSettlement {
                 site: PsiProvenance::Operation(op_id),
                 units: 1,
             });

@@ -665,12 +665,12 @@ fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
     let terminator_provenance =
         &selected_instructions::terminator_instruction(&function.blocks[0].terminator).provenance;
     assert_eq!(
-        terminator_provenance.obligations.as_slice(),
+        terminator_provenance.obligations_slice(),
         &[obligation_1, obligation_2, obligation_3],
         "eliminated instructions' obligations must be preserved on the block terminator"
     );
     assert!(
-        !terminator_provenance.work.is_empty(),
+        !terminator_provenance.work_slice().is_empty(),
         "eliminated instructions' work provenance must be preserved on the block terminator"
     );
 }
@@ -785,8 +785,8 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
     let accepted_fact =
         optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"fa");
     let mut dead_provenance = SelectedInstructionProvenance::default();
-    dead_provenance.operations.push(dead_operation);
-    dead_provenance.obligations.push(dead_obligation);
+    dead_provenance.push_operation(dead_operation);
+    dead_provenance.push_obligation(dead_obligation);
 
     let mut function = fixture.function(
         fixture.u64_registers(&[
@@ -863,7 +863,7 @@ fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
     let terminator_provenance =
         &selected_instructions::terminator_instruction(&function.blocks[0].terminator).provenance;
     assert_eq!(
-        terminator_provenance.obligations.as_slice(),
+        terminator_provenance.obligations_slice(),
         &[dead_obligation],
         "dead-instruction obligation must fall back to the terminator when only FrameAddress survives"
     );
@@ -2955,7 +2955,7 @@ fn fuse_compare_zero_branches_skips_operation_continuation_with_work_and_fuses_s
             &operation_continuation_fn.blocks[0].terminator
         )
         .provenance
-        .work
+        .work_slice()
         .is_empty(),
         "OperationContinuation terminator must keep empty work provenance"
     );
@@ -3461,7 +3461,7 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
         assert!(
             shift_fn.blocks[0].instructions.iter().any(|instruction| {
                 matches!(instruction.kind, Kind::ShiftRightU64Immediate { shift: 8 })
-                    && instruction.provenance.obligations == [obligation]
+                    && instruction.provenance.obligations_slice() == [obligation]
             }),
             "{target:?}: hoisted shift must preserve its proof obligation"
         );
@@ -5592,7 +5592,7 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
             let total_work: usize = function.blocks[0]
                 .instructions
                 .iter()
-                .map(|instruction| instruction.provenance.work.len())
+                .map(|instruction| instruction.provenance.work_slice().len())
                 .sum();
             assert_eq!(
                 total_work, 1,
@@ -7089,7 +7089,7 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
     let build_function = || {
         let provenance_for = |operation: OperationId| {
             let mut provenance = SelectedInstructionProvenance::default();
-            provenance.operations.push(operation);
+            provenance.push_operation(operation);
             provenance
         };
         let virtual_registers = fixture.i64_registers(&[
@@ -7182,7 +7182,7 @@ fn address_cse_deduplicates_identical_byte_literals_by_content_and_preserves_ali
     assert_eq!(
         remaining_image_addresses[0]
             .provenance
-            .operations
+            .operations_slice()
             .last()
             .copied(),
         Some(first_operation),

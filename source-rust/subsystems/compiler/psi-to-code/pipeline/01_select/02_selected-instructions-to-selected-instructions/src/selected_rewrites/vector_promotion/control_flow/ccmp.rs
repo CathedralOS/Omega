@@ -143,7 +143,7 @@ fn merged_provenance_valid(
     target: &SelectedInstructionProvenance,
     source: &SelectedInstructionProvenance,
 ) -> bool {
-    if source.work.is_empty() {
+    if source.work_slice().is_empty() {
         return true;
     }
     let mut merged = target.clone();
@@ -644,11 +644,11 @@ fn fold_one_select_in_block(
                 )
                 && block.instructions[chain1.mat_idx]
                     .provenance
-                    .edges
+                    .edges_slice()
                     .is_empty()
                 && (block.instructions[chain1.mat_idx]
                     .provenance
-                    .work
+                    .work_slice()
                     .is_empty()
                     || ((chain1.mat_idx + 1)..instruction_index).all(|between_index| {
                         !is_work_motion_barrier(&block.instructions[between_index])
@@ -755,8 +755,14 @@ fn fold_one_select_in_block(
                             .clobbers
                             .iter()
                             .all(|unit| nzcv_units.contains(unit))
-                        && block.instructions[cmp2_idx].provenance.edges.is_empty()
-                        && (block.instructions[cmp2_idx].provenance.work.is_empty()
+                        && block.instructions[cmp2_idx]
+                            .provenance
+                            .edges_slice()
+                            .is_empty()
+                        && (block.instructions[cmp2_idx]
+                            .provenance
+                            .work_slice()
+                            .is_empty()
                             || (head_index..cmp2_idx).all(|between_index| {
                                 !is_work_motion_barrier(&block.instructions[between_index])
                             }))
@@ -1011,7 +1017,7 @@ fn cleanup_dead_materialize_i64(
             || !inst.implicit_uses.is_empty()
             || !inst.implicit_defs.is_empty()
             || !inst.clobbers.is_empty()
-            || !inst.provenance.edges.is_empty()
+            || !inst.provenance.edges_slice().is_empty()
             || inst.operands.len() != 1
             || inst.operands[0].access != RegisterOperandAccess::Def
         {
@@ -1032,7 +1038,7 @@ fn cleanup_dead_materialize_i64(
                     protected_foreign_return_insts,
                 )
         });
-        let has_work = !inst.provenance.work.is_empty();
+        let has_work = !inst.provenance.work_slice().is_empty();
         if let Some(host_idx) = later_host {
             if has_work
                 && (is_work_motion_barrier(&block.instructions[host_idx])
@@ -1295,8 +1301,8 @@ mod tests {
             let op_id = OperationId::new(1).unwrap();
             let mut mat1_prov = SelectedInstructionProvenance::default();
             if with_work_barrier {
-                mat1_prov.operations.push(op_id);
-                mat1_prov.work.push(WorkSettlement {
+                mat1_prov.extend_operations([op_id]);
+                mat1_prov.push_work(WorkSettlement {
                     site: PsiProvenance::Operation(op_id),
                     units: 1,
                 });
@@ -1463,12 +1469,10 @@ mod tests {
         let op_id = OperationId::new(1).unwrap();
         with_obl_barrier.blocks[0].instructions[2]
             .provenance
-            .operations
-            .push(op_id);
+            .extend_operations([op_id]);
         with_obl_barrier.blocks[0].instructions[2]
             .provenance
-            .work
-            .push(WorkSettlement {
+            .push_work(WorkSettlement {
                 site: PsiProvenance::Operation(op_id),
                 units: 1,
             });

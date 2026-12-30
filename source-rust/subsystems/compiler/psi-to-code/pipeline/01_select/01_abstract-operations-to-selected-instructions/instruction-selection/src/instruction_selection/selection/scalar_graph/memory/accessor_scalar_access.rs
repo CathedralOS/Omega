@@ -122,7 +122,7 @@ pub(crate) fn emit(
             byte_copy::copy(
                 builder,
                 SelectedMemoryAccessOrigin::Operation(row.operation),
-                operation_provenance(row, Vec::new()),
+                operation_provenance(row, []),
                 field(),
                 byte_copy::CopyEnd {
                     place: result.place,
