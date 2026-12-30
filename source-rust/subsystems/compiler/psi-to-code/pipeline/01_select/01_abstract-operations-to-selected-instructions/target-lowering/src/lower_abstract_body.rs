@@ -97,29 +97,42 @@ pub fn lower_abstract_body_in<Workers: legalized_operations::function_ranges::Fu
     request: OptimizedTargetLoweringRequest<'_>,
     retain_original: bool,
 ) -> Result<TargetLoweringOutput, NativeBodyPlanningError> {
-    // Keep the catalog backing the borrowed tables alive across plan ownership transfers.
-    let mut catalog = input.plan().structural_types.clone();
-    if !selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion) {
-        catalog = catalog.with_disable_x86_64_internal_vector128(true);
-    }
-    let layouts = calling_conventions::terminal_layout::StructuralLayouts::with_storage_inputs(
-        catalog.iter(),
-        catalog.storage_inputs(),
-    )
-    .map(std::sync::Arc::new)
-    .map_err(|error| {
-        NativeBodyPlanningError::Target(LoweringError::NonDenseStructuralTypes(error))
-    })?;
+    use optimization_core::Optimization::{
+        SelectedAcyclicCallInlining, SelectedPackedVectorPromotion,
+    };
+    use std::sync::Arc;
+
+    let admitted = abstract_input::admit_abstract_body::<Workers>(input, request.target)
+        .map_err(NativeBodyPlanningError::AbstractInput)?;
+    let promote_vectors = selections.contains(SelectedPackedVectorPromotion);
+    let inline = admitted.plan.functions.len() >= 2
+        && (promote_vectors || selections.contains(SelectedAcyclicCallInlining));
+    // Inlining mutably borrows both the plan and unit. Only then retain a
+    // shared catalog handle, and override the vector flag on the view so
+    // changing it never copies the catalog's layout facts here.
+    let catalog = inline.then(|| admitted.plan.structural_types.clone());
+    let inlining_layouts = catalog
+        .as_ref()
+        .map(|catalog| structural_layouts(catalog, promote_vectors))
+        .transpose()?;
     let (optimized, lowering_facts, modified_machines) =
-        abstract_input::admit_abstract_body::<Workers>(
-            input,
+        abstract_input::finish_abstract_body::<Workers>(
+            admitted,
             request.target,
             selections,
             budget_per_pass,
             retain_original,
-            &layouts,
+            inlining_layouts.as_deref(),
         )
         .map_err(NativeBodyPlanningError::AbstractInput)?;
+    let plan;
+    let layouts = match inlining_layouts {
+        Some(layouts) => layouts,
+        None => {
+            plan = Arc::clone(&optimized.plan);
+            structural_layouts(&plan.structural_types, promote_vectors)?
+        }
+    };
     target_lowering::lower_native_body_admitted::<Workers>(
         optimized,
         lowering_facts,
@@ -131,6 +144,23 @@ pub fn lower_abstract_body_in<Workers: legalized_operations::function_ranges::Fu
     .map_err(NativeBodyPlanningError::Target)
 }
 
+fn structural_layouts(
+    catalog: &abstract_operations::StructuralTypeCatalog,
+    promote_vectors: bool,
+) -> Result<
+    std::sync::Arc<calling_conventions::terminal_layout::StructuralLayouts<'_>>,
+    NativeBodyPlanningError,
+> {
+    let mut inputs = catalog.storage_inputs();
+    inputs.disable_x86_64_internal_vector128 |= !promote_vectors;
+    calling_conventions::terminal_layout::StructuralLayouts::with_storage_inputs(
+        catalog.iter(),
+        inputs,
+    )
+    .map(std::sync::Arc::new)
+    .map_err(|error| NativeBodyPlanningError::Target(LoweringError::NonDenseStructuralTypes(error)))
+}
+
 /// Partition the current graph once per roster. Inlining can change both the
 /// machine set and the cost of each surviving machine.
 fn operation_ranges<Workers: optimization_core::function_ranges::FunctionRanges>(
@@ -140,12 +170,7 @@ fn operation_ranges<Workers: optimization_core::function_ranges::FunctionRanges>
         unit.functions
             .iter()
             .map(|function| function.operation_count().max(1)),
-        // RegisterWorkers maps indexed jobs with work stealing. Its ordered
-        // collection keeps machine order even when a large caller runs last.
-        match Workers::workers() {
-            1 => 1,
-            workers => workers.saturating_mul(4),
-        },
+        Workers::workers(),
     )
     .into_iter()
     .map(|(range, _)| range)

@@ -932,6 +932,17 @@ pub(crate) struct GraphScratch {
     dominator_scratch: dominance::DominatorScratch,
 }
 
+// Publishing a boxed slice discards excess capacity. Reuse matching
+// buffers and allocate the requested size directly when lengths differ.
+fn graph_buffer<Row>(previous: Box<[Row]>, length: usize) -> Vec<Row> {
+    if previous.len() != length {
+        return Vec::with_capacity(length);
+    }
+    let mut rows = previous.into_vec();
+    rows.clear();
+    rows
+}
+
 impl GraphScratch {
     pub(super) fn reclaim(&mut self, graph: TargetControlGraph) {
         self.blocks = graph.blocks;
@@ -1554,14 +1565,25 @@ pub(crate) fn lower(
                 .operations()
                 .split_last()
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-            let mut rows = scratch
+            let previous = scratch
                 .blocks
                 .get_mut(position)
-                .map(|block| std::mem::take(&mut block.operations).into_vec())
+                .map(|block| std::mem::take(&mut block.operations))
                 .unwrap_or_default();
-            rows.clear();
-            rows.reserve_exact(body.len());
-            let mut operations = PendingInstructions { rows };
+            // Each owned cleanup emits one extra instruction after the body.
+            let cleanup_calls = terminal
+                .cleanup_rosters()
+                .flat_map(|(_, actions)| actions)
+                .filter(|action| {
+                    matches!(
+                        action,
+                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                    )
+                })
+                .count();
+            let mut operations = PendingInstructions {
+                rows: graph_buffer(previous, body.len() + cleanup_calls),
+            };
             block_provenance[position] = row::ProvenanceBuilder::default();
             let provenance = &mut block_provenance[position];
             for (operation_index, operation) in body.iter().enumerate() {
@@ -1738,9 +1760,7 @@ pub(crate) fn lower(
             }
         }
     }
-    let mut blocks = std::mem::take(&mut scratch.blocks).into_vec();
-    blocks.clear();
-    blocks.reserve_exact(lowered.len());
+    let mut blocks = graph_buffer(std::mem::take(&mut scratch.blocks), lowered.len());
     let contracts = super::function_contract::InstructionContracts::new(function.machine);
     for (block_position, pending) in lowered.into_iter().enumerate() {
         let mut pending =
