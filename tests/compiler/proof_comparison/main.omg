@@ -279,7 +279,7 @@ machine run(
     transition move selected_branch {
         |io|::ArgReadOutcome::End -> blocks? run_finish(position, totals),
         |io|::ArgReadOutcome::Failed -> 2i32,
-        |io|::ArgReadOutcome::Ready { value as path } -> blocks? run_advance(executable, environment, position, totals, move path)
+        |io|::ArgReadOutcome::Ok { value as path } -> blocks? run_advance(executable, environment, position, totals, move path)
     }
 
     machine run_finish(
@@ -336,7 +336,7 @@ machine start(
     mutable environment: |text_list|::TextList = |text_list|::text_list_create();
     |io|::append_standard_inherited_env(@mutable environment, "", "", "");
     let code: i32 = match |io|::read_process_argument(1u64) {
-        |io|::ArgReadOutcome::Ready { value as executable } -> {
+        |io|::ArgReadOutcome::Ok { value as executable } -> {
             |console|::Console::write_line("comparison\trust\tomega\tfile");
             mutable totals: Totals;
             let result: i32 = blocks? run(|byte_buffer|::buffer_as_bytes(@executable), @environment, 2u64, @mutable totals);

@@ -13,7 +13,7 @@ target/release/omega build --build-dir target/proof-comparison tests/compiler/pr
 target/proof-comparison/proof_comparison ./target/release/omega tests/compiler/proof_comparison/cases/*.omg
 ```
 
-The 59 controls should exit 0 with 26 acceptances and 33 matching refusals. Check the individual rows too.
+Check the individual rows against the expected decisions below. A zero exit code indicates agreement, not that both compilers made the intended decision.
 
 | File | Expected from both |
 | --- | --- |
@@ -53,6 +53,10 @@ The 59 controls should exit 0 with 26 acceptances and 33 matching refusals. Chec
 | `guarded_empty_mapping.omg` | Accept the alignment check in the remaining case |
 | `guarded_wrong_field.omg` | Precondition when the guard constrains the wrong field |
 | `guarded_wildcard.omg` | Precondition when another variant can still reach the fallback |
+| `fallback_payload.omg` | Accept a returned buffer whose size is bounded by the failed guard on the same variant |
+| `fallback_missing.omg` | Domain violation without a guard establishing the bound |
+| `fallback_reversed.omg` | Domain violation when the guard excludes smaller sizes instead |
+| `fallback_other_field.omg` | Domain violation when the guard checks a sibling of the required field |
 | `zeroed_slab.omg` | Accept a default array with a specialized extent |
 | `zeroed_join.omg` | Accept default array storage in generic concatenation |
 | `zeroed_nested_array.omg` | Accept a nested record containing a concrete array |
