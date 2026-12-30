@@ -665,7 +665,12 @@ pub(super) fn validate_call_static_binder_contracts(
             return Some(PrepareRefusalKind::ConformanceMismatch);
         }
     }
-    validate_reflection_visitor_field_contracts(traits, inputs.typed, callee_symbol, static_arguments)
+    validate_reflection_visitor_field_contracts(
+        traits,
+        inputs.typed,
+        callee_symbol,
+        static_arguments,
+    )
 }
 
 /// Registers `Visitor::<FieldType>` specializations for reflection field-visitation
