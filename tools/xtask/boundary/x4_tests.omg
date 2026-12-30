@@ -10,6 +10,7 @@ use source_graph.omg;
 use source_packages_composition.omg;
 use source_packages_contracts.omg;
 use source_pipeline.omg;
+use subsystems.omg;
 use subsystems_rules.omg;
 use support.omg;
 use x4_tests_helpers.omg;
@@ -26,6 +27,27 @@ public trait Suite {
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory;
+}
+
+public machine test_ledger_storage_boundary()
+    satisfies Suite::run
+    reaches none
+    crashes? Trap
+{
+    let storage: @[u8] = "source/subsystems/compiler/psi/artifact/codec/ledger_storage.omg";
+    let envelope: @[u8] = "source/subsystems/compiler/psi/artifact/codec/envelope.omg";
+    let verifier: @[u8] = "source/subsystems/compiler/psi/artifact/codec/proof_ledger.omg";
+    let pages: @[u8] = "virtual_memory/pages.omg";
+    let buffer: @[u8] = "virtual_memory/dynamic_buffer.omg";
+    |x4_tests_helpers|::require_true(
+        |subsystems|::metadata_memory(storage, "system", true, pages)
+            && |subsystems|::metadata_memory(storage, "system", true, buffer)
+            && |subsystems|::metadata_memory(storage, "system", true, "virtual_memory/virtual_memory.omg")
+            && !|subsystems|::metadata_memory(storage, "system", true, "filesystem/filesystem_host.omg")
+            && !|subsystems|::metadata_memory(envelope, "system", true, pages)
+            && !|subsystems|::metadata_memory(envelope, "system", true, buffer)
+            && !|subsystems|::metadata_memory(verifier, "system", true, pages)
+    );
 }
 
 public machine test_retired_generic_bound_paths()

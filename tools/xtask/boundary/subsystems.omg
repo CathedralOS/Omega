@@ -282,8 +282,8 @@ machine step_modules(
     }
 }
 
-// Only the metadata owner and fixtures allocate page-backed rows. Keep
-// record encoding, wire operations and validation independent of system.
+// Only storage owners and fixtures allocate page-backed rows. Keep framing,
+// wire operations and the caller-supplied slice verifiers independent of system.
 public machine metadata_memory(
     file: @[u8],
     package_name: @[u8],
@@ -298,7 +298,8 @@ public machine metadata_memory(
         true -> {
             let relative: @[u8] = @file[root.length..];
             let manifest: bool8 = |support|::pipe_contains("|artifact/publication/build.omg|artifact/codec/build.omg|verify/build.omg|", relative);
-            let storage: bool8 = |support|::pipe_contains(
+            let ledger_storage: bool8 = |byte_buffer|::bytes_equal(relative, "artifact/codec/ledger_storage.omg");
+            let storage: bool8 = ledger_storage || |support|::pipe_contains(
                 "|artifact/publication/metadata_arena.omg|artifact/publication/metadata_fixture_test.omg|artifact/publication/publication_test.omg|artifact/codec/publication/test_publish_storage.omg|verify/verify_arena.omg|",
                 relative
             );
@@ -310,6 +311,7 @@ public machine metadata_memory(
                 !has_imported -> manifest,
                 |byte_buffer|::bytes_equal(imported, "virtual_memory/virtual_memory.omg") -> manifest || storage || harness,
                 |byte_buffer|::bytes_equal(imported, "virtual_memory/dynamic_buffer.omg") -> storage,
+                |byte_buffer|::bytes_equal(imported, "virtual_memory/pages.omg") -> ledger_storage,
                 _ -> false
             }
         }

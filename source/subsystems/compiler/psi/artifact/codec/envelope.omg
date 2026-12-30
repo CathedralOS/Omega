@@ -2,13 +2,11 @@
 
 use {wire}/codec_bytes.omg;
 use {wire}/cursor.omg;
-use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg;
 use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
 use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use publication/closed_module.omg;
 use proof_ledger.omg as ledger;
+use ledger_storage.omg;
 
 public const ARTIFACT_FORMAT_MARKER: u16 = 4u16;
 // Fixed header prefix when has_debug == false: magic (8) + marker (2) + semantic_len (8) + opt_len (8) + has_debug (1) + pub_len (8).
@@ -873,9 +871,7 @@ public machine envelope_decode_within_in_slices(
 public machine envelope_decode_within(
     encoded: @[u8],
     limits: |closed_module|::PsiLoadLimits
-) -> EnvelopeDecodeResult
-    reaches |virtual_memory|::OsPageMemory
-{
+) -> EnvelopeDecodeResult {
     let opened: |closed_module|::LoadOpenResult = |closed_module|::load_account_open(limits, encoded.length);
     let outcome: EnvelopeDecodeResult = match opened.status != |closed_module|::LOAD_OK {
         true -> decode_err(ENV_INPUT_TOO_LARGE, opened.account),
@@ -889,7 +885,13 @@ public machine envelope_decode_within(
                         hdr.remaining == 0u64 -> |ledger|::Status::Valid,
                         hdr.remaining > encoded.length || hdr.sem_start > encoded.length || hdr.sem_len > encoded.length - hdr.sem_start ->
                             |ledger|::Status::Invalid,
-                        _ -> verify_suffix(encoded, encoded.length - hdr.remaining, @encoded[hdr.sem_start..hdr.sem_start + hdr.sem_len], @mutable acct)
+                        _ ->
+                            |ledger_storage|::verify_suffix(
+                                encoded,
+                                encoded.length - hdr.remaining,
+                                @encoded[hdr.sem_start..hdr.sem_start + hdr.sem_len],
+                                @mutable acct
+                            )
                     };
                     finish_decoded_envelope(encoded, @hdr, @mutable acct, suffix)
                 }
@@ -897,148 +899,4 @@ public machine envelope_decode_within(
         }
     };
     outcome
-
-    machine verify_suffix(
-        encoded: @[u8],
-        prefix: u64,
-        semantic: @[u8],
-        account: @mutable |closed_module|::LoadAccount
-    ) -> |ledger|::Status
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let sizes: |ledger|::LedgerVerifySizes = |ledger|::inspect_verify_sizes(encoded, prefix);
-        let status: |ledger|::Status = match {
-            sizes.status != |ledger|::LEDGER_INSPECT_OK -> |ledger|::Status::Invalid,
-            sizes.is_stdlib -> verify_stdlib(encoded, prefix, semantic, account),
-            // Check the work for the commitment, suffix and unpacked rows before
-            // allocating. The unpacker charges the actual account exactly once.
-            sizes.rows_needed > account.limit -| account.used -| encoded.length -| (encoded.length -| prefix) -> |ledger|::Status::ResourceLimit,
-            _ ->
-                match |dynamic_buffer|::allocate_zeroed::<u8>(sizes.rows_needed) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> |ledger|::Status::ResourceLimit,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
-                        mutable rows: |dynamic_buffer|::DynamicBuffer<u8> = move owned;
-                        let result: |ledger|::Status = verify_modular(
-                            encoded,
-                            prefix,
-                            semantic,
-                            account,
-                            sizes,
-                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable rows)
-                        );
-                        |dynamic_buffer|::release::<u8>(move rows);
-                        result
-                    }
-                }
-        };
-        status
-    }
-
-    machine verify_modular(
-        encoded: @[u8],
-        prefix: u64,
-        semantic: @[u8],
-        account: @mutable |closed_module|::LoadAccount,
-        sizes: |ledger|::LedgerVerifySizes,
-        rows: @mutable [u8]
-    ) -> |ledger|::Status
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let failed: |ledger|::UnpackedModularLedger = |ledger|::UnpackedModularLedger { status: |ledger|::LEDGER_INSPECT_RESOURCE_LIMIT, .. };
-        let info: |ledger|::UnpackedModularLedger = match |dynamic_buffer|::allocate_zeroed::<u32>(sizes.dictionary_slots) {
-            |dynamic_buffer|::CreateOutcome::Failed -> failed,
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_dictionary } -> {
-                mutable dictionary: |dynamic_buffer|::DynamicBuffer<u32> = move owned_dictionary;
-                let unpacked: |ledger|::UnpackedModularLedger = match |dynamic_buffer|::allocate_zeroed::<u32>(sizes.model_slots) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> failed,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_model } -> {
-                        mutable model: |dynamic_buffer|::DynamicBuffer<u32> = move owned_model;
-                        let header: |ledger|::UnpackedModularLedger = |ledger|::unpack_modular_ledger(
-                            encoded,
-                            prefix,
-                            semantic,
-                            account,
-                            rows,
-                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable dictionary),
-                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable model)
-                        );
-                        |dynamic_buffer|::release::<u32>(move model);
-                        header
-                    }
-                };
-                |dynamic_buffer|::release::<u32>(move dictionary);
-                unpacked
-            }
-        };
-        transition {
-            info.status == |ledger|::LEDGER_INSPECT_INVALID -> |ledger|::Status::Invalid,
-            info.status != |ledger|::LEDGER_INSPECT_OK || info.unpacked_len > rows.length -> |ledger|::Status::ResourceLimit,
-            _ -> verify_modular_seals(@rows[..info.unpacked_len], @info)
-        }
-    }
-
-    machine verify_modular_seals(
-        rows: @[u8],
-        info: @|ledger|::UnpackedModularLedger
-    ) -> |ledger|::Status
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let status: |ledger|::Status = match |pages|::allocate_zeroed::<|prop_pool|::EvidenceReadCore>(1u64) {
-            |pages|::ZeroedAllocation::Failed -> |ledger|::Status::ResourceLimit,
-            |pages|::ZeroedAllocation::Ready { storage as owned } -> {
-                mutable storage: |pages|::PageBuffer<|prop_pool|::EvidenceReadCore> = move owned;
-                let core: @mutable [|prop_pool|::EvidenceReadCore] = |pages|::as_mut_slice::<|prop_pool|::EvidenceReadCore>(@mutable storage);
-                let result: |ledger|::Status = match |dynamic_buffer|::allocate_zeroed::<|oracle|::ByteSpan>(info.pool_count) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> |ledger|::Status::ResourceLimit,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_spans } -> {
-                        mutable spans: |dynamic_buffer|::DynamicBuffer<|oracle|::ByteSpan> = move owned_spans;
-                        // Stream proposition handles from the verified pool spans.
-                        mutable handles: [u32; 0] = [];
-                        let verified: |ledger|::Status = match core.length == 1u64 {
-                            false -> |ledger|::Status::ResourceLimit,
-                            true ->
-                                |ledger|::verify_unpacked_modular_ledger(
-                                    rows,
-                                    info,
-                                    @mutable core[0],
-                                    @mutable handles[..],
-                                    |dynamic_buffer|::as_mut_slice::<|oracle|::ByteSpan>(@mutable spans)
-                                )
-                        };
-                        |dynamic_buffer|::release::<|oracle|::ByteSpan>(move spans);
-                        verified
-                    }
-                };
-                |pages|::release_plain::<|prop_pool|::EvidenceReadCore>(move storage);
-                result
-            }
-        };
-        status
-    }
-
-    machine verify_stdlib(
-        encoded: @[u8],
-        prefix: u64,
-        semantic: @[u8],
-        acct: @mutable |closed_module|::LoadAccount
-    ) -> |ledger|::Status {
-        mutable empty_rows: [u8; 0] = [];
-        mutable empty_dict: [u32; 0] = [];
-        mutable empty_model: [u32; 0] = [];
-        mutable empty_handles: [u32; 0] = [];
-        mutable empty_spans: [|oracle|::ByteSpan; 0] = [];
-        mutable read_core: |prop_pool|::EvidenceReadCore;
-        |ledger|::verify_stdlib_in_slices(
-            encoded,
-            prefix,
-            semantic,
-            acct,
-            @mutable empty_rows[..],
-            @mutable empty_dict[..],
-            @mutable empty_model[..],
-            @mutable read_core,
-            @mutable empty_handles[..],
-            @mutable empty_spans[..]
-        )
-    }
 }
