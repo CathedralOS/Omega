@@ -35,7 +35,6 @@ pub(crate) struct PreparedAffinities {
 }
 
 impl PreparedAffinities {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(domain_count: usize, domain_of: &[u32], affinities: &[CopyAffinity]) -> Self {
         Self::new_weighted(domain_count, domain_of, affinities, &[])
     }

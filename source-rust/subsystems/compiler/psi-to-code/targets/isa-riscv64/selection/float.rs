@@ -1139,16 +1139,8 @@ mod tests {
                         }
                         FloatConvertOp::SingleFromDouble
                         | FloatConvertOp::DoubleFromSingle
-                        | FloatConvertOp::WordFromSingle
-                        | FloatConvertOp::UnsignedWordFromSingle
-                        | FloatConvertOp::WordFromDouble
-                        | FloatConvertOp::UnsignedWordFromDouble
-                        | FloatConvertOp::SingleFromWord
-                        | FloatConvertOp::SingleFromUnsignedWord
                         | FloatConvertOp::SingleFromLong
                         | FloatConvertOp::SingleFromUnsignedLong
-                        | FloatConvertOp::DoubleFromWord
-                        | FloatConvertOp::DoubleFromUnsignedWord
                         | FloatConvertOp::DoubleFromLong
                         | FloatConvertOp::DoubleFromUnsignedLong => {
                             panic!("unhandled convert {convert_op:?}")

@@ -11,8 +11,7 @@
 //
 // Scope boundary: this crate intentionally excludes `physical_program::NativeBodyFacts`
 // publication metadata so shared analysis crates can consume `SelectedFacts` without
-// coupling to body publication. `selected-body` pairs `SelectedFacts` with `NativeBodyFacts`
-// for the register-allocation handoff.
+// coupling to body publication.
 
 #[path = "../../issuer/src/lib.rs"]
 pub mod issuer;

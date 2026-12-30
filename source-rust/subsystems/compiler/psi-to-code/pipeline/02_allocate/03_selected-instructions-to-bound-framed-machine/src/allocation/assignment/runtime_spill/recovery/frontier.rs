@@ -471,11 +471,25 @@ fn certify(
     })
 }
 
-fn score(recovered: &SingleFunctionRecovered) -> Option<(usize, usize)> {
+fn score(
+    recovered: &SingleFunctionRecovered,
+) -> Option<((usize, usize), optimization_core::emission::Cost)> {
     Some((
-        crate::spill_cost::candidate_bytes(&recovered.function)?,
-        recovered.function.instructions_and_terminators().count(),
+        (
+            crate::spill_cost::candidate_bytes(&recovered.function)?,
+            recovered.function.instructions_and_terminators().count(),
+        ),
+        crate::spill_cost::estimate_cost(&recovered.function),
     ))
+}
+
+/// Ties stay with ordinary recovery; a finalist must strictly beat the baseline
+/// static throughput score to replace it.
+fn prefer_ordinary_cost(
+    ordinary: optimization_core::emission::Cost,
+    candidate: optimization_core::emission::Cost,
+) -> bool {
+    ordinary.score() <= candidate.score()
 }
 
 pub(super) fn compare(
@@ -535,12 +549,8 @@ pub(super) fn compare(
         report(format_args!("recovery no_certificate"));
         return recover(&[], None);
     };
-    let comparison = worker_budget::experiment::<optimization_core::emission::Comparison>();
     let id = program.plan.functions[0].machine.get();
-    let mut ordinary_ok = false;
     let mut ordinary_steps = None;
-    let mut best = None;
-    let mut selected = "ordinary";
     let run = |route_name: &str, plan: &[Register]| {
         let step_limit = if route_name == "ordinary" {
             None
@@ -548,36 +558,24 @@ pub(super) fn compare(
             ordinary_steps.map(|steps: usize| steps.saturating_add(MAX_STEPS))
         };
         let trial = recover(plan, step_limit);
-        let cost = trial.0.as_ref().ok().and_then(score);
+        let measured = trial.0.as_ref().ok().and_then(score);
         if route_name == "ordinary" {
-            ordinary_ok = cost.is_some();
             ordinary_steps = trial
                 .0
                 .as_ref()
                 .ok()
                 .map(|recovered| recovered.recorded.len());
         }
-        if let Some(current) = cost
-            && best.is_none_or(|score| current < score)
-        {
-            best = Some(current);
-            selected = match route_name {
-                "obstruction" => "obstruction",
-                "rematerialize" => "rematerialize",
-                "simultaneous" => "simultaneous",
-                _ => "ordinary",
-            };
-        }
         report(format_args!(
             "recovery {route_name} completed={} score={}",
             trial.0.is_ok(),
-            std::fmt::from_fn(|output| match cost {
-                Some((bytes, instructions)) =>
+            std::fmt::from_fn(|output| match measured {
+                Some(((bytes, instructions), _)) =>
                     write!(output, "bytes:{bytes},instructions:{instructions}"),
                 None => output.write_str("unavailable"),
             })
         ));
-        (trial, cost)
+        (trial, measured)
     };
     report(format_args!(
         "recovery plans obstruction={} rematerialize={} simultaneous={}",
@@ -585,38 +583,51 @@ pub(super) fn compare(
         proof.rematerialize.len(),
         proof.simultaneous.len()
     ));
-    if comparison
-        .as_ref()
-        .is_some_and(|setting| setting.prefer_ordinary(id))
-    {
-        let mut run = run;
-        let (ordinary, cost) = run("ordinary", &[]);
-        if cost.is_some() {
-            report(format_args!("recovery selected=ordinary"));
-            return ordinary;
-        }
-        return choose(mode, &proof, run);
+    let chosen = choose(mode, &proof, run);
+    if let Some((candidate_cost, ordinary_cost, prefer_ordinary)) = chosen.emitted_comparison {
+        worker_budget::record_event(
+            id,
+            format_args!(
+                "emitted candidate=instructions:{},loads:{},stores:{},critical:{} ordinary=instructions:{},loads:{},stores:{},critical:{} prefer_ordinary={prefer_ordinary}",
+                candidate_cost.instructions,
+                candidate_cost.loads,
+                candidate_cost.stores,
+                candidate_cost.critical,
+                ordinary_cost.instructions,
+                ordinary_cost.loads,
+                ordinary_cost.stores,
+                ordinary_cost.critical,
+            ),
+        );
     }
-    let result = choose(mode, &proof, run);
-    if selected != "ordinary"
-        && ordinary_ok
-        && let Some(setting) = comparison
-    {
-        setting.finalist(id);
+    match chosen.selected {
+        Some(selected) => report(format_args!("recovery selected={selected}")),
+        None => report(format_args!("recovery unscored")),
     }
-    if best.is_some() {
-        report(format_args!("recovery selected={selected}"));
-    } else {
-        report(format_args!("recovery unscored"));
-    }
-    result
+    chosen.outcome
+}
+
+struct ChosenRecovery<Outcome> {
+    outcome: Outcome,
+    selected: Option<&'static str>,
+    emitted_comparison: Option<(
+        optimization_core::emission::Cost,
+        optimization_core::emission::Cost,
+        bool,
+    )>,
 }
 
 fn choose<Outcome>(
     mode: Mode,
     proof: &Certificate,
-    mut run: impl FnMut(&str, &[Register]) -> (Outcome, Option<(usize, usize)>),
-) -> Outcome {
+    mut run: impl FnMut(
+        &str,
+        &[Register],
+    ) -> (
+        Outcome,
+        Option<((usize, usize), optimization_core::emission::Cost)>,
+    ),
+) -> ChosenRecovery<Outcome> {
     #[cfg(test)]
     if let Mode::Predict = mode {
         let (name, plan) = if proof.rematerialize == proof.obstruction {
@@ -624,11 +635,20 @@ fn choose<Outcome>(
         } else {
             ("rematerialize", &proof.rematerialize)
         };
-        let (trial, cost) = run(name, plan);
-        if cost.is_some() {
-            return trial;
+        let (trial, measured) = run(name, plan);
+        if measured.is_some() {
+            return ChosenRecovery {
+                outcome: trial,
+                selected: Some(name),
+                emitted_comparison: None,
+            };
         }
-        return run("ordinary", &[]).0;
+        let (ordinary, ordinary_measured) = run("ordinary", &[]);
+        return ChosenRecovery {
+            outcome: ordinary,
+            selected: ordinary_measured.map(|_| "ordinary"),
+            emitted_comparison: None,
+        };
     }
     #[cfg(test)]
     let Mode::Compare(search) = mode else {
@@ -636,15 +656,20 @@ fn choose<Outcome>(
     };
     #[cfg(not(test))]
     let Mode::Compare(search) = mode;
-    let (mut winner, baseline) = run("ordinary", &[]);
-    let Some(mut best) = baseline else {
-        return winner;
+    let (ordinary, baseline) = run("ordinary", &[]);
+    let Some((mut best_bytes, ordinary_cost)) = baseline else {
+        return ChosenRecovery {
+            outcome: ordinary,
+            selected: None,
+            emitted_comparison: None,
+        };
     };
     let routes = [
         (search.obstruction, "obstruction", &proof.obstruction),
         (search.rematerialize, "rematerialize", &proof.rematerialize),
         (search.simultaneous, "simultaneous", &proof.simultaneous),
     ];
+    let mut finalist: Option<(&'static str, Outcome, optimization_core::emission::Cost)> = None;
     for (index, (enabled, name, plan)) in routes.iter().copied().enumerate() {
         if !enabled
             || plan.is_empty()
@@ -654,15 +679,32 @@ fn choose<Outcome>(
         {
             continue;
         }
-        let (candidate, cost) = run(name, plan);
-        if let Some(cost) = cost
-            && cost < best
+        let (candidate, measured) = run(name, plan);
+        if let Some((bytes_score, candidate_cost)) = measured
+            && bytes_score < best_bytes
         {
-            best = cost;
-            winner = candidate;
+            best_bytes = bytes_score;
+            finalist = Some((name, candidate, candidate_cost));
         }
     }
-    winner
+    if let Some((winner_name, candidate, candidate_cost)) = finalist {
+        let prefer_ordinary = prefer_ordinary_cost(ordinary_cost, candidate_cost);
+        let (outcome, selected) = if prefer_ordinary {
+            (ordinary, Some("ordinary"))
+        } else {
+            (candidate, Some(winner_name))
+        };
+        return ChosenRecovery {
+            outcome,
+            selected,
+            emitted_comparison: Some((candidate_cost, ordinary_cost, prefer_ordinary)),
+        };
+    }
+    ChosenRecovery {
+        outcome: ordinary,
+        selected: Some("ordinary"),
+        emitted_comparison: None,
+    }
 }
 
 #[cfg(test)]
@@ -855,6 +897,12 @@ mod tests {
     fn simultaneous_route_must_improve_the_completed_ordinary_result() {
         let mut proof = example();
         proof.simultaneous = vec![VirtualRegisterId(2)];
+        let cost_of = |pair: (usize, usize)| optimization_core::emission::Cost {
+            instructions: pair.1 as u64,
+            loads: pair.0 as u64,
+            stores: 0,
+            critical: pair.1 as u64,
+        };
         for (cost, expected) in [
             (None, "ordinary"),
             (Some((8, 2)), "ordinary"),
@@ -869,15 +917,15 @@ mod tests {
                 }),
                 &proof,
                 |route, plan| match route {
-                    "ordinary" => ("ordinary", Some((8, 2))),
+                    "ordinary" => ("ordinary", Some(((8, 2), cost_of((8, 2))))),
                     "simultaneous" => {
                         assert_eq!(plan, &[VirtualRegisterId(2)]);
-                        ("simultaneous", cost)
+                        ("simultaneous", cost.map(|pair| (pair, cost_of(pair))))
                     }
                     _ => panic!("disabled route"),
                 },
             );
-            assert_eq!(winner, expected);
+            assert_eq!(winner.outcome, expected);
         }
     }
 
@@ -891,6 +939,12 @@ mod tests {
 
     #[test]
     fn compare_only_completed_scored_candidates_and_keep_stable_ties() {
+        let cost_of = |pair: (usize, usize)| optimization_core::emission::Cost {
+            instructions: pair.1 as u64,
+            loads: pair.0 as u64,
+            stores: 0,
+            critical: pair.1 as u64,
+        };
         for (scores, expected) in [
             ([Some((8, 2)), Some((8, 2)), None], 0),
             ([Some((8, 2)), Some((8, 1)), None], 1),
@@ -909,10 +963,10 @@ mod tests {
                 |_, _| {
                     let index = attempts;
                     attempts += 1;
-                    (index, scores[index])
+                    (index, scores[index].map(|pair| (pair, cost_of(pair))))
                 },
             );
-            assert_eq!(winner, expected);
+            assert_eq!(winner.outcome, expected);
             assert_eq!(attempts, if scores[0].is_some() { 3 } else { 1 });
         }
     }
@@ -932,7 +986,10 @@ mod tests {
             &proof,
             |route, _| {
                 attempts.push(route.to_owned());
-                ((), Some((1, 1)))
+                (
+                    (),
+                    Some(((1, 1), optimization_core::emission::Cost::default())),
+                )
             },
         );
         assert_eq!(attempts, ["ordinary", "obstruction"]);
@@ -942,6 +999,80 @@ mod tests {
             (route.to_owned(), None)
         });
         assert_eq!(attempts, ["obstruction", "ordinary"]);
-        assert_eq!(winner, "ordinary");
+        assert_eq!(winner.outcome, "ordinary");
+    }
+
+    #[test]
+    fn per_function_choose_keeps_strictly_cheaper_finalist_and_reverts_on_cost_regression_or_tie() {
+        use optimization_core::emission::Cost;
+
+        let search = RecoverySearch {
+            obstruction: true,
+            rematerialize: false,
+            simultaneous: false,
+            ..Default::default()
+        };
+        let proof = Certificate {
+            simultaneous: Vec::new(),
+            obstruction: vec![VirtualRegisterId(0)],
+            rematerialize: Vec::new(),
+        };
+        let ordinary_cost = Cost {
+            instructions: 20,
+            loads: 4,
+            stores: 4,
+            critical: 16,
+        };
+        let cheaper_cost = Cost {
+            instructions: 18,
+            loads: 2,
+            stores: 2,
+            critical: 14,
+        };
+        let regressed_cost = Cost {
+            instructions: 20,
+            loads: 4,
+            stores: 5,
+            critical: 16,
+        };
+
+        // Positive twin: finalist improves spill bytes AND strictly beats ordinary throughput score.
+        let kept = choose(Mode::Compare(search), &proof, |route, _| match route {
+            "ordinary" => ("ordinary_outcome", Some(((64, 20), ordinary_cost))),
+            "obstruction" => ("obstruction_outcome", Some(((32, 18), cheaper_cost))),
+            _ => unreachable!(),
+        });
+        assert_eq!(kept.outcome, "obstruction_outcome");
+        assert_eq!(kept.selected, Some("obstruction"));
+        assert_eq!(
+            kept.emitted_comparison,
+            Some((cheaper_cost, ordinary_cost, false))
+        );
+
+        // Fail-closed / regression twin: finalist reduces spill bytes but regresses throughput score -> reverts to ordinary.
+        let reverted = choose(Mode::Compare(search), &proof, |route, _| match route {
+            "ordinary" => ("ordinary_outcome", Some(((64, 20), ordinary_cost))),
+            "obstruction" => ("obstruction_outcome", Some(((32, 20), regressed_cost))),
+            _ => unreachable!(),
+        });
+        assert_eq!(reverted.outcome, "ordinary_outcome");
+        assert_eq!(reverted.selected, Some("ordinary"));
+        assert_eq!(
+            reverted.emitted_comparison,
+            Some((regressed_cost, ordinary_cost, true))
+        );
+
+        // Tie twin: identical throughput score stays with ordinary recovery.
+        let tied = choose(Mode::Compare(search), &proof, |route, _| match route {
+            "ordinary" => ("ordinary_outcome", Some(((64, 20), ordinary_cost))),
+            "obstruction" => ("obstruction_outcome", Some(((32, 20), ordinary_cost))),
+            _ => unreachable!(),
+        });
+        assert_eq!(tied.outcome, "ordinary_outcome");
+        assert_eq!(tied.selected, Some("ordinary"));
+        assert_eq!(
+            tied.emitted_comparison,
+            Some((ordinary_cost, ordinary_cost, true))
+        );
     }
 }

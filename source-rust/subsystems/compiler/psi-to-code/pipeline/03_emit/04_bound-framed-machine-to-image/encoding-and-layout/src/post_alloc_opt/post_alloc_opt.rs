@@ -20,6 +20,7 @@
 // `tests/aarch64_control.rs`.
 
 mod aarch64;
+#[cfg(test)]
 pub(crate) mod cost;
 mod scheduler;
 mod spill_reload;

@@ -116,13 +116,6 @@ public machine selection_body(
     "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/selection"
 }
 
-public machine selected_body(
-) -> @[u8]
-    reaches none
-{
-    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published"
-}
-
 public machine selected_facts(
 ) -> @[u8]
     reaches none

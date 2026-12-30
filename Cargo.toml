@@ -102,7 +102,6 @@ members = [
     "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions",
     "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses",
     "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/selection",
-    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published",
     "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published/facts",
     "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls",
     "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/physical-recipes",

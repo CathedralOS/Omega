@@ -113,151 +113,14 @@ pub(crate) fn compile(
     request: NativeCompileRequest<'_>,
     clock: &observations::NativeTimings,
 ) -> Result<(FinishedNativeImage, RetainedStageInputs), Vec<Diagnostic>> {
-    use optimization_core::Optimization;
-    let enabled = {
-        let proposal = retained.native_realization_proposal();
-        let selected = proposal.post_terminal_optimizations().selections();
-        proposal.native_target().architecture == target::Architecture::X86_64
-            && selected.as_slice().iter().any(|optimization| {
-                matches!(
-                    optimization,
-                    Optimization::AdvancedSpillRecovery
-                        | Optimization::RematerializationAlternatives
-                        | Optimization::SimultaneousObstructionCoverage
-                )
-            })
-    };
-    let probe = |timings: &observations::NativeTimings| {
-        let mut receipts = Vec::new();
-        let trial = NativeCompileRequest {
-            policy_source: request.policy_source,
-            suppliers: request.suppliers,
-            private_entry_ram: request.private_entry_ram,
-            installation_assumptions: request.installation_assumptions,
-            isolated_execution_grant: request.isolated_execution_grant,
-            terminal_authority_policy: request.terminal_authority_policy.clone(),
-            accepted_package_terminal_authority_permission_policy: request
-                .accepted_package_terminal_authority_permission_policy
-                .clone(),
-            terminal_authority_permission_policy: request
-                .terminal_authority_permission_policy
-                .clone(),
-            image_request: request.image_request.clone(),
-            retain_native_stage_inputs: false,
-            retain_object_readback: false,
-            scalar_receipts: &mut receipts,
-        };
-        let image = compile_once(
-            retained.authorization().clone(),
-            retained.native_realization_proposal(),
-            retained.take_shared_analyses(),
-            Some(&retained),
-            trial,
-            timings,
-        );
-        (image, receipts)
-    };
-    if enabled {
-        let state = std::sync::Arc::new(optimization_core::emission::Comparison::default());
-        if let Some(guard) = worker_budget::begin_experiment(state.clone()) {
-            // A trial omits audit inputs and starts with private receipts. Only
-            // an equivalent request may publish the completed image directly.
-            let reusable =
-                !request.retain_native_stage_inputs && request.scalar_receipts.is_empty();
-            let stages = if reusable {
-                clock.child()
-            } else {
-                Default::default()
-            };
-            let candidate_time = clock.child();
-            let ((candidate, receipts), events) = candidate_time.measure_counted(
-                StageMeta::new("Native spill candidate", "BoundProgram", "TrialImage"),
-                || {
-                    if reusable {
-                        guard.capture_events(|| probe(&stages))
-                    } else {
-                        (probe(&stages), Default::default())
-                    }
-                },
-                |((image, _), _)| {
-                    BoundaryCounts::new(1, "attempts", u64::from(image.is_ok()), "images")
-                },
-            );
-            let mut compared = false;
-            if let Ok(image) = candidate {
-                let mut unchanged = true;
-                if state.baseline() {
-                    let ordinary = clock.measure_counted(
-                        StageMeta::new("Native spill ordinary", "BoundProgram", "TrialImage"),
-                        || probe(&Default::default()).0.is_ok(),
-                        |success| BoundaryCounts::new(1, "attempts", u64::from(*success), "images"),
-                    );
-                    if ordinary {
-                        let results = state.finish();
-                        compared = true;
-                        guard.publish();
-                        for (id, candidate_cost, ordinary_cost) in results {
-                            let prefer_ordinary = ordinary_cost.score() <= candidate_cost.score();
-                            unchanged &= !prefer_ordinary;
-                            worker_budget::record_event(
-                                id,
-                                format_args!(
-                                    "emitted candidate=instructions:{},loads:{},stores:{},critical:{} ordinary=instructions:{},loads:{},stores:{},critical:{} prefer_ordinary={prefer_ordinary}",
-                                    candidate_cost.instructions,
-                                    candidate_cost.loads,
-                                    candidate_cost.stores,
-                                    candidate_cost.critical,
-                                    ordinary_cost.instructions,
-                                    ordinary_cost.loads,
-                                    ordinary_cost.stores,
-                                    ordinary_cost.critical,
-                                ),
-                            );
-                        }
-                    } else {
-                        // A failed trial cannot authorize a recovery override.
-                        unchanged = false;
-                    }
-                }
-                if reusable && unchanged {
-                    guard.publish_events(events);
-                    request.scalar_receipts.extend(receipts);
-                    clock.include(stages);
-                    return Ok(image);
-                }
-                drop(image);
-            }
-            clock.include(candidate_time);
-            // Only a completed comparison can guide a fresh publication.
-            if compared {
-                let (authorization, proposal, shared_analyses) = retained.into_parts();
-                return compile_once(
-                    authorization,
-                    &proposal,
-                    shared_analyses,
-                    None,
-                    request,
-                    clock,
-                );
-            }
-        }
-    }
     let (authorization, proposal, shared_analyses) = retained.into_parts();
-    compile_once(
-        authorization,
-        &proposal,
-        shared_analyses,
-        None,
-        request,
-        clock,
-    )
+    compile_once(authorization, &proposal, shared_analyses, request, clock)
 }
 
 fn compile_once(
     authorization: psi_authorization::AdmittedTerminalArtifact,
     proposal: &TerminalNativeRealizationProposal,
     shared_analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
-    return_shared_to: Option<&RetainedTerminalArtifact>,
     request: NativeCompileRequest<'_>,
     clock: &observations::NativeTimings,
 ) -> Result<(FinishedNativeImage, RetainedStageInputs), Vec<Diagnostic>> {
@@ -281,7 +144,7 @@ fn compile_once(
     match produce_inner(
         prepared,
         shared_analyses,
-        return_shared_to,
+        None,
         ExecutionEngine::Native,
         None,
         clock,

@@ -47,7 +47,7 @@ public machine rule_reason(
         "instruction selection reads the sealed body plan rather than linking target lowering in production",
         "image emission reads published object representations rather than linking encoding-and-layout in production",
         "shared selected analyses consume facts without body publication metadata",
-        "published selected-body records and facts must not depend on shared analysis procedures",
+        "published selected-facts records must not depend on shared analysis procedures",
         "selected and later stages must read operands from the owning vocabulary",
         "crates outside stages 04-05 must not depend on stage 04 target-operations forms; read target-vocabulary instead",
         "the lexer produces tokens",
@@ -122,13 +122,7 @@ public machine rule_matches_owner(
             |support|::under_any(owner, @rule_13_owners[..])
         },
         14u64 -> |support|::under(owner, |native_stages|::analyses()),
-        15u64 -> {
-            let rule_15_owners: [@[u8]; 2] = [
-                |native_stages|::selected_body(),
-                |native_stages|::selected_facts()
-            ];
-            |support|::under_any(owner, @rule_15_owners[..])
-        },
+        15u64 -> |support|::under(owner, |native_stages|::selected_facts()),
         16u64 -> {
             let rule_16_owners: [@[u8]; 3] = [
                 |paths|::native_stage_at(2u64),
@@ -220,11 +214,7 @@ public machine rule_forbids_dependency(
         11u64 -> |support|::under(dependency, |paths|::native_stage_at(4u64)),
         12u64 -> |byte_buffer|::bytes_equal(dependency, |native_stages|::target_lowering()),
         13u64 -> |byte_buffer|::bytes_equal(dependency, |native_stages|::encoding_and_layout()),
-        14u64 ->
-            |byte_buffer|::bytes_equal(dependency, |native_stages|::selected_body()) || |byte_buffer|::bytes_equal(
-                dependency,
-                |native_stages|::selection_body()
-            ),
+        14u64 -> |byte_buffer|::bytes_equal(dependency, |native_stages|::selection_body()),
         15u64 -> |byte_buffer|::bytes_equal(dependency, |native_stages|::analyses()),
         16u64 -> dependency_in_earlier_forms(dependency, 0u64),
         17u64 -> dependency_in_stage_04_forms(dependency, 0u64),

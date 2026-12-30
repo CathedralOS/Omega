@@ -9,10 +9,10 @@
 // work via `OptimizationWorkUsage`. Cross-stage records bind to inputs and
 // outputs through 32-byte digests in `identities` that hash a NUL-terminated
 // domain string plus the length-prefixed canonical bytes, preventing collisions
-// across identity kinds. When register allocation probes a finalist against
-// ordinary recovery, `emission::Comparison` tracks both phases per machine id
-// and only switches away from ordinary recovery when both measurements finish
-// unambiguously and the finalist strictly beats the ordinary score. We also
+// across identity kinds. When register allocation compares a spill-recovery
+// finalist against ordinary recovery for one function, `emission::Cost` scores
+// static throughput so a finalist replaces ordinary recovery only when it
+// strictly beats the baseline score. We also
 // re-export `optimization_selections` so downstream stages import the whole
 // optimization-control vocabulary from one crate.
 //

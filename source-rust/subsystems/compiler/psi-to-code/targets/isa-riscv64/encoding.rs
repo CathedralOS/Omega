@@ -65,9 +65,6 @@ fn float_binary(
         FloatBinaryOp::Div => (0x0c, rm),
         FloatBinaryOp::SignInject => (0x10, 0),
         FloatBinaryOp::SignInjectNegate => (0x10, 1),
-        FloatBinaryOp::SignInjectXor => (0x10, 2),
-        FloatBinaryOp::Min => (0x14, 0),
-        FloatBinaryOp::Max => (0x14, 1),
     };
     fields(0x53, funct3, destination, left, right) | ((funct7_base | fmt) << 25)
 }
@@ -125,20 +122,12 @@ fn float_convert(
     let (funct7, rs2) = match operator {
         FloatConvertOp::SingleFromDouble => (0x20, 1),
         FloatConvertOp::DoubleFromSingle => (0x21, 0),
-        FloatConvertOp::WordFromSingle => (0x60, 0),
-        FloatConvertOp::UnsignedWordFromSingle => (0x60, 1),
         FloatConvertOp::LongFromSingle => (0x60, 2),
         FloatConvertOp::UnsignedLongFromSingle => (0x60, 3),
-        FloatConvertOp::WordFromDouble => (0x61, 0),
-        FloatConvertOp::UnsignedWordFromDouble => (0x61, 1),
         FloatConvertOp::LongFromDouble => (0x61, 2),
         FloatConvertOp::UnsignedLongFromDouble => (0x61, 3),
-        FloatConvertOp::SingleFromWord => (0x68, 0),
-        FloatConvertOp::SingleFromUnsignedWord => (0x68, 1),
         FloatConvertOp::SingleFromLong => (0x68, 2),
         FloatConvertOp::SingleFromUnsignedLong => (0x68, 3),
-        FloatConvertOp::DoubleFromWord => (0x69, 0),
-        FloatConvertOp::DoubleFromUnsignedWord => (0x69, 1),
         FloatConvertOp::DoubleFromLong => (0x69, 2),
         FloatConvertOp::DoubleFromUnsignedLong => (0x69, 3),
     };

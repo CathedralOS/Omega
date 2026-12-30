@@ -112,17 +112,14 @@ impl FloatPrecision {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 enum RoundingMode {
     NearestEven = 0,
     TowardZero = 1,
     Down = 2,
     Up = 3,
-    NearestMaxMagnitude = 4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 enum FloatBinaryOp {
     Add,
     Sub,
@@ -130,9 +127,6 @@ enum FloatBinaryOp {
     Div,
     SignInject,
     SignInjectNegate,
-    SignInjectXor,
-    Min,
-    Max,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,24 +137,15 @@ enum FloatCompareOp {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 enum FloatConvertOp {
     SingleFromDouble,
     DoubleFromSingle,
-    WordFromSingle,
-    UnsignedWordFromSingle,
     LongFromSingle,
     UnsignedLongFromSingle,
-    WordFromDouble,
-    UnsignedWordFromDouble,
     LongFromDouble,
     UnsignedLongFromDouble,
-    SingleFromWord,
-    SingleFromUnsignedWord,
     SingleFromLong,
     SingleFromUnsignedLong,
-    DoubleFromWord,
-    DoubleFromUnsignedWord,
     DoubleFromLong,
     DoubleFromUnsignedLong,
 }
