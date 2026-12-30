@@ -1,5 +1,6 @@
 use planning/adapter_plan.omg;
 use planning/preflight.omg;
+use planning/engine_plan.omg;
 use planning/roster.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/returned_groups.omg as returned;
@@ -15,7 +16,8 @@ public trait AdapterPlanTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -26,7 +28,8 @@ machine check(
 
 public machine test_adapter_candidates_preserve_each_satisfier()
     satisfies AdapterPlanTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable plan: |roster|::Plan;
     mutable groups: [|returned|::Registration; 2];
     mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
@@ -39,7 +42,7 @@ public machine test_adapter_candidates_preserve_each_satisfier()
     entries[0] = |tests|::Entry { requirement: 9, symbol: 20, direct: false };
     entries[1] = |tests|::Entry { requirement: 12, symbol: 11, direct: true };
     entries[2] = |tests|::Entry { requirement: 9, symbol: 21, direct: true };
-    let route: |preflight|::Route = |preflight|::Route::Psi;
+    let route: |engine_plan|::Invocation = |engine_plan|::interpret(|targets|::PROFILE_LINUX_X64);
     check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Incomplete);
     check(|preflight|::prepare_candidates(@mutable plan, @groups[..], @rows[..], @selected[..], @entries[..], 2, route) in |preflight|::Result::Ready);
     check(plan.group_count == 2 && plan.count == 3 && plan.tests[2].adapter == 0);

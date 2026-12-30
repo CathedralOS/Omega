@@ -1,0 +1,182 @@
+// Run a checked test as an isolated process. Both commands use the exact
+// bindings from publication and keep the same activation across host calls.
+// No descriptor, file or stream is backed by the invoking process.
+use planning/private_fs_host.omg as private_host;
+use {backend_target}/target_profile.omg as targets;
+use {build_evaluation_host_results}/group_streams.omg as streams;
+use {compiler_foundation}/native_bindings.omg as native;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {system}/virtual_memory/virtual_memory.omg;
+use {wire}/record_views.omg as views;
+
+public machine run(
+    artifact: @[u8],
+    published: |frontend|::ApplicationPublication,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    target: u8,
+    host: u8,
+    private_filesystem: bool8,
+    fixtures: @|streams|::Expectations,
+    registration: u64,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declarations: @mutable [u8],
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_buffers: @mutable |storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState,
+    stdout: @mutable [u8],
+    stderr: @mutable [u8]
+) -> |engine|::CapturedExecution
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+{
+    |storage|::reset_interpreter_state(interpreter);
+    mutable slot: |private_host|::PrivateFsHostSlot = |private_host|::create_slot();
+    let bindings: @[|native|::Published] = |frontend|::published_bindings(publication);
+    let ready: bool8 = |private_host|::prepare_slot(@mutable slot, interpreter, target, host, private_filesystem);
+    let first: |engine|::RunEvent = match {
+        !published.ok || published.written != artifact.length || artifact.length == 0 || published.entry_machine_id == 0 || bindings.length != |frontend|::published_native_binding_count(publication) ->
+            |engine|::RunEvent::InvalidArtifact,
+        !ready || !install_stdin(fixtures, registration, interpreter) -> |engine|::RunEvent::Unavailable,
+        _ -> {
+            let arguments: [|views|::FieldSpan; 0] = [];
+            |engine|::execute_compilation(
+                false,
+                @arguments[..],
+                "",
+                |frontend|::published_names(publication),
+                bindings,
+                artifact,
+                published.fingerprint,
+                published.entry_machine_id,
+                |targets|::profile_target_name(target),
+                work_budget,
+                identities,
+                declarations,
+                tables,
+                catalog_buffers,
+                interpreter
+            )
+        }
+    };
+    // The engine installs process-exit grants only for validated
+    // exits on this isolated entry. Return and exit must stay distinct.
+    let start: |engine|::CapturedExecution = |engine|::CapturedExecution {
+        event: first,
+        can_exit: interpreter.external_grant_count != 0,
+        ..
+    };
+    let captured: |engine|::CapturedExecution = capture(artifact, tables, catalog_buffers, interpreter, @mutable slot, stdout, stderr, start);
+    |storage|::set_private_fs_active(interpreter, false);
+    |private_host|::release_slot(move slot);
+    captured
+}
+
+public machine install_stdin(
+    fixtures: @|streams|::Expectations,
+    registration: u64,
+    interpreter: @mutable |storage|::InterpreterState
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |streams|::lookup_stdin(fixtures, registration) {
+        |streams|::View::Invalid -> false,
+        |streams|::View::Omitted -> |storage|::set_stdin_bytes(interpreter, ""),
+        |streams|::View::Present { start, length } -> {
+            let bytes: @[u8] = |streams|::bytes_slice(fixtures);
+            match start <= bytes.length && length <= bytes.length - start {
+                false -> false,
+                true -> |storage|::set_stdin_bytes(interpreter, @bytes[start..start + length])
+            }
+        }
+    };
+    outcome
+}
+
+machine capture(
+    artifact: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    catalog_buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState,
+    slot: @mutable |private_host|::PrivateFsHostSlot,
+    stdout: @mutable [u8],
+    stderr: @mutable [u8],
+    current: |engine|::CapturedExecution
+) -> |engine|::CapturedExecution
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+{
+    mutable next: |engine|::CapturedExecution = current;
+    let resume: bool8 = match current.event {
+        |engine|::RunEvent::Filesystem -> {
+            let reply: |engine|::OpOutcome = |private_host|::dispatch_pending(|catalog|::semantic(tables), interpreter, slot);
+            match reply.kind {
+                0u8 -> true,
+                2u8 -> {
+                    // Win32 WriteFile on a standard handle yields a stream
+                    // event. Capture those bytes before resuming the guest.
+                    next.event = match reply.event {
+                        |engine|::RunEvent::WriteStdout { .. } -> reply.event,
+                        |engine|::RunEvent::WriteStderr { .. } -> reply.event,
+                        |engine|::RunEvent::Malformed { .. } -> reply.event,
+                        |engine|::RunEvent::Unavailable -> reply.event,
+                        _ -> |engine|::RunEvent::SynchronizationRefused
+                    };
+                    false
+                },
+                _ -> {
+                    next.event = |engine|::RunEvent::SynchronizationRefused;
+                    false
+                }
+            }
+        },
+        |engine|::RunEvent::WriteStdout { length } ->
+            append(interpreter, length, stdout, @mutable next.stdout_length, @mutable next.stdout_overflow, @mutable next.event),
+        |engine|::RunEvent::WriteStderr { length } ->
+            append(interpreter, length, stderr, @mutable next.stderr_length, @mutable next.stderr_overflow, @mutable next.event),
+        _ -> false
+    };
+    match resume {
+        true -> {
+            next.event = |engine|::resume_stream(artifact, "", tables, catalog_buffers, interpreter);
+        },
+        false -> {}
+    };
+    let stream: bool8 = next.event in |engine|::RunEvent::WriteStdout || next.event in |engine|::RunEvent::WriteStderr;
+    transition !next.stdout_overflow && !next.stderr_overflow && (stream || (resume && next.event in |engine|::RunEvent::Filesystem)) {
+        true -> capture(artifact, tables, catalog_buffers, interpreter, slot, stdout, stderr, next),
+        false -> next
+    }
+}
+
+machine append(
+    interpreter: @|storage|::InterpreterState,
+    length: u64,
+    output: @mutable [u8],
+    used: @mutable u64,
+    overflow: @mutable bool8,
+    event: @mutable |engine|::RunEvent
+) -> bool8 {
+    let bytes: @[u8] = |storage|::opt_slice_prefix::<u8>(@interpreter.out_buf, length);
+    let start: u64 = $used;
+    let outcome: bool8 = match {
+        length != interpreter.out_len || length != bytes.length -> {
+            $event = |engine|::RunEvent::SynchronizationRefused;
+            false
+        },
+        start > output.length || length > output.length - start -> {
+            $overflow = true;
+            false
+        },
+        _ -> {
+            |storage|::copy_slice_to_out(bytes, output, start, 0u64);
+            $used = start + length;
+            true
+        }
+    };
+    outcome
+}

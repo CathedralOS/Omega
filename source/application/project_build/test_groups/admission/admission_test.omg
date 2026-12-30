@@ -2,7 +2,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_source_to_psi}/driver/source_batch/support/adapter_requests.omg;
 use {compiler_facade_test_support}/registration.omg as fixture;
-use planning/preflight.omg;
+use planning/engine_plan.omg;
 use planning/roster.omg;
 use reporting/results.omg as outcomes;
 use reporting/stream_difference.omg as observations;
@@ -577,7 +577,7 @@ machine check_selection_with_scratch(
     let discovery: |entries|::DiscoveryOutcome = |entries|::collect_candidates(
         selected,
         2,
-        |preflight|::Route::Psi,
+        |engine_plan|::interpret(2),
         session,
         group_names,
         pool,

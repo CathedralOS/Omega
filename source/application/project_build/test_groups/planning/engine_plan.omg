@@ -6,36 +6,52 @@ use {build_evaluation_host_results}/group_engines.omg as engines;
 use {build_evaluation_host_test_groups}/test_groups.omg as settings;
 use {build_registered_tests_observations}/plan_and_wasm.omg as planner;
 
+// Resolve the command and host once, before discovery. Both runners must
+// consult the same target capabilities even for interpreter-only runs.
+public data Invocation [copy] {
+    host: u8;
+    mode: u8;
+}
+
+public machine interpret(
+    host: u8
+) -> Invocation {
+    Invocation { host: host, mode: |planner|::EXECUTION_MODE_INTERPRET }
+}
+
+public machine build(
+    host: u8,
+    compare: bool8
+) -> Invocation {
+    Invocation {
+        host: host,
+        mode: match compare {
+            true -> |planner|::EXECUTION_MODE_COMPARE,
+            false -> |planner|::EXECUTION_MODE_AVAILABLE
+        }
+    }
+}
+
 public data Plan [copy] {
+    host: u8;
     psi: bool8;
     psi_required: bool8;
+    psi_missing_adapter: bool8;
     native: bool8;
     // Only the Build can require an engine explicitly. Comparison has
     // its own coverage rule even when the Build permits either engine.
     native_required: bool8;
     native_disabled: bool8;
+    native_missing_adapter: bool8;
 }
 
-public machine for_psi(
-    registration: @|returned|::Registration,
-    target: u8
-) -> Plan {
-    let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
-    Plan {
-        psi: choice.psi != |settings|::ENGINE_POLICY_DISABLED,
-        psi_required: choice.psi == |settings|::ENGINE_POLICY_REQUIRED,
-        native_required: choice.native == |settings|::ENGINE_POLICY_REQUIRED,
-        ..
-    }
-}
-
-public machine for_build(
+public machine for_group(
     registration: @|returned|::Registration,
     target: u8,
-    host: u8,
-    compare: bool8
+    invocation: Invocation
 ) -> Plan {
     let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
+    let host: u8 = invocation.host;
     let supported: bool8 = |targets|::profile_supports_host_cpu_observations(host);
     let schedule: |planner|::PlannedEnginesResult = |planner|::plan_test_engines(
         target,
@@ -45,19 +61,17 @@ public machine for_build(
         registration.private_filesystem,
         planner_policy(choice.psi),
         planner_policy(choice.native),
-        match compare {
-            true -> |planner|::EXECUTION_MODE_COMPARE,
-            false -> |planner|::EXECUTION_MODE_AVAILABLE
-        }
+        invocation.mode
     );
-    // The hosted launcher executes desktop images for its own operating system
-    // and architecture, and executes WebAssembly targets under Wasmtime.
     Plan {
+        host: host,
         psi: schedule.psi_scheduled,
-        psi_required: compare || choice.psi == |settings|::ENGINE_POLICY_REQUIRED,
+        psi_required: invocation.mode == |planner|::EXECUTION_MODE_COMPARE || choice.psi == |settings|::ENGINE_POLICY_REQUIRED,
+        psi_missing_adapter: choice.psi != |settings|::ENGINE_POLICY_DISABLED && schedule.psi_unavailable_reason == |planner|::ENGINE_UNAVAILABLE_NO_PRIVATE_FS,
         native: schedule.native_scheduled && ((supported && target == host) || |targets|::profile_is_wasm(target)),
         native_required: choice.native == |settings|::ENGINE_POLICY_REQUIRED,
-        native_disabled: choice.native == |settings|::ENGINE_POLICY_DISABLED
+        native_disabled: choice.native == |settings|::ENGINE_POLICY_DISABLED,
+        native_missing_adapter: choice.native != |settings|::ENGINE_POLICY_DISABLED && schedule.native_unavailable_reason == |planner|::ENGINE_UNAVAILABLE_NO_PRIVATE_FS
     }
 }
 
@@ -80,6 +94,8 @@ public machine psi_status(
     plan: Plan
 ) -> @[u8] {
     transition {
+        plan.psi_missing_adapter && plan.psi_required -> "unavailable (required, the target has no private filesystem adapter)",
+        plan.psi_missing_adapter -> "unavailable (if available, the target has no private filesystem adapter)",
         !plan.psi -> "explicitly disabled",
         plan.psi_required -> "scheduled (required)",
         _ -> "scheduled (if available)"
@@ -95,6 +111,8 @@ public machine native_status(
         plan.native_disabled -> "explicitly disabled",
         plan.native && required -> "scheduled (required)",
         plan.native -> "scheduled (if available)",
+        plan.native_missing_adapter && required -> "unavailable (required, the target has no private filesystem adapter)",
+        plan.native_missing_adapter -> "unavailable (if available, the target has no private filesystem adapter)",
         required -> "unavailable (required, its target does not execute on this host)",
         _ -> "unavailable (if available, its target does not execute on this host)"
     }

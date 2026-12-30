@@ -76,6 +76,12 @@ public data GrantService [copy] {
     case Unsupported;
 }
 
+public data RunGrantStatus [copy] {
+    case Accepted;
+    case Duplicate;
+    case Unsupported;
+}
+
 public data ProgramModifierStatus [copy] {
     case Valid;
     case MissingPrecedingBinding;
@@ -320,6 +326,28 @@ public machine classify_grant_service(
                         true -> GrantService::Network,
                         false -> GrantService::Unsupported
                     }
+                }
+            }
+    };
+    outcome
+}
+
+// This ceiling belongs to the runtime Product alone. Neither source
+// evaluation nor a saved artifact can add services to it.
+public machine accept_run_grant(
+    program_launch: @mutable bool8,
+    name: @[u8]
+) -> RunGrantStatus {
+    let service: GrantService = classify_grant_service(GrantScope::RuntimeProduct, name);
+    let outcome: RunGrantStatus = match service {
+        GrantService::Network -> RunGrantStatus::Unsupported,
+        GrantService::Unsupported -> RunGrantStatus::Unsupported,
+        GrantService::ProgramLaunch ->
+            match $program_launch {
+                true -> RunGrantStatus::Duplicate,
+                false -> {
+                    $program_launch = true;
+                    RunGrantStatus::Accepted
                 }
             }
     };

@@ -15,6 +15,7 @@ public data Pass [copy] {
     case NativeUnsupported;
     case NativeSpawnFailed;
     case NativeUnavailable;
+    case NativePrivateFilesystemUnavailable;
 }
 
 public data Verdict [copy] {
@@ -88,11 +89,13 @@ public machine unavailable(
 ) -> Verdict {
     let native: |diagnostic|::Failure = match plan.native_disabled {
         true -> |diagnostic|::Failure::Disabled,
-        false -> |diagnostic|::Failure::NativeUnavailable { required: plan.native_required }
+        false -> |engines|::native_unavailable(plan)
     };
-    Verdict::Failed {
-        reason: |diagnostic|::partial(|diagnostic|::Failure::Disabled, native, compare)
-    }
+    let psi: |diagnostic|::Failure = match plan.psi_missing_adapter {
+        true -> |diagnostic|::Failure::PsiPrivateFilesystemUnavailable,
+        false -> |diagnostic|::Failure::Disabled
+    };
+    Verdict::Failed { reason: |diagnostic|::partial(psi, native, compare) }
 }
 
 // judge has already checked the engine plan, termination and captured
@@ -103,15 +106,20 @@ public machine for_build(
     compare: bool8,
     native: |engines|::Native
 ) -> Verdict {
+    let observed: bool8 = plan.native && native in |engines|::Native::Observed;
     transition {
         !(reason in |diagnostic|::Failure::None) -> Verdict::Failed { reason: reason },
+        compare && !(plan.psi && observed) -> Verdict::Failed { reason: |diagnostic|::Failure::MissingObservation },
         compare -> Verdict::Passed { on: Pass::Compared },
+        !plan.psi && !observed -> Verdict::Failed { reason: |diagnostic|::Failure::MissingObservation },
         !plan.psi -> Verdict::Passed { on: Pass::PsiDisabled },
-        native in |engines|::Native::Observed -> Verdict::Passed { on: Pass::Both },
+        observed -> Verdict::Passed { on: Pass::Both },
         native in |engines|::Native::Disabled -> Verdict::Passed { on: Pass::NativeDisabled },
         native in |engines|::Native::Unsupported -> Verdict::Passed { on: Pass::NativeUnsupported },
         native in |engines|::Native::SpawnFailed -> Verdict::Passed { on: Pass::NativeSpawnFailed },
-        _ -> Verdict::Passed { on: Pass::NativeUnavailable }
+        native in |engines|::Native::Unavailable && plan.native_missing_adapter -> Verdict::Passed { on: Pass::NativePrivateFilesystemUnavailable },
+        native in |engines|::Native::Unavailable -> Verdict::Passed { on: Pass::NativeUnavailable },
+        _ -> Verdict::Failed { reason: |diagnostic|::Failure::NativeIncomplete }
     }
 }
 
@@ -126,6 +134,7 @@ public machine message(
         Pass::NativeDisabled -> "passed on Psi interpreter; not run on native: explicitly disabled by the Build group",
         Pass::NativeUnsupported -> "passed on Psi interpreter, native unavailable (unsupported test services or termination)",
         Pass::NativeSpawnFailed -> "passed on Psi interpreter, native unavailable (could not start executable)",
+        Pass::NativePrivateFilesystemUnavailable -> "passed on Psi interpreter; not run on native: the target has no private filesystem adapter",
         Pass::NativeUnavailable -> "passed on Psi interpreter; not run on native: its target does not execute on this host"
     }
 }
