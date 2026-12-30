@@ -470,126 +470,15 @@ impl<'a> DefaultRequirements<'a> {
         references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
         visit: &mut impl FnMut(PlaceId, &[StructuralPathSegment], ChangeKind<'_>) -> Judged<()>,
     ) -> Judged<()> {
-        use terminal_psi::StructuralStorageUse;
         // A plain view can still lend storage whose owner has a domain. Keep
         // that owner's requirements after resolving the captured address.
         check_storage_uses(&operation.kind, |used, effect| {
             if !writes_default_storage(effect) {
                 return Ok(());
             }
-            let (root, path, payload, selects_field) = match used {
-                StructuralStorageUse::Projection(projection) => (
-                    projection.root,
-                    projection.path,
-                    false,
-                    projection.field.is_some(),
-                ),
-                StructuralStorageUse::Place(root) => (root, &[][..], true, false),
-                StructuralStorageUse::Element { descriptor, path } => {
-                    let selected = if descriptor.field.is_some() {
-                        let ty = self.carrier(descriptor.root, &[])?;
-                        let index = references.type_index();
-                        let location = index
-                            .descriptor_location(
-                                descriptor.root,
-                                ty,
-                                descriptor.path,
-                                descriptor.field,
-                            )
-                            .ok_or_else(|| {
-                                self.error("an element write lost its declared descriptor field")
-                            })?;
-                        index.descriptor_path(ty, &location.path).ok_or_else(|| {
-                            self.error("an element write lost its descriptor storage path")
-                        })?
-                    } else {
-                        descriptor.path.to_vec()
-                    };
-                    for (root, selected) in self.backings::<BORROW_DIRECT>(
-                        module,
-                        descriptor.root,
-                        &selected,
-                        true,
-                        WindowWrite::Store(path),
-                        before,
-                        references,
-                        &mut |changed| changed.visit(visit),
-                    )? {
-                        let mut selected = selected.into_owned();
-                        selected.extend_from_slice(path);
-                        if path.is_empty() {
-                            let mut disp_elem = descriptor.path.to_vec();
-                            disp_elem.push(StructuralPathSegment::AllElements);
-                            Changed::Replaced {
-                                displayed_root: descriptor.root,
-                                displayed_path: &disp_elem,
-                                root,
-                                path: selected.clone(),
-                                call_argument: None,
-                            }
-                            .visit(visit)?;
-                        }
-                        let changes_member = selected.pop().is_some();
-                        Changed::Containing {
-                            changes_member,
-                            root,
-                            path: selected,
-                        }
-                        .visit(visit)?;
-                    }
-                    return Ok(());
-                }
-                _ => {
-                    return Err(self.error("a default write has no supported storage projection"));
-                }
-            };
-            let replaces_whole = matches!(
-                operation.kind,
-                OperationKind::WriteOnlyPrimitiveStore { .. }
-                    | OperationKind::StoreStructuralField { field: None, .. }
-                    | OperationKind::StructuralByteViewFieldStore { field: None, .. }
-                    | OperationKind::AtomicAccess { .. }
-            );
-            for (owner, selected) in self.backings::<BORROW_DIRECT>(
-                module,
-                root,
-                path,
-                payload,
-                WindowWrite::Store(&[]),
-                before,
-                references,
-                &mut |changed| changed.visit(visit),
-            )? {
-                let mut storage = strip_views(&selected);
-                let stripped_view = storage.len() != selected.len();
-                if replaces_whole {
-                    if !self.plain_view_byte(owner, storage)
-                        && (!stripped_view || self.carrier(owner, storage).is_ok())
-                    {
-                        visit(
-                            owner,
-                            storage,
-                            ChangeKind::Replaced {
-                                displayed_root: root,
-                                displayed_path: path,
-                                call_argument: None,
-                            },
-                        )?;
-                    }
-                    let Some((_, parent)) = storage.split_last() else {
-                        continue;
-                    };
-                    storage = parent;
-                }
-                visit(
-                    owner,
-                    storage,
-                    ChangeKind::Containing {
-                        changes_member: replaces_whole || (selects_field && !stripped_view),
-                    },
-                )?;
-            }
-            Ok(())
+            self.changed_storage_use::<BORROW_DIRECT>(
+                module, operation, before, references, used, visit,
+            )
         })?;
         for (argument_index, argument) in operation.kind.structural_arguments().iter().enumerate() {
             if !matches!(
@@ -636,6 +525,127 @@ impl<'a> DefaultRequirements<'a> {
                     )?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn changed_storage_use<const BORROW_DIRECT: bool>(
+        &self,
+        module: &TerminalModule,
+        operation: &Operation,
+        before: crate::descriptor_lifetimes::DescriptorPosition,
+        references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+        used: terminal_psi::StructuralStorageUse<'_>,
+        visit: &mut impl FnMut(PlaceId, &[StructuralPathSegment], ChangeKind<'_>) -> Judged<()>,
+    ) -> Judged<()> {
+        use terminal_psi::StructuralStorageUse;
+        let (root, path, payload, selects_field) = match used {
+            StructuralStorageUse::Projection(projection) => (
+                projection.root,
+                projection.path,
+                false,
+                projection.field.is_some(),
+            ),
+            StructuralStorageUse::Place(root) => (root, &[][..], true, false),
+            StructuralStorageUse::Element { descriptor, path } => {
+                let selected = if descriptor.field.is_some() {
+                    let ty = self.carrier(descriptor.root, &[])?;
+                    let index = references.type_index();
+                    let location = index
+                        .descriptor_location(descriptor.root, ty, descriptor.path, descriptor.field)
+                        .ok_or_else(|| {
+                            self.error("an element write lost its declared descriptor field")
+                        })?;
+                    index.descriptor_path(ty, &location.path).ok_or_else(|| {
+                        self.error("an element write lost its descriptor storage path")
+                    })?
+                } else {
+                    descriptor.path.to_vec()
+                };
+                for (root, selected) in self.backings::<BORROW_DIRECT>(
+                    module,
+                    descriptor.root,
+                    &selected,
+                    true,
+                    WindowWrite::Store(path),
+                    before,
+                    references,
+                    &mut |changed| changed.visit(visit),
+                )? {
+                    let mut selected = selected.into_owned();
+                    selected.extend_from_slice(path);
+                    if path.is_empty() {
+                        let mut disp_elem = descriptor.path.to_vec();
+                        disp_elem.push(StructuralPathSegment::AllElements);
+                        Changed::Replaced {
+                            displayed_root: descriptor.root,
+                            displayed_path: &disp_elem,
+                            root,
+                            path: selected.clone(),
+                            call_argument: None,
+                        }
+                        .visit(visit)?;
+                    }
+                    let changes_member = selected.pop().is_some();
+                    Changed::Containing {
+                        changes_member,
+                        root,
+                        path: selected,
+                    }
+                    .visit(visit)?;
+                }
+                return Ok(());
+            }
+            _ => {
+                return Err(self.error("a default write has no supported storage projection"));
+            }
+        };
+        let replaces_whole = matches!(
+            operation.kind,
+            OperationKind::WriteOnlyPrimitiveStore { .. }
+                | OperationKind::StoreStructuralField { field: None, .. }
+                | OperationKind::StructuralByteViewFieldStore { field: None, .. }
+                | OperationKind::AtomicAccess { .. }
+        );
+        for (owner, selected) in self.backings::<BORROW_DIRECT>(
+            module,
+            root,
+            path,
+            payload,
+            WindowWrite::Store(&[]),
+            before,
+            references,
+            &mut |changed| changed.visit(visit),
+        )? {
+            let mut storage = strip_views(&selected);
+            let stripped_view = storage.len() != selected.len();
+            if replaces_whole {
+                if !self.plain_view_byte(owner, storage)
+                    && (!stripped_view || self.carrier(owner, storage).is_ok())
+                {
+                    visit(
+                        owner,
+                        storage,
+                        ChangeKind::Replaced {
+                            displayed_root: root,
+                            displayed_path: path,
+                            call_argument: None,
+                        },
+                    )?;
+                }
+                let Some((_, parent)) = storage.split_last() else {
+                    continue;
+                };
+                storage = parent;
+            }
+            visit(
+                owner,
+                storage,
+                ChangeKind::Containing {
+                    changes_member: replaces_whole || (selects_field && !stripped_view),
+                },
+            )?;
         }
         Ok(())
     }
@@ -830,6 +840,7 @@ impl<'a> DefaultRequirements<'a> {
         Ok(true)
     }
 
+    #[inline(never)]
     fn backings<'path, const BORROW_DIRECT: bool>(
         &self,
         module: &TerminalModule,
